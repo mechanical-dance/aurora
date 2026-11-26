@@ -16,6 +16,7 @@ pub struct Config {
     pub sync_interval_secs: u64,
     /// Timestamped error log path (default ~/.local/share/hybrid-tui/error.log)
     pub log_path: PathBuf,
+    pub telemetry_path: PathBuf,
 }
 
 fn home() -> PathBuf {
@@ -32,6 +33,7 @@ impl Default for Config {
             art_cache_dir: h.join(".cache/hybrid-tui/art"),
             sync_interval_secs: 12,
             log_path: h.join(".local/share/hybrid-tui/error.log"),
+            telemetry_path: h.join(".local/share/hybrid-tui/telemetry.log"),
         }
     }
 }
@@ -61,6 +63,7 @@ struct Partial {
     #[serde(default)] art_cache_dir: Option<PathBuf>,
     #[serde(default)] sync_interval_secs: Option<u64>,
     #[serde(default)] log_path: Option<PathBuf>,
+    #[serde(default)] telemetry_path: Option<PathBuf>,
 }
 
 impl Partial {
@@ -71,5 +74,6 @@ impl Partial {
         if let Some(v) = self.art_cache_dir { cfg.art_cache_dir = v; }
         if let Some(v) = self.sync_interval_secs { cfg.sync_interval_secs = v; }
         if let Some(v) = self.log_path { cfg.log_path = v; }
+        if let Some(v) = self.telemetry_path { cfg.telemetry_path = v; }
     }
 }

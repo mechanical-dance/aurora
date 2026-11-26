@@ -60,6 +60,8 @@ pub struct App {
     pub error: Option<String>,
     /// Timestamped error log path; set once from main.
     pub log_path: std::path::PathBuf,
+    /// Append-only telemetry log for monitoring playback from another process.
+    pub telemetry_path: std::path::PathBuf,
     pub quit: bool,
     pub index_config: Option<(Vec<PathBuf>, bool, PathBuf)>,
 }
@@ -91,6 +93,7 @@ impl App {
             status: String::new(),
             error: None,
             log_path: std::path::PathBuf::from("/dev/null"),
+            telemetry_path: std::path::PathBuf::from("/dev/null"),
             index_config: None,
             quit: false,
         };
@@ -191,6 +194,7 @@ impl App {
     }
 
     fn play_item(&mut self, item: &MediaItem) {
+        self.record("play", &format!("target: {} | music_id: {:?}", item.title, item.music_id));
         self.status = format!("loading {}", item.title);
         let source = item.source_type.clone();
         let result = self.driver_for(source).load_and_play(item);
@@ -199,6 +203,7 @@ impl App {
                 // One-shot confirmation: don't claim playing until Music.app
                 // actually reports a playing state (or the local driver's
                 // position comes back). Avoids the optimistic "playing" lie.
+                self.record("play", &format!("load_and_play ok: {}", item.title));
                 let mut pos = 0.0;
                 let mut dur = item.duration_secs as f64;
                 if let Ok(p) = self.driver_for(item.source_type.clone()).position() { pos = p; }
@@ -207,10 +212,10 @@ impl App {
                 }
                 self.clock.on_load(pos, dur);
                 self.current = Some(CurrentPlay { item: item.clone(), paused: false });
-                // Honestly report if the confirmation shows an idle/stopped player.
                 if item.source_type == SourceType::AppleMusic {
                     match apple_state_query() {
-                        Ok((_, _, state)) => {
+                        Ok((p0, d0, state)) => {
+                            self.record("confirm", &format!("state={} pos={:.1}s dur={:.1}s", state, p0, d0));
                             if state != "playing" && state != "paused" {
                                 self.set_error("play", &format!("music did not confirm playback (state: {})", state));
                                 self.current = None;
@@ -221,7 +226,7 @@ impl App {
                             }
                         }
                         Err(e) => {
-                            // Can't even confirm — stay honest about it.
+                            self.record("confirm", &format!("FAILED: {}", e));
                             self.set_error("play", &format!("music state unreadable: {}", e));
                             self.current = None;
                             self.art_rx = None;
@@ -234,6 +239,7 @@ impl App {
                 self.status = format!("playing: {}", item.title);
             }
             Err(e) => {
+                self.record("play", &format!("FAILED: {}", e));
                 self.set_error("play", &e.to_string());
                 self.current = None;
                 self.art_rx = None;
@@ -296,6 +302,7 @@ impl App {
             Some(c) => (c.item.source_type.clone(), c.paused),
             None => { self.status = "nothing playing".to_string(); return; }
         };
+        self.record("pause-toggle", &format!("paused={} state: {}", paused, self.current.as_ref().map(|c| c.item.title.as_str()).unwrap_or("?")));
         if paused {
             if let Err(e) = self.driver_for(source.clone()).resume() {
                 self.status = format!("resume failed: {}", e);
@@ -395,6 +402,7 @@ impl App {
             if let Ok(msg) = rx.try_recv() {
                 match msg {
                     SyncMsg::Done(p, d, paused, state) => {
+                        self.record("sync", &format!("state={} pos={:.1}s dur={:.1}s paused={}", state, p, d, paused));
                         self.clock.hard_sync(p, d);
                         if let Some(cur) = self.current.as_mut() {
                             cur.paused = paused;
@@ -409,6 +417,7 @@ impl App {
                         self.sync_in_flight = false;
                     }
                     SyncMsg::Failed(e) => {
+                        self.record("sync", &format!("FAILED: {}", e));
                         if !e.is_empty() { self.set_error("sync", &e); }
                     }
                 }
@@ -801,7 +810,7 @@ impl App {
 
     fn draw_hints(&mut self, f: &mut Frame, area: Rect) {
         let hints = Line::from(Span::styled(
-            truncate_to_width(" ↑/↓ move · ←/→ collapse/expand · ENT play · SPACE pause · [/] seek · N/P track · / filter · i index · R refresh · Q quit", area.width),
+            truncate_to_width(" ↑/↓ move · ←/→ section · ENT play · s sort · / search · SPACE pause · [/] seek · N/P track · i index · Q quit", area.width),
             Style::default().fg(Color::Rgb(120, 120, 130)),
         ));
         f.render_widget(Paragraph::new(hints), area);
@@ -809,6 +818,11 @@ impl App {
 
     // ---------- input ----------
 
+
+    /// Record a telemetry event. Never breaks playback.
+    pub fn record(&self, kind: &str, msg: &str) {
+        crate::log::write_log_line(&self.telemetry_path, kind, msg);
+    }
 
     /// Surface an error: write it to the log file and keep it visible in
     /// the status line until the user acts on it.

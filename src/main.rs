@@ -26,13 +26,15 @@ fn print_usage() {
         "hybrid-tui — unified macOS TUI music player\n\
          \n\
          USAGE:\n  hybrid-tui [OPTIONS]\n\n\
-         OPTIONS:\n  --selftest    Run headless sanity checks (db, index, artifacts) and exit\n  --no-apple    Skip Apple Music indexing\n  --dirs DIR[,DIR]  Override local directories to scan\n  --help         Show this help"
+         OPTIONS:\n  --selftest    Run headless sanity checks (db, index, artifacts) and exit\n  --no-apple    Skip Apple Music indexing
+  --no-local    Skip local file indexing\n  --dirs DIR[,DIR]  Override local directories to scan\n  --help         Show this help"
     );
 }
 
-fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool)> {
+fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool)> {
     let mut selftest = false;
     let mut no_apple = false;
+    let mut no_local = false;
     let mut draw_once = false;
     let mut mpv_smoke = false;
     let mut headless_index = false;
@@ -45,6 +47,7 @@ fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool)> {
             "--draw-once" => draw_once = true,
             "--mpv-smoke" => mpv_smoke = true,
             "--no-apple" => no_apple = true,
+            "--no-local" => no_local = true,
             "--dirs" => {
                 let vals: Vec<std::path::PathBuf> = args
                     .next()
@@ -66,7 +69,7 @@ fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool)> {
     let mut cfg = Config::load()?;
     if no_apple { cfg.index_apple_music = false; }
     if let Some(d) = dirs { cfg.local_dirs = d; }
-    Ok((cfg, selftest, no_apple, draw_once, mpv_smoke, headless_index))
+    Ok((cfg, selftest, no_apple, no_local, draw_once, mpv_smoke, headless_index))
 }
 
 fn headless_selftest(cfg: &Config) -> Result<()> {
@@ -111,7 +114,7 @@ fn headless_selftest(cfg: &Config) -> Result<()> {
 
 /// Headless driver smoke test: load the first audio file, probe state, pause,
 /// resume, seek, stop. Prints PASS/FAIL lines and returns Ok(()).
-fn run_headless_index(cfg: &Config) -> Result<()> {
+fn run_headless_index(cfg: &Config, no_local: bool) -> Result<()> {
     let mut db = Db::open(&cfg.db_path)?;
     println!("headless re-index");
     println!("  db: {}", cfg.db_path.display());
@@ -126,7 +129,7 @@ fn run_headless_index(cfg: &Config) -> Result<()> {
 
     let (tx, rx) = std::sync::mpsc::channel();
     let cache_dir = cfg.art_cache_dir.clone();
-    let dirs = cfg.local_dirs.clone();
+    let dirs = if no_local { Vec::new() } else { cfg.local_dirs.clone() };
     let apple = cfg.index_apple_music;
     let handle = std::thread::spawn(move || {
         indexer::run_index(dirs, apple, cache_dir, Some(tx))
@@ -153,8 +156,13 @@ fn run_headless_index(cfg: &Config) -> Result<()> {
         }
     }
     handle.join().unwrap()?;
-    let stale = db.remove_stale_local(&live_paths)?;
-    println!("  removed {} stale local rows", stale);
+    if no_local {
+        // --no-local: keep existing local rows untouched
+        println!("  local rows kept (--no-local)");
+    } else {
+        let stale = db.remove_stale_local(&live_paths)?;
+        println!("  removed {} stale local rows", stale);
+    }
     println!("  apple items indexed this run: {}", apple_items);
     println!("index OK");
     Ok(())
@@ -208,12 +216,12 @@ fn run_mpv_smoke(cfg: &Config) -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    let (cfg, selftest, _no_apple, draw_once, mpv_smoke, headless_index) = parse_args()?;
+    let (cfg, selftest, _no_apple, _no_local, draw_once, mpv_smoke, headless_index) = parse_args()?;
     if selftest {
         return headless_selftest(&cfg);
     }
     if headless_index {
-        return run_headless_index(&cfg);
+        return run_headless_index(&cfg, _no_local);
     }
     if mpv_smoke {
         return run_mpv_smoke(&cfg);
@@ -253,6 +261,8 @@ fn main() -> Result<()> {
 
     let mut app = App::new(db, items, cfg.sync_interval_secs);
     app.log_path = cfg.log_path.clone();
+    app.telemetry_path = cfg.telemetry_path.clone();
+    app.record("session", "start");
     app.index_config = Some((
         cfg.local_dirs.clone(),
         cfg.index_apple_music,
