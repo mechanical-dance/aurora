@@ -14,6 +14,8 @@ pub struct Config {
     pub art_cache_dir: PathBuf,
     /// Seconds between hard resync of the predictive clock.
     pub sync_interval_secs: u64,
+    /// Timestamped error log path (default ~/.local/share/hybrid-tui/error.log)
+    pub log_path: PathBuf,
 }
 
 fn home() -> PathBuf {
@@ -29,6 +31,7 @@ impl Default for Config {
             db_path: h.join(".local/share/hybrid-tui/hybrid.db"),
             art_cache_dir: h.join(".cache/hybrid-tui/art"),
             sync_interval_secs: 12,
+            log_path: h.join(".local/share/hybrid-tui/error.log"),
         }
     }
 }
@@ -57,6 +60,7 @@ struct Partial {
     #[serde(default)] db_path: Option<PathBuf>,
     #[serde(default)] art_cache_dir: Option<PathBuf>,
     #[serde(default)] sync_interval_secs: Option<u64>,
+    #[serde(default)] log_path: Option<PathBuf>,
 }
 
 impl Partial {
@@ -66,5 +70,6 @@ impl Partial {
         if let Some(v) = self.db_path { cfg.db_path = v; }
         if let Some(v) = self.art_cache_dir { cfg.art_cache_dir = v; }
         if let Some(v) = self.sync_interval_secs { cfg.sync_interval_secs = v; }
+        if let Some(v) = self.log_path { cfg.log_path = v; }
     }
 }

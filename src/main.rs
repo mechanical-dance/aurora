@@ -2,6 +2,7 @@ mod app;
 mod art;
 mod config;
 mod db;
+mod log;
 mod driver;
 mod indexer;
 mod tree;
@@ -197,6 +198,7 @@ fn main() -> Result<()> {
     let items = db.list("").unwrap_or_default();
 
     let mut app = App::new(db, items, cfg.sync_interval_secs);
+    app.log_path = cfg.log_path.clone();
     app.index_config = Some((
         cfg.local_dirs.clone(),
         cfg.index_apple_music,

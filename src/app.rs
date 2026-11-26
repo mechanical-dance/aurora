@@ -57,6 +57,10 @@ pub struct App {
     pub index_rx: Option<Receiver<IndexMsg>>,
     pub index_status: String,
     pub status: String,
+    /// Visible error persisting until a key is pressed (or play succeeds).
+    pub error: Option<String>,
+    /// Timestamped error log path; set once from main.
+    pub log_path: std::path::PathBuf,
     pub quit: bool,
     pub index_config: Option<(Vec<PathBuf>, bool, PathBuf)>,
 }
@@ -87,6 +91,8 @@ impl App {
             index_rx: None,
             index_status: String::new(),
             status: String::new(),
+            error: None,
+            log_path: std::path::PathBuf::from("/dev/null"),
             index_config: None,
             quit: false,
         };
@@ -166,6 +172,7 @@ impl App {
             }
             IndexMsg::Done { live_paths } => {
                 if let Err(e) = self.db.remove_stale_local(&live_paths) {
+                    self.set_error("index", &format!("apply failed: {}", e));
                     self.index_status = format!("index apply failed: {}", e);
                     return;
                 }
@@ -177,6 +184,7 @@ impl App {
             IndexMsg::Failed(e) => {
                 self.index_rx = None;
                 self.index_status = format!("index failed: {}", e);
+                self.set_error("index", &e);
                 self.status = self.index_status.clone();
             }
         }
@@ -217,7 +225,7 @@ impl App {
                 self.status = format!("playing: {}", item.title);
             }
             Err(e) => {
-                self.status = format!("play failed: {}", e);
+                self.set_error("play", &e.to_string());
                 self.current = None;
                 self.art_rx = None;
                 self.art_grid = None;
@@ -377,7 +385,7 @@ impl App {
                         self.sync_in_flight = false;
                     }
                     SyncMsg::Failed(e) => {
-                        if !e.is_empty() { self.status = format!("sync failed: {}", e); }
+                        if !e.is_empty() { self.set_error("sync", &e); }
                     }
                 }
                 self.sync_rx = None;
@@ -670,6 +678,8 @@ impl App {
             lines.push(Line::default());
             if !self.index_status.is_empty() {
                 lines.push(Line::from(Span::styled(truncate_to_width(&format!("indexing: {}", self.index_status), details_w), Style::default().fg(Color::Rgb(150, 150, 160)))));
+            } else if let Some(err) = &self.error {
+                lines.push(Line::from(Span::styled(truncate_to_width(err, details_w), Style::default().fg(Color::Rgb(255, 150, 150)).add_modifier(Modifier::BOLD))));
             } else if !self.status.is_empty() {
                 lines.push(Line::from(Span::styled(truncate_to_width(&self.status, details_w), Style::default().fg(Color::Rgb(150, 150, 160)))));
             }
@@ -701,7 +711,20 @@ impl App {
 
     // ---------- input ----------
 
+
+    /// Surface an error: write it to the log file and keep it visible in
+    /// the status line until the user acts on it.
+    pub fn set_error(&mut self, kind: &str, msg: &str) {
+        crate::log::write_log_line(&self.log_path, kind, msg);
+        self.error = Some(format!("{kind}: {msg}"));
+        self.status = self.error.clone().unwrap();
+    }
+
+    /// Any key press counts as the user acting on an error.
+    fn clear_error(&mut self) { self.error = None; }
+
     pub fn handle_key(&mut self, key: crossterm::event::KeyEvent) {
+        self.clear_error();
         match key.code {
             crossterm::event::KeyCode::Char('c') if key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) => { self.quit = true; return; }
             _ => {}
