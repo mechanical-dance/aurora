@@ -6,7 +6,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Gauge, Paragraph},
+    widgets::{Block, Borders, Paragraph},
     Frame,
 };
 
@@ -40,8 +40,8 @@ pub enum ConfirmMsg {
 
 #[derive(Clone)]
 pub(crate) struct CurrentPlay {
-    item: MediaItem,
-    paused: bool,
+    pub item: MediaItem,
+    pub paused: bool,
 }
 
 pub struct App {
@@ -573,7 +573,18 @@ impl App {
     }
 
     fn draw_top(&mut self, f: &mut Frame, area: Rect) {
-        let status = if self.current.is_some() { " PLAYING" } else { " IDLE" };
+        let status = if self.current.is_some() {
+            if self.current.as_ref().unwrap().paused { " ❚❚ PAUSED" } else { " ▶ PLAYING" }
+        } else {
+            " IDLE"
+        };
+        let status_style = if self.current.is_some() && !self.current.as_ref().unwrap().paused {
+            Style::default().fg(Color::Rgb(80, 230, 160)).add_modifier(Modifier::BOLD)
+        } else if self.current.is_some() {
+            Style::default().fg(Color::Rgb(255, 200, 100)).add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(Color::Rgb(120, 120, 130))
+        };
         let track_count = self.items.len();
         let mut artists = std::collections::HashSet::new();
         let mut albums = std::collections::HashSet::new();
@@ -589,18 +600,29 @@ impl App {
         } else {
             "search".to_string()
         };
-        let text = format!(
-            " aurora   {} tracks · {} artists · {} albums · {} art   {}   {}{}",
-            track_count,
-            artist_count,
-            album_count,
-            art_count,
-            if self.index_status.is_empty() { "—" } else { &self.index_status },
-            section_bit, status
+        let mut spans = vec![
+            Span::styled(" aurora", Style::default().fg(Color::Rgb(140, 200, 255)).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                format!("   {} tracks · {} artists · {} albums · {} art", track_count, artist_count, album_count, art_count),
+                Style::default().fg(Color::Rgb(150, 150, 165)),
+            ),
+            Span::styled(
+                format!("   {}   ", if self.index_status.is_empty() { "—" } else { &self.index_status }),
+                Style::default().fg(Color::Rgb(110, 110, 120)),
+            ),
+            Span::styled(section_bit.clone(), Style::default().fg(Color::Rgb(200, 210, 230)).add_modifier(Modifier::BOLD)),
+        ];
+        let status_w = status.chars().count();
+        let used = spans.iter().map(|sp| sp.content.chars().count()).sum::<usize>() + status_w;
+        let pad = area.width.saturating_sub(used as u16) as usize;
+        spans.push(Span::raw(" ".repeat(pad)));
+        spans.push(Span::styled(status.to_string(), status_style));
+        let line = Line::from(spans);
+        f.render_widget(
+            Paragraph::new(line)
+                .style(Style::default().bg(Color::Rgb(14, 14, 20))),
+            area,
         );
-        let text = truncate_to_width(&text, area.width);
-        let line = Line::from(Span::styled(text, Style::default().fg(Color::Rgb(220, 220, 230)).add_modifier(Modifier::BOLD)));
-        f.render_widget(Paragraph::new(line).block(Block::default().borders(Borders::BOTTOM).border_style(Style::default().fg(Color::Rgb(70, 70, 80)))), area);
     }
 
     fn sort_label(&self) -> String {
@@ -635,8 +657,8 @@ impl App {
     fn draw_sidebar(&mut self, f: &mut Frame, area: Rect) {
         let mut lines: Vec<Line> = Vec::new();
         lines.push(Line::from(Span::styled(
-            truncate_to_width(" SECTIONS", area.width),
-            Style::default().fg(Color::Rgb(120, 120, 130)).add_modifier(Modifier::BOLD),
+            truncate_to_width("  Sections", area.width.saturating_sub(2)),
+            Style::default().fg(Color::Rgb(110, 110, 120)).add_modifier(Modifier::BOLD),
         )));
         lines.push(Line::from(""));
         for section in Section::ALL {
@@ -646,18 +668,27 @@ impl App {
                 Section::Artists => (section.label(), self.distinct_artists()),
                 Section::Albums => (section.label(), self.distinct_albums()),
             };
-            let marker = if active { "▶" } else { " " };
-            let text = format!("{} {}  {}", marker, label, count);
+            let marker = if active { "▶" } else { "·" };
+            let text = format!("{}   {}", label, count);
             let style = if active {
                 Style::default().fg(Color::Rgb(230, 230, 240)).add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(Color::Rgb(140, 140, 150))
+                Style::default().fg(Color::Rgb(140, 140, 155))
             };
-            lines.push(Line::from(Span::styled(truncate_to_width(&text, area.width.saturating_sub(2)), style)));
+            let text_w = truncate_to_width(&text, area.width.saturating_sub(4));
+            let marker = if active { "▶" } else { "·" };
+            let marker_style = if active {
+                Style::default().fg(Color::Rgb(80, 200, 255)).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(Color::Rgb(100, 100, 112))
+            };
+            let mut spans = vec![Span::styled(format!("{} ", marker), marker_style)];
+            spans.push(Span::styled(text_w, style));
+            lines.push(Line::from(spans));
         }
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
-            truncate_to_width(&format!("sort: {}", self.sort_label()), area.width.saturating_sub(2)),
+            truncate_to_width(&format!(" sort: {}", self.sort_label()), area.width.saturating_sub(2)),
             Style::default().fg(Color::Rgb(110, 110, 120)),
         )));
         if let Some(drill) = &self.nav.drill {
@@ -792,8 +823,10 @@ impl App {
         }
 
         let art_title = self.current.as_ref()
-            .and_then(|c| c.item.art_path.as_ref())
-            .map(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default())
+            .map(|c| {
+                let t = if !c.item.title.trim().is_empty() { c.item.title.clone() } else { "artwork".to_string() };
+                truncate_to_width(&t, art_area.width.saturating_sub(10))
+            })
             .unwrap_or_else(|| "no artwork".to_string());
         let art_title = truncate_to_width(&art_title, art_area.width.saturating_sub(10));
         let art_widget = Paragraph::new(art_lines)
@@ -844,12 +877,38 @@ impl App {
         let pos = self.clock.estimated_position();
         let dur = self.clock.duration();
         let ratio = if dur > 0.0 { (pos / dur).clamp(0.0, 1.0) } else { 0.0 };
-        let bar = Gauge::default()
-            .ratio(ratio)
-            .style(Style::default().fg(Color::Rgb(80, 220, 160)))
-            .label(if dur > 0.0 { format!(" {} / {}", fmt_secs(pos), fmt_secs(dur)) } else { "  0:00".to_string() })
-            .block(Block::default().borders(Borders::ALL).border_style(Style::default().fg(Color::Rgb(60, 60, 70))));
-        f.render_widget(bar, area);
+        // bordered outer box; center row carries the block bar and times.
+        let outer = Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(Color::Rgb(60, 60, 70)));
+        let inner = outer.inner(area);
+        f.render_widget(outer, area);
+
+        // inner content: pos on the left, bar in the middle, duration on the right
+        let inner_w = inner.width as usize;
+        let pos_text = fmt_secs(pos);
+        let dur_text = fmt_secs(dur);
+        let spare = inner_w.saturating_sub(pos_text.len() + dur_text.len() + 4);
+        let too_narrow = spare < 8;
+        let bar_w2 = if too_narrow { 12usize } else { spare.min(60) };
+        let filled = ((bar_w2 as f64) * ratio).round() as usize;
+
+        let mut spans: Vec<Span> = Vec::new();
+        spans.push(Span::styled(pos_text.clone(), Style::default().fg(Color::Rgb(140, 140, 150))));
+        spans.push(Span::raw("  "));
+        let mut bar = String::new();
+        for i in 0..bar_w2 {
+            bar.push(if i < filled { '█' } else { '░' });
+        }
+        spans.push(Span::styled(bar, Style::default().fg(Color::Rgb(80, 220, 160))));
+        spans.push(Span::raw("  "));
+        spans.push(Span::styled(dur_text.clone(), Style::default().fg(Color::Rgb(140, 140, 150))));
+        let line = Line::from(spans);
+        let mut line_area = Rect { x: inner.x, y: inner.y, width: inner.width, height: 1 };
+        // vertical center in the bordered box
+        let cy = inner.y + (inner.height.saturating_sub(1) / 2);
+        line_area.y = cy;
+        f.render_widget(Paragraph::new(line), line_area);
     }
 
     fn draw_hints(&mut self, f: &mut Frame, area: Rect) {

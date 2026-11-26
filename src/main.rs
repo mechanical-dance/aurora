@@ -12,7 +12,7 @@ mod orchestrator;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use ratatui::{backend::CrosstermBackend, Terminal};
+use ratatui::{backend::CrosstermBackend, backend::TestBackend, Terminal};
 use crossterm::event::{self, Event, KeyEventKind};
 use crossterm::{execute, terminal::{enable_raw_mode, disable_raw_mode}};
 
@@ -31,11 +31,12 @@ fn print_usage() {
     );
 }
 
-fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool)> {
+fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool, bool)> {
     let mut selftest = false;
     let mut no_apple = false;
     let mut no_local = false;
     let mut draw_once = false;
+    let mut shot = false;
     let mut mpv_smoke = false;
     let mut headless_index = false;
     let mut dirs: Option<Vec<std::path::PathBuf>> = None;
@@ -45,6 +46,7 @@ fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool)> {
             "--selftest" => selftest = true,
             "--index" => headless_index = true,
             "--draw-once" => draw_once = true,
+            "--shot" => shot = true,
             "--mpv-smoke" => mpv_smoke = true,
             "--no-apple" => no_apple = true,
             "--no-local" => no_local = true,
@@ -69,7 +71,75 @@ fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool)> {
     let mut cfg = Config::load()?;
     if no_apple { cfg.index_apple_music = false; }
     if let Some(d) = dirs { cfg.local_dirs = d; }
-    Ok((cfg, selftest, no_apple, no_local, draw_once, mpv_smoke, headless_index))
+    Ok((cfg, selftest, no_apple, no_local, draw_once, shot, mpv_smoke, headless_index))
+}
+
+/// Render one frame into a fixed-size TestBackend and write it as PNG,
+/// leaving the UI unchanged otherwise. Each cell is drawn as a small block,
+/// colored from the cell's fg/bg, so layout and contrast are visible.
+fn run_shot(cfg: &Config) -> Result<()> {
+    let db = Db::open(&cfg.db_path)?;
+    let items = db.list("").unwrap_or_default();
+    let mut app = App::new(db, items, cfg.sync_interval_secs);
+    let pick = app.items.iter().find(|it| it.art_path.is_some()).cloned()
+        .or_else(|| app.items.first().cloned());
+    if let Some(item) = pick {
+        app.clock.on_load(0.0, item.duration_secs.max(1) as f64);
+        app.current = Some(crate::app::CurrentPlay { item: item.clone(), paused: false });
+    }
+    app.ensure_art(44, 16);
+    app.poll_messages();
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    app.poll_messages();
+
+        use image::{ImageBuffer, Rgb};
+    let (cols, rows) = (128u32, 40u32);
+    let mut terminal = Terminal::new(TestBackend::new(cols as u16, rows as u16))?;
+    terminal.draw(|f| app.draw(f, ""))?;
+    let buf = terminal.backend().buffer().clone();
+
+    let cell_w = 8u32;
+    let cell_h = 18u32;
+    let mut img = ImageBuffer::from_pixel(cols * cell_w, rows * cell_h, Rgb([20, 20, 26]));
+    let color_of = |c: ratatui::style::Color| -> Rgb<u8> {
+        use ratatui::style::Color;
+        match c {
+            Color::Rgb(r, g, b) => Rgb([r, g, b]),
+            Color::Black => Rgb([10, 10, 14]),
+            Color::Gray => Rgb([120, 120, 130]),
+            Color::Reset => Rgb([20, 20, 26]),
+            _ => Rgb([90, 90, 100]),
+        }
+    };
+    for (y, row) in buf.content().chunks(cols as usize).enumerate() {
+        for (x, cell) in row.iter().enumerate() {
+            let fg = color_of(cell.fg);
+            let bg = color_of(cell.bg);
+            let has_glyph = !cell.symbol().trim().is_empty() && cell.symbol() != " ";
+            let px = x as u32 * cell_w;
+            let py = y as u32 * cell_h;
+            for dy in 0..cell_h {
+                for dx in 0..cell_w {
+                    // whole cell filled with the background
+                    img.put_pixel(px + dx, py + dy, bg);
+                }
+            }
+            if has_glyph {
+                // draw a thin "glyph" bar in the fg color for emptiness
+                for dy in (cell_h / 2 - 2)..(cell_h / 2 + 2) {
+                    for dx in 2..(cell_w - 2) {
+                        img.put_pixel(px + dx, py + dy, fg);
+                    }
+                }
+            }
+        }
+    }
+    let out = "/tmp/aurora-frame.png";
+    img.save(out)?;
+    println!("shot OK ({}x{}, {} cells) -> {}", img.width(), img.height(), cols * rows, out);
+    let text: String = buf.content().iter().map(|c| c.symbol()).collect();
+    std::fs::write("/tmp/aurora-frame.txt", text)?;
+    Ok(())
 }
 
 fn headless_selftest(cfg: &Config) -> Result<()> {
@@ -216,7 +286,7 @@ fn run_mpv_smoke(cfg: &Config) -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    let (cfg, selftest, _no_apple, _no_local, draw_once, mpv_smoke, headless_index) = parse_args()?;
+    let (cfg, selftest, _no_apple, _no_local, draw_once, shot, mpv_smoke, headless_index) = parse_args()?;
     if selftest {
         return headless_selftest(&cfg);
     }
@@ -225,6 +295,10 @@ fn main() -> Result<()> {
     }
     if mpv_smoke {
         return run_mpv_smoke(&cfg);
+    }
+
+    if shot {
+        return run_shot(&cfg);
     }
 
     if draw_once {
