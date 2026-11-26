@@ -31,6 +31,13 @@ pub enum SyncMsg {
     Failed(String),
 }
 
+/// Result of the deferred play-confirmation (Apple Music path). Carries the
+/// target item so the event loop can apply the confirmed state.
+pub enum ConfirmMsg {
+    Done(MediaItem, f64, f64, String),
+    Failed(MediaItem, String),
+}
+
 #[derive(Clone)]
 pub(crate) struct CurrentPlay {
     item: MediaItem,
@@ -53,6 +60,10 @@ pub struct App {
     pub art_key: Option<String>,
     pub sync_rx: Option<Receiver<SyncMsg>>,
     pub sync_in_flight: bool,
+    /// Deferred play-confirmation channel: after load_and_play we wait
+    /// ~1.5s and only then trust the state Music.app reports.
+    pub confirm_rx: Option<Receiver<ConfirmMsg>>,
+    pub confirm_in_flight: bool,
     pub index_rx: Option<Receiver<IndexMsg>>,
     pub index_status: String,
     pub status: String,
@@ -88,6 +99,8 @@ impl App {
             art_key: None,
             sync_rx: None,
             sync_in_flight: false,
+            confirm_rx: None,
+            confirm_in_flight: false,
             index_rx: None,
             index_status: String::new(),
             status: String::new(),
@@ -200,10 +213,31 @@ impl App {
         let result = self.driver_for(source).load_and_play(item);
         match result {
             Ok(()) => {
-                // One-shot confirmation: don't claim playing until Music.app
-                // actually reports a playing state (or the local driver's
-                // position comes back). Avoids the optimistic "playing" lie.
                 self.record("play", &format!("load_and_play ok: {}", item.title));
+                if item.source_type == SourceType::AppleMusic {
+                    // Defer the confirmation: the transient "playing" state
+                    // observed right after the play command is misleading —
+                    // playback may stop within ~1s. Wait and re-check.
+                    self.clear_current_belief();
+                    self.record(
+                        "play",
+                        &format!("expecting confirmation for: {}", item.title),
+                    );
+                    let (tx, rx) = channel();
+                    self.confirm_rx = Some(rx);
+                    self.confirm_in_flight = true;
+                    let item_for_confirm = item.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(1500));
+                        let msg = match apple_state_query() {
+                            Ok((p, d, state)) => ConfirmMsg::Done(item_for_confirm.clone(), p, d, state),
+                            Err(e) => ConfirmMsg::Failed(item_for_confirm.clone(), e),
+                        };
+                        let _ = tx.send(msg);
+                    });
+                    return;
+                }
+                // Local playback: trust the driver's position read.
                 let mut pos = 0.0;
                 let mut dur = item.duration_secs as f64;
                 if let Ok(p) = self.driver_for(item.source_type.clone()).position() { pos = p; }
@@ -212,39 +246,12 @@ impl App {
                 }
                 self.clock.on_load(pos, dur);
                 self.current = Some(CurrentPlay { item: item.clone(), paused: false });
-                if item.source_type == SourceType::AppleMusic {
-                    match apple_state_query() {
-                        Ok((p0, d0, state)) => {
-                            self.record("confirm", &format!("state={} pos={:.1}s dur={:.1}s", state, p0, d0));
-                            if state != "playing" && state != "paused" {
-                                self.set_error("play", &format!("music did not confirm playback (state: {})", state));
-                                self.current = None;
-                                self.art_rx = None;
-                                self.art_grid = None;
-                                self.art_key = None;
-                                return;
-                            }
-                        }
-                        Err(e) => {
-                            self.record("confirm", &format!("FAILED: {}", e));
-                            self.set_error("play", &format!("music state unreadable: {}", e));
-                            self.current = None;
-                            self.art_rx = None;
-                            self.art_grid = None;
-                            self.art_key = None;
-                            return;
-                        }
-                    }
-                }
                 self.status = format!("playing: {}", item.title);
             }
             Err(e) => {
                 self.record("play", &format!("FAILED: {}", e));
                 self.set_error("play", &e.to_string());
-                self.current = None;
-                self.art_rx = None;
-                self.art_grid = None;
-                self.art_key = None;
+                self.clear_current_belief();
             }
         }
     }
@@ -456,7 +463,44 @@ impl App {
                 }
             }
         }
+        self.poll_confirm();
         self.poll_sync();
+    }
+
+    /// Handle the deferred play-confirmation after load_and_play.
+    fn poll_confirm(&mut self) {
+        let Some(rx) = self.confirm_rx.as_ref() else { return; };
+        let Ok(msg) = rx.try_recv() else { return; };
+        self.confirm_rx = None;
+        self.confirm_in_flight = false;
+        match msg {
+            ConfirmMsg::Done(item, p, d, state) => {
+                self.record(
+                    "confirm",
+                    &format!("state={} pos={:.1}s dur={:.1}s for: {}", state, p, d, item.title),
+                );
+                if state == "playing" || state == "paused" {
+                    self.clock.on_load(p, d);
+                    self.current = Some(CurrentPlay { item: item.clone(), paused: false });
+                    self.status = format!("playing: {}", item.title);
+                } else {
+                    self.set_error(
+                        "play",
+                        &format!(
+                            "music did not confirm playback (state: {}) — the track may not be playable in Music.app",
+                            state
+                        ),
+                    );
+                    self.clear_current_belief();
+                }
+            }
+            ConfirmMsg::Failed(item, e) => {
+                self.record("confirm", &format!("FAILED: {}", e));
+                let _ = item;
+                self.set_error("play", &format!("music state unreadable: {}", e));
+                self.clear_current_belief();
+            }
+        }
     }
 
     // ---------- art pipeline ----------
@@ -822,6 +866,13 @@ impl App {
     /// Record a telemetry event. Never breaks playback.
     pub fn record(&self, kind: &str, msg: &str) {
         crate::log::write_log_line(&self.telemetry_path, kind, msg);
+    }
+
+    fn clear_current_belief(&mut self) {
+        self.current = None;
+        self.art_rx = None;
+        self.art_grid = None;
+        self.art_key = None;
     }
 
     /// Surface an error: write it to the log file and keep it visible in
