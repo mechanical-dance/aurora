@@ -30,6 +30,10 @@ CREATE TABLE IF NOT EXISTS playlist_items (
     position INTEGER NOT NULL,
     PRIMARY KEY (playlist_id, position)
 );
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_media_source ON media_items(source_type);
 CREATE INDEX IF NOT EXISTS idx_media_title ON media_items(title);
 ";
@@ -163,6 +167,31 @@ impl Db {
             }
         }
         Ok(deleted)
+    }
+
+    /// Read a scalar meta key (e.g. "last_index_completed_at").
+    pub fn get_meta(&self, key: &str) -> Option<String> {
+        self.conn.query_row("SELECT value FROM meta WHERE key=?1", params![key], |r| r.get(0)).ok()
+    }
+
+    pub fn set_meta(&mut self, key: &str, value: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO meta(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    /// Set of canonical local paths currently present in the DB (for incremental indexing).
+    pub fn existing_local_paths(&self) -> std::collections::HashSet<std::path::PathBuf> {
+        let mut stmt = self.conn.prepare(
+            "SELECT file_path FROM media_items WHERE source_type='local' AND file_path IS NOT NULL").unwrap();
+        let rows: Vec<String> = stmt.query_map([], |r| r.get(0)).unwrap()
+            .filter_map(|r| r.ok()).collect();
+        rows.into_iter().map(|p| {
+            let pb = std::path::PathBuf::from(p);
+            std::fs::canonicalize(&pb).unwrap_or(pb)
+        }).collect()
     }
 
     pub fn list(&self, filter: &str) -> Result<Vec<MediaItem>> {
