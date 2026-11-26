@@ -10,7 +10,7 @@ use ratatui::{
     Frame,
 };
 
-use crate::art::{placeholder_grid, spawn_render, CrushedGrid};
+use crate::art::{spawn_render, CrushedGrid};
 use crate::db::Db;
 use crate::driver::{apple::AppleDriver, local::MpvDriver, Driver};
 use crate::indexer;
@@ -433,8 +433,9 @@ impl App {
         match art_path {
             Some(p) => { self.art_rx = Some(spawn_render(p, cols, rows)); }
             None => {
+                // Nothing playing: no grid at all, so the pane shows a label
                 self.art_rx = None;
-                self.art_grid = Some(placeholder_grid(cols, rows));
+                self.art_grid = None;
             }
         }
     }
@@ -443,6 +444,25 @@ impl App {
 
     pub fn draw(&mut self, f: &mut Frame, _size_note: &str) {
         let area = f.area();
+        if area.width == 0 || area.height == 0 { return; }
+
+        let compact = area.width < 64 || area.height < 14;
+
+        if compact {
+            // Narrow/short pane: top bar, single column list, hints. No art, no gauge.
+            let layout = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([
+                    Constraint::Length(1),
+                    Constraint::Min(1),
+                    Constraint::Length(1),
+                ])
+                .split(area);
+            self.draw_top(f, layout[0]);
+            self.draw_list(f, layout[1]);
+            self.draw_hints(f, layout[2]);
+            return;
+        }
 
         // Explicit fixed heights so the bottom row is never cut off.
         let top_h: u16 = 1;
@@ -482,6 +502,7 @@ impl App {
             if self.index_status.is_empty() { "—" } else { &self.index_status },
             self.filter_display(), status
         );
+        let text = truncate_to_width(&text, area.width);
         let line = Line::from(Span::styled(text, Style::default().fg(Color::Rgb(220, 220, 230)).add_modifier(Modifier::BOLD)));
         f.render_widget(Paragraph::new(line).block(Block::default().borders(Borders::BOTTOM).border_style(Style::default().fg(Color::Rgb(70, 70, 80)))), area);
     }
@@ -497,7 +518,7 @@ impl App {
     }
 
     fn draw_main(&mut self, f: &mut Frame, area: Rect) {
-        let left_w = ((area.width as u32 * 45) / 100).clamp(24, 60) as u16;
+        let left_w = (((area.width as u32 * 45) / 100) as u16).clamp(20, 60).min(area.width.saturating_sub(20));
         let right_w = area.width.saturating_sub(left_w);
         let cols = Layout::default()
             .direction(Direction::Horizontal)
@@ -567,9 +588,10 @@ impl App {
             } else {
                 style
             };
-            lines.push(Line::from(Span::styled(format!("{} {}", indent, text), style)));
+            let row_text = truncate_to_width(&format!("{} {}", indent, text), area.width.saturating_sub(2));
+            lines.push(Line::from(Span::styled(row_text, style)));
         }
-        let title = format!(" library — {} tracks ", total);
+        let title = truncate_to_width(&format!(" library — {} tracks ", total), area.width.saturating_sub(2));
         let widget = Paragraph::new(lines)
             .block(Block::default().borders(Borders::ALL).title(title).border_style(Style::default().fg(Color::Rgb(60, 60, 70))));
         f.render_widget(widget, area);
@@ -604,45 +626,53 @@ impl App {
             if art_lines.is_empty() {
                 art_lines.push(Line::from(Span::styled("(no art)", Style::default().fg(Color::Rgb(140, 140, 140)))));
             }
-        } else {
+        } else if self.art_rx.is_some() {
             art_lines.push(Line::from(Span::styled(" (loading art…)", Style::default().fg(Color::Rgb(140, 140, 140)))));
+        } else {
+            art_lines.push(Line::from(Span::styled(" (artwork omitted · nothing playing)", Style::default().fg(Color::Rgb(140, 140, 140)))));
         }
 
         let art_title = self.current.as_ref()
             .and_then(|c| c.item.art_path.as_ref())
             .map(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default())
             .unwrap_or_else(|| "no artwork".to_string());
+        let art_title = truncate_to_width(&art_title, art_area.width.saturating_sub(10));
         let art_widget = Paragraph::new(art_lines)
             .block(Block::default().borders(Borders::ALL).title(format!(" art ▸ {} ", art_title)).border_style(Style::default().fg(Color::Rgb(60, 60, 70))));
         f.render_widget(art_widget, art_area);
 
         // --- details ---
         let mut lines: Vec<Line> = Vec::new();
+        let details_w = rows[1].width.saturating_sub(2);
         if let Some(cur) = &self.current {
             let i = &cur.item;
-            lines.push(Line::from(Span::styled(truncate_chars(&i.title, 60), Style::default().fg(Color::Rgb(255, 235, 180)).add_modifier(Modifier::BOLD))));
-            lines.push(Line::from(Span::styled(format!("{}", i.artist), Style::default().fg(Color::Rgb(190, 190, 200)))));
-            lines.push(Line::from(Span::styled(format!("{} · {}", i.album, source_label(i.source_type.clone())), Style::default().fg(Color::Rgb(150, 150, 160)))));
+            lines.push(Line::from(Span::styled(truncate_to_width(&i.title, details_w), Style::default().fg(Color::Rgb(255, 235, 180)).add_modifier(Modifier::BOLD))));
+            lines.push(Line::from(Span::styled(truncate_to_width(&i.artist, details_w), Style::default().fg(Color::Rgb(190, 190, 200)))));
+            lines.push(Line::from(Span::styled(truncate_to_width(&format!("{} · {}", i.album, source_label(i.source_type.clone())), details_w), Style::default().fg(Color::Rgb(150, 150, 160)))));
             lines.push(Line::default());
             let dur = self.clock.duration();
             if dur > 0.0 {
                 let pos = self.clock.estimated_position();
-                lines.push(Line::from(Span::styled(format!("⏱  {} / {}", fmt_secs(pos), fmt_secs(dur)), Style::default().fg(Color::Rgb(170, 220, 170)))));
+                lines.push(Line::from(Span::styled(truncate_to_width(&format!("⏱  {} / {}", fmt_secs(pos), fmt_secs(dur)), details_w), Style::default().fg(Color::Rgb(170, 220, 170)))));
             } else {
                 lines.push(Line::default());
             }
             if let Some(p) = &i.file_path {
-                lines.push(Line::from(Span::styled(p.to_string_lossy().into_owned(), Style::default().fg(Color::Rgb(110, 110, 120)))));
+                lines.push(Line::from(Span::styled(truncate_to_width(&p.to_string_lossy().into_owned(), details_w), Style::default().fg(Color::Rgb(110, 110, 120)))));
             }
             lines.push(Line::default());
             lines.push(Line::from(Span::styled(
-                if cur.paused { "state: paused" } else { "state: playing" },
+                truncate_to_width(if cur.paused { "state: paused" } else { "state: playing" }, details_w),
                 Style::default().add_modifier(Modifier::BOLD).fg(Color::Rgb(255, 255, 255)),
             )));
         } else {
-            lines.push(Line::from(Span::styled("Nothing loaded.", Style::default().fg(Color::Rgb(180, 180, 190)).add_modifier(Modifier::BOLD))));
+            lines.push(Line::from(Span::styled(truncate_to_width("Nothing loaded.", details_w), Style::default().fg(Color::Rgb(180, 180, 190)).add_modifier(Modifier::BOLD))));
             lines.push(Line::default());
-            lines.push(Line::from(Span::styled(truncate_chars(&self.status, 60), Style::default().fg(Color::Rgb(150, 150, 160)))));
+            if !self.index_status.is_empty() {
+                lines.push(Line::from(Span::styled(truncate_to_width(&format!("indexing: {}", self.index_status), details_w), Style::default().fg(Color::Rgb(150, 150, 160)))));
+            } else if !self.status.is_empty() {
+                lines.push(Line::from(Span::styled(truncate_to_width(&self.status, details_w), Style::default().fg(Color::Rgb(150, 150, 160)))));
+            }
         }
         let details_widget = Paragraph::new(lines)
             .block(Block::default().borders(Borders::ALL).title(" details ").border_style(Style::default().fg(Color::Rgb(60, 60, 70))));
@@ -663,7 +693,7 @@ impl App {
 
     fn draw_hints(&mut self, f: &mut Frame, area: Rect) {
         let hints = Line::from(Span::styled(
-            " ↑/↓ move · ←/→ collapse/expand · ENT play · SPACE pause · [/] seek · N/P track · / filter · i index · R refresh · Q quit",
+            truncate_to_width(" ↑/↓ move · ←/→ collapse/expand · ENT play · SPACE pause · [/] seek · N/P track · / filter · i index · R refresh · Q quit", area.width),
             Style::default().fg(Color::Rgb(120, 120, 130)),
         ));
         f.render_widget(Paragraph::new(hints), area);
@@ -776,6 +806,18 @@ fn fmt_secs(s: f64) -> String {
     format!("{}:{:02}", m, sec)
 }
 
+fn truncate_to_width(s: &str, width: u16) -> String {
+    let w = width as usize;
+    if w == 0 { return String::new(); }
+    let mut chars = s.chars();
+    let taken: String = chars.by_ref().take(w).collect();
+    if chars.next().is_some() {
+        let mut cut: String = taken.chars().take(w.saturating_sub(1)).collect();
+        cut.push('…');
+        cut
+    } else { taken }
+}
+
 fn truncate_chars(s: &str, max: usize) -> String {
     let mut chars = s.chars();
     let taken: String = chars.by_ref().take(max).collect();
@@ -808,4 +850,17 @@ fn apple_sync_query() -> Result<(f64, f64, bool), String> {
     let d: f64 = parts[1].parse().map_err(|_| "parse dur".to_string())?;
     let paused = parts[2] != "playing";
     Ok((p, d, paused))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::truncate_to_width;
+
+    #[test]
+    fn truncates_to_exact_width() {
+        assert_eq!(truncate_to_width("hello", 10), "hello");
+        assert_eq!(truncate_to_width("0123456789012345", 5), "0123…");
+        assert_eq!(truncate_to_width("12345", 5), "12345");
+        assert_eq!(truncate_to_width("anything", 0), "");
+    }
 }

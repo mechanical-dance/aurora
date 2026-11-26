@@ -93,14 +93,6 @@ pub fn spawn_render(
     rx
 }
 
-pub fn placeholder_grid(cols: u32, rows: u32) -> CrushedGrid {
-    // Dark neutral fill so the pane never looks empty.
-    CrushedGrid {
-        cols,
-        rows: vec![vec![(24, 24, 30); cols as usize]; rows as usize],
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

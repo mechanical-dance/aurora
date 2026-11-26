@@ -178,6 +178,18 @@ fn main() -> Result<()> {
             let _ = terminal.draw(|f| app.draw(f, ""));
         }
         println!("draw-once OK ({} bytes)", buffer.len());
+        if std::env::var("HYBRID_TUI_DUMP").is_ok() {
+            let frame = String::from_utf8_lossy(&buffer).to_string();
+            let mut plain = String::new();
+            for line in frame.lines() {
+                let cleaned: String = line.chars().filter(|c| !c.is_control()).collect();
+                if cleaned.trim().is_empty() { continue; }
+                plain.push_str(&cleaned);
+                plain.push('\n');
+            }
+            println!("{}", plain);
+            std::fs::write("/tmp/hybrid-tui-frame.txt", &plain).ok();
+        }
         return Ok(());
     }
 
