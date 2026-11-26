@@ -102,22 +102,36 @@ impl Db {
             )?;
         }
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, artist FROM media_items WHERE source_type='apple_music'")?;
+            "SELECT id, title, artist, music_id FROM media_items WHERE source_type='apple_music'")?;
         let rows = stmt.query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
+                 r.get::<_, Option<String>>(3)?))
         })?.collect::<Result<Vec<_>, _>>()?;
-        let mut groups: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
-        for (id, title, artist) in rows {
-            groups.entry(format!("{}|{}", title, artist)).or_default().push(id);
+        // Group by identity: music_id when known, else title|artist (legacy rows).
+        let mut groups: std::collections::HashMap<String, Vec<(String, Option<String>)>> = std::collections::HashMap::new();
+        for (id, title, artist, music_id) in rows {
+            let key = music_id.clone().unwrap_or_else(|| format!("title|{}|{}", title, artist));
+            groups.entry(key).or_default().push((id, music_id));
         }
         let mut renumber = Vec::new();
-        for (key, ids) in &groups {
-            let keep = ids[0].clone();
-            for id in &ids[1..] {
+        for (_key, mut ids) in groups {
+            // Keep the row that carries a music_id if any, else the first.
+            ids.sort_by_key(|(_, mid)| if mid.is_some() { 0 } else { 1 });
+            let keep = ids[0].0.clone();
+            let keep_music_id = ids[0].1.clone();
+            for (id, _) in ids.iter().skip(1) {
                 self.conn.execute("DELETE FROM media_items WHERE id=?1", params![id])?;
                 deleted += 1;
             }
-            let new_id = format!("apple:{}", key);
+            // Identity: music_id when known, else the legacy title|artist.
+            let new_id = match &keep_music_id {
+                Some(mid) => format!("apple:{}", mid),
+                None => {
+                    let s: String = self.conn.query_row("SELECT title FROM media_items WHERE id=?1", params![keep], |r| r.get(0))?;
+                    let a: String = self.conn.query_row("SELECT artist FROM media_items WHERE id=?1", params![keep], |r| r.get(0))?;
+                    format!("apple:{}|{}", s, a)
+                }
+            };
             if new_id != keep {
                 renumber.push((keep, new_id));
             }

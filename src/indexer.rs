@@ -133,6 +133,13 @@ pub fn index_apple_music_item(title: &str, artist: &str, album: &str, dur: i64) 
 /// available via AppleScript reliably).
 pub fn index_apple_music_item_with_id(title: &str, artist: &str, album: &str, dur: i64, music_id: Option<String>) -> MediaItem {
     let mut it = index_apple_music_item(title, artist, album, dur);
+    // Prefer the persistent Music.app id as the stable identity; the
+    // title|artist fallback only applies when the track has no id.
+    if let Some(mid) = &music_id {
+        if !mid.trim().is_empty() {
+            it.id = format!("apple:{}", mid.trim());
+        }
+    }
     it.music_id = music_id;
     it
 }

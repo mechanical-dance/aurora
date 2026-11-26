@@ -261,6 +261,17 @@ impl App {
                 }
             }
         }
+        // Stop the previous track before loading a different one. The
+        // old driver must be stopped even if the new source is the same
+        // driver family — otherwise two tracks play at once.
+        if let Some(old) = self.current.as_ref() {
+            if old.item.id != item.id {
+                let old_source = old.item.source_type.clone();
+                if let Err(e) = self.driver_for(old_source).stop() {
+                    self.record("play", &format!("stop previous failed: {}", e));
+                }
+            }
+        }
         self.status = format!("loading {}", item.title);
         let source = item.source_type.clone();
         let result = self.driver_for(source).load_and_play(item);
