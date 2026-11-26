@@ -23,9 +23,9 @@ use crate::db::Db;
 
 fn print_usage() {
     eprintln!(
-        "hybrid-tui — unified macOS TUI music player\n\
+        "aurora — unified macOS TUI music player\n\
          \n\
-         USAGE:\n  hybrid-tui [OPTIONS]\n\n\
+         USAGE:\n  aurora [OPTIONS]\n\n\
          OPTIONS:\n  --selftest    Run headless sanity checks (db, index, artifacts) and exit\n  --no-apple    Skip Apple Music indexing
   --no-local    Skip local file indexing\n  --dirs DIR[,DIR]  Override local directories to scan\n  --help         Show this help"
     );
@@ -251,7 +251,7 @@ fn main() -> Result<()> {
                 plain.push('\n');
             }
             println!("{}", plain);
-            std::fs::write("/tmp/hybrid-tui-frame.txt", &plain).ok();
+            std::fs::write("/tmp/aurora-frame.txt", &plain).ok();
         }
         return Ok(());
     }

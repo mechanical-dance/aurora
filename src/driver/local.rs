@@ -20,7 +20,7 @@ impl MpvDriver {
     pub fn new() -> MpvDriver {
         MpvDriver {
             child: None,
-            sock_path: std::env::temp_dir().join(format!("hybrid-tui-{}.sock", std::process::id())),
+            sock_path: std::env::temp_dir().join(format!("aurora-{}.sock", std::process::id())),
             stream: None,
             current_path: None,
         }

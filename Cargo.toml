@@ -1,11 +1,11 @@
 [package]
-name = "hybrid-tui"
+name = "aurora"
 version = "0.1.0"
 edition = "2021"
-description = "Unified macOS TUI music player for Apple Music and Local Files"
+description = "Aurora — unified macOS TUI music player for Apple Music and Local Files"
 
 [[bin]]
-name = "hybrid-tui"
+name = "aurora"
 path = "src/main.rs"
 
 [dependencies]

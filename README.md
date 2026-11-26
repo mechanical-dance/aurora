@@ -1,4 +1,4 @@
-# hybrid-tui
+# aurora
 
 Unified macOS TUI music player for **Apple Music** and **local files**, with a
 single "single source of truth" library, a drift-resistant predictive clock,
@@ -8,36 +8,36 @@ and an asynchronous, crushed-pixel artwork renderer.
 
 ```bash
 cargo build --release
-./target/release/hybrid-tui
+./target/release/aurora
 ```
 
 On first run the app starts an indexer in the background, scans `~/Music` by
 default (local files via `ffprobe`), and populates a local SQLite cache at
-`~/.local/share/hybrid-tui/hybrid.db`.
+`~/.local/share/aurora/aurora.db`.
 
 Helper flags:
 
 ```bash
-./target/release/hybrid-tui --selftest      # headless sanity checks
-./target/release/hybrid-tui --draw-once     # single frame, no interactive mode
-./target/release/hybrid-tui --mpv-smoke      # exercise the mpv driver headlessly
-./target/release/hybrid-tui --no-apple      # skip Apple Music indexing
-./target/release/hybrid-tui --dirs ~/Music,~/Documents/Audio
+./target/release/aurora --selftest      # headless sanity checks
+./target/release/aurora --draw-once     # single frame, no interactive mode
+./target/release/aurora --mpv-smoke      # exercise the mpv driver headlessly
+./target/release/aurora --no-apple      # skip Apple Music indexing
+./target/release/aurora --dirs ~/Music,~/Documents/Audio
 ```
 
 ## Keys
 
 | key | action |
 |---|---|
-| ↑/↓ or j/k | move selection in the tree |
-| ← / → | collapse / expand a node (descend / go up) |
-| Enter | play selected track (or first track of album/artist) |
+| ↑/↓ or j/k | move selection |
+| ← / → | switch section (Songs / Artists / Albums) |
+| Enter | play selected track (first track for album/artist) |
+| s | cycle sort order (title/artist/album/duration) |
+| / | search |
 | Space | pause / resume |
-| [ / ] | seek ∓10s (relative to the predictive estimate) |
-| N / P | next / previous track in the library |
-| / | filter the list |
-| I | re-index now |
-| R | refresh list |
+| [ / ] | seek ∓10s |
+| N / P | next / previous track |
+| i | re-index now |
 | Q or Ctrl-C | quit |
 
 ## Architecture
@@ -48,10 +48,11 @@ Helper flags:
   newline-delimited JSON IPC.
 - **Indexer** (`src/indexer.rs`) — background thread. Local files: walk dirs
   (symlink-safe), extract metadata with `ffprobe`, embedded art via `ffmpeg`.
-  Apple Music: one `osascript` pass (no cap).
+  Apple Music: chunked `osascript` passes (200 tracks each, per-track
+  on-error for URL tracks).
   Batches of ~100 items stream into the UI as they're indexed, so the list
   fills up progressively; stale local files are removed once the index
-  completes. Artwork is saved to `~/.cache/hybrid-tui/art/` (or `art_cache_dir` in config).
+  completes. Artwork is saved to `~/.cache/aurora/art/` (or `art_cache_dir` in config).
 - **Predictive clock** (`src/orchestrator.rs`) — renders
   `estimated_position()` from a system-clock estimate; every ~12s (config
   `sync_interval_secs`) a hard sync pulls the true position from the backend.
@@ -68,14 +69,14 @@ Helper flags:
 
 ## Configuration
 
-`~/.config/hybrid-tui/config.json` (optional, all fields optional):
+`~/.config/aurora/config.json` (optional, all fields optional):
 
 ```json
 {
   "local_dirs": ["~/Music"],
   "index_apple_music": true,
-  "db_path": "~/.local/share/hybrid-tui/hybrid.db",
-  "art_cache_dir": "~/.cache/hybrid-tui/art",
+  "db_path": "~/.local/share/aurora/aurora.db",
+  "art_cache_dir": "~/.cache/aurora/art",
   "sync_interval_secs": 12
 }
 ```

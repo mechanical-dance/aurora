@@ -251,7 +251,7 @@ mod tests {
     fn tmp_db() -> (Db, PathBuf) {
         static CTR: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "hybrid-tui-test-{}-{}", std::process::id(), CTR.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            "aurora-test-{}-{}", std::process::id(), CTR.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         let db = Db::open(&dir.join("t.db")).unwrap();
         (db, dir)

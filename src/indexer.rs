@@ -280,7 +280,7 @@ mod tests {
 
     #[test]
     fn run_index_streams_batches_and_completes() {
-        let dir = std::env::temp_dir().join(format!("hybrid-tui-idx-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("aurora-idx-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let fixture = dir.join("beep.mp3");
         let status = std::process::Command::new("ffmpeg")

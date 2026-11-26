@@ -8,13 +8,13 @@ pub struct Config {
     pub local_dirs: Vec<PathBuf>,
     /// Apple Music source toggle.
     pub index_apple_music: bool,
-    /// Local SQLite path (default ~/.local/share/hybrid-tui/hybrid.db)
+    /// Local SQLite path (default ~/.local/share/aurora/aurora.db)
     pub db_path: PathBuf,
-    /// Artwork cache dir (default ~/.cache/hybrid-tui/art)
+    /// Artwork cache dir (default ~/.cache/aurora/art)
     pub art_cache_dir: PathBuf,
     /// Seconds between hard resync of the predictive clock.
     pub sync_interval_secs: u64,
-    /// Timestamped error log path (default ~/.local/share/hybrid-tui/error.log)
+    /// Timestamped error log path (default ~/.local/share/aurora/error.log)
     pub log_path: PathBuf,
     pub telemetry_path: PathBuf,
 }
@@ -29,11 +29,11 @@ impl Default for Config {
         Config {
             local_dirs: vec![h.join("Music")],
             index_apple_music: true,
-            db_path: h.join(".local/share/hybrid-tui/hybrid.db"),
-            art_cache_dir: h.join(".cache/hybrid-tui/art"),
+            db_path: h.join(".local/share/aurora/aurora.db"),
+            art_cache_dir: h.join(".cache/aurora/art"),
             sync_interval_secs: 12,
-            log_path: h.join(".local/share/hybrid-tui/error.log"),
-            telemetry_path: h.join(".local/share/hybrid-tui/telemetry.log"),
+            log_path: h.join(".local/share/aurora/error.log"),
+            telemetry_path: h.join(".local/share/aurora/telemetry.log"),
         }
     }
 }
@@ -41,7 +41,7 @@ impl Default for Config {
 impl Config {
     pub fn load() -> Result<Config> {
         let h = home();
-        let config_path = h.join(".config/hybrid-tui/config.json");
+        let config_path = h.join(".config/aurora/config.json");
         let mut cfg = Config::default();
         if config_path.exists() {
             let text = std::fs::read_to_string(&config_path)

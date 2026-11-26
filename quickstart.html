@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>hybrid-tui · quickstart</title>
+<title>aurora · quickstart</title>
 <style>
   :root {
     --bg: #0e0f14;
@@ -56,7 +56,7 @@
 <body>
 
 <header class="top">
-  <h1><span class="logo">▶</span> hybrid-tui</h1>
+  <h1><span class="logo">▶</span> aurora</h1>
   <span class="tag">unified Apple Music + local files · TUI</span>
 </header>
 
@@ -76,13 +76,13 @@ playback position from the system clock.</p>
 
 <h2><span class="num">02</span>Install &amp; run</h2>
 <pre><code><span class="comment"># clone / enter the project</span>
-<span class="prompt">$</span> cd ~/code/audio/hybrid-tui
+<span class="prompt">$</span> cd ~/code/audio/aurora
 
 <span class="comment"># build (release is fine)</span>
 <span class="prompt">$</span> cargo build --release
 
 <span class="comment"># launch</span>
-<span class="prompt">$</span> ./target/release/hybrid-tui</code></pre>
+<span class="prompt">$</span> ./target/release/aurora</code></pre>
 <p>On first launch the app starts a background indexer in the background —
 local files are scanned from <code>~/Music</code> by default (metadata via
 <code>ffprobe</code>, embedded art via <code>ffmpeg</code>), plus an optional
@@ -121,19 +121,19 @@ bar in the top of the screen.</p>
 </table>
 
 <h2><span class="num">06</span>Config file (optional)</h2>
-<pre><code><span class="comment"># ~/.config/hybrid-tui/config.json</span>
+<pre><code><span class="comment"># ~/.config/aurora/config.json</span>
 {
   "local_dirs": ["~/Music"],
   "index_apple_music": true,
-  "db_path": "~/.local/share/hybrid-tui/hybrid.db",
-  "art_cache_dir": "~/.cache/hybrid-tui/art",
+  "db_path": "~/.local/share/aurora/aurora.db",
+  "art_cache_dir": "~/.cache/aurora/art",
   "sync_interval_secs": 12
 }</code></pre>
 <div class="note"><strong>Note:</strong> <code>~</code> is not expanded yet —
 use absolute paths or <code>./…</code>.</div>
 
 <h2><span class="num">07</span>Layout at a glance</h2>
-<pre><code>┌ hybrid-tui   <span class="comment">N items</span>   status   /filter · PLAYING ┐
+<pre><code>┌ aurora   <span class="comment">N items</span>   status   /filter · PLAYING ┐
 ├──────────────────────────────┬──────────────────────────┤
 │  library                     │  art  ▸  mosaic blocks     │
 │  ▶ Summer Storm Kick        │  ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒      │
@@ -158,7 +158,7 @@ use absolute paths or <code>./…</code>.</div>
   <li><code>~</code> is not expanded in config paths.</li>
 </ul>
 
-<footer>hybrid-tui · ~/code/audio/hybrid-tui · Rust + ratatui + SQLite + mpv · macOS</footer>
+<footer>aurora · ~/code/audio/aurora · Rust + ratatui + SQLite + mpv · macOS</footer>
 
 </body>
 </html>

@@ -590,7 +590,7 @@ impl App {
             "search".to_string()
         };
         let text = format!(
-            " hybrid-tui   {} tracks · {} artists · {} albums · {} art   {}   {}{}",
+            " aurora   {} tracks · {} artists · {} albums · {} art   {}   {}{}",
             track_count,
             artist_count,
             album_count,
