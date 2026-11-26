@@ -1,0 +1,101 @@
+# hybrid-tui
+
+Unified macOS TUI music player for **Apple Music** and **local files**, with a
+single "single source of truth" library, a drift-resistant predictive clock,
+and an asynchronous half-block (ANSI) artwork renderer.
+
+## Quick start
+
+```bash
+cargo build --release
+./target/release/hybrid-tui
+```
+
+On first run the app starts an indexer in the background, scans `~/Music` by
+default (local files via `ffprobe`), and populates a local SQLite cache at
+`~/.local/share/hybrid-tui/hybrid.db`.
+
+Helper flags:
+
+```bash
+./target/release/hybrid-tui --selftest      # headless sanity checks
+./target/release/hybrid-tui --draw-once     # single frame, no interactive mode
+./target/release/hybrid-tui --mpv-smoke      # exercise the mpv driver headlessly
+./target/release/hybrid-tui --no-apple      # skip Apple Music indexing
+./target/release/hybrid-tui --dirs ~/Music,~/Documents/Audio
+```
+
+## Keys
+
+| key | action |
+|---|---|
+| ↑/↓ or j/k | select |
+| Enter | play selected track |
+| Space | pause / resume |
+| ←/→ | seek ∓10s (relative to the predictive estimate) |
+| N / P | next / previous track in the filtered list |
+| / | filter the list |
+| I | re-index now |
+| R | refresh list |
+| Q or Ctrl-C | quit |
+
+## Architecture
+
+- **Driver-Based Orchestrator** — `src/driver/`. `Driver` is the single
+  abstraction. `apple.rs` drives Music.app via `osascript`; `local.rs` spawns
+  mpv headless (`--idle=yes`) with `--input-ipc-server` and speaks
+  newline-delimited JSON IPC.
+- **Indexer** (`src/indexer.rs`) — background thread. Local files: walk dirs
+  (symlink-safe), extract metadata with `ffprobe`, embedded art via `ffmpeg`.
+  Apple Music: one `osascript` pass (capped by `apple_music_limit`).
+  Artwork is saved to `~/.cache/hybrid-tui/art/` (or `art_cache_dir` in config).
+- **Predictive clock** (`src/orchestrator.rs`) — renders
+  `estimated_position()` from a system-clock estimate; every ~12s (config
+  `sync_interval_secs`) a hard sync pulls the true position from the backend.
+  Local (mpv) sync happens on the UI thread (it's fast); Apple Music sync runs
+  on a background thread so the UI never blocks on osascript.
+- **Half-block renderer** (`src/art.rs`) — downsamples to `cols x rows*2`,
+  maps each cell to a `▀` upper-half-block with fg = top pixel, bg = bottom
+  pixel. Rendering happens on a background thread; the last-good grid stays on
+  screen until the new one lands.
+- **Data layer** (`src/db.rs`) — SQLite (bundled, no external dependency) with
+  the spec schema: `media_items` / `playlists` / `playlist_items`.
+- **TUI** (`src/app.rs`) — ratatui/crossterm, three-pane layout: library list,
+  artwork, details + progress bar.
+
+## Configuration
+
+`~/.config/hybrid-tui/config.json` (optional, all fields optional):
+
+```json
+{
+  "local_dirs": ["~/Music"],
+  "index_apple_music": true,
+  "apple_music_limit": 500,
+  "db_path": "~/.local/share/hybrid-tui/hybrid.db",
+  "art_cache_dir": "~/.cache/hybrid-tui/art",
+  "sync_interval_secs": 12
+}
+```
+
+Note: `~` in paths is **not** expanded yet — absolute paths or `./…` work.
+
+## Known limitations (MVP)
+
+- Apple Music tracks can be played, but artwork is not available through
+  AppleScript; the UI shows a placeholder grid for them.
+- The AppleScript driver (`tell application "Music"`) assumes the Music app is
+  reachable and that the track with matching name+artist exists.
+- Apple Music indexing is capped (default 500 tracks) so it doesn't freeze the
+  UI; local scanning is unbounded.
+- Interactive playback has not been run against a real Music.app / mpv
+  session in an automated harness in this sandbox — only the headless smoke
+  tests above.
+
+## Design decisions
+
+- Rust + ratatui for the TUI, SQLite (bundled) for the cache, `image` for
+  downsampling, `ffprobe`/`ffmpeg` for local metadata + embedded art,
+  `osascript` for Music.app, mpv IPC for local playback.
+- The UI reads exclusively from the local cache: it never blocks on
+  AppleScript or the filesystem during render.

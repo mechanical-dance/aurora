@@ -1,0 +1,176 @@
+use anyhow::Result;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use crate::models::{MediaItem, SourceType};
+
+const AUDIO_EXTS: &[&str] = &["mp3", "m4a", "flac", "ogg", "wav", "opus", "aac", "wma", "aiff", "aif"];
+
+/// Walk a directory tree for audio files (non-recursive-symlink safe).
+pub fn find_local_files(dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack: Vec<PathBuf> = dirs.to_vec();
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    while let Some(dir) = stack.pop() {
+        if !dir.exists() { continue; }
+        let canonical = std::fs::canonicalize(&dir).unwrap_or(dir.clone());
+        if !seen.insert(canonical) { continue; }
+        let read = match std::fs::read_dir(&dir) {
+            Ok(r) => r,
+            Err(_) => continue,
+        };
+        for ent in read.flatten() {
+            let p = ent.path();
+            let ft = match ent.file_type() { Ok(t) => t, Err(_) => continue };
+            if ft.is_symlink() { continue; }
+            if ft.is_dir() {
+                stack.push(p);
+            } else if ft.is_file() {
+                if let Some(ext) = p.extension().map(|e| e.to_string_lossy().to_lowercase()) {
+                    if AUDIO_EXTS.contains(&ext.as_str()) {
+                        out.push(p);
+                    }
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Extract metadata with ffprobe.
+fn probe_file(path: &Path) -> Result<(String, String, String, i64)> {
+    let out = std::process::Command::new("ffprobe")
+        .args([
+            "-v", "error", "-show_format", "-show_streams",
+            "-of", "json",
+            &path.to_string_lossy(),
+        ])
+        .output()?;
+    if !out.status.success() {
+        anyhow::bail!("ffprobe failed");
+    }
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+    let fmt = v.get("format").cloned().unwrap_or(serde_json::Value::Null);
+    let tags = fmt.get("tags").cloned().unwrap_or(serde_json::Value::Null);
+    let get = |k: &str| tags.get(k).map(|s| s.as_str().unwrap_or("").to_string()).unwrap_or_default();
+    let title = get("title");
+    let artist = get("artist");
+    let album = get("album");
+    let dur = fmt.get("duration").and_then(|d| d.as_str())
+        .and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0) as i64;
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    Ok((
+        if title.is_empty() { stem } else { title },
+        if artist.is_empty() { "Unknown artist".to_string() } else { artist },
+        if album.is_empty() { "Unknown album".to_string() } else { album },
+        dur,
+    ))
+}
+
+/// Extract embedded artwork to the cache dir. Returns art path or None.
+fn extract_art(path: &Path, cache_dir: &Path) -> Option<PathBuf> {
+    let stem = path
+        .file_name().and_then(|s| s.to_str()).unwrap_or("art");
+    let out_dir = cache_dir.to_path_buf();
+    let _ = std::fs::create_dir_all(&out_dir);
+    let out = out_dir.join(format!("{}.jpg", sanitize(stem)));
+    let status = std::process::Command::new("ffmpeg")
+        .args(["-y", "-i", &path.to_string_lossy(), "-an",
+               "-vcodec", "copy", "-f", "image2",
+               &out.to_string_lossy()])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    match status {
+        Ok(s) if s.success() && out.exists() => Some(out),
+        _ => None,
+    }
+}
+
+fn sanitize(s: &str) -> String {
+    s.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
+}
+
+/// Build a MediaItem for a local file (metadata + art).
+pub fn index_local_file(path: &Path, cache_dir: &Path) -> Result<MediaItem> {
+    let (title, artist, album, dur) = probe_file(path)?;
+    let mut item = MediaItem::new(
+        title, artist, album, dur,
+        SourceType::Local,
+        Some(path.to_path_buf()),
+    );
+    if let Some(art) = extract_art(path, cache_dir) {
+        item.art_path = Some(art);
+    }
+    Ok(item)
+}
+
+/// Build a MediaItem for an Apple Music track (metadata only; art not
+/// available via AppleScript reliably).
+pub fn index_apple_music_item(title: &str, artist: &str, album: &str, dur: i64) -> MediaItem {
+    MediaItem::new(
+        title.to_string(), artist.to_string(), album.to_string(), dur,
+        SourceType::AppleMusic, None,
+    )
+}
+
+/// Index apple music tracks via a single osascript query.
+/// Batches in one script to avoid per-track overhead; capped by `limit`.
+pub fn index_apple_music(limit: usize) -> Result<Vec<MediaItem>> {
+    let script = format!(
+        "tell application \"Music\"
+          set out to \"\"
+          set i to 0
+          repeat with t in (every track)
+            if i >= {} then exit repeat
+            set i to i + 1
+            set out to out & (name of t) & \"|||\" & (artist of t) & \"|||\" & (album of t) & \"|||\" & (duration of t) & linefeed
+          end repeat
+          return out
+        end tell",
+        limit
+    );
+    let out = std::process::Command::new("osascript")
+        .args(["-e", &script])
+        .output()?;
+    if !out.status.success() {
+        anyhow::bail!("apple music index failed: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    let mut items = Vec::new();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let parts: Vec<&str> = line.splitn(4, "|||").collect();
+        if parts.len() < 3 { continue; }
+        let dur: i64 = parts[3].trim().parse::<i64>().unwrap_or(0);
+        items.push(index_apple_music_item(
+            parts.get(0).copied().unwrap_or(""),
+            parts.get(1).copied().unwrap_or(""),
+            parts.get(2).copied().unwrap_or(""),
+            dur,
+        ));
+    }
+    Ok(items)
+}
+
+/// Background indexer: local files + optional apple music.
+/// Reports via channel: (items, live_paths).
+pub fn run_index(dirs: Vec<PathBuf>, apple: bool, apple_limit: usize, cache_dir: PathBuf) -> Result<(Vec<MediaItem>, HashSet<PathBuf>)> {
+    let files = find_local_files(&dirs);
+    let mut live: HashSet<PathBuf> = HashSet::new();
+    let mut items = Vec::new();
+    for f in files {
+        let canon = std::fs::canonicalize(&f).unwrap_or(f.clone());
+        live.insert(canon.clone());
+        match index_local_file(&f, &cache_dir) {
+            Ok(item) => items.push(item),
+            Err(e) => eprintln!("[index] skipping {}: {}", f.display(), e),
+        }
+    }
+    if apple {
+        match index_apple_music(apple_limit) {
+            Ok(apple_items) => items.extend(apple_items),
+            Err(e) => eprintln!("[index] apple music scan skipped: {}", e),
+        }
+    }
+    Ok((items, live))
+}
