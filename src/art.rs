@@ -1,144 +1,164 @@
 use anyhow::{Context, Result};
 use image::{DynamicImage, GenericImageView};
 
-/// Half-block cell: fg color for top pixel, bg for bottom pixel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Cell {
-    pub fg: (u8, u8, u8),
-    pub bg: (u8, u8, u8),
-}
-
-/// Rendered artwork as rows of half-block cells.
-/// 1 character row = 2 vertical pixels.
+/// Crushed artwork grid: one cell per character column/row, full █ blocks,
+/// nearest-neighbor downsample, quantized palette (color banding).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct HalfBlockGrid {
-    pub rows: Vec<Vec<Cell>>,
+pub struct CrushedGrid {
+    /// One row per block row; each cell is a single (r,g,b) color.
+    pub rows: Vec<Vec<(u8, u8, u8)>>,
     pub cols: u32,
 }
 
-/// Downsample the image to `cols x rows*2` pixels while preserving aspect
-/// ratio (letterboxed, centered), then map each cell to an upper-half-block
-/// with fg = top pixel, bg = bottom pixel.
-pub fn render(img: &DynamicImage, cols: u32, rows: u32) -> HalfBlockGrid {
+/// Number of color levels per channel. 8 levels -> chunky banding.
+const LEVELS: u8 = 8;
+
+fn quantize(c: (u8, u8, u8)) -> (u8, u8, u8) {
+    let q = |v: u8| -> u8 {
+        let step = 255 / (LEVELS as u16 - 1); // 36
+        let idx = (v as u16 / step).min((LEVELS - 1) as u16);
+        (idx * step) as u8
+    };
+    (q(c.0), q(c.1), q(c.2))
+}
+
+/// Downsample the image to at most `cols x rows` pixels (nearest-neighbor,
+/// letterboxed, centered) and quantize each pixel. Output is `cols x rows`.
+pub fn render(img: &DynamicImage, cols: u32, rows: u32) -> CrushedGrid {
     let cols = cols.max(1);
     let rows = rows.max(1);
-    let (iw, ih) = img.dimensions();
-    let blank = HalfBlockGrid {
+    let blank = CrushedGrid {
         cols,
-        rows: vec![vec![Cell { fg: (0,0,0), bg: (0,0,0) }; cols as usize]; rows as usize],
+        rows: vec![vec![(0, 0, 0); cols as usize]; rows as usize],
     };
-    if iw == 0 || ih == 0 { return blank; }
+    let (iw, ih) = img.dimensions();
+    if iw == 0 || ih == 0 {
+        return blank;
+    }
 
-    let box_w = cols as f64;
-    let box_h = (rows * 2) as f64;
     let aspect = iw as f64 / ih as f64;
-    let box_aspect = box_w / box_h;
+    let box_aspect = cols as f64 / rows as f64;
     let (sw, sh) = if aspect > box_aspect {
-        (box_w, box_w / aspect)
+        (cols, (cols as f64 / aspect).round().max(1.0) as u32)
     } else {
-        (box_h * aspect, box_h)
+        ((rows as f64 * aspect).round().max(1.0) as u32, rows)
     };
-    let sw = sw.max(1.0) as u32;
-    let sh = sh.max(1.0) as u32;
+    let sw = sw.min(cols);
+    let sh = sh.min(rows);
 
-    let resized = img.resize(sw, sh, image::imageops::FilterType::Triangle);
+    let resized = img.resize(sw, sh, image::imageops::FilterType::Nearest);
     let (w, h) = resized.dimensions();
+
     let x_off = (cols as f64 - w as f64) / 2.0;
-    let y_off = (rows as f64 * 2.0 - h as f64) / 2.0;
+    let y_off = (rows as f64 - h as f64) / 2.0;
 
     let mut grid_rows = Vec::with_capacity(rows as usize);
-    for r in 0..rows {
+    for y in 0..rows {
         let mut row = Vec::with_capacity(cols as usize);
         for x in 0..cols {
-            let mut fg = (0u8, 0u8, 0u8);
-            let mut bg = (0u8, 0u8, 0u8);
             let px = x as f64 - x_off;
-            if px >= 0.0 && px < w as f64 {
-                let py_top = (r * 2) as f64 - y_off;
-                let py_bot = (r * 2 + 1) as f64 - y_off;
+            let py = y as f64 - y_off;
+            let color = if px >= 0.0 && px < w as f64 && py >= 0.0 && py < h as f64 {
                 let sx = px.min(w.saturating_sub(1) as f64) as u32;
-                if py_top >= 0.0 && py_top < h as f64 {
-                    let p = resized.get_pixel(sx, py_top.min(h.saturating_sub(1) as f64) as u32);
-                    fg = (p[0], p[1], p[2]);
-                }
-                if py_bot >= 0.0 && py_bot < h as f64 {
-                    let p = resized.get_pixel(sx, py_bot.min(h.saturating_sub(1) as f64) as u32);
-                    bg = (p[0], p[1], p[2]);
-                }
-            }
-            row.push(Cell { fg, bg });
+                let sy = py.min(h.saturating_sub(1) as f64) as u32;
+                let p = resized.get_pixel(sx, sy);
+                quantize((p[0], p[1], p[2]))
+            } else {
+                (0, 0, 0)
+            };
+            row.push(color);
         }
         grid_rows.push(row);
     }
-    HalfBlockGrid { rows: grid_rows, cols }
+    CrushedGrid { rows: grid_rows, cols }
 }
 
-/// Load and render artwork from a file path.
-pub fn render_from_file(path: &std::path::Path, cols: u32, rows: u32) -> Result<HalfBlockGrid> {
-    let img = image::open(path).with_context(|| format!("opening art {}", path.display()))?;
+/// Load a file and render it.
+pub fn render_from_file(path: &std::path::Path, cols: u32, rows: u32) -> Result<CrushedGrid> {
+    let img = image::open(path).with_context(|| format!("opening {}", path.display()))?;
     Ok(render(&img, cols, rows))
 }
 
-/// Background-thread friendly render: returns the grid via channel.
+/// Spawn a background render; returns the receiver for the grid.
 pub fn spawn_render(
-    path: std::path::PathBuf, cols: u32, rows: u32,
-) -> std::sync::mpsc::Receiver<Result<HalfBlockGrid>> {
+    path: std::path::PathBuf,
+    cols: u32,
+    rows: u32,
+) -> std::sync::mpsc::Receiver<Result<CrushedGrid>> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let res = render_from_file(&path, cols, rows);
-        let _ = tx.send(res);
+        let result = render_from_file(&path, cols, rows);
+        let _ = tx.send(result);
     });
     rx
 }
 
-/// Placeholder grid (no art): subtle checkerboard + centered label.
-pub fn placeholder_grid(cols: u32, rows: u32) -> HalfBlockGrid {
-    let mut grid_rows = Vec::with_capacity(rows as usize);
-    for r in 0..rows {
-        let mut row = Vec::with_capacity(cols as usize);
-        for x in 0..cols {
-            let shade = if (r + x) % 2 == 0 { (22u8, 22u8, 26u8) } else { (26u8, 26u8, 32u8) };
-            row.push(Cell { fg: shade, bg: shade });
-        }
-        grid_rows.push(row);
+pub fn placeholder_grid(cols: u32, rows: u32) -> CrushedGrid {
+    // Dark neutral fill so the pane never looks empty.
+    CrushedGrid {
+        cols,
+        rows: vec![vec![(24, 24, 30); cols as usize]; rows as usize],
     }
-    HalfBlockGrid { rows: grid_rows, cols }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::{Rgb, RgbImage};
+    use image::{DynamicImage, ImageBuffer, Rgb, RgbImage};
 
-    #[test]
-    fn aspect_preserved_portrait_image_not_stretched() {
-        // 200x400 (1:2 aspect) image into a wide box (40 cols x 10 rows)
-        let img = RgbImage::from_fn(200, 400, |x, y| {
-            Rgb([(x * 255 / 200) as u8, (y * 255 / 400) as u8, 128])
-        });
-        let grid = render(&DynamicImage::ImageRgb8(img), 40, 10);
-        assert_eq!(grid.cols, 40);
-        assert_eq!(grid.rows.len(), 10);
-        // Non-empty art must not fill the box edge-to-edge horizontally:
-        // a 1:2 image in a wide box is letterboxed => some columns stay black.
-        let black_cols = (0..40).filter(|&x| grid.rows.iter().all(|r| r[x].fg == (0, 0, 0) && r[x].bg == (0, 0, 0))).count();
-        assert!(black_cols > 0, "expected letterbox bars, saw none");
+    fn tiny(w: u32, h: u32, color: (u8, u8, u8)) -> DynamicImage {
+        let img = ImageBuffer::from_fn(w, h, |_x, _y| Rgb([color.0, color.1, color.2]));
+        DynamicImage::ImageRgb8(img)
     }
 
     #[test]
-    fn aspect_preserved_landscape_image_letterboxed() {
-        let img = RgbImage::from_fn(400, 100, |x, y| Rgb([(x * 255 / 400) as u8, (y * 255 / 100) as u8, 200]));
-        let grid = render(&DynamicImage::ImageRgb8(img), 40, 10);
-        // Landscape image into a tall box → some rows stay black.
-        let black_rows = (0..10).filter(|&r| grid.rows[r].iter().all(|c| c.fg == (0, 0, 0) && c.bg == (0, 0, 0))).count();
-        assert!(black_rows > 0, "expected letterbox rows, saw none");
+    fn nearest_neighbor_holds_constant_colors() {
+        let img = tiny(8, 8, (200, 100, 40));
+        let grid = render(&img, 4, 4);
+        assert_eq!(grid.cols, 4);
+        assert_eq!(grid.rows.len(), 4);
+        for row in &grid.rows {
+            for c in row {
+                assert_eq!(c, &quantize((200, 100, 40)));
+            }
+        }
     }
 
     #[test]
     fn zero_size_image_yields_blank_grid() {
-        let img = RgbImage::from_fn(0, 0, |_, _| Rgb([255, 255, 255]));
-        let grid = render(&DynamicImage::ImageRgb8(img), 5, 2);
-        assert_eq!(grid.rows.len(), 2);
-        assert!(grid.rows.iter().all(|row| row.iter().all(|c| *c == Cell { fg: (0,0,0), bg: (0,0,0) })));
+        let img = DynamicImage::ImageRgb8(RgbImage::new(0, 0));
+        let grid = render(&img, 4, 4);
+        assert_eq!(grid.rows.len(), 4);
+        for row in &grid.rows {
+            for c in row { assert_eq!(c, &(0, 0, 0)); }
+        }
+    }
+
+    #[test]
+    fn letterboxing_leaves_bars() {
+        // Wide image in a tall-ish box: should letterbox top/bottom.
+        let img = tiny(64, 16, (10, 20, 30));
+        let grid = render(&img, 20, 10);
+        // top row should be black (letterbox), bottom row black too.
+        let top = grid.rows[0].first().unwrap();
+        let bottom = grid.rows.last().unwrap().first().unwrap();
+        assert_eq!(top, &(0, 0, 0));
+        assert_eq!(bottom, &(0, 0, 0));
+        // a middle row should be the quantized color
+        let mid = grid.rows[5][10];
+        assert_eq!(mid, quantize((10, 20, 30)));
+    }
+
+    #[test]
+    fn quantization_bands_channels() {
+        // Colors along a blue ramp should collapse to quantized values.
+        let a = quantize((0, 0, 0));
+        let b = quantize((0, 0, 32));
+        let c = quantize((0, 0, 255));
+        assert_eq!(a, (0, 0, 0));
+        assert_eq!(b, quantize((0, 0, 32)));
+        assert_eq!(c, (0, 0, 252));
+        // quantization is monotonic: bigger input -> never smaller output
+        assert!(quantize((0, 0, 200)).2 >= quantize((0, 0, 32)).2);
     }
 }

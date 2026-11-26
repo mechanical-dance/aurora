@@ -91,10 +91,11 @@ bar in the top of the screen.</p>
 
 <h2><span class="num">03</span>Keys</h2>
 <div class="keys">
-  <span class="key">↑ / ↓</span><span class="kbd-label">select track (or <code>j</code>/<code>k</code>)</span>
-  <span class="key">Enter</span><span class="kbd-label">play selected track</span>
+  <span class="key">↑ / ↓</span><span class="kbd-label">move selection (or <code>j</code>/<code>k</code>)</span>
+  <span class="key">← / →</span><span class="kbd-label">collapse/expand tree nodes</span>
+  <span class="key">Enter</span><span class="kbd-label">play selected track (or first track of album/artist)</span>
   <span class="key">Space</span><span class="kbd-label">pause / resume</span>
-  <span class="key">← / →</span><span class="kbd-label">seek ∓ 10 s relative to the current estimate</span>
+  <span class="key">[ / ]</span><span class="kbd-label">seek ∓ 10 s relative to the current estimate</span>
   <span class="key">N</span><span class="kbd-label">next track</span>
   <span class="key">P</span><span class="kbd-label">previous track</span>
   <span class="key">/</span><span class="kbd-label">filter the library (type to narrow it)</span>
@@ -124,7 +125,6 @@ bar in the top of the screen.</p>
 {
   "local_dirs": ["~/Music"],
   "index_apple_music": true,
-  "apple_music_limit": 500,
   "db_path": "~/.local/share/hybrid-tui/hybrid.db",
   "art_cache_dir": "~/.cache/hybrid-tui/art",
   "sync_interval_secs": 12
@@ -144,8 +144,8 @@ use absolute paths or <code>./…</code>.</div>
 │  ▕▔▔▔▔▔▔▔▔▔▔▔▔▔▏               │  source, file path        │
 └──────────────────────────────┴──────────────────────────┘</code></pre>
 <ul>
-  <li><strong>Library list</strong> (left) — filtered, sorted by artist/album/title, with <code>▶</code> marking the currently playing track.</li>
-  <li><strong>Artwork</strong> (top right) — half-block mosaic, async-rendered; last-good art stays on screen during track transitions.</li>
+  <li><strong>Library list</strong> (left) — Artist → Album → Track hierarchy, virtual-scrolled, with <code>▶</code> marking the currently playing track.</li>
+  <li><strong>Artwork</strong> (top right) — crushed full-block mosaic (nearest-neighbor + quantized palette), async-rendered; last-good art stays on screen during track transitions.</li>
   <li><strong>Details</strong> (bottom right) — title, artist, album, source, elapsed/total, state.</li>
   <li><strong>Progress gauge</strong> (bottom bar) — renders from the predictive estimate; re-synced every ~12 s from the backend.</li>
 </ul>
@@ -153,7 +153,7 @@ use absolute paths or <code>./…</code>.</div>
 <h2><span class="num">08</span>Known limitations</h2>
 <ul>
   <li>Apple Music tracks play but show a <em>placeholder</em> grid — AppleScript doesn't expose an art URL.</li>
-  <li>Apple Music indexing is capped at 500 tracks by default.</li>
+  <li>Playlists are not implemented in this revision (schema only).</li>
   <li>Playlists exist in the schema; no playlist UI yet — the app plays the filtered library list.</li>
   <li><code>~</code> is not expanded in config paths.</li>
 </ul>

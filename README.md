@@ -2,7 +2,7 @@
 
 Unified macOS TUI music player for **Apple Music** and **local files**, with a
 single "single source of truth" library, a drift-resistant predictive clock,
-and an asynchronous half-block (ANSI) artwork renderer.
+and an asynchronous, crushed-pixel artwork renderer.
 
 ## Quick start
 
@@ -29,11 +29,12 @@ Helper flags:
 
 | key | action |
 |---|---|
-| ↑/↓ or j/k | select |
-| Enter | play selected track |
+| ↑/↓ or j/k | move selection in the tree |
+| ← / → | collapse / expand a node (descend / go up) |
+| Enter | play selected track (or first track of album/artist) |
 | Space | pause / resume |
-| ←/→ | seek ∓10s (relative to the predictive estimate) |
-| N / P | next / previous track in the filtered list |
+| [ / ] | seek ∓10s (relative to the predictive estimate) |
+| N / P | next / previous track in the library |
 | / | filter the list |
 | I | re-index now |
 | R | refresh list |
@@ -47,17 +48,19 @@ Helper flags:
   newline-delimited JSON IPC.
 - **Indexer** (`src/indexer.rs`) — background thread. Local files: walk dirs
   (symlink-safe), extract metadata with `ffprobe`, embedded art via `ffmpeg`.
-  Apple Music: one `osascript` pass (capped by `apple_music_limit`).
-  Artwork is saved to `~/.cache/hybrid-tui/art/` (or `art_cache_dir` in config).
+  Apple Music: one `osascript` pass (no cap).
+  Batches of ~100 items stream into the UI as they're indexed, so the list
+  fills up progressively; stale local files are removed once the index
+  completes. Artwork is saved to `~/.cache/hybrid-tui/art/` (or `art_cache_dir` in config).
 - **Predictive clock** (`src/orchestrator.rs`) — renders
   `estimated_position()` from a system-clock estimate; every ~12s (config
   `sync_interval_secs`) a hard sync pulls the true position from the backend.
   Local (mpv) sync happens on the UI thread (it's fast); Apple Music sync runs
   on a background thread so the UI never blocks on osascript.
-- **Half-block renderer** (`src/art.rs`) — downsamples to `cols x rows*2`,
-  maps each cell to a `▀` upper-half-block with fg = top pixel, bg = bottom
-  pixel. Rendering happens on a background thread; the last-good grid stays on
-  screen until the new one lands.
+- **Crushed-pixel art renderer** (`src/art.rs`) — nearest-neighbor downsample
+  + quantized palette (8 levels/channel) + full-block `█` cells. Rendering
+  happens on a background thread; the last-good grid stays on screen until the
+  new one lands.
 - **Data layer** (`src/db.rs`) — SQLite (bundled, no external dependency) with
   the spec schema: `media_items` / `playlists` / `playlist_items`.
 - **TUI** (`src/app.rs`) — ratatui/crossterm, three-pane layout: library list,
@@ -71,7 +74,6 @@ Helper flags:
 {
   "local_dirs": ["~/Music"],
   "index_apple_music": true,
-  "apple_music_limit": 500,
   "db_path": "~/.local/share/hybrid-tui/hybrid.db",
   "art_cache_dir": "~/.cache/hybrid-tui/art",
   "sync_interval_secs": 12
@@ -89,8 +91,8 @@ Note: `~` in paths is **not** expanded yet — absolute paths or `./…` work.
   AppleScript; the UI shows a placeholder grid for them.
 - The AppleScript driver (`tell application "Music"`) assumes the Music app is
   reachable and that the track with matching name+artist exists.
-- Apple Music indexing is capped (default 500 tracks) so it doesn't freeze the
-  UI; local scanning is unbounded.
+- Apple Music indexing emits batches and is streamed in progressively (no
+  cap); local scanning streams in batches as well.
 - Interactive playback has not been run against a real Music.app / mpv
   session in an automated harness in this sandbox — only the headless smoke
   tests above.

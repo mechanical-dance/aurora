@@ -4,6 +4,7 @@ mod config;
 mod db;
 mod driver;
 mod indexer;
+mod tree;
 mod models;
 mod orchestrator;
 
@@ -187,13 +188,11 @@ fn main() -> Result<()> {
     app.index_config = Some((
         cfg.local_dirs.clone(),
         cfg.index_apple_music,
-        cfg.apple_music_limit,
         cfg.art_cache_dir.clone(),
     ));
     app.start_index(
         cfg.local_dirs.clone(),
         cfg.index_apple_music,
-        cfg.apple_music_limit,
         cfg.art_cache_dir.clone(),
     );
 

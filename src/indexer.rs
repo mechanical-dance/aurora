@@ -115,22 +115,16 @@ pub fn index_apple_music_item(title: &str, artist: &str, album: &str, dur: i64) 
     )
 }
 
-/// Index apple music tracks via a single osascript query.
-/// Batches in one script to avoid per-track overhead; capped by `limit`.
-pub fn index_apple_music(limit: usize) -> Result<Vec<MediaItem>> {
-    let script = format!(
-        "tell application \"Music\"
+/// Index all apple music tracks via a single osascript query.
+pub fn index_apple_music() -> Result<Vec<MediaItem>> {
+    let script = "
+        tell application \"Music\"
           set out to \"\"
-          set i to 0
           repeat with t in (every track)
-            if i >= {} then exit repeat
-            set i to i + 1
             set out to out & (name of t) & \"|||\" & (artist of t) & \"|||\" & (album of t) & \"|||\" & (duration of t) & linefeed
           end repeat
           return out
-        end tell",
-        limit
-    );
+        end tell";
     let out = std::process::Command::new("osascript")
         .args(["-e", &script])
         .output()?;
@@ -152,45 +146,120 @@ pub fn index_apple_music(limit: usize) -> Result<Vec<MediaItem>> {
     Ok(items)
 }
 
+/// Indexer events streamed to the app so the list fills up progressively
+/// and the progress bar reflects reality.
+#[derive(Debug, Clone)]
+pub enum IndexEvent {
+    /// A chunk of newly indexed items (apply immediately).
+    Batch(Vec<MediaItem>),
+    /// Human-readable progress line.
+    Status(String),
+    /// Index finished; carries the full live local-path set (for stale removal).
+    Done { live_paths: HashSet<PathBuf> },
+}
+
+const BATCH_SIZE: usize = 100;
+
 /// Background indexer: local files + optional apple music.
-/// Reports status lines through the channel; returns (items, live_paths).
+/// Sends events progressively; returns nothing.
 pub fn run_index(
     dirs: Vec<PathBuf>,
     apple: bool,
-    apple_limit: usize,
     cache_dir: PathBuf,
-    status: Option<std::sync::mpsc::Sender<String>>,
-) -> Result<(Vec<MediaItem>, HashSet<PathBuf>)> {
-    let status = status.unwrap_or_else(|| {
+    events: Option<std::sync::mpsc::Sender<IndexEvent>>,
+) -> Result<()> {
+    let events = events.unwrap_or_else(|| {
         let (tx, _rx) = std::sync::mpsc::channel();
         tx
     });
     let files = find_local_files(&dirs);
     let total = files.len();
     let mut live: HashSet<PathBuf> = HashSet::new();
-    let mut items = Vec::new();
+    let mut batch: Vec<MediaItem> = Vec::new();
     let mut skipped = 0usize;
     for (i, f) in files.into_iter().enumerate() {
         let canon = std::fs::canonicalize(&f).unwrap_or(f.clone());
         live.insert(canon.clone());
         match index_local_file(&f, &cache_dir) {
-            Ok(item) => items.push(item),
+            Ok(item) => batch.push(item),
             Err(e) => {
                 skipped += 1;
-                let _ = status.send(format!("skip {}: {}", f.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), e));
+                let _ = events.send(IndexEvent::Status(format!(
+                    "skip {}: {}",
+                    f.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+                    e
+                )));
             }
         }
-        if total > 0 && (i + 1) % 20 == 0 {
-            let _ = status.send(format!("indexing: {}/{} files ({} skipped)", i + 1, total, skipped));
+        if (i + 1) % BATCH_SIZE == 0 {
+            if !batch.is_empty() {
+                let _ = events.send(IndexEvent::Batch(std::mem::take(&mut batch)));
+            }
+            let _ = events.send(IndexEvent::Status(format!(
+                "indexing: {}/{} files ({} skipped)", i + 1, total, skipped
+            )));
         }
     }
+    if !batch.is_empty() {
+        let _ = events.send(IndexEvent::Batch(batch));
+    }
+    let _ = events.send(IndexEvent::Status(format!("indexing finished ({} files — {} skipped)", total, skipped)));
     if apple {
-        let _ = status.send("indexing: scanning Apple Music…".to_string());
-        match index_apple_music(apple_limit) {
-            Ok(apple_items) => items.extend(apple_items),
-            Err(e) => { let _ = status.send(format!("apple music skipped: {}", e)); }
+        let _ = events.send(IndexEvent::Status("scanning Apple Music…".to_string()));
+        match index_apple_music() {
+            Ok(apple_items) => {
+                let _ = events.send(IndexEvent::Batch(apple_items));
+            }
+            Err(e) => {
+                let _ = events.send(IndexEvent::Status(format!("apple music skipped: {}", e)));
+            }
         }
     }
-    let _ = status.send(format!("indexed {} files ({} skipped)", items.len(), skipped));
-    Ok((items, live))
+    let _ = events.send(IndexEvent::Done { live_paths: live });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn run_index_streams_batches_and_completes() {
+        let dir = std::env::temp_dir().join(format!("hybrid-tui-idx-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fixture = dir.join("beep.mp3");
+        let status = std::process::Command::new("ffmpeg")
+            .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=0.2", "-y", fixture.to_str().unwrap()])
+            .status();
+        let fixture_ok = match status {
+            Ok(s) => s.success(),
+            Err(_) => false,
+        };
+        if !fixture_ok {
+            eprintln!("ffmpeg unavailable; skipping run_index integration test");
+            std::fs::remove_dir_all(&dir).ok();
+            return;
+        }
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        run_index(vec![dir.clone()], false, dir.clone(), Some(tx)).unwrap();
+
+        let mut batches = 0usize;
+        let mut items = 0usize;
+        let mut done = false;
+        let mut statuses = 0usize;
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                IndexEvent::Batch(v) => { batches += 1; items += v.len(); }
+                IndexEvent::Status(_) => statuses += 1,
+                IndexEvent::Done { .. } => done = true,
+            }
+        }
+        assert!(done, "indexer must emit Done");
+        assert!(batches >= 1, "indexer must emit at least one Batch");
+        assert!(items >= 1, "indexer must emit at least one item");
+        assert!(statuses >= 1, "indexer must emit status lines");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

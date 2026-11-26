@@ -6,9 +6,8 @@ use std::path::PathBuf;
 pub struct Config {
     /// Directories scanned for local audio files.
     pub local_dirs: Vec<PathBuf>,
-    /// Apple Music source toggle + track cap (perf guard).
+    /// Apple Music source toggle.
     pub index_apple_music: bool,
-    pub apple_music_limit: usize,
     /// Local SQLite path (default ~/.local/share/hybrid-tui/hybrid.db)
     pub db_path: PathBuf,
     /// Artwork cache dir (default ~/.cache/hybrid-tui/art)
@@ -27,7 +26,6 @@ impl Default for Config {
         Config {
             local_dirs: vec![h.join("Music")],
             index_apple_music: true,
-            apple_music_limit: 500,
             db_path: h.join(".local/share/hybrid-tui/hybrid.db"),
             art_cache_dir: h.join(".cache/hybrid-tui/art"),
             sync_interval_secs: 12,
@@ -56,7 +54,6 @@ impl Config {
 struct Partial {
     #[serde(default)] local_dirs: Option<Vec<PathBuf>>,
     #[serde(default)] index_apple_music: Option<bool>,
-    #[serde(default)] apple_music_limit: Option<usize>,
     #[serde(default)] db_path: Option<PathBuf>,
     #[serde(default)] art_cache_dir: Option<PathBuf>,
     #[serde(default)] sync_interval_secs: Option<u64>,
@@ -66,7 +63,6 @@ impl Partial {
     fn apply(self, cfg: &mut Config) {
         if let Some(v) = self.local_dirs { cfg.local_dirs = v; }
         if let Some(v) = self.index_apple_music { cfg.index_apple_music = v; }
-        if let Some(v) = self.apple_music_limit { cfg.apple_music_limit = v; }
         if let Some(v) = self.db_path { cfg.db_path = v; }
         if let Some(v) = self.art_cache_dir { cfg.art_cache_dir = v; }
         if let Some(v) = self.sync_interval_secs { cfg.sync_interval_secs = v; }

@@ -10,17 +10,18 @@ use ratatui::{
     Frame,
 };
 
-use crate::art::{placeholder_grid, spawn_render, HalfBlockGrid};
+use crate::art::{placeholder_grid, spawn_render, CrushedGrid};
 use crate::db::Db;
 use crate::driver::{apple::AppleDriver, local::MpvDriver, Driver};
 use crate::indexer;
 use crate::models::{MediaItem, SourceType};
 use crate::orchestrator::PredictiveClock;
+use crate::tree::{self, NodeKind, TreeNode, VisibleRow};
 
-/// One-shot message from the background indexer.
 pub enum IndexMsg {
     Status(String),
-    Done(Vec<MediaItem>, HashSet<PathBuf>),
+    Batch(Vec<MediaItem>),
+    Done { live_paths: HashSet<PathBuf> },
     Failed(String),
 }
 
@@ -39,6 +40,8 @@ pub(crate) struct CurrentPlay {
 pub struct App {
     pub db: Db,
     pub items: Vec<MediaItem>,
+    pub tree: Vec<TreeNode>,
+    pub collapsed: HashSet<String>,
     pub filter: String,
     pub filter_mode: bool,
     pub selected: usize,
@@ -46,8 +49,8 @@ pub struct App {
     pub clock: PredictiveClock,
     pub mpv: MpvDriver,
     pub apple: AppleDriver,
-    pub art_grid: Option<HalfBlockGrid>,
-    pub art_rx: Option<Receiver<anyhow::Result<HalfBlockGrid>>>,
+    pub art_grid: Option<CrushedGrid>,
+    pub art_rx: Option<Receiver<anyhow::Result<CrushedGrid>>>,
     pub art_key: Option<String>,
     pub sync_rx: Option<Receiver<SyncMsg>>,
     pub sync_in_flight: bool,
@@ -55,7 +58,7 @@ pub struct App {
     pub index_status: String,
     pub status: String,
     pub quit: bool,
-    pub index_config: Option<(Vec<PathBuf>, bool, usize, PathBuf)>,
+    pub index_config: Option<(Vec<PathBuf>, bool, PathBuf)>,
 }
 
 impl App {
@@ -64,9 +67,11 @@ impl App {
         items: Vec<MediaItem>,
         sync_interval_secs: u64,
     ) -> App {
-        App {
+        let mut app = App {
             db,
             items,
+            tree: Vec::new(),
+            collapsed: HashSet::new(),
             filter: String::new(),
             filter_mode: false,
             selected: 0,
@@ -84,69 +89,105 @@ impl App {
             status: String::new(),
             index_config: None,
             quit: false,
+        };
+        app.rebuild_tree();
+        app
+    }
+
+    /// Attach the built tree to the item list.
+    pub fn rebuild_tree(&mut self) {
+        self.tree = tree::build_tree(&self.items);
+    }
+
+    fn visible_rows(&self) -> Vec<VisibleRow> {
+        tree::visible_rows(&self.tree, &self.collapsed)
+    }
+
+    fn find_node(&self, key: &str) -> Option<&TreeNode> {
+        let mut found = None;
+        fn walk<'a>(node: &'a TreeNode, key: &str, found: &mut Option<&'a TreeNode>) {
+            if found.is_some() { return; }
+            if node.key == key { *found = Some(node); return; }
+            for c in &node.children { walk(c, key, found); }
         }
+        for n in &self.tree { walk(n, key, &mut found); }
+        found
     }
 
     // ---------- indexer ----------
 
-    pub fn start_index(&mut self, dirs: Vec<PathBuf>, apple: bool, apple_limit: usize, cache_dir: PathBuf) {
+    pub fn start_index(&mut self, dirs: Vec<PathBuf>, apple: bool, cache_dir: PathBuf) {
         if self.index_rx.is_some() {
             self.index_status = "indexing…".to_string();
             return;
         }
         let (tx, rx) = channel();
-        let (status_tx, status_rx) = channel();
         self.sync_rx = None;
         self.sync_in_flight = false;
         self.index_rx = Some(rx);
         self.index_status = "indexing…".to_string();
         std::thread::spawn(move || {
             let tx2 = tx.clone();
-            std::thread::spawn(move || {
-                while let Ok(s) = status_rx.recv() {
-                    let _ = tx2.send(IndexMsg::Status(s));
+            let (events_tx, events_rx) = channel();
+            let fwd = std::thread::spawn(move || {
+                while let Ok(ev) = events_rx.recv() {
+                    let msg = match ev {
+                        indexer::IndexEvent::Batch(items) => IndexMsg::Batch(items),
+                        indexer::IndexEvent::Status(s) => IndexMsg::Status(s),
+                        indexer::IndexEvent::Done { live_paths } => IndexMsg::Done { live_paths },
+                    };
+                    if tx2.send(msg).is_err() { return; }
                 }
             });
-            let msg = match indexer::run_index(dirs, apple, apple_limit, cache_dir, Some(status_tx)) {
-                Ok((items, live)) => IndexMsg::Done(items, live),
-                Err(e) => IndexMsg::Failed(e.to_string()),
+            let msg = match indexer::run_index(dirs, apple, cache_dir, Some(events_tx)) {
+                Ok(()) => None,
+                Err(e) => Some(e),
             };
-            let _ = tx.send(msg);
+            fwd.join().ok();
+            if let Some(e) = msg {
+                let _ = tx.send(IndexMsg::Failed(e.to_string()));
+            }
         });
+    }
+
+    fn apply_index_batch(&mut self, items: Vec<MediaItem>) {
+        for item in &items {
+            let _ = self.db.upsert_media(item);
+        }
+        self.index_status = "indexing…".to_string();
+        self.refresh_list();
     }
 
     fn handle_index_msg(&mut self, msg: IndexMsg) {
         match msg {
             IndexMsg::Status(s) => { self.index_status = s; return; }
-            IndexMsg::Done(items, live_paths) => {
-                if let Err(e) = self.apply_index(items, live_paths) {
+            IndexMsg::Batch(items) => {
+                self.apply_index_batch(items);
+            }
+            IndexMsg::Done { live_paths } => {
+                if let Err(e) = self.db.remove_stale_local(&live_paths) {
                     self.index_status = format!("index apply failed: {}", e);
                     return;
                 }
+                self.refresh_list();
+                self.index_rx = None;
                 self.index_status = format!("indexed {} items", self.items.len());
                 self.status = self.index_status.clone();
-                self.refresh_list();
             }
             IndexMsg::Failed(e) => {
+                self.index_rx = None;
                 self.index_status = format!("index failed: {}", e);
                 self.status = self.index_status.clone();
             }
         }
     }
 
-    fn apply_index(&mut self, items: Vec<MediaItem>, live_paths: HashSet<PathBuf>) -> anyhow::Result<()> {
-        // Drop stale local files (paths that vanished since last index)
-        self.db.remove_stale_local(&live_paths)?;
-        for item in &items {
-            self.db.upsert_media(item)?;
-        }
-        Ok(())
-    }
-
     fn refresh_list(&mut self) {
         self.items = self.db.list(&self.filter).unwrap_or_default();
-        if self.selected >= self.items.len() {
-            self.selected = self.items.len().saturating_sub(1);
+        self.rebuild_tree();
+        let visible = self.visible_rows();
+        if self.selected >= visible.len() {
+            self.selected = visible.len().saturating_sub(1);
         }
     }
 
@@ -165,7 +206,6 @@ impl App {
         let result = self.driver_for(source).load_and_play(item);
         match result {
             Ok(()) => {
-                // Initial sync: best-effort; errors are non-fatal.
                 let mut pos = 0.0;
                 let mut dur = item.duration_secs as f64;
                 if let Ok(p) = self.driver_for(item.source_type.clone()).position() { pos = p; }
@@ -178,7 +218,6 @@ impl App {
             }
             Err(e) => {
                 self.status = format!("play failed: {}", e);
-                // Retain the clock but mark stopped so UI can still show.
                 self.current = None;
                 self.art_rx = None;
                 self.art_grid = None;
@@ -188,10 +227,41 @@ impl App {
     }
 
     pub fn play_selected(&mut self) {
-        if let Some(item) = self.items.get(self.selected).cloned() {
-            self.play_item(&item);
-        } else {
+        let rows = self.visible_rows();
+        let Some(row) = rows.get(self.selected) else {
             self.status = "no items to play".to_string();
+            return;
+        };
+        if row.kind == NodeKind::Track {
+            if let Some(idx) = row.item_idx {
+                if let Some(item) = self.items.get(idx).cloned() {
+                    self.play_item(&item);
+                    self.sync_selection_to_current();
+                }
+            }
+            return;
+        }
+        // Artist/Album: play the first track in the subtree.
+        if let Some(node) = self.find_node(&row.key) {
+            if let Some(idx) = node.first_track() {
+                if let Some(item) = self.items.get(idx).cloned() {
+                    self.play_item(&item);
+                    self.sync_selection_to_current();
+                }
+                return;
+            }
+        }
+        self.status = "nothing to play".to_string();
+    }
+
+    /// Keep the selection on the currently playing track (or its ancestors).
+    fn sync_selection_to_current(&mut self) {
+        let Some(cur) = self.current.clone() else { return; };
+        let visible = self.visible_rows();
+        if let Some(i) = visible.iter().position(|r| {
+            r.item_idx.map(|idx| self.items.get(idx).map(|it| it.id == cur.item.id).unwrap_or(false)).unwrap_or(false)
+        }) {
+            self.selected = i;
         }
     }
 
@@ -221,18 +291,24 @@ impl App {
 
     pub fn next_item(&mut self) {
         if self.items.is_empty() { return; }
-        self.selected = (self.selected + 1) % self.items.len();
-        if let Some(item) = self.items.get(self.selected).cloned() {
-            self.play_item(&item);
-        }
+        let pos = match &self.current {
+            Some(c) => self.items.iter().position(|i| i.id == c.item.id).unwrap_or(0),
+            None => 0,
+        };
+        let next = self.items[(pos + 1) % self.items.len()].clone();
+        self.play_item(&next);
+        self.sync_selection_to_current();
     }
 
     pub fn prev_item(&mut self) {
         if self.items.is_empty() { return; }
-        self.selected = (self.selected + self.items.len() - 1) % self.items.len();
-        if let Some(item) = self.items.get(self.selected).cloned() {
-            self.play_item(&item);
-        }
+        let pos = match &self.current {
+            Some(c) => self.items.iter().position(|i| i.id == c.item.id).unwrap_or(0),
+            None => 0,
+        };
+        let prev = self.items[(pos + self.items.len() - 1) % self.items.len()].clone();
+        self.play_item(&prev);
+        self.sync_selection_to_current();
     }
 
     /// Jump relative to estimated position.
@@ -253,7 +329,6 @@ impl App {
 
     // ---------- sync ----------
 
-    /// If the predictive clock needs a hard sync, start one.
     pub fn maybe_sync(&mut self) {
         if !self.clock.needs_sync() { return; }
         if self.sync_in_flight { return; }
@@ -261,7 +336,6 @@ impl App {
         self.sync_in_flight = true;
         match cur.item.source_type {
             SourceType::AppleMusic => {
-                // Slow path: run osascript on a background thread.
                 let (tx, rx) = channel();
                 self.sync_rx = Some(rx);
                 std::thread::spawn(move || {
@@ -274,7 +348,6 @@ impl App {
                 });
             }
             SourceType::Local => {
-                // Fast local path (mpv reads via stdin/stdout immediately).
                 self.sync_in_flight = false;
                 match self.mpv.position().and_then(|p| {
                     let d = self.mpv.duration().unwrap_or(0.0);
@@ -285,7 +358,7 @@ impl App {
                         self.clock.hard_sync(p, d);
                         if let Some(c) = self.current.as_mut() { c.paused = paused; }
                     }
-                    Err(_) => { /* keep predicated clock */ }
+                    Err(_) => { /* keep predictive clock */ }
                 }
             }
         }
@@ -316,12 +389,13 @@ impl App {
     // ---------- shared messages ----------
 
     pub fn poll_messages(&mut self) {
-        // indexer: drain all pending messages so status stays fresh
-        if let Some(rx) = self.index_rx.as_ref() {
+        // indexer: drain all pending messages
+        if self.index_rx.is_some() {
             loop {
-                match rx.try_recv() {
+                match self.index_rx.as_ref().unwrap().try_recv() {
                     Ok(IndexMsg::Status(s)) => { self.index_status = s; }
-                    Ok(msg) => {
+                    Ok(msg @ IndexMsg::Batch(_)) => self.handle_index_msg(msg),
+                    Ok(msg @ (IndexMsg::Done { .. } | IndexMsg::Failed(_))) => {
                         self.index_rx = None;
                         self.handle_index_msg(msg);
                         break;
@@ -346,7 +420,6 @@ impl App {
 
     // ---------- art pipeline ----------
 
-    /// Ensure the artwork for the current selection is rendering.
     pub fn ensure_art(&mut self, cols: u32, rows: u32) {
         let art_path = self.current.as_ref()
             .and_then(|c| c.item.art_path.clone());
@@ -358,9 +431,7 @@ impl App {
         if self.art_key.as_deref() == Some(key.as_str()) { return; }
         self.art_key = Some(key);
         match art_path {
-            Some(p) => {
-                self.art_rx = Some(spawn_render(p, cols, rows));
-            }
+            Some(p) => { self.art_rx = Some(spawn_render(p, cols, rows)); }
             None => {
                 self.art_rx = None;
                 self.art_grid = Some(placeholder_grid(cols, rows));
@@ -373,26 +444,41 @@ impl App {
     pub fn draw(&mut self, f: &mut Frame, _size_note: &str) {
         let area = f.area();
 
-        let top = Layout::default()
+        // Explicit fixed heights so the bottom row is never cut off.
+        let top_h: u16 = 1;
+        let gauge_h: u16 = 3;      // bordered gauge (1 content row)
+        let hints_h: u16 = 1;
+        let fixed = top_h + gauge_h + hints_h;
+        let main_h = area.height.saturating_sub(fixed).max(1);
+
+        let layout = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
-                Constraint::Length(1),
-                Constraint::Min(1),
-                Constraint::Length(2),
+                Constraint::Length(top_h),
+                Constraint::Length(main_h),
+                Constraint::Length(gauge_h),
+                Constraint::Length(hints_h),
             ])
             .split(area);
 
-        self.draw_top(f, top[0]);
-        self.draw_main(f, top[1]);
-        self.draw_bottom(f, top[2]);
+        self.draw_top(f, layout[0]);
+        self.draw_main(f, layout[1]);
+        self.draw_bottom_gauge(f, layout[2]);
+        self.draw_hints(f, layout[3]);
     }
 
     fn draw_top(&mut self, f: &mut Frame, area: Rect) {
         let status = if self.current.is_some() { " PLAYING" } else { " IDLE" };
+        let track_count = self.items.len();
+        let artist_count = self.tree.len();
+        let album_count: usize = self.tree.iter().map(|a| a.children.len()).sum();
+        let art_count = self.db.count_art().unwrap_or(0);
         let text = format!(
-            " hybrid-tui   {} items ({} art)   {}   [{}]{}",
-            self.items.len(),
-            self.db.count_art().unwrap_or(0),
+            " hybrid-tui   {} tracks · {} albums · {} artists · {} art   {}   [{}]{}",
+            track_count,
+            album_count,
+            artist_count,
+            art_count,
             if self.index_status.is_empty() { "—" } else { &self.index_status },
             self.filter_display(), status
         );
@@ -411,46 +497,79 @@ impl App {
     }
 
     fn draw_main(&mut self, f: &mut Frame, area: Rect) {
+        let left_w = ((area.width as u32 * 45) / 100).clamp(24, 60) as u16;
+        let right_w = area.width.saturating_sub(left_w);
         let cols = Layout::default()
             .direction(Direction::Horizontal)
-            .constraints([
-                Constraint::Percentage(42),
-                Constraint::Percentage(58),
-            ])
+            .constraints([Constraint::Length(left_w), Constraint::Length(right_w)])
             .split(area);
-
         self.draw_list(f, cols[0]);
         self.draw_right(f, cols[1]);
     }
 
     fn draw_list(&mut self, f: &mut Frame, area: Rect) {
+        let visible = self.visible_rows();
         let total = self.items.len();
-        let h = area.height.saturating_sub(2) as usize; // border
-        // scroll to keep selected visible
-        let mut start = if self.selected >= h { self.selected - h + 1 } else { 0 };
-        start = start.min(total.saturating_sub(h));
+        let h = area.height.saturating_sub(2) as usize; // borders
 
-        let playing_idx = self.current.as_ref()
-            .map(|c| self.items.iter().position(|it| it.id == c.item.id))
-            .flatten();
+        // Virtual scroll: render only the visible slice.
+        let mut start = 0usize;
+        if self.selected >= h {
+            start = self.selected - h + 1;
+        }
+        start = start.min(visible.len().saturating_sub(h));
+        let end = (start + h).min(visible.len());
+
+        let playing_id = self.current.as_ref().map(|c| c.item.id.clone());
         let mut lines: Vec<Line> = Vec::new();
-        for (i, item) in self.items[start.min(total)..].iter().enumerate() {
-            let idx = start + i;
-            let marker = if Some(idx) == playing_idx { marker_playing() } else { marker_none() };
-            let label = format!(
-                " {}{:<36} {}",
-                marker,
-                truncate_chars(&item.title, 36),
-                truncate_chars(&item.artist, 18),
-            );
-            let style = if idx == self.selected {
+        for (offset, row) in visible[start..end].iter().enumerate() {
+            let idx_in_view = start + offset;
+            let indent = "  ".repeat(row.depth);
+            let is_selected = idx_in_view == self.selected;
+
+            let playing = playing_id.as_ref().map(|pid| {
+                row.item_idx.map(|i| self.items.get(i).map(|it| &it.id == pid).unwrap_or(false)).unwrap_or(false)
+            }).unwrap_or(false);
+
+            let (text, style): (String, Style) = match row.kind {
+                NodeKind::Artist => {
+                    let caret = if row.collapsed { "▸" } else { "▾" };
+                    (
+                        format!("{}  {} ({})", caret, truncate_chars(&row.title, 26), row.track_count),
+                        Style::default().fg(Color::Rgb(200, 220, 255)).add_modifier(Modifier::BOLD),
+                    )
+                }
+                NodeKind::Album => {
+                    let caret = if row.collapsed { "▸" } else { "▾" };
+                    (
+                        format!("{}  {} ({})", caret, truncate_chars(&row.title, 24), row.track_count),
+                        Style::default().fg(Color::Rgb(190, 190, 205)),
+                    )
+                }
+                NodeKind::Track => {
+                    let marker = if playing { "▶" } else { " " };
+                    let dur = row.item_idx
+                        .and_then(|i| self.items.get(i))
+                        .map(|it| fmt_secs(it.duration_secs as f64))
+                        .unwrap_or_default();
+                    (
+                        format!("{} {}  {}", marker, truncate_chars(&row.title, 30), dur),
+                        if playing {
+                            Style::default().fg(Color::Rgb(255, 235, 170)).add_modifier(Modifier::BOLD)
+                        } else {
+                            Style::default().fg(Color::Rgb(170, 170, 178))
+                        },
+                    )
+                }
+            };
+            let style = if is_selected {
                 Style::default().fg(Color::Black).bg(Color::Rgb(80, 170, 255)).add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(Color::Rgb(200, 200, 205))
+                style
             };
-            lines.push(Line::from(Span::styled(label, style)));
+            lines.push(Line::from(Span::styled(format!("{} {}", indent, text), style)));
         }
-        let title = format!(" library ({}) ", total);
+        let title = format!(" library — {} tracks ", total);
         let widget = Paragraph::new(lines)
             .block(Block::default().borders(Borders::ALL).title(title).border_style(Style::default().fg(Color::Rgb(60, 60, 70))));
         f.render_widget(widget, area);
@@ -467,28 +586,22 @@ impl App {
 
         // --- art ---
         let art_area = rows[0];
-        let cols = art_area.width.saturating_sub(2).saturating_sub(2) as u32; // borders
-        let rows_count = art_area.height.saturating_sub(2).saturating_sub(1) as u32;
+        let cols = art_area.width.saturating_sub(2) as u32; // borders
+        let rows_count = art_area.height.saturating_sub(2) as u32;
         self.ensure_art(cols, rows_count);
 
         let mut art_lines: Vec<Line> = Vec::new();
         if let Some(grid) = &self.art_grid {
             let clip = rows_count as usize;
-            for (r, row) in grid.rows.iter().take(clip).enumerate() {
-                let _ = r;
+            for row in grid.rows.iter().take(clip) {
                 let mut spans: Vec<Span> = Vec::with_capacity(row.len());
-                for cell in row {
-                    let fg = Color::Rgb(cell.fg.0, cell.fg.1, cell.fg.2);
-                    let bg = Color::Rgb(cell.bg.0, cell.bg.1, cell.bg.2);
-                    let mut style = Style::default().fg(fg).bg(bg);
-                    if cell.fg == (0, 0, 0) && cell.bg == (0, 0, 0) {
-                        style = style.add_modifier(Modifier::DIM);
-                    }
-                    spans.push(Span::styled("▀", style));
+                for &(r, g, b) in row {
+                    let fg = Color::Rgb(r, g, b);
+                    spans.push(Span::styled("█", Style::default().fg(fg)));
                 }
                 art_lines.push(Line::from(spans));
             }
-            if grid.rows.is_empty() {
+            if art_lines.is_empty() {
                 art_lines.push(Line::from(Span::styled("(no art)", Style::default().fg(Color::Rgb(140, 140, 140)))));
             }
         } else {
@@ -534,33 +647,26 @@ impl App {
         let details_widget = Paragraph::new(lines)
             .block(Block::default().borders(Borders::ALL).title(" details ").border_style(Style::default().fg(Color::Rgb(60, 60, 70))));
         f.render_widget(details_widget, rows[1]);
-
-        // --- placeholder for selected row highlight text ---
-        let _ = f.area();
     }
 
-    fn draw_bottom(&mut self, f: &mut Frame, area: Rect) {
+    fn draw_bottom_gauge(&mut self, f: &mut Frame, area: Rect) {
         let pos = self.clock.estimated_position();
         let dur = self.clock.duration();
         let ratio = if dur > 0.0 { (pos / dur).clamp(0.0, 1.0) } else { 0.0 };
-
-        let top = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Length(1), Constraint::Length(1)])
-            .split(area);
-
         let bar = Gauge::default()
             .ratio(ratio)
             .style(Style::default().fg(Color::Rgb(80, 220, 160)))
             .label(if dur > 0.0 { format!(" {} / {}", fmt_secs(pos), fmt_secs(dur)) } else { "  0:00".to_string() })
             .block(Block::default().borders(Borders::ALL).border_style(Style::default().fg(Color::Rgb(60, 60, 70))));
-        f.render_widget(bar, top[0]);
+        f.render_widget(bar, area);
+    }
 
+    fn draw_hints(&mut self, f: &mut Frame, area: Rect) {
         let hints = Line::from(Span::styled(
-            " ↑/↓ select · ENTER play · SPACE pause · ←/→ seek 10s · N next · P prev · / filter · I re-index · R refresh · Q quit",
+            " ↑/↓ move · ←/→ collapse/expand · ENT play · SPACE pause · [/] seek · N/P track · / filter · i index · R refresh · Q quit",
             Style::default().fg(Color::Rgb(120, 120, 130)),
         ));
-        f.render_widget(Paragraph::new(hints), top[1]);
+        f.render_widget(Paragraph::new(hints), area);
     }
 
     // ---------- input ----------
@@ -582,18 +688,48 @@ impl App {
             return;
         }
 
+        let visible = self.visible_rows();
+        let selected_row = visible.get(self.selected).cloned();
+
         match key.code {
             crossterm::event::KeyCode::Char('q') => self.quit = true,
             crossterm::event::KeyCode::Char('c') => self.quit = true,
             crossterm::event::KeyCode::Down | crossterm::event::KeyCode::Char('j') => {
-                if self.selected < self.items.len().saturating_sub(1) { self.selected += 1; }
+                if self.selected < visible.len().saturating_sub(1) { self.selected += 1; }
             }
             crossterm::event::KeyCode::Up | crossterm::event::KeyCode::Char('k') => {
                 if self.selected > 0 { self.selected -= 1; }
             }
+            // Tree navigation
+            crossterm::event::KeyCode::Left | crossterm::event::KeyCode::Char('h') => {
+                if let Some(row) = selected_row {
+                    let is_parent = row.kind != NodeKind::Track;
+                    let has_children = is_parent && self.find_node(&row.key).map(|n| !n.children.is_empty()).unwrap_or(false);
+                    if is_parent && !row.collapsed && has_children {
+                        // collapse
+                        self.collapsed.insert(row.key.clone());
+                        self.refresh_list();
+                    } else {
+                        self.go_parent(&visible);
+                    }
+                }
+            }
+            crossterm::event::KeyCode::Right | crossterm::event::KeyCode::Char('l') => {
+                if let Some(row) = selected_row {
+                    let is_parent = row.kind != NodeKind::Track;
+                    if is_parent && row.collapsed {
+                        self.collapsed.remove(&row.key);
+                        self.refresh_list();
+                    } else if is_parent {
+                        // descend into subtree
+                        if self.selected < visible.len().saturating_sub(1) { self.selected += 1; }
+                    }
+                }
+            }
+            crossterm::event::KeyCode::Enter => self.play_selected(),
             crossterm::event::KeyCode::Char('i') | crossterm::event::KeyCode::Char('I') => {
-                if let Some((dirs, apple, limit, cache)) = self.index_config.clone() {
-                    self.start_index(dirs, apple, limit, cache);
+                if let Some((dirs, apple, cache)) = self.index_config.clone() {
+                    self.start_index(dirs, apple, cache);
                 } else {
                     self.status = "no index configuration".to_string();
                 }
@@ -602,20 +738,29 @@ impl App {
                 self.status = "refreshing library".to_string();
                 self.refresh_list();
             }
-            crossterm::event::KeyCode::Enter => self.play_selected(),
             crossterm::event::KeyCode::Char(' ') => self.toggle_pause(),
             crossterm::event::KeyCode::Char('n') | crossterm::event::KeyCode::Char('N') => self.next_item(),
             crossterm::event::KeyCode::Char('b') | crossterm::event::KeyCode::Char('p') => self.prev_item(),
-            crossterm::event::KeyCode::Left => self.seek_delta(-10.0),
-            crossterm::event::KeyCode::Right => self.seek_delta(10.0),
+            crossterm::event::KeyCode::Char('[') => self.seek_delta(-10.0),
+            crossterm::event::KeyCode::Char(']') => self.seek_delta(10.0),
             crossterm::event::KeyCode::Char('/') => { self.filter_mode = true; }
             _ => {}
         }
     }
-}
 
-fn marker_playing() -> &'static str { "▶" }
-fn marker_none() -> &'static str { " " }
+    /// Move selection up to the nearest ancestor row (or to the top).
+    fn go_parent(&mut self, visible: &[VisibleRow]) {
+        if self.selected == 0 { return; }
+        let target_depth = visible.get(self.selected).map(|r| r.depth).unwrap_or(0);
+        for i in (0..self.selected).rev() {
+            if visible[i].depth < target_depth {
+                self.selected = i;
+                return;
+            }
+        }
+        self.selected = 0;
+    }
+}
 
 fn source_label(s: SourceType) -> &'static str {
     match s {
