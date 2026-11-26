@@ -202,11 +202,17 @@ fn main() -> Result<()> {
         cfg.index_apple_music,
         cfg.art_cache_dir.clone(),
     ));
-    app.start_index(
-        cfg.local_dirs.clone(),
-        cfg.index_apple_music,
-        cfg.art_cache_dir.clone(),
-    );
+    if app.items.is_empty() {
+        // First launch (or empty cache): index immediately.
+        app.start_index(
+            cfg.local_dirs.clone(),
+            cfg.index_apple_music,
+            cfg.art_cache_dir.clone(),
+        );
+    } else {
+        app.index_status = "press i to re-index".to_string();
+        app.status = app.index_status.clone();
+    }
 
     let mut terminal = init_terminal()?;
     let result = run(&mut terminal, &mut app);
