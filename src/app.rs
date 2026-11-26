@@ -246,7 +246,21 @@ impl App {
 
     fn play_item(&mut self, item: &MediaItem) {
         self.record("play", &format!("target: {} | music_id: {:?}", item.title, item.music_id));
-        self.build_queue_for(&item.id);
+        // Build the queue only when the item isn't in the current queue —
+        // otherwise keep shuffle order and play history (next/prev/repeat
+        // were driven by the queue, which already knows the right position).
+        let in_queue = self.queue.as_ref()
+            .map(|q| q.items.iter().any(|it| it.id == item.id))
+            .unwrap_or(false);
+        if !in_queue {
+            self.build_queue_for(&item.id);
+        } else if let Some(q) = self.queue.as_mut() {
+            if q.current().map(|c| c.id.as_str()) != Some(item.id.as_str()) {
+                if let Some(p) = q.items.iter().position(|it| it.id == item.id) {
+                    q.pos = p;
+                }
+            }
+        }
         self.status = format!("loading {}", item.title);
         let source = item.source_type.clone();
         let result = self.driver_for(source).load_and_play(item);
