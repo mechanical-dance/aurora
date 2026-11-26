@@ -75,6 +75,14 @@ pub struct App {
     pub telemetry_path: std::path::PathBuf,
     pub quit: bool,
     pub index_config: Option<(Vec<PathBuf>, bool, PathBuf)>,
+    /// The active queue built from the visible song rows. None when nothing
+    /// is loaded or the visible list is empty.
+    pub queue: Option<crate::queue::Queue>,
+    /// Visualizer toggle: false = show artwork; true = aurora waves.
+    /// Defaults to on while playing.
+    pub show_visualizer: bool,
+    /// Start instant for the visualizer animation clock.
+    pub anim_start: std::time::Instant,
 }
 
 impl App {
@@ -109,6 +117,9 @@ impl App {
             telemetry_path: std::path::PathBuf::from("/dev/null"),
             index_config: None,
             quit: false,
+            queue: None,
+            show_visualizer: true,
+            anim_start: std::time::Instant::now(),
         };
         app.rebuild_view();
         app
@@ -206,8 +217,36 @@ impl App {
         }
     }
 
+    /// Used by --shot to exercise the playing pipeline without playing sound.
+    pub fn play_item_for_shot(&mut self, item: &MediaItem) {
+        self.build_queue_for(&item.id);
+    }
+
+    /// Build a queue from the currently visible song rows. `current_item_id`
+    /// is the track that was just pressed.
+    fn build_queue_for(&mut self, current_item_id: &str) {
+        let mut rows: Vec<MediaItem> = Vec::new();
+        let mut start = 0usize;
+        for row in self.view.iter() {
+            if row.kind != RowKind::Song { continue; }
+            if let Some(idx) = row.item_idx {
+                if let Some(it) = self.items.get(idx).cloned() {
+                    if it.id == current_item_id { start = rows.len(); }
+                    rows.push(it);
+                }
+            }
+        }
+        if rows.is_empty() {
+            // Fallback: queue = full library
+            rows = self.items.clone();
+            start = rows.iter().position(|it| it.id == current_item_id).unwrap_or(0);
+        }
+        self.queue = Some(crate::queue::Queue::new(rows, start));
+    }
+
     fn play_item(&mut self, item: &MediaItem) {
         self.record("play", &format!("target: {} | music_id: {:?}", item.title, item.music_id));
+        self.build_queue_for(&item.id);
         self.status = format!("loading {}", item.title);
         let source = item.source_type.clone();
         let result = self.driver_for(source).load_and_play(item);
@@ -330,6 +369,15 @@ impl App {
     }
 
     pub fn next_item(&mut self) {
+        if let Some(q) = self.queue.as_mut() {
+            if let Some(item) = q.next() {
+                let item = item.clone();
+                self.play_item(&item);
+                self.sync_selection_to_current();
+            }
+            return;
+        }
+        // Fallback: no queue — wrap through full library
         if self.items.is_empty() { return; }
         let pos = match &self.current {
             Some(c) => self.items.iter().position(|i| i.id == c.item.id).unwrap_or(0),
@@ -341,6 +389,14 @@ impl App {
     }
 
     pub fn prev_item(&mut self) {
+        if let Some(q) = self.queue.as_mut() {
+            if let Some(item) = q.prev() {
+                let item = item.clone();
+                self.play_item(&item);
+                self.sync_selection_to_current();
+            }
+            return;
+        }
         if self.items.is_empty() { return; }
         let pos = match &self.current {
             Some(c) => self.items.iter().position(|i| i.id == c.item.id).unwrap_or(0),
@@ -349,6 +405,26 @@ impl App {
         let prev = self.items[(pos + self.items.len() - 1) % self.items.len()].clone();
         self.play_item(&prev);
         self.sync_selection_to_current();
+    }
+
+    /// Toggle shuffle on the active queue.
+    pub fn toggle_shuffle(&mut self) {
+        if let Some(q) = self.queue.as_mut() {
+            q.toggle_shuffle();
+            self.status = format!("queue: {}", q.label());
+        } else {
+            self.status = "nothing loaded".to_string();
+        }
+    }
+
+    /// Cycle repeat mode on the active queue.
+    pub fn cycle_repeat(&mut self) {
+        if let Some(q) = self.queue.as_mut() {
+            q.cycle_repeat();
+            self.status = format!("repeat: {}", q.repeat.label());
+        } else {
+            self.status = "nothing loaded".to_string();
+        }
     }
 
     /// Jump relative to estimated position.
@@ -468,6 +544,19 @@ impl App {
     }
 
     /// Handle the deferred play-confirmation after load_and_play.
+    /// Auto-advance at track end.
+    fn auto_advance_if_needed(&mut self) {
+        let (paused, dur, pos) = match &self.current {
+            Some(c) => (c.paused, self.clock.duration(), self.clock.estimated_position()),
+            None => return,
+        };
+        if paused || dur <= 0.0 { return; }
+        if pos >= dur - 0.4 {
+            // Avoid double auto-advance: next_item will reset the clock.
+            self.next_item();
+        }
+    }
+
     fn poll_confirm(&mut self) {
         let Some(rx) = self.confirm_rx.as_ref() else { return; };
         let Ok(msg) = rx.try_recv() else { return; };
@@ -676,7 +765,6 @@ impl App {
                 Style::default().fg(Color::Rgb(140, 140, 155))
             };
             let text_w = truncate_to_width(&text, area.width.saturating_sub(4));
-            let marker = if active { "▶" } else { "·" };
             let marker_style = if active {
                 Style::default().fg(Color::Rgb(80, 200, 255)).add_modifier(Modifier::BOLD)
             } else {
@@ -691,6 +779,13 @@ impl App {
             truncate_to_width(&format!(" sort: {}", self.sort_label()), area.width.saturating_sub(2)),
             Style::default().fg(Color::Rgb(110, 110, 120)),
         )));
+        if let Some(q) = &self.queue {
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                truncate_to_width(&format!(" queue: {}", q.label()), area.width.saturating_sub(2)),
+                Style::default().fg(Color::Rgb(80, 200, 255)),
+            )));
+        }
         if let Some(drill) = &self.nav.drill {
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
@@ -796,42 +891,50 @@ impl App {
             ])
             .split(area);
 
-        // --- art ---
+        // --- art / visualizer ---
         let art_area = rows[0];
-        let cols = art_area.width.saturating_sub(2) as u32; // borders
-        let rows_count = art_area.height.saturating_sub(2) as u32;
-        self.ensure_art(cols, rows_count);
+        let is_playing = self.current.as_ref().map(|c| !c.paused).unwrap_or(false);
+        let show_vis = self.show_visualizer
+            && self.current.is_some();
 
-        let mut art_lines: Vec<Line> = Vec::new();
-        if let Some(grid) = &self.art_grid {
-            let clip = rows_count as usize;
-            for row in grid.rows.iter().take(clip) {
-                let mut spans: Vec<Span> = Vec::with_capacity(row.len());
-                for &(r, g, b) in row {
-                    let fg = Color::Rgb(r, g, b);
-                    spans.push(Span::styled("█", Style::default().fg(fg)));
-                }
-                art_lines.push(Line::from(spans));
-            }
-            if art_lines.is_empty() {
-                art_lines.push(Line::from(Span::styled("(no art)", Style::default().fg(Color::Rgb(140, 140, 140)))));
-            }
-        } else if self.art_rx.is_some() {
-            art_lines.push(Line::from(Span::styled(" (loading art…)", Style::default().fg(Color::Rgb(140, 140, 140)))));
+        if show_vis {
+            self.draw_visualizer(f, art_area, is_playing);
         } else {
-            art_lines.push(Line::from(Span::styled(" (artwork omitted · nothing playing)", Style::default().fg(Color::Rgb(140, 140, 140)))));
-        }
+            let cols = art_area.width.saturating_sub(2) as u32; // borders
+            let rows_count = art_area.height.saturating_sub(2) as u32;
+            self.ensure_art(cols, rows_count);
 
-        let art_title = self.current.as_ref()
-            .map(|c| {
-                let t = if !c.item.title.trim().is_empty() { c.item.title.clone() } else { "artwork".to_string() };
-                truncate_to_width(&t, art_area.width.saturating_sub(10))
-            })
-            .unwrap_or_else(|| "no artwork".to_string());
-        let art_title = truncate_to_width(&art_title, art_area.width.saturating_sub(10));
-        let art_widget = Paragraph::new(art_lines)
-            .block(Block::default().borders(Borders::ALL).title(format!(" art ▸ {} ", art_title)).border_style(Style::default().fg(Color::Rgb(60, 60, 70))));
-        f.render_widget(art_widget, art_area);
+            let mut art_lines: Vec<Line> = Vec::new();
+            if let Some(grid) = &self.art_grid {
+                let clip = rows_count as usize;
+                for row in grid.rows.iter().take(clip) {
+                    let mut spans: Vec<Span> = Vec::with_capacity(row.len());
+                    for &(r, g, b) in row {
+                        let fg = Color::Rgb(r, g, b);
+                        spans.push(Span::styled("█", Style::default().fg(fg)));
+                    }
+                    art_lines.push(Line::from(spans));
+                }
+                if art_lines.is_empty() {
+                    art_lines.push(Line::from(Span::styled("(no art)", Style::default().fg(Color::Rgb(140, 140, 140)))));
+                }
+            } else if self.art_rx.is_some() {
+                art_lines.push(Line::from(Span::styled(" (loading art…)", Style::default().fg(Color::Rgb(140, 140, 140)))));
+            } else {
+                art_lines.push(Line::from(Span::styled(" (artwork omitted · nothing playing)", Style::default().fg(Color::Rgb(140, 140, 140)))));
+            }
+
+            let art_title = self.current.as_ref()
+                .map(|c| {
+                    let t = if !c.item.title.trim().is_empty() { c.item.title.clone() } else { "artwork".to_string() };
+                    truncate_to_width(&t, art_area.width.saturating_sub(10))
+                })
+                .unwrap_or_else(|| "no artwork".to_string());
+            let art_title = truncate_to_width(&art_title, art_area.width.saturating_sub(10));
+            let art_widget = Paragraph::new(art_lines)
+                .block(Block::default().borders(Borders::ALL).title(format!(" art ▸ {} ", art_title)).border_style(Style::default().fg(Color::Rgb(60, 60, 70))));
+            f.render_widget(art_widget, art_area);
+        }
 
         // --- details ---
         let mut lines: Vec<Line> = Vec::new();
@@ -871,6 +974,120 @@ impl App {
         let details_widget = Paragraph::new(lines)
             .block(Block::default().borders(Borders::ALL).title(" details ").border_style(Style::default().fg(Color::Rgb(60, 60, 70))));
         f.render_widget(details_widget, rows[1]);
+    }
+
+
+    /// Animated aurora ribbons in the art pane: a living gradient sweep with
+    /// faint twinkling stars. Frozen and dim while paused.
+    fn draw_visualizer(&self, f: &mut Frame, area: Rect, playing: bool) {
+        let cols = area.width.saturating_sub(2) as usize;
+        let rows = area.height.saturating_sub(2) as usize;
+        if cols == 0 || rows == 0 { return; }
+
+        let t = if playing {
+            self.anim_start.elapsed().as_secs_f64() * 1.4
+        } else {
+            1.8 // frozen phase
+        };
+        let dim: f64 = if playing { 1.0 } else { 0.45 };
+
+        let outer = Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(Color::Rgb(60, 60, 70)));
+        f.render_widget(outer, area);
+
+        let bg = Color::Rgb(11, 14, 24);
+        let inner = Rect {
+            x: area.x + 1,
+            y: area.y + 1,
+            width: area.width.saturating_sub(2),
+            height: area.height.saturating_sub(2),
+        };
+        f.render_widget(ratatui::widgets::Clear, inner);
+
+        let stars: Vec<(usize, usize, u64)> = {
+            let mut v = Vec::new();
+            let n = (cols * rows / 6).max(1);
+            for i in 0..n as u64 {
+                let seed = i.wrapping_mul(2_654_435_761).wrapping_add(123_456_789);
+                let xx = (seed % cols as u64) as usize;
+                let yy = ((seed / 7) % rows as u64) as usize;
+                v.push((xx, yy, seed));
+            }
+            v
+        };
+
+        let mut lines: Vec<Line> = Vec::new();
+        for y in 0..rows {
+            let mut spans: Vec<Span> = Vec::with_capacity(cols);
+            for x in 0..cols {
+                let mut r = 0u8; let mut g = 0u8; let mut b = 0u8;
+                let mut bg_override = bg;
+
+                for &(sx, sy, _seed) in stars.iter() {
+                    if sx == x && sy == y {
+                        let tw = (t * 0.7 + x as f64 * 0.3 + y as f64 * 0.15).sin().abs();
+                        let bright = (35.0 + tw * 75.0) as f64 * dim;
+                        r = bright.min(255.0) as u8;
+                        g = (bright * 1.1).min(255.0) as u8;
+                        b = (bright * 1.4).min(255.0) as u8;
+                        break;
+                    }
+                }
+
+                // aurora ribbons: 3 bands
+                let mut intensity = 0.0f64;
+                let mut rr = 0.0f64; let mut gg = 0.0f64; let mut bb = 0.0f64;
+                for band in 0..3i32 {
+                    let phase = t * (0.5 + band as f64 * 0.33) + band as f64 * 1.7;
+                    let amp = rows as f64 * (0.18 + band as f64 * 0.12);
+                    let freq = 0.16 + band as f64 * 0.05;
+                    let center = rows as f64 / 2.0 + (band as f64 - 1.0) * 2.0;
+                    let wave = center - amp * (x as f64 * freq + phase).sin();
+                    let d = (y as f64 - wave).abs();
+                    let sigma = 1.6 + band as f64 * 0.8;
+                    let i = (-(d * d) / (2.0 * sigma * sigma)).exp();
+                    let color = match band {
+                        0 => (60.0, 255.0, 130.0),
+                        1 => (90.0, 180.0, 255.0),
+                        _ => (220.0, 120.0, 255.0),
+                    };
+                    intensity += i;
+                    rr += color.0 * i;
+                    gg += color.1 * i;
+                    bb += color.2 * i;
+                }
+                if intensity > 0.08 {
+                    let inv = 1.0 / intensity.max(0.0001);
+                    let norm = (intensity.min(1.4) / 1.4) * dim;
+                    let cr = (rr * inv * norm * 1.4).min(255.0) as u8;
+                    let cg = (gg * inv * norm * 1.4).min(255.0) as u8;
+                    let cb = (bb * inv * norm * 1.4).min(255.0) as u8;
+                    r = cr; g = cg; b = cb;
+                    bg_override = Color::Rgb((cr / 4).max(1), (cg / 4).max(1), (cb / 3).max(1));
+                }
+
+                spans.push(Span::styled("█", Style::default().fg(Color::Rgb(r, g, b)).bg(bg_override)));
+            }
+            lines.push(Line::from(spans));
+        }
+        let inner_widget = Paragraph::new(lines);
+        f.render_widget(inner_widget, inner);
+
+        // overlay a small mode chip in the top border
+        let mode = if playing { " aurora ▶ " } else { " aurora ❚❚ " };
+        let title_area = Rect {
+            x: area.x + 1,
+            y: area.y,
+            width: area.width.saturating_sub(2),
+            height: 1,
+        };
+        let title = Paragraph::new(Line::from(Span::styled(
+            mode,
+            Style::default().fg(Color::Rgb(150, 230, 180)).add_modifier(Modifier::BOLD),
+        )))
+        .style(Style::default().bg(bg));
+        f.render_widget(title, title_area);
     }
 
     fn draw_bottom_gauge(&mut self, f: &mut Frame, area: Rect) {
@@ -913,7 +1130,7 @@ impl App {
 
     fn draw_hints(&mut self, f: &mut Frame, area: Rect) {
         let hints = Line::from(Span::styled(
-            truncate_to_width(" ↑/↓ move · ←/→ section · ENT play · s sort · / search · SPACE pause · [/] seek · N/P track · i index · Q quit", area.width),
+            truncate_to_width(" ↑/↓ move · ←/→ section · ENT play · s sort · S shuffle · R repeat · / search · SPACE pause · [/] seek · N/P track · i index · Q quit", area.width),
             Style::default().fg(Color::Rgb(120, 120, 130)),
         ));
         f.render_widget(Paragraph::new(hints), area);
@@ -1023,6 +1240,9 @@ impl App {
             crossterm::event::KeyCode::Char(' ') => self.toggle_pause(),
             crossterm::event::KeyCode::Char('n') | crossterm::event::KeyCode::Char('N') => self.next_item(),
             crossterm::event::KeyCode::Char('b') | crossterm::event::KeyCode::Char('p') => self.prev_item(),
+            crossterm::event::KeyCode::Char('S') => self.toggle_shuffle(),
+            crossterm::event::KeyCode::Char('R') => self.cycle_repeat(),
+            crossterm::event::KeyCode::Char('v') => { self.show_visualizer = !self.show_visualizer; }
             crossterm::event::KeyCode::Char('[') => self.seek_delta(-10.0),
             crossterm::event::KeyCode::Char(']') => self.seek_delta(10.0),
             _ => {}

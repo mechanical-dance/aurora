@@ -7,6 +7,7 @@ mod driver;
 mod indexer;
 mod nav;
 mod models;
+mod queue;
 mod orchestrator;
 
 use std::time::Duration;
@@ -86,6 +87,9 @@ fn run_shot(cfg: &Config) -> Result<()> {
     if let Some(item) = pick {
         app.clock.on_load(0.0, item.duration_secs.max(1) as f64);
         app.current = Some(crate::app::CurrentPlay { item: item.clone(), paused: false });
+        app.rebuild_view();
+        // queue built from visible song rows
+        app.play_item_for_shot(&item);
     }
     app.ensure_art(44, 16);
     app.poll_messages();
