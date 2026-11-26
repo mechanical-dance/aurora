@@ -27,7 +27,7 @@ pub enum IndexMsg {
 
 /// One-shot message from the background sync thread.
 pub enum SyncMsg {
-    Done(f64, f64, bool),
+    Done(f64, f64, bool, String),
     Failed(String),
 }
 
@@ -367,7 +367,7 @@ impl App {
                 std::thread::spawn(move || {
                     let r = apple_sync_query();
                     let msg = match r {
-                        Ok((p, d, st)) => SyncMsg::Done(p, d, st),
+                        Ok((p, d, paused, state)) => SyncMsg::Done(p, d, paused, state),
                         Err(e) => SyncMsg::Failed(e),
                     };
                     let _ = tx.send(msg);
@@ -394,11 +394,17 @@ impl App {
         if let Some(rx) = self.sync_rx.as_ref() {
             if let Ok(msg) = rx.try_recv() {
                 match msg {
-                    SyncMsg::Done(p, d, paused) => {
+                    SyncMsg::Done(p, d, paused, state) => {
                         self.clock.hard_sync(p, d);
                         if let Some(cur) = self.current.as_mut() {
                             cur.paused = paused;
                             self.clock.set_running(!paused);
+                        }
+                        // If Music says stopped, the belief is stale — stop claiming
+                        // we're playing something.
+                        if state == "stopped" {
+                            self.current = None;
+                            self.status = "stopped".to_string();
                         }
                         self.sync_in_flight = false;
                     }
@@ -983,7 +989,7 @@ fn apple_state_query() -> Result<(f64, f64, String), String> {
 }
 
 /// Background osascript query for Apple Music state (no shared driver state).
-fn apple_sync_query() -> Result<(f64, f64, bool), String> {
+fn apple_sync_query() -> Result<(f64, f64, bool, String), String> {
     // Note: "set st to player state" is a syntax error (-2741) — inline it.
     // Also tolerate the "no current track" case from a stopped player.
     let script = "tell application \"Music\"
@@ -1010,8 +1016,9 @@ fn apple_sync_query() -> Result<(f64, f64, bool), String> {
     let d = if parts[1] == "missing value" { "0" } else { parts[1] };
     let p: f64 = p.parse().map_err(|_| "parse pos".to_string())?;
     let d: f64 = d.parse().map_err(|_| "parse dur".to_string())?;
-    let paused = parts[2] != "playing";
-    Ok((p, d, paused))
+    let st = parts[2].to_string();
+    let paused = st != "playing";
+    Ok((p, d, paused, st))
 }
 
 #[cfg(test)]
