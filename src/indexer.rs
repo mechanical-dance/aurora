@@ -69,12 +69,16 @@ fn probe_file(path: &Path) -> Result<(String, String, String, i64)> {
 }
 
 /// Extract embedded artwork to the cache dir. Returns art path or None.
+///
+/// The cache key is derived from (path, mtime, size) so two files that happen
+/// to share a filename (e.g. every "01 Intro.mp3" in a collection) never
+/// collide, and a changed file gets a fresh cache entry.
 fn extract_art(path: &Path, cache_dir: &Path) -> Option<PathBuf> {
-    let stem = path
-        .file_name().and_then(|s| s.to_str()).unwrap_or("art");
+    let meta = std::fs::metadata(path).ok()?;
+    let key = art_cache_key(path, &meta);
     let out_dir = cache_dir.to_path_buf();
     let _ = std::fs::create_dir_all(&out_dir);
-    let out = out_dir.join(format!("{}.jpg", sanitize(stem)));
+    let out = out_dir.join(format!("{}.jpg", key));
     let status = std::process::Command::new("ffmpeg")
         .args(["-y", "-i", &path.to_string_lossy(), "-an",
                "-vcodec", "copy", "-f", "image2",
@@ -88,8 +92,18 @@ fn extract_art(path: &Path, cache_dir: &Path) -> Option<PathBuf> {
     }
 }
 
-fn sanitize(s: &str) -> String {
-    s.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
+/// FNV-1a over (path, modified-time nanos, size) — deterministic, no deps.
+fn art_cache_key(path: &Path, meta: &std::fs::Metadata) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    let mut mix = |b: u8| { h = (h ^ b as u64).wrapping_mul(0x100000001b3); };
+    for b in path.to_string_lossy().as_bytes() { mix(*b); }
+    let mtime = meta.modified().ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    for b in mtime.to_le_bytes() { mix(b); }
+    for b in meta.len().to_le_bytes() { mix(b); }
+    format!("{:016x}", h)
 }
 
 /// Build a MediaItem for a local file (metadata + art).
