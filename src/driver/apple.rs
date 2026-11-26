@@ -28,16 +28,24 @@ impl Driver for AppleDriver {
     fn name(&self) -> &'static str { "apple_music (osascript)" }
 
     fn load_and_play(&mut self, item: &crate::models::MediaItem) -> Result<()> {
-        // Find & play the track by name+artist via AppleScript.
+        // Prefer the precise track-id reference; fall back to a name search.
+        // `set current track to <track>` errors out in this Music.app
+        // version, so we use `play track ...` directly.
+        match &item.music_id {
+            Some(id) => {
+                let id = id.trim();
+                if !id.is_empty() {
+                    osascript(&format!("tell application \"Music\" to play track id {}", id))?;
+                    self.last_path = item.file_path.clone();
+                    return Ok(());
+                }
+            }
+            None => {}
+        }
         let title = item.title.replace('\\', "\\\\").replace('"', "\\\"");
-        let artist = item.artist.replace('\\', "\\\\").replace('"', "\\\"");
         let script = format!(
-            "tell application \"Music\"
-              set t to first track of (every track whose name is \"{}\" and artist is \"{}\")
-              set current track to t
-              play
-            end tell",
-            title, artist
+            "tell application \"Music\" to play track \"{}\"",
+            title
         );
         osascript(&script)?;
         self.last_path = item.file_path.clone();

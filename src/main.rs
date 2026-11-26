@@ -5,7 +5,7 @@ mod db;
 mod log;
 mod driver;
 mod indexer;
-mod tree;
+mod nav;
 mod models;
 mod orchestrator;
 
@@ -30,16 +30,18 @@ fn print_usage() {
     );
 }
 
-fn parse_args() -> Result<(Config, bool, bool, bool, bool)> {
+fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool)> {
     let mut selftest = false;
     let mut no_apple = false;
     let mut draw_once = false;
     let mut mpv_smoke = false;
+    let mut headless_index = false;
     let mut dirs: Option<Vec<std::path::PathBuf>> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--selftest" => selftest = true,
+            "--index" => headless_index = true,
             "--draw-once" => draw_once = true,
             "--mpv-smoke" => mpv_smoke = true,
             "--no-apple" => no_apple = true,
@@ -64,7 +66,7 @@ fn parse_args() -> Result<(Config, bool, bool, bool, bool)> {
     let mut cfg = Config::load()?;
     if no_apple { cfg.index_apple_music = false; }
     if let Some(d) = dirs { cfg.local_dirs = d; }
-    Ok((cfg, selftest, no_apple, draw_once, mpv_smoke))
+    Ok((cfg, selftest, no_apple, draw_once, mpv_smoke, headless_index))
 }
 
 fn headless_selftest(cfg: &Config) -> Result<()> {
@@ -109,6 +111,55 @@ fn headless_selftest(cfg: &Config) -> Result<()> {
 
 /// Headless driver smoke test: load the first audio file, probe state, pause,
 /// resume, seek, stop. Prints PASS/FAIL lines and returns Ok(()).
+fn run_headless_index(cfg: &Config) -> Result<()> {
+    let mut db = Db::open(&cfg.db_path)?;
+    println!("headless re-index");
+    println!("  db: {}", cfg.db_path.display());
+    println!("  local dirs: {}", cfg.local_dirs.len());
+    println!("  apple: {}", cfg.index_apple_music);
+
+    // Fresh apple cache: drop old apple rows so deleted tracks don't linger.
+    if cfg.index_apple_music {
+        let old = db.delete_source(models::SourceType::AppleMusic)?;
+        println!("  removed {} old apple rows", old);
+    }
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let cache_dir = cfg.art_cache_dir.clone();
+    let dirs = cfg.local_dirs.clone();
+    let apple = cfg.index_apple_music;
+    let handle = std::thread::spawn(move || {
+        indexer::run_index(dirs, apple, cache_dir, Some(tx))
+    });
+    let mut live_paths: std::collections::HashSet<std::path::PathBuf> = std::collections::HashSet::new();
+    let mut apple_items = 0usize;
+    loop {
+        match rx.recv_timeout(std::time::Duration::from_secs(300)) {
+            Ok(ev) => match ev {
+                indexer::IndexEvent::Batch(items) => {
+                    for item in &items {
+                        let _ = db.upsert_media(item);
+                    }
+                    apple_items += items.iter().filter(|i| matches!(i.source_type, models::SourceType::AppleMusic)).count();
+                }
+                indexer::IndexEvent::Status(s) => println!("  {}", s),
+                indexer::IndexEvent::Done { live_paths: lp } => {
+                    live_paths = lp;
+                    break;
+                }
+            },
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    handle.join().unwrap()?;
+    let stale = db.remove_stale_local(&live_paths)?;
+    println!("  removed {} stale local rows", stale);
+    println!("  apple items indexed this run: {}", apple_items);
+    println!("index OK");
+    Ok(())
+}
+
 fn run_mpv_smoke(cfg: &Config) -> Result<()> {
     let mut files = indexer::find_local_files(&cfg.local_dirs);
     files.retain(|f| {
@@ -157,9 +208,12 @@ fn run_mpv_smoke(cfg: &Config) -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    let (cfg, selftest, _no_apple, draw_once, mpv_smoke) = parse_args()?;
+    let (cfg, selftest, _no_apple, draw_once, mpv_smoke, headless_index) = parse_args()?;
     if selftest {
         return headless_selftest(&cfg);
+    }
+    if headless_index {
+        return run_headless_index(&cfg);
     }
     if mpv_smoke {
         return run_mpv_smoke(&cfg);

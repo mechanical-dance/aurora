@@ -16,7 +16,7 @@ use crate::driver::{apple::AppleDriver, local::MpvDriver, Driver};
 use crate::indexer;
 use crate::models::{MediaItem, SourceType};
 use crate::orchestrator::PredictiveClock;
-use crate::tree::{self, NodeKind, TreeNode, VisibleRow};
+use crate::nav::{self, Drill, Nav, RowKind, Section, ViewRow};
 
 pub enum IndexMsg {
     Status(String),
@@ -40,10 +40,9 @@ pub(crate) struct CurrentPlay {
 pub struct App {
     pub db: Db,
     pub items: Vec<MediaItem>,
-    pub tree: Vec<TreeNode>,
-    pub collapsed: HashSet<String>,
-    pub filter: String,
-    pub filter_mode: bool,
+    pub nav: Nav,
+    pub search_mode: bool,
+    pub view: Vec<ViewRow>,
     pub selected: usize,
     pub current: Option<CurrentPlay>,
     pub clock: PredictiveClock,
@@ -74,10 +73,9 @@ impl App {
         let mut app = App {
             db,
             items,
-            tree: Vec::new(),
-            collapsed: HashSet::new(),
-            filter: String::new(),
-            filter_mode: false,
+            nav: Nav::default(),
+            search_mode: false,
+            view: Vec::new(),
             selected: 0,
             current: None,
             clock: PredictiveClock::new(sync_interval_secs),
@@ -96,28 +94,16 @@ impl App {
             index_config: None,
             quit: false,
         };
-        app.rebuild_tree();
+        app.rebuild_view();
         app
     }
 
-    /// Attach the built tree to the item list.
-    pub fn rebuild_tree(&mut self) {
-        self.tree = tree::build_tree(&self.items);
-    }
-
-    fn visible_rows(&self) -> Vec<VisibleRow> {
-        tree::visible_rows(&self.tree, &self.collapsed)
-    }
-
-    fn find_node(&self, key: &str) -> Option<&TreeNode> {
-        let mut found = None;
-        fn walk<'a>(node: &'a TreeNode, key: &str, found: &mut Option<&'a TreeNode>) {
-            if found.is_some() { return; }
-            if node.key == key { *found = Some(node); return; }
-            for c in &node.children { walk(c, key, found); }
+    /// Recompute the section view from the items + nav state.
+    pub fn rebuild_view(&mut self) {
+        self.view = nav::view(&self.items, &self.nav);
+        if self.selected >= self.view.len() {
+            self.selected = self.view.len().saturating_sub(1);
         }
-        for n in &self.tree { walk(n, key, &mut found); }
-        found
     }
 
     // ---------- indexer ----------
@@ -191,12 +177,8 @@ impl App {
     }
 
     fn refresh_list(&mut self) {
-        self.items = self.db.list(&self.filter).unwrap_or_default();
-        self.rebuild_tree();
-        let visible = self.visible_rows();
-        if self.selected >= visible.len() {
-            self.selected = visible.len().saturating_sub(1);
-        }
+        self.items = self.db.list("").unwrap_or_default();
+        self.rebuild_view();
     }
 
     // ---------- playback ----------
@@ -235,38 +217,47 @@ impl App {
     }
 
     pub fn play_selected(&mut self) {
-        let rows = self.visible_rows();
-        let Some(row) = rows.get(self.selected) else {
-            self.status = "no items to play".to_string();
+        let Some(row) = self.view.get(self.selected).cloned() else {
+            self.status = "nothing to play".to_string();
             return;
         };
-        if row.kind == NodeKind::Track {
-            if let Some(idx) = row.item_idx {
-                if let Some(item) = self.items.get(idx).cloned() {
-                    self.play_item(&item);
-                    self.sync_selection_to_current();
+        match row.kind {
+            RowKind::Song => {
+                if let Some(idx) = row.item_idx {
+                    if let Some(item) = self.items.get(idx).cloned() {
+                        self.play_item(&item);
+                        self.sync_selection_to_current();
+                    }
                 }
             }
-            return;
-        }
-        // Artist/Album: play the first track in the subtree.
-        if let Some(node) = self.find_node(&row.key) {
-            if let Some(idx) = node.first_track() {
-                if let Some(item) = self.items.get(idx).cloned() {
-                    self.play_item(&item);
-                    self.sync_selection_to_current();
+            RowKind::Artist | RowKind::Album => {
+                if let Some(drill) = row.drill.clone() {
+                    self.nav.section = match drill {
+                        Drill::Artist(_) => Section::Artists,
+                        Drill::Album(_) => Section::Albums,
+                    };
+                    self.nav.drill = Some(drill);
+                    self.nav.search.clear();
+                    self.search_mode = false;
+                    self.rebuild_view();
+                    self.selected = 0;
                 }
-                return;
+            }
+            RowKind::Header => {
+                if self.nav.drill.is_some() {
+                    self.nav.drill = None;
+                    self.rebuild_view();
+                    self.selected = 0;
+                }
             }
         }
-        self.status = "nothing to play".to_string();
     }
 
-    /// Keep the selection on the currently playing track (or its ancestors).
+    
+    /// Keep the selection on the currently playing track (Song row).
     fn sync_selection_to_current(&mut self) {
         let Some(cur) = self.current.clone() else { return; };
-        let visible = self.visible_rows();
-        if let Some(i) = visible.iter().position(|r| {
+        if let Some(i) = self.view.iter().position(|r| {
             r.item_idx.map(|idx| self.items.get(idx).map(|it| it.id == cur.item.id).unwrap_or(false)).unwrap_or(false)
         }) {
             self.selected = i;
@@ -467,7 +458,7 @@ impl App {
                 ])
                 .split(area);
             self.draw_top(f, layout[0]);
-            self.draw_list(f, layout[1]);
+            self.draw_main(f, layout[1]);
             self.draw_hints(f, layout[2]);
             return;
         }
@@ -498,47 +489,127 @@ impl App {
     fn draw_top(&mut self, f: &mut Frame, area: Rect) {
         let status = if self.current.is_some() { " PLAYING" } else { " IDLE" };
         let track_count = self.items.len();
-        let artist_count = self.tree.len();
-        let album_count: usize = self.tree.iter().map(|a| a.children.len()).sum();
+        let mut artists = std::collections::HashSet::new();
+        let mut albums = std::collections::HashSet::new();
+        for it in &self.items {
+            if !it.artist.trim().is_empty() { artists.insert(it.artist.trim().to_lowercase()); }
+            if !it.album.trim().is_empty() { albums.insert(it.album.trim().to_lowercase()); }
+        }
+        let artist_count = artists.len();
+        let album_count = albums.len();
         let art_count = self.db.count_art().unwrap_or(0);
+        let section_bit = if self.nav.search.is_empty() {
+            format!("{} [{}]", self.nav.section.label(), self.sort_label())
+        } else {
+            "search".to_string()
+        };
         let text = format!(
-            " hybrid-tui   {} tracks · {} albums · {} artists · {} art   {}   [{}]{}",
+            " hybrid-tui   {} tracks · {} artists · {} albums · {} art   {}   {}{}",
             track_count,
-            album_count,
             artist_count,
+            album_count,
             art_count,
             if self.index_status.is_empty() { "—" } else { &self.index_status },
-            self.filter_display(), status
+            section_bit, status
         );
         let text = truncate_to_width(&text, area.width);
         let line = Line::from(Span::styled(text, Style::default().fg(Color::Rgb(220, 220, 230)).add_modifier(Modifier::BOLD)));
         f.render_widget(Paragraph::new(line).block(Block::default().borders(Borders::BOTTOM).border_style(Style::default().fg(Color::Rgb(70, 70, 80)))), area);
     }
 
-    fn filter_display(&self) -> String {
-        if self.filter_mode {
-            format!("/{}_", self.filter)
-        } else if self.filter.is_empty() {
-            "/".to_string()
-        } else {
-            format!("/{}", self.filter)
+    fn sort_label(&self) -> String {
+        match self.nav.section {
+            Section::Songs => self.nav.song_sort.label().to_string(),
+            Section::Artists => self.nav.artists_sort.label().to_string(),
+            Section::Albums => self.nav.albums_sort.label().to_string(),
         }
     }
 
     fn draw_main(&mut self, f: &mut Frame, area: Rect) {
-        let left_w = (((area.width as u32 * 45) / 100) as u16).clamp(20, 60).min(area.width.saturating_sub(20));
-        let right_w = area.width.saturating_sub(left_w);
+        // Hand layout: compact mode shows list only; otherwise a sidebar
+        // (sections) followed by the list, then the art/details column.
+        let compact = area.width < 64;
+        let sidebar_w = if compact { 0 } else { 22u16.min(area.width.saturating_sub(40)) };
+        let right_w = if compact { 0 } else { area.width.saturating_sub(sidebar_w) / 3 };
+        let list_w = area.width.saturating_sub(sidebar_w + right_w).max(10);
+
         let cols = Layout::default()
             .direction(Direction::Horizontal)
-            .constraints([Constraint::Length(left_w), Constraint::Length(right_w)])
+            .constraints([
+                Constraint::Length(sidebar_w),
+                Constraint::Length(list_w),
+                Constraint::Length(right_w),
+            ])
             .split(area);
-        self.draw_list(f, cols[0]);
-        self.draw_right(f, cols[1]);
+        if sidebar_w > 0 { self.draw_sidebar(f, cols[0]); }
+        self.draw_list(f, cols[1]);
+        if right_w > 0 { self.draw_right(f, cols[2]); }
+    }
+
+    fn draw_sidebar(&mut self, f: &mut Frame, area: Rect) {
+        let mut lines: Vec<Line> = Vec::new();
+        lines.push(Line::from(Span::styled(
+            truncate_to_width(" SECTIONS", area.width),
+            Style::default().fg(Color::Rgb(120, 120, 130)).add_modifier(Modifier::BOLD),
+        )));
+        lines.push(Line::from(""));
+        for section in Section::ALL {
+            let active = self.nav.search.is_empty() && self.nav.section == section;
+            let (label, count) = match section {
+                Section::Songs => (section.label(), self.items.len()),
+                Section::Artists => (section.label(), self.distinct_artists()),
+                Section::Albums => (section.label(), self.distinct_albums()),
+            };
+            let marker = if active { "▶" } else { " " };
+            let text = format!("{} {}  {}", marker, label, count);
+            let style = if active {
+                Style::default().fg(Color::Rgb(230, 230, 240)).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(Color::Rgb(140, 140, 150))
+            };
+            lines.push(Line::from(Span::styled(truncate_to_width(&text, area.width.saturating_sub(2)), style)));
+        }
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            truncate_to_width(&format!("sort: {}", self.sort_label()), area.width.saturating_sub(2)),
+            Style::default().fg(Color::Rgb(110, 110, 120)),
+        )));
+        if let Some(drill) = &self.nav.drill {
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                truncate_to_width("drill:", area.width.saturating_sub(2)),
+                Style::default().fg(Color::Rgb(140, 140, 150)),
+            )));
+            let label = match drill { Drill::Artist(a) => a.as_str(), Drill::Album(a) => a.as_str() };
+            lines.push(Line::from(Span::styled(truncate_to_width(label, area.width.saturating_sub(2)), Style::default().fg(Color::Rgb(200, 220, 255)))));
+        }
+        if !self.nav.search.is_empty() {
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                truncate_to_width(&format!("/{}", self.nav.search), area.width.saturating_sub(2)),
+                Style::default().fg(Color::Rgb(255, 220, 150)).add_modifier(Modifier::BOLD),
+            )));
+        }
+        let widget = Paragraph::new(lines)
+            .block(Block::default().borders(Borders::RIGHT).border_style(Style::default().fg(Color::Rgb(60, 60, 70))))
+            .style(Style::default().bg(Color::Rgb(22, 22, 28)));
+        f.render_widget(widget, area);
+    }
+
+    fn distinct_artists(&self) -> usize {
+        let mut s = std::collections::HashSet::new();
+        for it in &self.items { if !it.artist.trim().is_empty() { s.insert(it.artist.trim().to_lowercase()); } }
+        s.len()
+    }
+
+    fn distinct_albums(&self) -> usize {
+        let mut s = std::collections::HashSet::new();
+        for it in &self.items { if !it.album.trim().is_empty() { s.insert(it.album.trim().to_lowercase()); } }
+        s.len()
     }
 
     fn draw_list(&mut self, f: &mut Frame, area: Rect) {
-        let visible = self.visible_rows();
-        let total = self.items.len();
+        let rows = self.view.clone();
         let h = area.height.saturating_sub(2) as usize; // borders
 
         // Virtual scroll: render only the visible slice.
@@ -546,14 +617,13 @@ impl App {
         if self.selected >= h {
             start = self.selected - h + 1;
         }
-        start = start.min(visible.len().saturating_sub(h));
-        let end = (start + h).min(visible.len());
+        start = start.min(rows.len().saturating_sub(h));
+        let end = (start + h).min(rows.len());
 
         let playing_id = self.current.as_ref().map(|c| c.item.id.clone());
         let mut lines: Vec<Line> = Vec::new();
-        for (offset, row) in visible[start..end].iter().enumerate() {
+        for (offset, row) in rows[start..end].iter().enumerate() {
             let idx_in_view = start + offset;
-            let indent = "  ".repeat(row.depth);
             let is_selected = idx_in_view == self.selected;
 
             let playing = playing_id.as_ref().map(|pid| {
@@ -561,28 +631,22 @@ impl App {
             }).unwrap_or(false);
 
             let (text, style): (String, Style) = match row.kind {
-                NodeKind::Artist => {
-                    let caret = if row.collapsed { "▸" } else { "▾" };
-                    (
-                        format!("{}  {} ({})", caret, truncate_chars(&row.title, 26), row.track_count),
-                        Style::default().fg(Color::Rgb(200, 220, 255)).add_modifier(Modifier::BOLD),
-                    )
-                }
-                NodeKind::Album => {
-                    let caret = if row.collapsed { "▸" } else { "▾" };
-                    (
-                        format!("{}  {} ({})", caret, truncate_chars(&row.title, 24), row.track_count),
-                        Style::default().fg(Color::Rgb(190, 190, 205)),
-                    )
-                }
-                NodeKind::Track => {
+                RowKind::Header => (
+                    format!("  {}", row.label),
+                    Style::default().fg(Color::Rgb(110, 110, 120)).add_modifier(Modifier::BOLD),
+                ),
+                RowKind::Artist | RowKind::Album => (
+                    format!("  {}  {}", truncate_chars(&row.label, 30), row.detail),
+                    Style::default().fg(Color::Rgb(200, 220, 255)),
+                ),
+                RowKind::Song => {
                     let marker = if playing { "▶" } else { " " };
                     let dur = row.item_idx
                         .and_then(|i| self.items.get(i))
                         .map(|it| fmt_secs(it.duration_secs as f64))
                         .unwrap_or_default();
                     (
-                        format!("{} {}  {}", marker, truncate_chars(&row.title, 30), dur),
+                        format!("{} {}  {}", marker, truncate_chars(&row.label, 30), dur),
                         if playing {
                             Style::default().fg(Color::Rgb(255, 235, 170)).add_modifier(Modifier::BOLD)
                         } else {
@@ -591,14 +655,15 @@ impl App {
                     )
                 }
             };
-            let style = if is_selected {
+            let style = if is_selected && row.kind != RowKind::Header {
                 Style::default().fg(Color::Black).bg(Color::Rgb(80, 170, 255)).add_modifier(Modifier::BOLD)
             } else {
                 style
             };
-            let row_text = truncate_to_width(&format!("{} {}", indent, text), area.width.saturating_sub(2));
+            let row_text = truncate_to_width(&text, area.width.saturating_sub(2));
             lines.push(Line::from(Span::styled(row_text, style)));
         }
+        let total = self.items.len();
         let title = truncate_to_width(&format!(" library — {} tracks ", total), area.width.saturating_sub(2));
         let widget = Paragraph::new(lines)
             .block(Block::default().borders(Borders::ALL).title(title).border_style(Style::default().fg(Color::Rgb(60, 60, 70))));
@@ -730,56 +795,63 @@ impl App {
             _ => {}
         }
 
-        if self.filter_mode {
+        if self.search_mode {
             match key.code {
-                crossterm::event::KeyCode::Esc => { self.filter_mode = false; self.filter = String::new(); self.refresh_list(); }
-                crossterm::event::KeyCode::Enter => { self.filter_mode = false; }
-                crossterm::event::KeyCode::Backspace => { self.filter.pop(); self.refresh_list(); }
-                crossterm::event::KeyCode::Char(c) => { self.filter.push(c); self.refresh_list(); }
+                crossterm::event::KeyCode::Esc => {
+                    self.search_mode = false;
+                    self.nav.search.clear();
+                    self.rebuild_view();
+                }
+                crossterm::event::KeyCode::Enter => { self.search_mode = false; }
+                crossterm::event::KeyCode::Backspace => { self.nav.search.pop(); self.rebuild_view(); }
+                crossterm::event::KeyCode::Char(c) => { self.nav.search.push(c); self.rebuild_view(); }
                 _ => {}
             }
             return;
         }
 
-        let visible = self.visible_rows();
-        let selected_row = visible.get(self.selected).cloned();
-
         match key.code {
             crossterm::event::KeyCode::Char('q') => self.quit = true,
             crossterm::event::KeyCode::Char('c') => self.quit = true,
-            crossterm::event::KeyCode::Down | crossterm::event::KeyCode::Char('j') => {
-                if self.selected < visible.len().saturating_sub(1) { self.selected += 1; }
-            }
-            crossterm::event::KeyCode::Up | crossterm::event::KeyCode::Char('k') => {
-                if self.selected > 0 { self.selected -= 1; }
-            }
-            // Tree navigation
+            crossterm::event::KeyCode::Down | crossterm::event::KeyCode::Char('j') => self.move_selection(1),
+            crossterm::event::KeyCode::Up | crossterm::event::KeyCode::Char('k') => self.move_selection(-1),
+            // Left / Right: back out of drill, clear search, or switch sections.
             crossterm::event::KeyCode::Left | crossterm::event::KeyCode::Char('h') => {
-                if let Some(row) = selected_row {
-                    let is_parent = row.kind != NodeKind::Track;
-                    let has_children = is_parent && self.find_node(&row.key).map(|n| !n.children.is_empty()).unwrap_or(false);
-                    if is_parent && !row.collapsed && has_children {
-                        // collapse
-                        self.collapsed.insert(row.key.clone());
-                        self.refresh_list();
-                    } else {
-                        self.go_parent(&visible);
-                    }
+                if self.nav.search.is_empty() && self.nav.drill.is_some() {
+                    self.nav.drill = None;
+                    self.rebuild_view();
+                    self.selected = 0;
+                } else if !self.nav.search.is_empty() {
+                    self.nav.search.clear();
+                    self.rebuild_view();
+                } else {
+                    self.nav.section = self.nav.section.prev();
+                    self.rebuild_view();
+                    self.selected = 0;
                 }
             }
             crossterm::event::KeyCode::Right | crossterm::event::KeyCode::Char('l') => {
-                if let Some(row) = selected_row {
-                    let is_parent = row.kind != NodeKind::Track;
-                    if is_parent && row.collapsed {
-                        self.collapsed.remove(&row.key);
-                        self.refresh_list();
-                    } else if is_parent {
-                        // descend into subtree
-                        if self.selected < visible.len().saturating_sub(1) { self.selected += 1; }
-                    }
+                if !self.nav.search.is_empty() {
+                    self.nav.search.clear();
+                    self.rebuild_view();
+                } else {
+                    self.nav.section = self.nav.section.next();
+                    self.nav.drill = None;
+                    self.rebuild_view();
+                    self.selected = 0;
                 }
             }
             crossterm::event::KeyCode::Enter => self.play_selected(),
+            crossterm::event::KeyCode::Char('s') => {
+                match self.nav.section {
+                    Section::Songs => self.nav.song_sort = self.nav.song_sort.next(),
+                    Section::Artists => self.nav.artists_sort = self.nav.artists_sort.next(),
+                    Section::Albums => self.nav.albums_sort = self.nav.albums_sort.next(),
+                }
+                self.rebuild_view();
+                self.selected = 0;
+            }
+            crossterm::event::KeyCode::Char('/') => { self.search_mode = true; }
             crossterm::event::KeyCode::Char('i') | crossterm::event::KeyCode::Char('I') => {
                 if let Some((dirs, apple, cache)) = self.index_config.clone() {
                     self.start_index(dirs, apple, cache);
@@ -796,22 +868,24 @@ impl App {
             crossterm::event::KeyCode::Char('b') | crossterm::event::KeyCode::Char('p') => self.prev_item(),
             crossterm::event::KeyCode::Char('[') => self.seek_delta(-10.0),
             crossterm::event::KeyCode::Char(']') => self.seek_delta(10.0),
-            crossterm::event::KeyCode::Char('/') => { self.filter_mode = true; }
             _ => {}
         }
     }
 
-    /// Move selection up to the nearest ancestor row (or to the top).
-    fn go_parent(&mut self, visible: &[VisibleRow]) {
-        if self.selected == 0 { return; }
-        let target_depth = visible.get(self.selected).map(|r| r.depth).unwrap_or(0);
-        for i in (0..self.selected).rev() {
-            if visible[i].depth < target_depth {
-                self.selected = i;
+    /// Move the selection by `delta` rows, skipping headers.
+    fn move_selection(&mut self, delta: i32) {
+        let len = self.view.len();
+        if len == 0 { return; }
+        let mut pos = self.selected as i32;
+        for _ in 0..len {
+            pos += delta;
+            if pos < 0 || pos >= len as i32 { return; }
+            let row = &self.view[pos as usize];
+            if row.kind != RowKind::Header {
+                self.selected = pos as usize;
                 return;
             }
         }
-        self.selected = 0;
     }
 }
 

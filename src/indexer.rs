@@ -115,6 +115,14 @@ pub fn index_apple_music_item(title: &str, artist: &str, album: &str, dur: i64) 
     )
 }
 
+/// Build a MediaItem for an Apple Music track (metadata only; art not
+/// available via AppleScript reliably).
+pub fn index_apple_music_item_with_id(title: &str, artist: &str, album: &str, dur: i64, music_id: Option<String>) -> MediaItem {
+    let mut it = index_apple_music_item(title, artist, album, dur);
+    it.music_id = music_id;
+    it
+}
+
 /// Apple Music library size via a single cheap query.
 pub fn apple_track_count() -> Result<i64> {
     let out = std::process::Command::new("osascript")
@@ -132,8 +140,11 @@ pub fn apple_track_count() -> Result<i64> {
 /// AppleScript is far too slow (~19k tracks; takes minutes) and never
 /// returns, making the indexer look hung.
 fn apple_chunk(start: i64, end: i64) -> Result<Vec<MediaItem>> {
+    // Wrap each track in try/on-error: some library entries (e.g. "URL
+    // tracks" / internet streams) don't expose a usable name/id and must be
+    // skipped rather than abort the whole chunk.
     let script = format!(
-        "tell application \"Music\"\n  set out to \"\"\n  repeat with i from {} to {}\n    set t to item i of tracks\n    set out to out & (name of t) & \"|||\" & (artist of t) & \"|||\" & (album of t) & \"|||\" & (duration of t) & linefeed\n  end repeat\n  return out\nend tell",
+        "tell application \"Music\"\n  set out to \"\"\n  repeat with i from {} to {}\n    set t to item i of tracks\n    try\n      set n to name of t\n      set a to artist of t\n      set al to album of t\n      set d to duration of t\n      set idStr to id of t as string\n      set out to out & n & \"|||\" & a & \"|||\" & al & \"|||\" & d & \"|||\" & idStr & linefeed\n    on error\n      -- skip unsupported tracks\n    end try\n  end repeat\n  return out\nend tell",
         start, end
     );
     let out = std::process::Command::new("osascript")
@@ -150,14 +161,20 @@ fn apple_chunk(start: i64, end: i64) -> Result<Vec<MediaItem>> {
 fn parse_apple_output(stdout: &[u8]) -> Vec<MediaItem> {
     let mut items = Vec::new();
     for line in String::from_utf8_lossy(stdout).lines() {
-        let parts: Vec<&str> = line.splitn(4, "|||").collect();
+        let parts: Vec<&str> = line.splitn(5, "|||").collect();
         if parts.len() < 3 { continue; }
         let dur: i64 = parts[3].trim().parse::<f64>().unwrap_or(0.0) as i64;
-        items.push(index_apple_music_item(
+        let music_id = if parts.len() >= 5 && !parts[4].trim().is_empty() {
+            Some(parts[4].trim().to_string())
+        } else {
+            None
+        };
+        items.push(index_apple_music_item_with_id(
             parts[0],
             parts[1],
             parts[2],
             dur,
+            music_id,
         ));
     }
     items

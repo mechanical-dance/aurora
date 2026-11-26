@@ -17,7 +17,8 @@ CREATE TABLE IF NOT EXISTS media_items (
     duration_secs INTEGER NOT NULL DEFAULT 0,
     source_type TEXT NOT NULL,
     file_path TEXT,
-    art_path TEXT
+    art_path TEXT,
+    music_id TEXT
 );
 CREATE TABLE IF NOT EXISTS playlists (
     id TEXT PRIMARY KEY,
@@ -42,6 +43,15 @@ impl Db {
         let conn = Connection::open(path)
             .with_context(|| format!("opening {}", path.display()))?;
         conn.execute_batch(SCHEMA)?;
+        // migrate older caches that lack the music_id column
+        let needs_migration = {
+            let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('media_items')")?;
+            let cols: Vec<String> = stmt.query_map([], |r| r.get(0))?.collect::<Result<Vec<_>, _>>()?;
+            !cols.contains(&"music_id".to_string())
+        };
+        if needs_migration {
+            conn.execute("ALTER TABLE media_items ADD COLUMN music_id TEXT", [])?;
+        }
         let mut db = Db { conn };
         db.dedupe_cache()?;
         Ok(db)
@@ -119,16 +129,17 @@ impl Db {
 
     pub fn upsert_media(&mut self, item: &MediaItem) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO media_items(id,title,artist,album,duration_secs,source_type,file_path,art_path)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
+            "INSERT INTO media_items(id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)
              ON CONFLICT(id) DO UPDATE SET title=excluded.title, artist=excluded.artist,
                album=excluded.album, duration_secs=excluded.duration_secs,
-               file_path=excluded.file_path, art_path=excluded.art_path",
+               file_path=excluded.file_path, art_path=excluded.art_path, music_id=excluded.music_id",
             params![
                 item.id, item.title, item.artist, item.album, item.duration_secs,
                 item.source_type.to_string(),
                 item.file_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
                 item.art_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                item.music_id,
             ],
         )?;
         Ok(())
@@ -157,13 +168,21 @@ impl Db {
     pub fn list(&self, filter: &str) -> Result<Vec<MediaItem>> {
         let needle = format!("%{}%", filter.to_lowercase());
         let mut stmt = self.conn.prepare(
-            "SELECT id,title,artist,album,duration_secs,source_type,file_path,art_path
+            "SELECT id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id
              FROM media_items
              WHERE lower(title||' '||artist||' '||album) LIKE ?1
              ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE, title COLLATE NOCASE",
         )?;
         let rows = stmt.query_map(params![needle], row_to_item)?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn delete_source(&mut self, source: SourceType) -> Result<usize> {
+        let n = self.conn.execute(
+            "DELETE FROM media_items WHERE source_type=?1",
+            params![source.to_string()],
+        )?;
+        Ok(n)
     }
 
     pub fn count(&self) -> Result<usize> {
@@ -185,6 +204,7 @@ fn row_to_item(r: &rusqlite::Row) -> rusqlite::Result<MediaItem> {
     let source_type = if st == "apple_music" { SourceType::AppleMusic } else { SourceType::Local };
     let fp: Option<String> = r.get(6)?;
     let ap: Option<String> = r.get(7)?;
+    let mid: Option<String> = r.get::<_, Option<String>>(8).ok().flatten().filter(|s| !s.is_empty());
     Ok(MediaItem {
         id: r.get(0)?,
         title: r.get(1)?,
@@ -194,6 +214,7 @@ fn row_to_item(r: &rusqlite::Row) -> rusqlite::Result<MediaItem> {
         source_type,
         file_path: fp.filter(|s| !s.is_empty()).map(std::path::PathBuf::from),
         art_path: ap.filter(|s| !s.is_empty()).map(std::path::PathBuf::from),
+        music_id: mid,
     })
 }
 
@@ -215,6 +236,7 @@ impl MediaItem {
         MediaItem {
             id, title, artist, album, duration_secs, source_type, file_path,
             art_path: None,
+            music_id: None,
         }
     }
 

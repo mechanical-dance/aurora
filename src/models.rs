@@ -23,8 +23,11 @@ pub struct MediaItem {
     pub title: String,
     pub artist: String,
     pub album: String,
+    /// Seconds (i64 for schema simplicity; floats truncated).
     pub duration_secs: i64,
     pub source_type: SourceType,
     pub file_path: Option<PathBuf>,
     pub art_path: Option<PathBuf>,
+    /// Music.app track id (Apple Music only). Used to play precisely.
+    pub music_id: Option<String>,
 }
