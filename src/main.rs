@@ -78,6 +78,97 @@ fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool, bool)> {
 /// Render one frame into a fixed-size TestBackend and write it as PNG,
 /// leaving the UI unchanged otherwise. Each cell is drawn as a small block,
 /// colored from the cell's fg/bg, so layout and contrast are visible.
+
+/// A terminal palette for the screenshot renderer: the colours the app
+/// would see in a given environment.
+struct ShotPalette {
+    /// Background for cells that don't set one explicitly (Default).
+    reset_bg: image::Rgb<u8>,
+    /// Foreground for cells whose fg is Reset.
+    reset_fg: image::Rgb<u8>,
+    black_fg: image::Rgb<u8>,
+    gray_fg: image::Rgb<u8>,
+}
+
+impl ShotPalette {
+    /// Black background, near-black text — the original headless look.
+    fn mono() -> Self {
+        ShotPalette {
+            reset_bg: image::Rgb([20, 20, 26]),
+            reset_fg: image::Rgb([20, 20, 26]),
+            black_fg: image::Rgb([10, 10, 14]),
+            gray_fg: image::Rgb([120, 120, 130]),
+        }
+    }
+    /// The user's Ghostty config — see README for the palette.
+    fn ghostty() -> Self {
+        ShotPalette {
+            reset_bg: image::Rgb([0x2f, 0x3e, 0x47]),   // background
+            reset_fg: image::Rgb([0xEC, 0xEC, 0xEC]),   // foreground
+            black_fg: image::Rgb([0x7d, 0xc3, 0xee]),   // palette 0
+            gray_fg:  image::Rgb([0x88, 0xb2, 0xac]),   // palette 7 (muted)
+        }
+    }
+
+    fn color_of(&self, c: ratatui::style::Color) -> image::Rgb<u8> {
+        use ratatui::style::Color;
+        match c {
+            Color::Rgb(r, g, b) => image::Rgb([r, g, b]),
+            Color::Black => self.black_fg,
+            Color::Gray => self.gray_fg,
+            Color::Reset => self.reset_fg,
+            _ => image::Rgb([90, 90, 100]),
+        }
+    }
+
+    fn bg_of(&self, c: ratatui::style::Color) -> image::Rgb<u8> {
+        use ratatui::style::Color;
+        match c {
+            Color::Rgb(r, g, b) => image::Rgb([r, g, b]),
+            Color::Black => self.black_fg,
+            Color::Gray => self.gray_fg,
+            Color::Reset => self.reset_bg,
+            _ => image::Rgb([90, 90, 100]),
+        }
+    }
+}
+
+fn render_frame_png(
+    buf: &ratatui::buffer::Buffer,
+    cols: u32,
+    rows: u32,
+    palette: &ShotPalette,
+    cell_w: u32,
+    cell_h: u32,
+    out: &str,
+) -> Result<String> {
+    use image::{ImageBuffer, Rgb};
+    let mut img = ImageBuffer::from_pixel(cols * cell_w, rows * cell_h, image::Rgb([20, 20, 26]));
+    for (y, row) in buf.content().chunks(cols as usize).enumerate() {
+        for (x, cell) in row.iter().enumerate() {
+            let fg = palette.color_of(cell.fg);
+            let bg = palette.bg_of(cell.bg);
+            let has_glyph = !cell.symbol().trim().is_empty() && cell.symbol() != " ";
+            let px = x as u32 * cell_w;
+            let py = y as u32 * cell_h;
+            for dy in 0..cell_h {
+                for dx in 0..cell_w {
+                    img.put_pixel(px + dx, py + dy, bg);
+                }
+            }
+            if has_glyph {
+                for dy in (cell_h / 2 - 2)..(cell_h / 2 + 2) {
+                    for dx in 2..(cell_w - 2) {
+                        img.put_pixel(px + dx, py + dy, fg);
+                    }
+                }
+            }
+        }
+    }
+    img.save(out)?;
+    Ok(out.to_string())
+}
+
 fn run_shot(cfg: &Config) -> Result<()> {
     let db = Db::open(&cfg.db_path)?;
     let items = db.list("").unwrap_or_default();
@@ -104,43 +195,16 @@ fn run_shot(cfg: &Config) -> Result<()> {
 
     let cell_w = 8u32;
     let cell_h = 18u32;
-    let mut img = ImageBuffer::from_pixel(cols * cell_w, rows * cell_h, Rgb([20, 20, 26]));
-    let color_of = |c: ratatui::style::Color| -> Rgb<u8> {
-        use ratatui::style::Color;
-        match c {
-            Color::Rgb(r, g, b) => Rgb([r, g, b]),
-            Color::Black => Rgb([10, 10, 14]),
-            Color::Gray => Rgb([120, 120, 130]),
-            Color::Reset => Rgb([20, 20, 26]),
-            _ => Rgb([90, 90, 100]),
-        }
-    };
-    for (y, row) in buf.content().chunks(cols as usize).enumerate() {
-        for (x, cell) in row.iter().enumerate() {
-            let fg = color_of(cell.fg);
-            let bg = color_of(cell.bg);
-            let has_glyph = !cell.symbol().trim().is_empty() && cell.symbol() != " ";
-            let px = x as u32 * cell_w;
-            let py = y as u32 * cell_h;
-            for dy in 0..cell_h {
-                for dx in 0..cell_w {
-                    // whole cell filled with the background
-                    img.put_pixel(px + dx, py + dy, bg);
-                }
-            }
-            if has_glyph {
-                // draw a thin "glyph" bar in the fg color for emptiness
-                for dy in (cell_h / 2 - 2)..(cell_h / 2 + 2) {
-                    for dx in 2..(cell_w - 2) {
-                        img.put_pixel(px + dx, py + dy, fg);
-                    }
-                }
-            }
-        }
-    }
-    let out = "/tmp/aurora-frame.png";
-    img.save(out)?;
-    println!("shot OK ({}x{}, {} cells) -> {}", img.width(), img.height(), cols * rows, out);
+
+    // Mono (b/w on black) — original headless look.
+    let mono_out = render_frame_png(&buf, cols, rows, &ShotPalette::mono(), cell_w, cell_h,
+        "/tmp/aurora-frame.png")?;
+    println!("shot OK ({}x{}, {} cells) -> {}", cols*cell_w, rows*cell_h, cols*rows, mono_out);
+
+    // Ghostty palette variant — how the same frame looks in a real terminal.
+    let ghostty_out = render_frame_png(&buf, cols, rows, &ShotPalette::ghostty(), cell_w, cell_h,
+        "/tmp/aurora-frame-ghostty.png")?;
+    println!("shot OK ({}x{}, {} cells) -> {}", cols*cell_w, rows*cell_h, cols*rows, ghostty_out);
     let text: String = buf.content().iter().map(|c| c.symbol()).collect();
     std::fs::write("/tmp/aurora-frame.txt", text)?;
     Ok(())
