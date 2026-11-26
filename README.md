@@ -59,9 +59,12 @@ Helper flags:
   Local (mpv) sync happens on the UI thread (it's fast); Apple Music sync runs
   on a background thread so the UI never blocks on osascript.
 - **Crushed-pixel art renderer** (`src/art.rs`) — nearest-neighbor downsample
-  + quantized palette (8 levels/channel) + full-block `█` cells. Rendering
-  happens on a background thread; the last-good grid stays on screen until the
-  new one lands.
+  + quantized palette (8 levels/channel) + full-block `█` cells (NOT a
+  half-block renderer). Rendering happens on a background thread; the
+  last-good grid stays on screen until the new one lands. The visualizer —
+  animated aurora ribbons + twinkling stars in the art pane — is drawn
+  directly with ratatui cells (no image pipeline) while audio plays; `v`
+  toggles to the artwork.
 - **Data layer** (`src/db.rs`) — SQLite (bundled, no external dependency) with
   the spec schema: `media_items` / `playlists` / `playlist_items`.
 - **TUI** (`src/app.rs`) — ratatui/crossterm, three-pane layout: library list,
