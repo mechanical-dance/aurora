@@ -1308,23 +1308,36 @@ fn fmt_secs(s: f64) -> String {
 fn truncate_to_width(s: &str, width: u16) -> String {
     let w = width as usize;
     if w == 0 { return String::new(); }
-    let mut chars = s.chars();
-    let taken: String = chars.by_ref().take(w).collect();
-    if chars.next().is_some() {
-        let mut cut: String = taken.chars().take(w.saturating_sub(1)).collect();
-        cut.push('…');
-        cut
-    } else { taken }
+    if unicode_width::UnicodeWidthStr::width(s) <= w {
+        return s.to_string();
+    }
+    let limit = w.saturating_sub(1);
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in s.chars() {
+        let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(1);
+        if used + cw > limit { break; }
+        out.push(ch);
+        used += cw;
+    }
+    out.push('…');
+    out
 }
 
 fn truncate_chars(s: &str, max: usize) -> String {
-    let mut chars = s.chars();
-    let taken: String = chars.by_ref().take(max).collect();
-    if chars.next().is_some() {
-        let mut cut: String = taken.chars().take(max.saturating_sub(1)).collect();
-        cut.push('…');
-        cut
-    } else { taken }
+    if max == 0 { return String::new(); }
+    if unicode_width::UnicodeWidthStr::width(s) <= max { return s.to_string(); }
+    let limit = max.saturating_sub(1);
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in s.chars() {
+        let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(1);
+        if used + cw > limit { break; }
+        out.push(ch);
+        used += cw;
+    }
+    out.push('…');
+    out
 }
 
 /// Cheap one-shot state query: returns (position, duration, player state).
@@ -1392,7 +1405,24 @@ fn apple_sync_query() -> Result<(f64, f64, bool, String), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::truncate_to_width;
+    use super::*;
+
+    #[test]
+    fn truncate_by_screen_columns_not_chars() {
+        // '漢' at 2 columns each; width 5 → fit 2 chars (4 cols) + ellipsis
+        let out = truncate_to_width("漢字漢字漢", 5);
+        assert_eq!(unicode_width::UnicodeWidthStr::width(out.as_str()), 5);
+        assert!(out.ends_with('…'));
+        // ASCII unaffected
+        assert_eq!(truncate_to_width("hello", 5), "hello");
+        assert_eq!(truncate_to_width("hello world", 5), "hell…");
+    }
+
+    #[test]
+    fn truncate_chars_counts_width() {
+        assert_eq!(truncate_chars("ab", 10), "ab");
+        assert_eq!(unicode_width::UnicodeWidthStr::width(truncate_chars("漢字ab", 5).as_str()), 5);
+    }
 
     #[test]
     fn truncates_to_exact_width() {
