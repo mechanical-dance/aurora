@@ -416,6 +416,7 @@ fn main() -> Result<()> {
             cfg.local_dirs.clone(),
             cfg.index_apple_music,
             cfg.art_cache_dir.clone(),
+            true, // empty cache: full index
         );
     } else {
         app.index_status = "press i to re-index".to_string();

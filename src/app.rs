@@ -83,6 +83,11 @@ pub struct App {
     pub show_visualizer: bool,
     /// Start instant for the visualizer animation clock.
     pub anim_start: std::time::Instant,
+    /// Cached counts for the top bar — computed once in rebuild_view, not
+    /// on every frame.
+    pub cached_artist_count: usize,
+    pub cached_album_count: usize,
+    pub cached_art_count: usize,
 }
 
 impl App {
@@ -119,10 +124,26 @@ impl App {
             quit: false,
             queue: None,
             show_visualizer: true,
+            cached_artist_count: 0,
+            cached_album_count: 0,
+            cached_art_count: 0,
             anim_start: std::time::Instant::now(),
         };
         app.rebuild_view();
         app
+    }
+
+    /// Count artists/albums/art once per data refresh — never per frame.
+    pub fn recompute_counts(&mut self) {
+        let mut artists = std::collections::HashSet::new();
+        let mut albums = std::collections::HashSet::new();
+        for it in &self.items {
+            if !it.artist.trim().is_empty() { artists.insert(it.artist.trim().to_lowercase()); }
+            if !it.album.trim().is_empty() { albums.insert(it.album.trim().to_lowercase()); }
+        }
+        self.cached_artist_count = artists.len();
+        self.cached_album_count = albums.len();
+        self.cached_art_count = self.db.count_art().unwrap_or(0);
     }
 
     /// Recompute the section view from the items + nav state.
@@ -131,20 +152,27 @@ impl App {
         if self.selected >= self.view.len() {
             self.selected = self.view.len().saturating_sub(1);
         }
+        self.recompute_counts();
     }
 
     // ---------- indexer ----------
 
-    pub fn start_index(&mut self, dirs: Vec<PathBuf>, apple: bool, cache_dir: PathBuf) {
+    pub fn start_index(&mut self, dirs: Vec<PathBuf>, apple: bool, cache_dir: PathBuf, force: bool) {
         if self.index_rx.is_some() {
             self.index_status = "indexing…".to_string();
             return;
         }
+        // Incremental mode: skip local files already in the cache.
+        // Apple Music is re-scanned only when stale (>24h) or forced.
+        let skip_existing = if force { None } else { Some(self.db.existing_local_paths()) };
+        let apple_stale = self.apple_scan_stale();
+        let apple = apple && (force || apple_stale);
         let (tx, rx) = channel();
         self.sync_rx = None;
         self.sync_in_flight = false;
         self.index_rx = Some(rx);
         self.index_status = "indexing…".to_string();
+        self.record("index-start", &format!("force={} incremental={} apple={}", force, !force, apple));
         std::thread::spawn(move || {
             let tx2 = tx.clone();
             let (events_tx, events_rx) = channel();
@@ -158,7 +186,7 @@ impl App {
                     if tx2.send(msg).is_err() { return; }
                 }
             });
-            let msg = match indexer::run_index(dirs, apple, cache_dir, Some(events_tx)) {
+            let msg = match indexer::run_index_incremental(dirs, apple, cache_dir, skip_existing, Some(events_tx)) {
                 Ok(()) => None,
                 Err(e) => Some(e),
             };
@@ -167,6 +195,16 @@ impl App {
                 let _ = tx.send(IndexMsg::Failed(e.to_string()));
             }
         });
+    }
+
+    /// True when the stored "last_index_completed_at" is missing or older
+    /// than 24h. Used to skip a fresh Apple re-scan on `i`.
+    fn apple_scan_stale(&self) -> bool {
+        let Some(ts) = self.db.get_meta("last_index_completed_at") else { return true; };
+        let Some(epoch) = ts.parse::<u64>().ok() else { return true; };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+        now.saturating_sub(epoch) > 24 * 60 * 60
     }
 
     fn apply_index_batch(&mut self, items: Vec<MediaItem>) {
@@ -189,10 +227,15 @@ impl App {
                     self.index_status = format!("index apply failed: {}", e);
                     return;
                 }
+                // Record the freshness marker used by apple_scan_stale.
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+                let _ = self.db.set_meta("last_index_completed_at", &now.to_string());
                 self.refresh_list();
                 self.index_rx = None;
-                self.index_status = format!("indexed {} items", self.items.len());
+                self.index_status = format!("indexed {} items (just now)", self.items.len());
                 self.status = self.index_status.clone();
+                self.record("index-done", &format!("{} items", self.items.len()));
             }
             IndexMsg::Failed(e) => {
                 self.index_rx = None;
@@ -701,15 +744,9 @@ impl App {
             Style::default().fg(Color::Rgb(120, 120, 130))
         };
         let track_count = self.items.len();
-        let mut artists = std::collections::HashSet::new();
-        let mut albums = std::collections::HashSet::new();
-        for it in &self.items {
-            if !it.artist.trim().is_empty() { artists.insert(it.artist.trim().to_lowercase()); }
-            if !it.album.trim().is_empty() { albums.insert(it.album.trim().to_lowercase()); }
-        }
-        let artist_count = artists.len();
-        let album_count = albums.len();
-        let art_count = self.db.count_art().unwrap_or(0);
+        let artist_count = self.cached_artist_count;
+        let album_count = self.cached_album_count;
+        let art_count = self.cached_art_count;
         let section_bit = if self.nav.search.is_empty() {
             format!("{} [{}]", self.nav.section.label(), self.sort_label())
         } else {
@@ -1155,10 +1192,31 @@ impl App {
     }
 
     fn draw_hints(&mut self, f: &mut Frame, area: Rect) {
-        let hints = Line::from(Span::styled(
-            truncate_to_width(" ↑/↓ move · ←/→ section · ENT play · s sort · S shuffle · R repeat · / search · SPACE pause · [/] seek · N/P track · i index · Q quit", area.width),
-            Style::default().fg(Color::Rgb(120, 120, 130)),
-        ));
+        // Prompt bar — always visible. Enter applies, Esc clears, / toggles.
+        if self.search_mode || !self.nav.search.is_empty() {
+            let query = if self.search_mode {
+                format!("/{}▍", self.nav.search)
+            } else {
+                format!("/{}", self.nav.search)
+            };
+            let prompt = Line::from(Span::styled(
+                truncate_to_width(&query, area.width),
+                Style::default().fg(Color::Rgb(140, 255, 190)),
+            ));
+            f.render_widget(
+                Paragraph::new(prompt).style(Style::default().bg(Color::Rgb(14, 22, 18))),
+                area,
+            );
+            return;
+        }
+        // Idle: show the hints line with a dim slash affordance.
+        let hints = Line::from(vec![
+            Span::styled("/ ", Style::default().fg(Color::Rgb(90, 110, 100))),
+            Span::styled(
+                truncate_to_width("↑/↓ move · ENT play · s sort · / search · S shuffle · R repeat · SPACE pause · N/P track · i index · Q quit", area.width.saturating_sub(2)),
+                Style::default().fg(Color::Rgb(120, 120, 130)),
+            ),
+        ]);
         f.render_widget(Paragraph::new(hints), area);
     }
 
@@ -1203,6 +1261,8 @@ impl App {
                     self.rebuild_view();
                 }
                 crossterm::event::KeyCode::Enter => { self.search_mode = false; }
+                // second slash exits search mode — never appends a slash
+                crossterm::event::KeyCode::Char('/') => { self.search_mode = false; }
                 crossterm::event::KeyCode::Backspace => { self.nav.search.pop(); self.rebuild_view(); }
                 crossterm::event::KeyCode::Char(c) => { self.nav.search.push(c); self.rebuild_view(); }
                 _ => {}
@@ -1250,10 +1310,20 @@ impl App {
                 self.rebuild_view();
                 self.selected = 0;
             }
-            crossterm::event::KeyCode::Char('/') => { self.search_mode = true; }
-            crossterm::event::KeyCode::Char('i') | crossterm::event::KeyCode::Char('I') => {
+            // / toggles search mode — never appends a literal slash.
+            crossterm::event::KeyCode::Char('/') => { self.search_mode = !self.search_mode; }
+            // i incremental (skip known-cached files, skip Apple if fresh).
+            // I full force-rescan.
+            crossterm::event::KeyCode::Char('i') => {
                 if let Some((dirs, apple, cache)) = self.index_config.clone() {
-                    self.start_index(dirs, apple, cache);
+                    self.start_index(dirs, apple, cache, false);
+                } else {
+                    self.status = "no index configuration".to_string();
+                }
+            }
+            crossterm::event::KeyCode::Char('I') => {
+                if let Some((dirs, apple, cache)) = self.index_config.clone() {
+                    self.start_index(dirs, apple, cache, true);
                 } else {
                     self.status = "no index configuration".to_string();
                 }

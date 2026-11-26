@@ -249,18 +249,41 @@ pub fn run_index(
     cache_dir: PathBuf,
     events: Option<std::sync::mpsc::Sender<IndexEvent>>,
 ) -> Result<()> {
+    run_index_incremental(dirs, apple, cache_dir, None, events)
+}
+
+/// Incremental: skip local files already in the cache (`skip_existing`
+/// holds the canonical paths known to the cache). Apple re-scan is
+/// controlled by the caller (it decides by freshness).
+pub fn run_index_incremental(
+    dirs: Vec<PathBuf>,
+    apple: bool,
+    cache_dir: PathBuf,
+    skip_existing: Option<std::collections::HashSet<PathBuf>>,
+    events: Option<std::sync::mpsc::Sender<IndexEvent>>,
+) -> Result<()> {
     let events = events.unwrap_or_else(|| {
         let (tx, _rx) = std::sync::mpsc::channel();
         tx
     });
-    let files = find_local_files(&dirs);
-    let total = files.len();
     let mut live: HashSet<PathBuf> = HashSet::new();
+    let mut total = 0usize;
+    let files = find_local_files(&dirs);
     let mut batch: Vec<MediaItem> = Vec::new();
     let mut skipped = 0usize;
+    let mut already = 0usize;
+    let files: Vec<PathBuf> = files.into_iter().filter(|f| {
+        let canon = std::fs::canonicalize(f).unwrap_or(f.clone());
+        live.insert(canon.clone());
+        match &skip_existing {
+            Some(existing) if existing.contains(&canon) => { already += 1; false }
+            _ => true,
+        }
+    }).collect();
+    let skipped_files = files.len();
+    let total = skipped_files;
     for (i, f) in files.into_iter().enumerate() {
         let canon = std::fs::canonicalize(&f).unwrap_or(f.clone());
-        live.insert(canon.clone());
         match index_local_file(&f, &cache_dir) {
             Ok(item) => batch.push(item),
             Err(e) => {
@@ -284,7 +307,11 @@ pub fn run_index(
     if !batch.is_empty() {
         let _ = events.send(IndexEvent::Batch(batch));
     }
-    let _ = events.send(IndexEvent::Status(format!("indexing finished ({} files — {} skipped)", total, skipped)));
+    let _ = events.send(IndexEvent::Status(format!(
+        "indexing finished ({} files — {} skipped{})",
+        skipped_files, skipped,
+        if already > 0 { format!(", {} already cached", already) } else { String::new() },
+    )));
     if apple {
         let _ = events.send(IndexEvent::Status("scanning Apple Music…".to_string()));
         if let Err(e) = index_apple_music(Some(events.clone())) {
