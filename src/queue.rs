@@ -51,7 +51,6 @@ impl Queue {
         self.items.get(self.pos)
     }
 
-    pub fn len(&self) -> usize { self.items.len() }
 
     /// Advance to the next track. Returns the new current item (or None when
     /// the queue is exhausted with repeat=Off).
@@ -197,6 +196,6 @@ mod tests {
         assert!(q.shuffle);
         // current item preserved
         assert_eq!(q.current().map(|i| i.title.as_str()), Some("one"));
-        assert_eq!(q.len(), 3);
+        assert_eq!(q.items.len(), 3);
     }
 }

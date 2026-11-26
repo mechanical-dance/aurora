@@ -541,6 +541,7 @@ impl App {
         }
         self.poll_confirm();
         self.poll_sync();
+        self.auto_advance_if_needed();
     }
 
     /// Handle the deferred play-confirmation after load_and_play.
