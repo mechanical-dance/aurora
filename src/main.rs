@@ -429,10 +429,25 @@ fn main() -> Result<()> {
 }
 
 fn init_terminal() -> Result<Terminal<CrosstermBackend<std::io::Stdout>>> {
+    install_panic_hook();
     enable_raw_mode()?;
     let mut out = std::io::stdout();
     execute!(out, crossterm::terminal::EnterAlternateScreen)?;
     Ok(Terminal::new(CrosstermBackend::new(out))?)
+}
+
+/// Install a panic hook that restores a usable shell before printing the
+/// panic message. Otherwise a panic mid-run leaves the terminal in raw
+/// mode and the alternate screen, and the shell looks dead.
+fn install_panic_hook() {
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = disable_raw_mode();
+        let mut out = std::io::stdout();
+        let _ = execute!(out, crossterm::terminal::LeaveAlternateScreen);
+        let _ = execute!(out, crossterm::cursor::Show);
+        prev(info);
+    }));
 }
 
 fn restore_terminal(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>) -> Result<()> {
