@@ -196,6 +196,9 @@ impl App {
         let result = self.driver_for(source).load_and_play(item);
         match result {
             Ok(()) => {
+                // One-shot confirmation: don't claim playing until Music.app
+                // actually reports a playing state (or the local driver's
+                // position comes back). Avoids the optimistic "playing" lie.
                 let mut pos = 0.0;
                 let mut dur = item.duration_secs as f64;
                 if let Ok(p) = self.driver_for(item.source_type.clone()).position() { pos = p; }
@@ -204,6 +207,19 @@ impl App {
                 }
                 self.clock.on_load(pos, dur);
                 self.current = Some(CurrentPlay { item: item.clone(), paused: false });
+                // Honestly report if the confirmation shows an idle/stopped player.
+                if item.source_type == SourceType::AppleMusic {
+                    if let Ok((_, _, state)) = apple_state_query() {
+                        if state != "playing" && state != "paused" {
+                            self.set_error("play", &format!("music did not confirm playback (state: {})", state));
+                            self.current = None;
+                            self.art_rx = None;
+                            self.art_grid = None;
+                            self.art_key = None;
+                            return;
+                        }
+                    }
+                }
                 self.status = format!("playing: {}", item.title);
             }
             Err(e) => {
@@ -925,13 +941,45 @@ fn truncate_chars(s: &str, max: usize) -> String {
     } else { taken }
 }
 
-/// Background osascript query for Apple Music state (no shared driver state).
-fn apple_sync_query() -> Result<(f64, f64, bool), String> {
+/// Cheap one-shot state query: returns (position, duration, player state).
+fn apple_state_query() -> Result<(f64, f64, String), String> {
     let script = "tell application \"Music\"
         set p to player position
-        set d to duration of current track
-        set st to player state
-        return (p as text) & \"|||\" & (d as text) & \"|||\" & (st as text)
+        try
+          set d to duration of current track
+        on error
+          set d to 0
+        end try
+        return (p as text) & \"|||\" & (d as text) & \"|||\" & (player state as text)
+      end tell";
+    let out = std::process::Command::new("osascript")
+        .args(["-e", script])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).to_string());
+    }
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let parts: Vec<&str> = text.split("|||").collect();
+    if parts.len() < 3 { return Err("unexpected apple query output".to_string()); }
+    let p: f64 = parts[0].parse().map_err(|_| "parse pos".to_string())?;
+    let d: f64 = parts[1].parse().map_err(|_| "parse dur".to_string())?;
+    let st = parts[2].to_string();
+    Ok((p, d, st))
+}
+
+/// Background osascript query for Apple Music state (no shared driver state).
+fn apple_sync_query() -> Result<(f64, f64, bool), String> {
+    // Note: "set st to player state" is a syntax error (-2741) — inline it.
+    // Also tolerate the "no current track" case from a stopped player.
+    let script = "tell application \"Music\"
+        set p to player position
+        try
+          set d to duration of current track
+        on error
+          set d to 0
+        end try
+        return (p as text) & \"|||\" & (d as text) & \"|||\" & (player state as text)
       end tell";
     let out = std::process::Command::new("osascript")
         .args(["-e", script])
