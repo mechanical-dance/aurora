@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hybrid-tui · quickstart</title>
+<style>
+  :root {
+    --bg: #0e0f14;
+    --panel: #161821;
+    --panel2: #1b1d2a;
+    --border: #2a2d3d;
+    --text: #e8e6e1;
+    --muted: #9a97a8;
+    --accent: #50d9a6;
+    --accent2: #8fb4ff;
+    --warn: #e0b56b;
+    --code-bg: #1a1b26;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Helvetica, Arial, sans-serif; line-height: 1.55; }
+  body { max-width: 960px; margin: 0 auto; padding: 48px 24px 96px; }
+  header.top { display: flex; align-items: baseline; gap: 16px; border-bottom: 1px solid var(--border); padding-bottom: 24px; margin-bottom: 36px; flex-wrap: wrap; }
+  h1 { font-size: 2.1rem; margin: 0; letter-spacing: -0.02em; font-weight: 700; }
+  .logo { color: var(--accent); }
+  .tag { background: var(--panel2); border: 1px solid var(--border); border-radius: 8px; padding: 5px 11px; font-size: 0.82rem; color: var(--muted); font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  h2 { font-size: 1.28rem; letter-spacing: -0.01em; margin: 40px 0 14px; padding-top: 8px; }
+  h2 .num { display: inline-block; font-family: ui-monospace, Menlo, monospace; font-size: 0.72rem; color: var(--muted); border: 1px solid var(--border); border-radius: 6px; padding: 2px 7px; vertical-align: middle; margin-right: 8px; }
+  p { color: #d7d5d2; }
+  code, .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.88em; background: var(--code-bg); border: 1px solid #22242f; padding: 1px 6px; border-radius: 6px; color: #ffd494; }
+  pre { background: var(--code-bg); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; overflow-x: auto; font-size: 0.86rem; line-height: 1.6; }
+  pre code { background: transparent; border: none; padding: 0; color: #cfe3ff; }
+  .prompt { color: #5cc98f; user-select: none; }
+  .comment { color: #6a6880; }
+  ul, ol { padding-left: 1.4em; }
+  li { margin: 6px 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; margin: 16px 0; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+  .card h3 { margin: 0 0 6px; font-size: 0.98rem; letter-spacing: -0.01em; }
+  .card p { margin: 0; font-size: 0.88rem; color: var(--muted); }
+  .keys { display: grid; grid-template-columns: 130px auto; gap: 8px 16px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; font-size: 0.9rem; }
+  .key { font-family: ui-monospace, Menlo, monospace; background: #262838; border: 1px solid #353850; border-bottom-width: 2px; border-radius: 6px; padding: 3px 10px; text-align: center; color: #fff; font-size: 0.78rem; }
+  .kbd-label { color: #cfccd6; align-self: center; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.9rem; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; border-bottom: 1px solid #34374a; text-transform: uppercase; font-size: 0.72rem; letter-spacing: 0.06em; }
+  tr:last-child td { border-bottom: none; }
+  .note { background: rgba(224,181,107,0.08); border: 1px solid rgba(224,181,107,0.28); border-radius: 12px; padding: 14px 18px; margin: 20px 0; font-size: 0.9rem; color: #e8d9bc; }
+  .note strong { color: var(--warn); }
+  .ok { background: rgba(80,217,166,0.07); border-color: rgba(80,217,166,0.3); color: #b9ead6; }
+  .ok strong { color: var(--accent); }
+  .pill { display: inline-block; background: #223; border: 1px solid #35415a; color: #bcd0ff; border-radius: 999px; padding: 2px 10px; font-size: 0.78rem; margin-right: 4px; }
+  footer { margin-top: 56px; border-top: 1px solid var(--border); padding-top: 20px; color: #6b6880; font-size: 0.8rem; }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <h1><span class="logo">▶</span> hybrid-tui</h1>
+  <span class="tag">unified Apple Music + local files · TUI</span>
+</header>
+
+<p>A keyboard-driven music player in the terminal. It keeps a single local
+<strong>SQLite cache</strong> of your library (Apple Music and local files),
+plays through mpv and Music.app, and renders album art in mosaic blocks.
+The UI never blocks on AppleScript — it reads from the cache and predicts
+playback position from the system clock.</p>
+
+<h2><span class="num">01</span>Prerequisites</h2>
+<ul>
+  <li><strong>Rust</strong> — <code>cargo</code> (stable, 1.70+)</li>
+  <li><strong>mpv</strong> — headless playback: <code>brew install mpv</code></li>
+  <li><strong>ffmpeg</strong> + <strong>ffprobe</strong> — local metadata &amp; art extraction</li>
+  <li><strong>osascript</strong> — ships with macOS; drives Music.app for Apple Music</li>
+</ul>
+
+<h2><span class="num">02</span>Install &amp; run</h2>
+<pre><code><span class="comment"># clone / enter the project</span>
+<span class="prompt">$</span> cd ~/code/audio/hybrid-tui
+
+<span class="comment"># build (release is fine)</span>
+<span class="prompt">$</span> cargo build --release
+
+<span class="comment"># launch</span>
+<span class="prompt">$</span> ./target/release/hybrid-tui</code></pre>
+<p>On first launch the app starts a background indexer in the background —
+local files are scanned from <code>~/Music</code> by default (metadata via
+<code>ffprobe</code>, embedded art via <code>ffmpeg</code>), plus an optional
+Apple Music pass. The list populates as indexing completes; watch the status
+bar in the top of the screen.</p>
+
+<h2><span class="num">03</span>Keys</h2>
+<div class="keys">
+  <span class="key">↑ / ↓</span><span class="kbd-label">select track (or <code>j</code>/<code>k</code>)</span>
+  <span class="key">Enter</span><span class="kbd-label">play selected track</span>
+  <span class="key">Space</span><span class="kbd-label">pause / resume</span>
+  <span class="key">← / →</span><span class="kbd-label">seek ∓ 10 s relative to the current estimate</span>
+  <span class="key">N</span><span class="kbd-label">next track</span>
+  <span class="key">P</span><span class="kbd-label">previous track</span>
+  <span class="key">/</span><span class="kbd-label">filter the library (type to narrow it)</span>
+  <span class="key">I</span><span class="kbd-label">re-index now (background thread)</span>
+  <span class="key">R</span><span class="kbd-label">refresh the list</span>
+  <span class="key">Q</span><span class="kbd-label">quit (also <code>Ctrl-C</code>)</span>
+</div>
+
+<h2><span class="num">04</span>Headless verification</h2>
+<p>Several flags let you prove the pipeline works without opening the TUI:</p>
+<div class="grid">
+  <div class="card"><h3>--selftest</h3><p>Headless sanity checks — opens the SQLite cache, probes a few local files with ffprobe, verifies the art cache dir. Prints PASS/FAIL lines.</p></div>
+  <div class="card"><h3>--draw-once</h3><p>Renders a single frame into a buffer and exits. Good for confirming the UI draws without a terminal.</p></div>
+  <div class="card"><h3>--mpv-smoke</h3><p>Loads a real file with mpv headless and exercises duration / position / pause / resume / seek / stop.</p></div>
+</div>
+
+<h2><span class="num">05</span>Options</h2>
+<table>
+  <tr><th>Flag</th><th>Meaning</th></tr>
+  <tr><td><code>--no-apple</code></td><td>Skip Apple Music indexing (local files only — good for testing)</td></tr>
+  <tr><td><code>--dirs ~/Music,~/Documents/Audio</code></td><td>Override the local directories to scan (comma-separated)</td></tr>
+  <tr><td><code>--no-apple --dirs ~/Music,~/Documents/Audio</code></td><td>Combine freely</td></tr>
+</table>
+
+<h2><span class="num">06</span>Config file (optional)</h2>
+<pre><code><span class="comment"># ~/.config/hybrid-tui/config.json</span>
+{
+  "local_dirs": ["~/Music"],
+  "index_apple_music": true,
+  "apple_music_limit": 500,
+  "db_path": "~/.local/share/hybrid-tui/hybrid.db",
+  "art_cache_dir": "~/.cache/hybrid-tui/art",
+  "sync_interval_secs": 12
+}</code></pre>
+<div class="note"><strong>Note:</strong> <code>~</code> is not expanded yet —
+use absolute paths or <code>./…</code>.</div>
+
+<h2><span class="num">07</span>Layout at a glance</h2>
+<pre><code>┌ hybrid-tui   <span class="comment">N items</span>   status   /filter · PLAYING ┐
+├──────────────────────────────┬──────────────────────────┤
+│  library                     │  art  ▸  mosaic blocks     │
+│  ▶ Summer Storm Kick        │  ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒      │
+│    Something Else            │  ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒      │
+│    Sample 9.22              │  ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒      │
+├──────────────────────────────┼──────────────────────────┤
+│  ⏱ 1:23 / 3:21               │  details: artist, album,  │
+│  ▕▔▔▔▔▔▔▔▔▔▔▔▔▔▏               │  source, file path        │
+└──────────────────────────────┴──────────────────────────┘</code></pre>
+<ul>
+  <li><strong>Library list</strong> (left) — filtered, sorted by artist/album/title, with <code>▶</code> marking the currently playing track.</li>
+  <li><strong>Artwork</strong> (top right) — half-block mosaic, async-rendered; last-good art stays on screen during track transitions.</li>
+  <li><strong>Details</strong> (bottom right) — title, artist, album, source, elapsed/total, state.</li>
+  <li><strong>Progress gauge</strong> (bottom bar) — renders from the predictive estimate; re-synced every ~12 s from the backend.</li>
+</ul>
+
+<h2><span class="num">08</span>Known limitations</h2>
+<ul>
+  <li>Apple Music tracks play but show a <em>placeholder</em> grid — AppleScript doesn't expose an art URL.</li>
+  <li>Apple Music indexing is capped at 500 tracks by default.</li>
+  <li>Playlists exist in the schema; no playlist UI yet — the app plays the filtered library list.</li>
+  <li><code>~</code> is not expanded in config paths.</li>
+</ul>
+
+<footer>hybrid-tui · ~/code/audio/hybrid-tui · Rust + ratatui + SQLite + mpv · macOS</footer>
+
+</body>
+</html>

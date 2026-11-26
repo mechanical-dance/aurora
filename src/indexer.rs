@@ -153,24 +153,44 @@ pub fn index_apple_music(limit: usize) -> Result<Vec<MediaItem>> {
 }
 
 /// Background indexer: local files + optional apple music.
-/// Reports via channel: (items, live_paths).
-pub fn run_index(dirs: Vec<PathBuf>, apple: bool, apple_limit: usize, cache_dir: PathBuf) -> Result<(Vec<MediaItem>, HashSet<PathBuf>)> {
+/// Reports status lines through the channel; returns (items, live_paths).
+pub fn run_index(
+    dirs: Vec<PathBuf>,
+    apple: bool,
+    apple_limit: usize,
+    cache_dir: PathBuf,
+    status: Option<std::sync::mpsc::Sender<String>>,
+) -> Result<(Vec<MediaItem>, HashSet<PathBuf>)> {
+    let status = status.unwrap_or_else(|| {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        tx
+    });
     let files = find_local_files(&dirs);
+    let total = files.len();
     let mut live: HashSet<PathBuf> = HashSet::new();
     let mut items = Vec::new();
-    for f in files {
+    let mut skipped = 0usize;
+    for (i, f) in files.into_iter().enumerate() {
         let canon = std::fs::canonicalize(&f).unwrap_or(f.clone());
         live.insert(canon.clone());
         match index_local_file(&f, &cache_dir) {
             Ok(item) => items.push(item),
-            Err(e) => eprintln!("[index] skipping {}: {}", f.display(), e),
+            Err(e) => {
+                skipped += 1;
+                let _ = status.send(format!("skip {}: {}", f.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), e));
+            }
+        }
+        if total > 0 && (i + 1) % 20 == 0 {
+            let _ = status.send(format!("indexing: {}/{} files ({} skipped)", i + 1, total, skipped));
         }
     }
     if apple {
+        let _ = status.send("indexing: scanning Apple Music…".to_string());
         match index_apple_music(apple_limit) {
             Ok(apple_items) => items.extend(apple_items),
-            Err(e) => eprintln!("[index] apple music scan skipped: {}", e),
+            Err(e) => { let _ = status.send(format!("apple music skipped: {}", e)); }
         }
     }
+    let _ = status.send(format!("indexed {} files ({} skipped)", items.len(), skipped));
     Ok((items, live))
 }

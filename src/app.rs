@@ -19,6 +19,7 @@ use crate::orchestrator::PredictiveClock;
 
 /// One-shot message from the background indexer.
 pub enum IndexMsg {
+    Status(String),
     Done(Vec<MediaItem>, HashSet<PathBuf>),
     Failed(String),
 }
@@ -89,13 +90,24 @@ impl App {
     // ---------- indexer ----------
 
     pub fn start_index(&mut self, dirs: Vec<PathBuf>, apple: bool, apple_limit: usize, cache_dir: PathBuf) {
+        if self.index_rx.is_some() {
+            self.index_status = "indexing…".to_string();
+            return;
+        }
         let (tx, rx) = channel();
+        let (status_tx, status_rx) = channel();
         self.sync_rx = None;
         self.sync_in_flight = false;
         self.index_rx = Some(rx);
-        self.index_status = "indexing...".to_string();
+        self.index_status = "indexing…".to_string();
         std::thread::spawn(move || {
-            let msg = match indexer::run_index(dirs, apple, apple_limit, cache_dir) {
+            let tx2 = tx.clone();
+            std::thread::spawn(move || {
+                while let Ok(s) = status_rx.recv() {
+                    let _ = tx2.send(IndexMsg::Status(s));
+                }
+            });
+            let msg = match indexer::run_index(dirs, apple, apple_limit, cache_dir, Some(status_tx)) {
                 Ok((items, live)) => IndexMsg::Done(items, live),
                 Err(e) => IndexMsg::Failed(e.to_string()),
             };
@@ -105,6 +117,7 @@ impl App {
 
     fn handle_index_msg(&mut self, msg: IndexMsg) {
         match msg {
+            IndexMsg::Status(s) => { self.index_status = s; return; }
             IndexMsg::Done(items, live_paths) => {
                 if let Err(e) = self.apply_index(items, live_paths) {
                     self.index_status = format!("index apply failed: {}", e);
@@ -303,11 +316,19 @@ impl App {
     // ---------- shared messages ----------
 
     pub fn poll_messages(&mut self) {
-        // indexer
+        // indexer: drain all pending messages so status stays fresh
         if let Some(rx) = self.index_rx.as_ref() {
-            if let Ok(msg) = rx.try_recv() {
-                self.index_rx = None;
-                self.handle_index_msg(msg);
+            loop {
+                match rx.try_recv() {
+                    Ok(IndexMsg::Status(s)) => { self.index_status = s; }
+                    Ok(msg) => {
+                        self.index_rx = None;
+                        self.handle_index_msg(msg);
+                        break;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(_) => { self.index_rx = None; break; }
+                }
             }
         }
         // art renderer
@@ -611,9 +632,13 @@ fn fmt_secs(s: f64) -> String {
 }
 
 fn truncate_chars(s: &str, max: usize) -> String {
-    let mut it = s.chars();
-    let taken: String = it.by_ref().take(max).collect();
-    if it.next().is_some() { format!("{}…", &taken[..max.saturating_sub(1)]) } else { taken }
+    let mut chars = s.chars();
+    let taken: String = chars.by_ref().take(max).collect();
+    if chars.next().is_some() {
+        let mut cut: String = taken.chars().take(max.saturating_sub(1)).collect();
+        cut.push('…');
+        cut
+    } else { taken }
 }
 
 /// Background osascript query for Apple Music state (no shared driver state).
