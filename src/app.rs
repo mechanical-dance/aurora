@@ -1187,7 +1187,6 @@ impl App {
 
         match key.code {
             crossterm::event::KeyCode::Char('q') => self.quit = true,
-            crossterm::event::KeyCode::Char('c') => self.quit = true,
             crossterm::event::KeyCode::Down | crossterm::event::KeyCode::Char('j') => self.move_selection(1),
             crossterm::event::KeyCode::Up | crossterm::event::KeyCode::Char('k') => self.move_selection(-1),
             // Left / Right: back out of drill, clear search, or switch sections.
