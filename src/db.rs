@@ -42,7 +42,79 @@ impl Db {
         let conn = Connection::open(path)
             .with_context(|| format!("opening {}", path.display()))?;
         conn.execute_batch(SCHEMA)?;
-        Ok(Db { conn })
+        let mut db = Db { conn };
+        db.dedupe_cache()?;
+        Ok(db)
+    }
+
+    /// Collapse duplicate rows for the same file/track (legacy uuid-id cache).
+    /// Idempotent: with deterministic ids there is nothing to collapse.
+    fn dedupe_cache(&mut self) -> Result<usize> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, file_path FROM media_items WHERE source_type='local'")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        })?.collect::<Result<Vec<_>, _>>()?;
+        let mut groups: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+        for (id, path) in rows {
+            let key = match path {
+                Some(p) => {
+                    let pb = std::path::PathBuf::from(p);
+                    std::fs::canonicalize(&pb).unwrap_or(pb).to_string_lossy().into_owned()
+                }
+                None => format!("_id_{}", id),
+            };
+            groups.entry(key).or_default().push(id);
+        }
+        let mut deleted = 0usize;
+        let mut renumber = Vec::new();
+        for (key, ids) in &mut groups {
+            let keep_id = ids[0].clone();
+            for id in &ids[1..] {
+                self.conn.execute("DELETE FROM media_items WHERE id=?1", params![id])?;
+                deleted += 1;
+            }
+            if !key.starts_with("_id_") {
+                let new_id = format!("local:{}", key);
+                if new_id != keep_id {
+                    renumber.push((keep_id.clone(), new_id));
+                }
+            }
+        }
+        for (old, new) in renumber {
+            self.conn.execute(
+                "UPDATE media_items SET id=?1 WHERE id=?2",
+                params![new, old],
+            )?;
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT id, title, artist FROM media_items WHERE source_type='apple_music'")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+        })?.collect::<Result<Vec<_>, _>>()?;
+        let mut groups: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+        for (id, title, artist) in rows {
+            groups.entry(format!("{}|{}", title, artist)).or_default().push(id);
+        }
+        let mut renumber = Vec::new();
+        for (key, ids) in &groups {
+            let keep = ids[0].clone();
+            for id in &ids[1..] {
+                self.conn.execute("DELETE FROM media_items WHERE id=?1", params![id])?;
+                deleted += 1;
+            }
+            let new_id = format!("apple:{}", key);
+            if new_id != keep {
+                renumber.push((keep, new_id));
+            }
+        }
+        for (old, new) in renumber {
+            self.conn.execute(
+                "UPDATE media_items SET id=?1 WHERE id=?2",
+                params![new, old],
+            )?;
+        }
+        Ok(deleted)
     }
 
     pub fn upsert_media(&mut self, item: &MediaItem) -> Result<()> {
@@ -130,12 +202,56 @@ impl MediaItem {
         title: String, artist: String, album: String, duration_secs: i64,
         source_type: SourceType, file_path: Option<std::path::PathBuf>,
     ) -> MediaItem {
+        let id = match source_type {
+            SourceType::Local => {
+                let p = file_path.as_ref().map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone()));
+                match p {
+                    Some(p) => format!("local:{}", p.to_string_lossy().into_owned()),
+                    None => format!("local:{}|{}|{}", title, artist, album),
+                }
+            }
+            SourceType::AppleMusic => format!("apple:{}|{}", title, artist),
+        };
         MediaItem {
-            id: uuid::Uuid::new_v4().to_string(),
-            title, artist, album, duration_secs, source_type, file_path,
+            id, title, artist, album, duration_secs, source_type, file_path,
             art_path: None,
         }
     }
 
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn tmp_db() -> (Db, PathBuf) {
+        static CTR: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "hybrid-tui-test-{}-{}", std::process::id(), CTR.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let db = Db::open(&dir.join("t.db")).unwrap();
+        (db, dir)
+    }
+
+    #[test]
+    fn upsert_same_path_twice_yields_one_row() {
+        let (mut db, dir) = tmp_db();
+        let path = PathBuf::from("/tmp/some/track.mp3");
+        let a = MediaItem::new("t".into(), "a".into(), "al".into(), 1, SourceType::Local, Some(path.clone()));
+        db.upsert_media(&a).unwrap();
+        let b = MediaItem::new("t".into(), "a".into(), "al".into(), 1, SourceType::Local, Some(path));
+        db.upsert_media(&b).unwrap();
+        assert_eq!(db.count().unwrap(), 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn deterministic_id_stable_across_constructions() {
+        let a = MediaItem::new("t".into(), "a".into(), "al".into(), 1, SourceType::Local, Some(PathBuf::from("/nope/x.mp3")));
+        let b = MediaItem::new("t".into(), "a".into(), "al".into(), 1, SourceType::Local, Some(PathBuf::from("/nope/x.mp3")));
+        assert_eq!(a.id, b.id);
+        assert!(a.id.starts_with("local:"));
+    }
+}
