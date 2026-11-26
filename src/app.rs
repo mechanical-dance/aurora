@@ -209,9 +209,20 @@ impl App {
                 self.current = Some(CurrentPlay { item: item.clone(), paused: false });
                 // Honestly report if the confirmation shows an idle/stopped player.
                 if item.source_type == SourceType::AppleMusic {
-                    if let Ok((_, _, state)) = apple_state_query() {
-                        if state != "playing" && state != "paused" {
-                            self.set_error("play", &format!("music did not confirm playback (state: {})", state));
+                    match apple_state_query() {
+                        Ok((_, _, state)) => {
+                            if state != "playing" && state != "paused" {
+                                self.set_error("play", &format!("music did not confirm playback (state: {})", state));
+                                self.current = None;
+                                self.art_rx = None;
+                                self.art_grid = None;
+                                self.art_key = None;
+                                return;
+                            }
+                        }
+                        Err(e) => {
+                            // Can't even confirm — stay honest about it.
+                            self.set_error("play", &format!("music state unreadable: {}", e));
                             self.current = None;
                             self.art_rx = None;
                             self.art_grid = None;
@@ -962,8 +973,11 @@ fn apple_state_query() -> Result<(f64, f64, String), String> {
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
     let parts: Vec<&str> = text.split("|||").collect();
     if parts.len() < 3 { return Err("unexpected apple query output".to_string()); }
-    let p: f64 = parts[0].parse().map_err(|_| "parse pos".to_string())?;
-    let d: f64 = parts[1].parse().map_err(|_| "parse dur".to_string())?;
+    // Music returns "missing value" when nothing is playing — treat as 0.
+    let p = if parts[0] == "missing value" { "0" } else { parts[0] };
+    let d = if parts[1] == "missing value" { "0" } else { parts[1] };
+    let p: f64 = p.parse().map_err(|_| "parse pos".to_string())?;
+    let d: f64 = d.parse().map_err(|_| "parse dur".to_string())?;
     let st = parts[2].to_string();
     Ok((p, d, st))
 }
@@ -991,8 +1005,11 @@ fn apple_sync_query() -> Result<(f64, f64, bool), String> {
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
     let parts: Vec<&str> = text.split("|||").collect();
     if parts.len() < 3 { return Err("unexpected apple query output".to_string()); }
-    let p: f64 = parts[0].parse().map_err(|_| "parse pos".to_string())?;
-    let d: f64 = parts[1].parse().map_err(|_| "parse dur".to_string())?;
+    // Music returns "missing value" when nothing is playing — treat as 0.
+    let p = if parts[0] == "missing value" { "0" } else { parts[0] };
+    let d = if parts[1] == "missing value" { "0" } else { parts[1] };
+    let p: f64 = p.parse().map_err(|_| "parse pos".to_string())?;
+    let d: f64 = d.parse().map_err(|_| "parse dur".to_string())?;
     let paused = parts[2] != "playing";
     Ok((p, d, paused))
 }
