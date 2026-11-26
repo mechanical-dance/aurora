@@ -82,6 +82,9 @@ Note: `~` in paths is **not** expanded yet — absolute paths or `./…` work.
 
 ## Known limitations (MVP)
 
+- Playlists: schema is in place, but no playlist UI yet — the app plays the
+  filtered library list.
+
 - Apple Music tracks can be played, but artwork is not available through
   AppleScript; the UI shows a placeholder grid for them.
 - The AppleScript driver (`tell application "Music"`) assumes the Music app is
