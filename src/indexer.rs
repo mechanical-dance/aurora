@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -115,35 +115,78 @@ pub fn index_apple_music_item(title: &str, artist: &str, album: &str, dur: i64) 
     )
 }
 
-/// Index all apple music tracks via a single osascript query.
-pub fn index_apple_music() -> Result<Vec<MediaItem>> {
-    let script = "
-        tell application \"Music\"
-          set out to \"\"
-          repeat with t in (every track)
-            set out to out & (name of t) & \"|||\" & (artist of t) & \"|||\" & (album of t) & \"|||\" & (duration of t) & linefeed
-          end repeat
-          return out
-        end tell";
+/// Apple Music library size via a single cheap query.
+pub fn apple_track_count() -> Result<i64> {
+    let out = std::process::Command::new("osascript")
+        .args(["-e", "tell application \"Music\" to count of tracks"])
+        .output()?;
+    if !out.status.success() {
+        anyhow::bail!("apple music count failed: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    s.parse::<i64>().with_context(|| format!("parsing track count {:?}", s))
+}
+
+/// Index a single chunk of Apple Music tracks (1-indexed [start, end]).
+/// Chunks exist because a single `repeat` over the whole library in one
+/// AppleScript is far too slow (~19k tracks; takes minutes) and never
+/// returns, making the indexer look hung.
+fn apple_chunk(start: i64, end: i64) -> Result<Vec<MediaItem>> {
+    let script = format!(
+        "tell application \"Music\"\n  set out to \"\"\n  repeat with i from {} to {}\n    set t to item i of tracks\n    set out to out & (name of t) & \"|||\" & (artist of t) & \"|||\" & (album of t) & \"|||\" & (duration of t) & linefeed\n  end repeat\n  return out\nend tell",
+        start, end
+    );
     let out = std::process::Command::new("osascript")
         .args(["-e", &script])
         .output()?;
     if !out.status.success() {
-        anyhow::bail!("apple music index failed: {}", String::from_utf8_lossy(&out.stderr));
+        anyhow::bail!("apple music chunk {start}-{end} failed: {}", String::from_utf8_lossy(&out.stderr));
     }
+    Ok(parse_apple_output(&out.stdout))
+}
+
+/// Parse osascript output of the chunk script. Duration is a float string;
+/// truncating to an int is fine for display.
+fn parse_apple_output(stdout: &[u8]) -> Vec<MediaItem> {
     let mut items = Vec::new();
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
+    for line in String::from_utf8_lossy(stdout).lines() {
         let parts: Vec<&str> = line.splitn(4, "|||").collect();
         if parts.len() < 3 { continue; }
-        let dur: i64 = parts[3].trim().parse::<i64>().unwrap_or(0);
+        let dur: i64 = parts[3].trim().parse::<f64>().unwrap_or(0.0) as i64;
         items.push(index_apple_music_item(
-            parts.get(0).copied().unwrap_or(""),
-            parts.get(1).copied().unwrap_or(""),
-            parts.get(2).copied().unwrap_or(""),
+            parts[0],
+            parts[1],
+            parts[2],
             dur,
         ));
     }
-    Ok(items)
+    items
+}
+
+/// Index all apple music tracks, sending a Batch per chunk so the app sees
+/// progress. Returns the number of items indexed.
+pub fn index_apple_music(
+    events: Option<std::sync::mpsc::Sender<IndexEvent>>,
+) -> Result<usize> {
+    let total = apple_track_count()?;
+    const CHUNK: i64 = 200;
+    let mut indexed = 0usize;
+    let mut start = 1i64;
+    while start <= total {
+        let end = (start + CHUNK - 1).min(total);
+        let chunk = apple_chunk(start, end).context("apple music chunk")?;
+        if let Some(tx) = &events {
+            let _ = tx.send(IndexEvent::Batch(chunk.clone()));
+            let _ = tx.send(IndexEvent::Status(format!(
+                "apple music: {}/{} tracks",
+                indexed + chunk.len(),
+                total
+            )));
+        }
+        indexed += chunk.len();
+        start = end + 1;
+    }
+    Ok(indexed)
 }
 
 /// Indexer events streamed to the app so the list fills up progressively
@@ -206,13 +249,8 @@ pub fn run_index(
     let _ = events.send(IndexEvent::Status(format!("indexing finished ({} files — {} skipped)", total, skipped)));
     if apple {
         let _ = events.send(IndexEvent::Status("scanning Apple Music…".to_string()));
-        match index_apple_music() {
-            Ok(apple_items) => {
-                let _ = events.send(IndexEvent::Batch(apple_items));
-            }
-            Err(e) => {
-                let _ = events.send(IndexEvent::Status(format!("apple music skipped: {}", e)));
-            }
+        if let Err(e) = index_apple_music(Some(events.clone())) {
+            let _ = events.send(IndexEvent::Status(format!("apple music skipped: {}", e)));
         }
     }
     let _ = events.send(IndexEvent::Done { live_paths: live });
@@ -261,5 +299,22 @@ mod tests {
         assert!(statuses >= 1, "indexer must emit status lines");
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+#[cfg(test)]
+mod apple_chunk_tests {
+    use super::*;
+
+    /// Disabled by default: needs Music.app running. Set APPLE_TESTS=1.
+    #[test]
+    fn apple_chunk_parses_real_library_head() {
+        if std::env::var("APPLE_TESTS").is_err() {
+            eprintln!("APPLE_TESTS unset; skipping");
+            return;
+        }
+        let items = apple_chunk(1, 3).expect("chunk failed");
+        assert!(!items.is_empty(), "expected at least one track");
+        assert!(items.iter().all(|i| !i.title.is_empty()));
     }
 }
