@@ -408,42 +408,7 @@ impl App {
                     }
                 }
                 crate::player::Event::AppleState { position, duration, state, paused } => {
-                    // First tick after a load confirms playback.
-                    if matches!(self.pending_load, Some(_)) {
-                        let item = self.pending_load.clone().unwrap();
-                        self.pending_load = None;
-                        self.needs_draw = true;
-                        self.record(
-                            "confirm",
-                            &format!("state={} pos={:.1}s dur={:.1}s for: {}", state, position, duration, item.title),
-                        );
-                        if state == "playing" || state == "paused" {
-                            self.clock.on_load(position, duration);
-                            self.current = Some(CurrentPlay { item: item.clone(), paused });
-                            self.status = format!("playing: {}", item.title);
-                        } else {
-                            self.set_error(
-                                "play",
-                                &format!(
-                                    "music did not confirm playback (state: {}) — the track may not be playable in Music.app",
-                                    state
-                                ),
-                            );
-                            self.clear_current_belief();
-                        }
-                    }
-                    if self.current.is_none() { continue; }
-                    self.clock.hard_sync(position, duration);
-                    if let Some(c) = self.current.as_mut() {
-                        c.paused = paused;
-                    }
-                    self.clock.set_running(!paused);
-                    // Save a redraw for each whole-second change.
-                    let sec = self.clock.estimated_position() as u64;
-                    if self.last_drawn_second != Some(sec) {
-                        self.last_drawn_second = Some(sec);
-                        self.needs_draw = true;
-                    }
+                    self.handle_apple_state(position, duration, state, paused);
                 }
                 crate::player::Event::Error { message, context } => {
                     self.needs_draw = true;
@@ -598,6 +563,44 @@ impl App {
     }
 
     // ---------- sync ----------
+
+    /// First Apple watcher tick after a load confirms playback; later
+    /// ticks update the clock like a hard sync.
+    fn handle_apple_state(&mut self, position: f64, duration: f64, state: String, paused: bool) {
+        if let Some(item) = self.pending_load.clone() {
+            self.pending_load = None;
+            self.needs_draw = true;
+            self.record(
+                "confirm",
+                &format!("state={} pos={:.1}s dur={:.1}s for: {}", state, position, duration, item.title),
+            );
+            if state == "playing" || state == "paused" {
+                self.clock.on_load(position, duration);
+                self.current = Some(CurrentPlay { item: item.clone(), paused });
+                self.status = format!("playing: {}", item.title);
+            } else {
+                self.set_error(
+                    "play",
+                    &format!(
+                        "music did not confirm playback (state: {}) — the track may not be playable in Music.app",
+                        state
+                    ),
+                );
+                self.clear_current_belief();
+            }
+        }
+        if self.current.is_none() { return; }
+        self.clock.hard_sync(position, duration);
+        if let Some(c) = self.current.as_mut() {
+            c.paused = paused;
+        }
+        self.clock.set_running(!paused);
+        let sec = self.clock.estimated_position() as u64;
+        if self.last_drawn_second != Some(sec) {
+            self.last_drawn_second = Some(sec);
+            self.needs_draw = true;
+        }
+    }
 
     // ---------- shared messages ----------
 
@@ -1418,6 +1421,58 @@ mod tests {
     fn truncate_chars_counts_width() {
         assert_eq!(truncate_chars("ab", 10), "ab");
         assert_eq!(unicode_width::UnicodeWidthStr::width(truncate_chars("漢字ab", 5).as_str()), 5);
+    }
+
+    fn test_db() -> Db {
+        let dir = std::env::temp_dir().join(format!("aurora-app-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Db::open(&dir.join("t.db")).unwrap()
+    }
+
+    fn apple_item() -> MediaItem {
+        MediaItem::new(
+            "t".to_string(), "a".to_string(), "b".to_string(), 180,
+            SourceType::AppleMusic, None,
+        )
+    }
+
+    fn test_app(db: Db, item: MediaItem) -> App {
+        App::new(db, vec![item])
+    }
+
+    #[test]
+    fn apple_first_tick_confirms_load() {
+        let item = apple_item();
+        let mut app = test_app(test_db(), item.clone());
+        app.pending_load = Some(item.clone());
+        app.handle_apple_state(2.0, 180.0, "playing".to_string(), false);
+        assert!(app.pending_load.is_none());
+        assert!(app.current.is_some());
+        assert!(!app.current.as_ref().unwrap().paused);
+        assert_eq!(app.current.as_ref().unwrap().item.title, "t");
+        assert!(app.status.contains("playing:"));
+    }
+
+    #[test]
+    fn apple_second_tick_updates_pause_state() {
+        let item = apple_item();
+        let mut app = test_app(test_db(), item.clone());
+        app.pending_load = Some(item.clone());
+        app.handle_apple_state(2.0, 180.0, "playing".to_string(), false);
+        app.handle_apple_state(3.0, 180.0, "paused".to_string(), true);
+        assert!(app.current.as_ref().unwrap().paused);
+    }
+
+    #[test]
+    fn apple_unknown_state_clears_current_and_sets_error() {
+        let item = apple_item();
+        let mut app = test_app(test_db(), item.clone());
+        app.pending_load = Some(item.clone());
+        app.current = None;
+        app.handle_apple_state(0.0, 0.0, "unknown".to_string(), true);
+        assert!(app.current.is_none());
+        assert!(app.error.is_some());
+        assert!(app.error.unwrap().contains("did not confirm"));
     }
 
     #[test]
