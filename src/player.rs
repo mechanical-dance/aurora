@@ -180,8 +180,8 @@ end repeat
     let mut child = std::process::Command::new("osascript")
         .arg("-")
         .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
         .spawn()
         .expect("spawn apple watcher");
     if let Some(mut stdin) = child.stdin.take() {
@@ -190,10 +190,12 @@ end repeat
         let _ = stdin.flush();
         drop(stdin);
     }
-    let stdout = child.stdout.take().expect("watcher stdout");
+    // NOTE: inside a `tell application` block, `log` emits to stderr (verified
+    // 2026-11-27). Read stderr, not stdout.
+    let stderr = child.stderr.take().expect("watcher stderr");
     let handle = std::thread::spawn(move || {
         use std::io::{BufRead, BufReader};
-        let mut reader = BufReader::new(stdout);
+        let mut reader = BufReader::new(stderr);
         let mut line = String::new();
         loop {
             if flag.load(Ordering::Acquire) { return; }
@@ -428,5 +430,39 @@ mod tests {
     #[test]
     fn event_apple_state_variant_exists() {
         let _ = Event::AppleState { position: 1.0, duration: 10.0, state: "playing".to_string(), paused: false };
+    }
+}
+
+#[cfg(test)]
+mod watcher_smoke_tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn watcher_process_streams_lines() {
+        // Spawn the real watcher process and require at least one parsed line
+        // within a bound. osascript must be available on macOS; the fallback
+        // branch emits "0|||0|||unknown" when Music.app has nothing loaded.
+        let (tx, rx) = mpsc::channel();
+        let (stop, mut child, _handle) = spawn_apple_watcher(tx);
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut got_line = false;
+        while Instant::now() < deadline {
+            match rx.recv_timeout(Duration::from_millis(250)) {
+                Ok(Event::AppleState { state, position, .. }) => {
+                    assert!(!state.is_empty());
+                    assert!(position >= 0.0);
+                    got_line = true;
+                    break;
+                }
+                Ok(_) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        stop.store(true, Ordering::Release);
+        let _ = child.kill();
+        assert!(got_line, "watcher streamed no AppleState within 8s");
     }
 }
