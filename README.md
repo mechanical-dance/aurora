@@ -105,7 +105,6 @@ Note: `~` in paths is **not** expanded yet — absolute paths or `./…` work.
   reachable and that the track with matching name+artist exists.
 - Apple Music indexing emits batches and is streamed in progressively (no
   cap); local scanning streams in batches as well.
-- Interactive playback has not been run against a real Music.app / mpv
   session in an automated harness in this sandbox — only the headless smoke
   tests above.
 
