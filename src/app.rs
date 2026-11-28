@@ -289,8 +289,8 @@ impl App {
                     let _ = self.db.set_meta("apple_indexed_at", &now.to_string());
                 }
                 let _ = self.db.set_meta("last_index_completed_at", &now.to_string());
-                let _ = self.db.set_meta("last_index_count", &self.items.len().to_string());
                 self.refresh_list();
+                let _ = self.db.set_meta("last_index_count", &self.items.len().to_string());
                 self.index_rx = None;
                 self.index_status = format!("indexed {} items (just now)", self.items.len());
                 self.status = self.index_status.clone();
@@ -352,15 +352,8 @@ impl App {
         } else if let Some(q) = self.queue.as_mut() {
             if q.current().map(|c| c.id.as_str()) != Some(item.id.as_str()) {
                 if let Some(p) = q.items.iter().position(|it| it.id == item.id) {
-                    if q.shuffle {
-                        if let Some(prev) = q.current() {
-                            let prev_idx = q.items.iter().position(|it| it.id == prev.id);
-                            if let Some(pi) = prev_idx {
-                                q.history.push(pi);
-                            }
-                        }
-                    }
                     q.pos = p;
+                    if q.shuffle { q.history.push(p); }
                 }
             }
         }

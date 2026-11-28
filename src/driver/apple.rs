@@ -215,7 +215,7 @@ impl PersistentJxa {
     }
 
     fn kill_and_wait(&mut self) {
-        if let Some(mut s) = self.stdin.take() {
+        if let Some(s) = self.stdin.take() {
             drop(s);
         }
         if let Some(mut c) = self.child.take() {

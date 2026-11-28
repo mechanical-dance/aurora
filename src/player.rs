@@ -184,8 +184,8 @@ pub(crate) fn spawn_apple_watcher(
     let script = r#"
 repeat
   delay 1
-  tell application "Music"
-    if application "Music" is running then
+  if application "Music" is running then
+    tell application "Music"
       try
         set p to player position
         set d to duration of current track
@@ -195,10 +195,10 @@ repeat
       on error
         log "0|||0|||unknown|||"
       end try
-    else
-      log "0|||0|||notrunning|||"
-    end if
-  end tell
+    end tell
+  else
+    log "0|||0|||notrunning|||"
+  end if
 end repeat
 "#;
     let mut child = std::process::Command::new("osascript")
@@ -234,7 +234,7 @@ end repeat
                 }
                 Err(_) => {
                     if !flag.load(Ordering::Acquire) {
-                        let _ = tx.send(Event::Error { message: "mpv exited".to_string(), context: "mpv reader" });
+                        let _ = tx.send(Event::Error { message: "apple watcher exited".to_string(), context: "apple watcher" });
                     }
                     return;
                 }
@@ -439,7 +439,6 @@ fn run_player_with<A: Driver>(rx: Receiver<Command>, tx: Sender<Event>, mut mpv:
                 kill_reader!();
                 kill_watcher!();
                 current_source = None;
-                let _ = tx.send(Event::Snapshot { position: 0.0, duration: 0.0, paused: true, state: "stopped".to_string() });
             }
             Command::Snapshot => {
                 if let Some(s) = current_source.clone() {
