@@ -82,6 +82,14 @@ pub struct App {
     pub cached_artist_count: usize,
     pub cached_album_count: usize,
     pub cached_art_count: usize,
+    /// Whether the live run loop may relaunch this process once after the
+    /// player thread dies. False in tests/headless modes.
+    restart_allowed: bool,
+    /// True after the one allowed relaunch.
+    restart_used: bool,
+    /// True once the player thread is known to be dead. All send arms
+    /// short-circuit while this is set.
+    pub player_dead: bool,
 }
 
 /// Live Apple-track marker so the panic hook can stop Music.app only when
@@ -132,6 +140,9 @@ impl App {
             cached_album_count: 0,
             cached_art_count: 0,
             anim_start: std::time::Instant::now(),
+            restart_allowed: false,
+            restart_used: false,
+            player_dead: false,
         };
         app.rebuild_view();
         app
@@ -308,6 +319,10 @@ impl App {
         } else {
             remove_apple_marker();
         }
+        if self.player_dead {
+            self.status = "player thread stopped".to_string();
+            return;
+        }
         self.status = format!("loading {}", item.title);
         self.record("cmd-load-play", &format!("{} ({})", item.title, item.source_type));
         let _ = self.players.tx.send(crate::player::Command::LoadAndPlay(item.clone()));
@@ -416,12 +431,52 @@ impl App {
                     self.pending_snapshot = false;
                     self.record("play", &format!("FAILED ({}): {}", context, message));
                     self.set_error("play", &message);
-                    if context == "load_and_play" {
+                    if context == "load_and_play" || context == "apple watcher" {
                         self.clear_current_belief();
                     }
                 }
             }
         }
+        if matches!(
+            self.players.rx.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected)
+        ) {
+            self.handle_player_disconnect();
+        }
+    }
+
+    /// Player thread died. Mark dead, set the error, restart aurora once
+    /// (live path only), and stop sending commands.
+    fn handle_player_disconnect(&mut self) {
+        if self.player_dead {
+            return;
+        }
+        self.player_dead = true;
+        self.pending_load = None;
+        self.clear_current_belief();
+        if !self.restart_used && self.restart_allowed {
+            self.restart_used = true;
+            self.record("player-restart", "restarting aurora once");
+            self.set_error("player", "player thread stopped — restarting aurora once");
+            self.restart_once();
+            return;
+        }
+        self.set_error("player", "player thread stopped");
+    }
+
+    /// Relaunch the current exe (same argv) and quit so the new instance
+    /// takes over. Guarded by restart_allowed; tests never reach here.
+    fn restart_once(&mut self) {
+        if let Ok(exe) = std::env::current_exe() {
+            let args: Vec<String> = std::env::args().skip(1).collect();
+            let _ = std::process::Command::new(exe).args(&args).spawn();
+            self.quit = true;
+            std::process::exit(0);
+        }
+    }
+
+    pub fn enable_restart(&mut self) {
+        self.restart_allowed = true;
     }
 
     pub fn play_selected(&mut self) {
@@ -478,6 +533,10 @@ impl App {
             None => { self.status = "nothing playing".to_string(); return; }
         };
         self.record("pause-toggle", &format!("paused={} state: {}", paused, self.current.as_ref().map(|c| c.item.title.as_str()).unwrap_or("?")));
+        if self.player_dead {
+            self.status = "player thread stopped".to_string();
+            return;
+        }
         self.record("cmd-pause", &format!("paused={}", paused));
         let _ = self.players.tx.send(if paused {
             crate::player::Command::Resume
@@ -557,6 +616,10 @@ impl App {
         let pos = (self.clock.estimated_position() + delta)
             .max(0.0)
             .min(dur);
+        if self.player_dead {
+            self.status = "player thread stopped".to_string();
+            return;
+        }
         self.record("cmd-seek", &format!("pos={:.1}", pos));
         let _ = self.players.tx.send(crate::player::Command::Seek(pos));
         self.clock.hard_sync(pos, dur);
@@ -1473,6 +1536,25 @@ mod tests {
         assert!(app.current.is_none());
         assert!(app.error.is_some());
         assert!(app.error.unwrap().contains("did not confirm"));
+    }
+
+    #[test]
+    fn player_disconnect_sets_error_and_stops_sending() {
+        let item = apple_item();
+        let mut app = test_app(test_db(), item.clone());
+        app.restart_allowed = false; // tests never relaunch
+        app.current = Some(CurrentPlay { item: item.clone(), paused: false });
+        app.players.tx.send(crate::player::Command::Shutdown).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while std::time::Instant::now() < deadline && !app.player_dead {
+            app.poll_player_events();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(app.player_dead, "player_dead should be set after Shutdown");
+        assert!(app.error.as_deref().unwrap_or("").contains("player thread stopped"));
+        // sends are suppressed while the thread is dead
+        app.play_item(&item);
+        assert_eq!(app.status, "player thread stopped");
     }
 
     #[test]

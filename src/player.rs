@@ -9,6 +9,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
+use anyhow::Context;
 use crate::driver::{apple::AppleDriver, local::MpvDriver, Driver};
 use crate::models::{MediaItem, SourceType};
 
@@ -159,7 +160,7 @@ fn handle_event(tx: &Sender<Event>, line: &str) {
 /// commands (load/pause/seek/stop) remain one-shot osascript processes.
 pub(crate) fn spawn_apple_watcher(
     tx: Sender<Event>,
-) -> (Arc<AtomicBool>, std::process::Child, JoinHandle<()>) {
+) -> anyhow::Result<(Arc<AtomicBool>, std::process::Child, JoinHandle<()>)> {
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let script = r#"
@@ -183,7 +184,7 @@ end repeat
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .expect("spawn apple watcher");
+        .context("spawn apple watcher")?;
     if let Some(mut stdin) = child.stdin.take() {
         use std::io::Write;
         let _ = stdin.write_all(script.as_bytes());
@@ -192,7 +193,7 @@ end repeat
     }
     // NOTE: inside a `tell application` block, `log` emits to stderr (verified
     // 2026-11-27). Read stderr, not stdout.
-    let stderr = child.stderr.take().expect("watcher stderr");
+    let stderr = child.stderr.take().context("watcher stderr")?;
     let handle = std::thread::spawn(move || {
         use std::io::{BufRead, BufReader};
         let mut reader = BufReader::new(stderr);
@@ -212,7 +213,7 @@ end repeat
             }
         }
     });
-    (stop, child, handle)
+    Ok((stop, child, handle))
 }
 
 fn parse_apple_tick(line: &str) -> Option<(f64, f64, String)> {
@@ -316,7 +317,16 @@ fn run_player(rx: Receiver<Command>, tx: Sender<Event>) {
                             reader_stop = Some(stop);
                             reader_handle = Some(handle);
                         } else if item.source_type == SourceType::AppleMusic {
-                            let (stop, child, handle) = spawn_apple_watcher(tx.clone());
+                            let (stop, child, handle) = match spawn_apple_watcher(tx.clone()) {
+                                Ok(out) => out,
+                                Err(e) => {
+                                    let _ = tx.send(Event::Error {
+                                        message: format!("apple watcher: {}", e),
+                                        context: "apple watcher",
+                                    });
+                                    continue;
+                                }
+                            };
                             watcher_stop = Some(stop);
                             watcher_child = Some(child);
                             watcher_handle = Some(handle);
@@ -445,7 +455,7 @@ mod watcher_smoke_tests {
         // within a bound. osascript must be available on macOS; the fallback
         // branch emits "0|||0|||unknown" when Music.app has nothing loaded.
         let (tx, rx) = mpsc::channel();
-        let (stop, mut child, _handle) = spawn_apple_watcher(tx);
+        let (stop, mut child, _handle) = spawn_apple_watcher(tx).expect("spawn apple watcher");
         let deadline = Instant::now() + Duration::from_secs(8);
         let mut got_line = false;
         while Instant::now() < deadline {

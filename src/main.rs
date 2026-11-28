@@ -440,7 +440,7 @@ fn run_mpv_smoke(cfg: &Config) -> Result<()> {
 
 fn main() -> Result<()> {
     let (cfg, selftest, _no_apple, _no_local, draw_once, shot, mpv_smoke, mpv_events, headless_index) = parse_args()?;
-    install_panic_hook();
+    install_panic_hook(&cfg.log_path);
     cleanup_stale_mpv_sockets(&cfg);
     if selftest {
         return headless_selftest(&cfg);
@@ -514,6 +514,7 @@ fn main() -> Result<()> {
     }
 
     let mut terminal = init_terminal()?;
+    app.enable_restart();
     let result = run(&mut terminal, &mut app);
     restore_terminal(&mut terminal)?;
     result
@@ -526,31 +527,58 @@ fn init_terminal() -> Result<Terminal<CrosstermBackend<std::io::Stdout>>> {
     Ok(Terminal::new(CrosstermBackend::new(out))?)
 }
 
+/// Set when the main-thread cleanup path ran. Exposed for tests: a panic
+/// on a background thread must not trigger it.
+pub static MAIN_CLEANUP_RAN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Install a panic hook that restores a usable shell before printing the
 /// panic message. Otherwise a panic mid-run leaves the terminal in raw
 /// mode and the alternate screen, and the shell looks dead.
-fn install_panic_hook() {
+///
+/// Only the main thread runs the cleanup path. Panics on background
+/// threads (indexer, art renderer, watcher reader, player) must not tear
+/// the terminal out from under a live UI — those log one line and move on.
+fn install_panic_hook(log_path: &std::path::Path) {
     let prev = std::panic::take_hook();
+    let log_path = log_path.to_path_buf();
     std::panic::set_hook(Box::new(move |info| {
-        // Best-effort cleanup before restoring the terminal:
-        // 1) quit our own mpv (we were armed by spawning it; a panic skips
-        //    MpvDriver's Drop, so the socket never gets the quit).
-        let own_pid = std::process::id();
-        let sock = std::env::temp_dir().join(format!("aurora-{}.sock", own_pid));
-        if let Ok(mut s) = std::os::unix::net::UnixStream::connect(&sock) {
-            let _ = s.write_all(b"{\"command\":[\"quit\"]}\n");
+        let name = std::thread::current()
+            .name()
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| "unnamed".into());
+        if name == "main" {
+            // Best-effort cleanup before restoring the terminal:
+            // 1) quit our own mpv (we were armed by spawning it; a panic skips
+            //    MpvDriver's Drop, so the socket never gets the quit).
+            let own_pid = std::process::id();
+            let sock = std::env::temp_dir().join(format!("aurora-{}.sock", own_pid));
+            if let Ok(mut s) = std::os::unix::net::UnixStream::connect(&sock) {
+                let _ = s.write_all(b"{\"command\":[\"quit\"]}\n");
+            }
+            // 2) stop Apple Music only if aurora loaded a track there.
+            let state = std::env::temp_dir().join(format!("aurora-{}.state", own_pid));
+            if std::fs::read_to_string(&state).map(|c| c.trim() == "apple").unwrap_or(false) {
+                let _ = std::process::Command::new("osascript")
+                    .args(["-e", "tell application \"Music\" to stop"])
+                    .output();
+            }
+            let _ = disable_raw_mode();
+            let mut out = std::io::stdout();
+            let _ = execute!(out, crossterm::terminal::LeaveAlternateScreen);
+            let _ = execute!(out, crossterm::cursor::Show);
+            MAIN_CLEANUP_RAN.store(true, std::sync::atomic::Ordering::SeqCst);
+            prev(info);
+            return;
         }
-        // 2) stop Apple Music only if aurora loaded a track there.
-        let state = std::env::temp_dir().join(format!("aurora-{}.state", own_pid));
-        if std::fs::read_to_string(&state).map(|c| c.trim() == "apple").unwrap_or(false) {
-            let _ = std::process::Command::new("osascript")
-                .args(["-e", "tell application \"Music\" to stop"])
-                .output();
-        }
-        let _ = disable_raw_mode();
-        let mut out = std::io::stdout();
-        let _ = execute!(out, crossterm::terminal::LeaveAlternateScreen);
-        let _ = execute!(out, crossterm::cursor::Show);
+        // Background thread: never tear the terminal down. Just log it.
+        let msg = info
+            .payload()
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| info.payload().downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_else(|| "unknown panic".into());
+        crate::log::write_log_line(&log_path, "panic", &format!("panic in thread {}: {}", name, msg));
         prev(info);
     }));
 }
@@ -654,3 +682,40 @@ fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App
     Ok(())
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The acceptance check: a panic on a named background thread must not
+    /// run the main-thread cleanup path. A test with the hook installed
+    /// spawns a thread that panics, then asserts the cleanup flag is unset
+    /// and the error log received the line.
+    #[test]
+    fn background_panic_does_not_run_cleanup() {
+        let original = std::panic::take_hook();
+        let dir = std::env::temp_dir().join(format!("aurora-panic-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("errors.log");
+        let _ = std::fs::remove_file(&log);
+        install_panic_hook(&log);
+        let handle = std::thread::Builder::new()
+            .name("background-test".into())
+            .spawn(|| panic!("boom"))
+            .unwrap();
+        let _ = handle.join();
+        // The panic hook runs synchronously inside the panicking thread,
+        // so join() is sufficient to observe its effect.
+        assert!(
+            !MAIN_CLEANUP_RAN.load(std::sync::atomic::Ordering::SeqCst),
+            "background panic must not run the main-thread cleanup"
+        );
+        let contents = std::fs::read_to_string(&log).unwrap_or_default();
+        assert!(
+            contents.contains("panic in thread background-test"),
+            "expected an error-log line with the thread name, got: {}",
+            contents
+        );
+        std::panic::set_hook(original);
+    }
+}
