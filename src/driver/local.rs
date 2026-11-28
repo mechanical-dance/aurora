@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -7,13 +7,20 @@ use std::time::{Duration, Instant};
 
 use super::Driver;
 
+/// How long a command may go without an answer before it fails and mpv
+/// is respawned.
+const CMD_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// Local driver: mpv headless via the IPC server (--input-ipc-server).
 /// Commands are newline-delimited JSON lines.
 pub struct MpvDriver {
     child: Option<Child>,
     sock_path: PathBuf,
-    stream: Option<UnixStream>,
+    stream: Option<BufReader<UnixStream>>,
     current_path: Option<PathBuf>,
+    /// Incremented on every spawn(); the UI reconnects its event reader
+    /// when this changes.
+    generation: u64,
 }
 
 impl MpvDriver {
@@ -23,14 +30,22 @@ impl MpvDriver {
             sock_path: std::env::temp_dir().join(format!("aurora-{}.sock", std::process::id())),
             stream: None,
             current_path: None,
+            generation: 0,
         }
     }
 
     /// Unix-socket path of the mpv IPC server (used by the event reader).
     pub fn socket_path(&self) -> std::path::PathBuf { self.sock_path.clone() }
 
+    /// mpv generation count — incremented on every spawn.
+    pub fn generation(&self) -> u64 { self.generation }
+
+    /// PID of the running mpv child, if any.
+    pub fn pid(&self) -> Option<u32> { self.child.as_ref().map(|c| c.id()) }
+
     fn spawn(&mut self) -> Result<()> {
         if self.stream.is_some() { return Ok(()); }
+        self.generation += 1;
         let _ = std::fs::remove_file(&self.sock_path);
         let sock_flag = format!("--input-ipc-server={}", self.sock_path.display());
         let child = Command::new("mpv")
@@ -61,8 +76,22 @@ impl MpvDriver {
 
         let stream = UnixStream::connect(&self.sock_path)
             .context("connecting to mpv IPC socket")?;
-        self.stream = Some(stream);
+        stream.set_read_timeout(Some(CMD_TIMEOUT))
+            .context("setting mpv IPC read timeout")?;
+        self.stream = Some(BufReader::new(stream));
         Ok(())
+    }
+
+    /// Kill the child (if any) and drop the stream so the next command
+    /// respawns a fresh mpv.
+    fn reset(&mut self) {
+        self.stream = None;
+        self.current_path = None;
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let _ = std::fs::remove_file(&self.sock_path);
     }
 
     /// Send a JSON command and read its response.
@@ -72,40 +101,60 @@ impl MpvDriver {
         self.spawn()?;
         let line = serde_json::to_string(&serde_json::json!({"command": command}))?;
         let stream = self.stream.as_mut().unwrap();
-        stream.write_all(line.as_bytes())?;
-        stream.write_all(b"\n")?;
-        stream.flush()?;
+        stream.get_mut().write_all(line.as_bytes())?;
+        stream.get_mut().write_all(b"\n")?;
+        stream.get_mut().flush()?;
 
-        let mut buf = String::new();
-        let mut byte: [u8; 1] = [0];
         loop {
-            let n = stream.read(&mut byte)?;
-            if n == 0 {
-                anyhow::bail!("mpv closed the IPC connection");
-            }
-            if byte[0] == b'\n' {
-                if !buf.is_empty() {
-                    let v: serde_json::Value = serde_json::from_str(&buf)
-                        .with_context(|| format!("parsing mpv IPC line: {}", buf))?;
-                    // Skip event lines; keep until the command response.
-                    if v.get("request_id").is_some() {
-                        return Ok(v);
+            let mut line_read = String::new();
+            let n = match stream.read_line(&mut line_read) {
+                Ok(n) => n,
+                Err(e) => {
+                    let kind = e.kind();
+                    if kind == std::io::ErrorKind::TimedOut
+                        || kind == std::io::ErrorKind::WouldBlock
+                    {
+                        anyhow::bail!("mpv did not answer in 2s");
                     }
+                    return Err(e.into());
                 }
-                buf.clear();
-                continue;
+            };
+            if n == 0 {
+                anyhow::bail!("mpv did not answer in 2s");
             }
-            buf.push(byte[0] as char);
+            let trimmed = line_read.trim();
+            if trimmed.is_empty() { continue; }
+            let v: serde_json::Value = serde_json::from_str(trimmed)
+                .with_context(|| format!("parsing mpv IPC line: {}", trimmed))?;
+            // Skip event lines; keep until the command response.
+            if v.get("request_id").is_some() {
+                return Ok(v);
+            }
         }
     }
 
-    fn call(&mut self, args: Vec<serde_json::Value>) -> Result<serde_json::Value> {
-        let v = self.cmd(serde_json::json!(args))?;
+    fn require_success(v: serde_json::Value) -> Result<serde_json::Value> {
         let error = v.get("error").and_then(|e| e.as_str()).unwrap_or("");
         if error == "success" {
             Ok(v.get("data").cloned().unwrap_or(serde_json::Value::Null))
         } else {
-            anyhow::bail!("mpv error: {} ({})", error, v);
+            anyhow::bail!("mpv error: {} ({})", error, v)
+        }
+    }
+
+    /// Send a command. On any I/O error, timeout or EOF, drop the stream,
+    /// kill and wait the child, then retry the command once (the retry's
+    /// spawn starts a fresh mpv). If the retry also fails, the retry's error
+    /// is returned.
+    fn call(&mut self, args: Vec<serde_json::Value>) -> Result<serde_json::Value> {
+        let command = serde_json::json!(args);
+        match self.cmd(command.clone()) {
+            Ok(v) => Self::require_success(v),
+            Err(_first_err) => {
+                self.reset();
+                let v = self.cmd(command)?;
+                Self::require_success(v)
+            }
         }
     }
 
@@ -119,7 +168,6 @@ impl MpvDriver {
         if let Some(s) = v.as_str() {
             return s.parse::<f64>().with_context(|| format!("parsing mpv {} value: {:?}", prop, s));
         }
-        // Sometimes it returns a string like "71.5"
         Ok(0.0)
     }
 
@@ -204,11 +252,11 @@ impl Driver for MpvDriver {
 
 impl Drop for MpvDriver {
     fn drop(&mut self) {
-        let _ = self.call(vec![serde_json::json!("quit")]);
         if let Some(mut c) = self.child.take() {
             let _ = c.kill();
             let _ = c.wait();
         }
+        self.stream = None;
         let _ = std::fs::remove_file(&self.sock_path);
     }
 }

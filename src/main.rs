@@ -34,7 +34,7 @@ fn print_usage() {
     );
 }
 
-fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool, bool, bool)> {
+fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool, bool, bool, bool)> {
     let mut selftest = false;
     let mut no_apple = false;
     let mut no_local = false;
@@ -42,6 +42,7 @@ fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool, bool, boo
     let mut shot = false;
     let mut mpv_smoke = false;
     let mut mpv_events = false;
+    let mut mpv_respawn = false;
     let mut headless_index = false;
     let mut dirs: Option<Vec<std::path::PathBuf>> = None;
     let mut args = std::env::args().skip(1);
@@ -53,6 +54,7 @@ fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool, bool, boo
             "--shot" => shot = true,
             "--mpv-smoke" => mpv_smoke = true,
             "--mpv-events" => mpv_events = true,
+            "--mpv-respawn" => mpv_respawn = true,
             "--no-apple" => no_apple = true,
             "--no-local" => no_local = true,
             "--dirs" => {
@@ -76,7 +78,7 @@ fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool, bool, boo
     let mut cfg = Config::load()?;
     if no_apple { cfg.index_apple_music = false; }
     if let Some(d) = dirs { cfg.local_dirs = d; }
-    Ok((cfg, selftest, no_apple, no_local, draw_once, shot, mpv_smoke, mpv_events, headless_index))
+    Ok((cfg, selftest, no_apple, no_local, draw_once, shot, mpv_smoke, mpv_events, mpv_respawn, headless_index))
 }
 
 /// Render one frame into a fixed-size TestBackend and write it as PNG,
@@ -439,7 +441,7 @@ fn run_mpv_smoke(cfg: &Config) -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    let (cfg, selftest, _no_apple, _no_local, draw_once, shot, mpv_smoke, mpv_events, headless_index) = parse_args()?;
+    let (cfg, selftest, _no_apple, _no_local, draw_once, shot, mpv_smoke, mpv_events, mpv_respawn, headless_index) = parse_args()?;
     install_panic_hook(&cfg.log_path);
     cleanup_stale_mpv_sockets(&cfg);
     if selftest {
@@ -453,6 +455,9 @@ fn main() -> Result<()> {
     }
     if mpv_events {
         return run_mpv_events(&cfg);
+    }
+    if mpv_respawn {
+        return run_mpv_respawn(&cfg);
     }
 
     if shot {
@@ -717,5 +722,78 @@ mod tests {
             contents
         );
         std::panic::set_hook(original);
+    }
+}
+
+/// --mpv-respawn: headless acceptance probe for the mpv respawn path.
+/// Plays the first local file, kills mpv with kill -9, replays it, and
+/// prints PASS if more than 10 TimePos events arrive after the kill.
+fn run_mpv_respawn(cfg: &Config) -> Result<()> {
+    use crate::driver::local::MpvDriver;
+    use crate::models::{MediaItem, SourceType};
+    let mut files = indexer::find_local_files(&cfg.local_dirs);
+    files.retain(|f| {
+        f.extension()
+            .and_then(|e| e.to_str())
+            .map(|e| matches!(e.to_ascii_lowercase().as_str(), "mp3" | "m4a" | "flac" | "wav" | "ogg" | "opus" | "aac" | "aiff"))
+            .unwrap_or(false)
+    });
+    if files.is_empty() {
+        println!("mpv-respawn: no local audio files found (checked {})", cfg.local_dirs.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(","));
+        std::process::exit(1);
+    }
+    let f = files[0].clone();
+    println!("mpv-respawn: using {}", f.display());
+    let mut driver = MpvDriver::new();
+    let item = MediaItem::new(
+        "respawn-smoke".into(), "respawn-smoke".into(), "respawn-smoke".into(),
+        0, SourceType::Local, Some(f.clone()),
+    );
+    driver.load_and_play(&item)?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (stop_flag, _handle) = player::spawn_reader(driver.socket_path(), tx.clone());
+    let mut reader_stop = Some(stop_flag);
+    let initial_gen = driver.generation();
+
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    let pid = driver.pid().expect("mpv child pid");
+    println!("mpv-respawn: kill -9 mpv pid={}", pid);
+    let status = std::process::Command::new("kill").arg("-9").arg(pid.to_string()).status()?;
+    if !status.success() {
+        println!("mpv-respawn: kill failed");
+        std::process::exit(1);
+    }
+    std::thread::sleep(std::time::Duration::from_secs(1));
+
+    println!("mpv-respawn: replaying the file");
+    if let Err(e) = driver.load_and_play(&item) {
+        println!("mpv-respawn: replay error: {}", e);
+    }
+
+    // Reconnect the reader if the driver respawned mpv.
+    if driver.generation() != initial_gen {
+        if let Some(s) = reader_stop.take() { s.store(true, std::sync::atomic::Ordering::Release); }
+        let (stop2, _h2) = player::spawn_reader(driver.socket_path(), tx.clone());
+        reader_stop = Some(stop2);
+    }
+
+    // Drop everything that arrived before the kill, then wait and count
+    // what arrives afterwards.
+    while let Ok(_e) = rx.try_recv() {}
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    let mut time_pos_after = 0usize;
+    while let Ok(e) = rx.try_recv() {
+        if matches!(e, player::Event::TimePos { .. }) { time_pos_after += 1; }
+    }
+    if let Some(s) = reader_stop.take() { s.store(true, std::sync::atomic::Ordering::Release); }
+    let _ = driver.stop();
+
+    println!("mpv-respawn: TimePos events after kill: {}", time_pos_after);
+    if time_pos_after > 10 {
+        println!("mpv-respawn: respawn OK");
+        Ok(())
+    } else {
+        println!("mpv-respawn: respawn FAIL");
+        std::process::exit(1);
     }
 }

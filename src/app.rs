@@ -417,9 +417,19 @@ impl App {
                     if self.pending_load.is_some() { continue; }
                     if self.current.is_none() { continue; }
                     self.needs_draw = true;
-                    if reason == "eof" {
-                        self.record("track-end", &format!("eof: {}", self.current.as_ref().map(|c| c.item.title.as_str()).unwrap_or("")));
-                        self.next_item();
+                    match reason.as_str() {
+                        "eof" => {
+                            self.record("track-end", &format!("eof: {}", self.current.as_ref().map(|c| c.item.title.as_str()).unwrap_or("")));
+                            self.next_item();
+                        }
+                        "error" => {
+                            let title = self.current.as_ref().map(|c| c.item.title.clone()).unwrap_or_default();
+                            let audio_error = format!("mpv could not play {}", title);
+                            self.record("track-end", &format!("error: {}", title));
+                            self.set_error("play", &audio_error);
+                            self.next_item();
+                        }
+                        _ => {}
                     }
                 }
                 crate::player::Event::AppleState { position, duration, state, paused } => {

@@ -272,6 +272,9 @@ fn run_player(rx: Receiver<Command>, tx: Sender<Event>) {
     let mut watcher_stop: Option<Arc<AtomicBool>> = None;
     let mut watcher_child: Option<std::process::Child> = None;
     let mut watcher_handle: Option<JoinHandle<()>> = None;
+    // mpv generation at the start of the loop; when it increases, the
+    // driver respawned mpv and the event reader must reconnect.
+    let mut last_gen = mpv.generation();
 
     // Kill any previous event reader (detached; the flag ends the loop
     // within ≤250ms).
@@ -288,6 +291,23 @@ fn run_player(rx: Receiver<Command>, tx: Sender<Event>) {
             if let Some(mut c) = watcher_child.take() { let _ = c.kill(); }
             let _ = watcher_handle.take();
         };
+    }
+
+    // Reconnect the event reader if the driver respawned mpv (e.g. the
+    // command stream errored and a fresh mpv was started).
+    macro_rules! respawn_reader_if_needed {
+        ($s:expr) => {{
+            if $s == SourceType::Local {
+                let gen = mpv.generation();
+                if gen != last_gen {
+                    last_gen = gen;
+                    kill_reader!();
+                    let (stop, handle) = spawn_reader(mpv.socket_path(), tx.clone());
+                    reader_stop = Some(stop);
+                    reader_handle = Some(handle);
+                }
+            }
+        }};
     }
 
     while let Ok(cmd) = rx.recv() {
@@ -351,6 +371,7 @@ fn run_player(rx: Receiver<Command>, tx: Sender<Event>) {
             Command::Stop => {
                 kill_reader!();
                 kill_watcher!();
+                let was_local = current_source.as_ref() == Some(&SourceType::Local);
                 if let Some(s) = current_source.clone() {
                     if let Err(e) = stop_source(&s, &mut mpv, &mut apple) {
                         let _ = tx.send(Event::Error { message: e.to_string(), context: "stop" });
@@ -358,29 +379,34 @@ fn run_player(rx: Receiver<Command>, tx: Sender<Event>) {
                 }
                 current_source = None;
                 let _ = tx.send(Event::Snapshot { position: 0.0, duration: 0.0, paused: true, state: "stopped".to_string() });
+                if was_local { respawn_reader_if_needed!(SourceType::Local); }
             }
             Command::Pause => {
                 if let Some(s) = current_source.clone() {
                     let r = match s { SourceType::Local => mpv.pause(), SourceType::AppleMusic => apple.pause() };
                     report_and_snapshot(r, &s, &mut mpv, &mut apple, &tx);
+                respawn_reader_if_needed!(s);
                 }
             }
             Command::Resume => {
                 if let Some(s) = current_source.clone() {
                     let r = match s { SourceType::Local => mpv.resume(), SourceType::AppleMusic => apple.resume() };
                     report_and_snapshot(r, &s, &mut mpv, &mut apple, &tx);
+                respawn_reader_if_needed!(s);
                 }
             }
             Command::Seek(secs) => {
                 if let Some(s) = current_source.clone() {
                     let r = match s { SourceType::Local => mpv.seek(secs), SourceType::AppleMusic => apple.seek(secs) };
                     report_and_snapshot(r, &s, &mut mpv, &mut apple, &tx);
+                respawn_reader_if_needed!(s);
                 }
             }
             Command::Snapshot => {
                 if let Some(s) = current_source.clone() {
                     let (p, d, paused, state) = query_state(&s, &mut mpv, &mut apple);
                     let _ = tx.send(Event::Snapshot { position: p, duration: d, paused, state });
+                    respawn_reader_if_needed!(s);
                 }
             }
         }
