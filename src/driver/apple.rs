@@ -1,13 +1,18 @@
 use anyhow::{Context, Result};
-use std::process::Command;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::thread::JoinHandle;
+use std::time::Duration;
 
 use super::Driver;
 
-/// Number of osascript invocations (instrumentation for tests).
+/// One-shot osascript invocations (instrumentation; not used by the
+/// persistent JXA process).
 pub static APPLE_OSASCRIPT_CALLS: AtomicUsize = AtomicUsize::new(0);
 
-#[cfg(test)]
 pub(crate) fn apple_osascript_call_count() -> usize {
     APPLE_OSASCRIPT_CALLS.load(Ordering::Relaxed)
 }
@@ -17,12 +22,223 @@ pub(crate) fn reset_apple_osascript_call_count() {
     APPLE_OSASCRIPT_CALLS.store(0, Ordering::Relaxed);
 }
 
-/// Apple Music driver: osascript → Music.app
+/// Apple Music driver: one persistent JXA process (stdin/stdout),
+/// with one-shot osascript fallback for the bench.
 pub struct AppleDriver {
-    last_path: Option<std::path::PathBuf>,
+    last_path: Option<PathBuf>,
+    persistent: Option<PersistentJxa>,
 }
 
-fn osascript(script: &str) -> Result<String> {
+const CMD_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// The persistent JXA script: reads one JSON command per line on stdin,
+/// writes one JSON reply per line on stdout. Commands:
+///   {"id":N,"cmd":"pause"} / "play" / "stop" / "next" / "previous"
+///   {"id":N,"cmd":"seek","secs":42}
+///   {"id":N,"cmd":"load","pid":"<hex id>"}
+///   {"id":N,"cmd":"pos"} / "duration" / "state"
+const JXA_SCRIPT: &str = r#"
+ObjC.import('Foundation');
+const Music = Application('Music');
+const inp = $.NSFileHandle.fileHandleWithStandardInput;
+const out = $.NSFileHandle.fileHandleWithStandardOutput;
+
+function reply(id, obj) {
+  const line = JSON.stringify(Object.assign({ id: id, ok: true }, obj));
+  out.writeData($(line + '\n').dataUsingEncoding($.NSUTF8StringEncoding));
+}
+function replyErr(id, err) {
+  const line = JSON.stringify({ id: id, ok: false, err: String(err) });
+  out.writeData($(line + '\n').dataUsingEncoding($.NSUTF8StringEncoding));
+}
+function findTrack(pid) {
+  const tracks = Music.tracks();
+  for (let i = 0; i < tracks.length; i++) {
+    try {
+      if (String(tracks[i].persistentID()) === pid) return tracks[i];
+    } catch (e) {}
+  }
+  return null;
+}
+
+let buf = '';
+while (true) {
+  const d = inp.availableData;
+  if (d.length === 0) break;
+  buf += $.NSString.alloc.initWithDataEncoding(d, $.NSUTF8StringEncoding).js;
+  let i;
+  while ((i = buf.indexOf('\n')) >= 0) {
+    const line = buf.slice(0, i);
+    buf = buf.slice(i + 1);
+    if (line.length === 0) continue;
+    let cmd = null;
+    try { cmd = JSON.parse(line); } catch (e) { replyErr(-1, 'bad json: ' + e.message); continue; }
+    try {
+      switch (cmd.cmd) {
+        case 'pause':
+          Music.pause();
+          reply(cmd.id, {});
+          break;
+        case 'play':
+          Music.play();
+          reply(cmd.id, {});
+          break;
+        case 'stop':
+          Music.stop();
+          reply(cmd.id, {});
+          break;
+        case 'next':
+          Music.nextTrack();
+          reply(cmd.id, {});
+          break;
+        case 'previous':
+          Music.previousTrack();
+          reply(cmd.id, {});
+          break;
+        case 'seek':
+          Music.playerPosition = Number(cmd.secs);
+          reply(cmd.id, { pos: Music.playerPosition() });
+          break;
+        case 'load': {
+          const t = findTrack(String(cmd.pid));
+          if (t === null) throw new Error('no track with persistent id ' + cmd.pid);
+          Music.play(t);
+          reply(cmd.id, { name: t.name() });
+          break;
+        }
+        case 'pos':
+          reply(cmd.id, { pos: Music.playerPosition() });
+          break;
+        case 'duration': {
+          let dur = 0;
+          try { dur = Music.currentTrack().duration(); } catch (e) {}
+          reply(cmd.id, { duration: dur });
+          break;
+        }
+        case 'state': {
+          let state = 'unknown';
+          try { state = Music.playerState(); } catch (e) {}
+          reply(cmd.id, { state: state });
+          break;
+        }
+        default:
+          throw new Error('unknown cmd: ' + cmd.cmd);
+      }
+    } catch (e) {
+      replyErr(cmd.id, e.message || String(e));
+    }
+  }
+}
+"#;
+
+/// One persistent JXA process: one line per command, replies as they
+/// arrive. Kill + wait + fresh on timeout/dead (retry once, same pattern
+/// as the mpv driver).
+struct PersistentJxa {
+    child: Option<Child>,
+    stdin: Option<ChildStdin>,
+    reply_rx: Receiver<String>,
+    reader_handle: Option<JoinHandle<()>>,
+    next_id: u64,
+    script_path: PathBuf,
+}
+
+fn read_replies(stdout: ChildStdout, tx: Sender<String>) {
+    let reader = BufReader::new(stdout);
+    for line in reader.lines() {
+        match line {
+            Ok(l) => {
+                if tx.send(l).is_err() {
+                    return;
+                }
+            }
+            Err(_) => return,
+        }
+    }
+}
+
+impl PersistentJxa {
+    fn spawn() -> Result<Self> {
+        let script_path = std::env::temp_dir().join(format!("aurora-jxa-{}.js", std::process::id()));
+        std::fs::write(&script_path, JXA_SCRIPT).context("writing persistent JXA script")?;
+        let mut child = Command::new("osascript")
+            .args(["-l", "JavaScript"])
+            .arg(&script_path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .context("spawn persistent JXA")?;
+        let stdin = child.stdin.take().context("persistent JXA stdin")?;
+        let stdout = child.stdout.take().context("persistent JXA stdout")?;
+        let (tx, rx) = channel();
+        let reader = std::thread::spawn(move || read_replies(stdout, tx));
+        Ok(PersistentJxa {
+            child: Some(child),
+            stdin: Some(stdin),
+            reply_rx: rx,
+            reader_handle: Some(reader),
+            next_id: 0,
+            script_path,
+        })
+    }
+
+    fn send(&mut self, cmd: &str, extra: Option<(&str, serde_json::Value)>) -> Result<serde_json::Value> {
+        self.next_id += 1;
+        let id = self.next_id;
+        let mut obj = serde_json::json!({"id": id, "cmd": cmd});
+        if let Some((k, v)) = extra {
+            obj[k] = v;
+        }
+        let line = serde_json::to_string(&obj)? + "\n";
+        let stdin = self.stdin.as_mut().context("persistent JXA stdin gone")?;
+        stdin.write_all(line.as_bytes())?;
+        stdin.flush()?;
+        // reply within CMD_TIMEOUT
+        loop {
+            let line = match self.reply_rx.recv_timeout(CMD_TIMEOUT) {
+                Ok(l) => l,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    anyhow::bail!("persistent JXA did not answer in 3s")
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    anyhow::bail!("persistent JXA process died")
+                }
+            };
+            let v: serde_json::Value = serde_json::from_str(line.trim()).context("parsing JXA reply")?;
+            if v.get("id").and_then(|x| x.as_u64()) != Some(id) {
+                continue;
+            }
+            if v.get("ok").and_then(|x| x.as_bool()) == Some(true) {
+                return Ok(v);
+            }
+            let err = v.get("err").and_then(|x| x.as_str()).unwrap_or("unknown error").to_string();
+            anyhow::bail!("persistent JXA: {}", err);
+        }
+    }
+
+    fn kill_and_wait(&mut self) {
+        if let Some(mut s) = self.stdin.take() {
+            drop(s);
+        }
+        if let Some(mut c) = self.child.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        if let Some(h) = self.reader_handle.take() {
+            let _ = h.join();
+        }
+        let _ = std::fs::remove_file(&self.script_path);
+    }
+}
+
+impl Drop for PersistentJxa {
+    fn drop(&mut self) {
+        self.kill_and_wait();
+    }
+}
+
+pub(crate) fn osascript(script: &str) -> Result<String> {
     APPLE_OSASCRIPT_CALLS.fetch_add(1, Ordering::Relaxed);
     let out = Command::new("osascript")
         .args(["-e", script])
@@ -35,74 +251,106 @@ fn osascript(script: &str) -> Result<String> {
 }
 
 impl AppleDriver {
-    pub fn new() -> AppleDriver { AppleDriver { last_path: None } }
+    pub fn new() -> AppleDriver {
+        AppleDriver { last_path: None, persistent: None }
+    }
+
+    fn call(&mut self, cmd: &str, extra: Option<(&str, serde_json::Value)>) -> Result<serde_json::Value> {
+        if self.persistent.is_none() {
+            self.persistent = Some(PersistentJxa::spawn()?);
+        }
+        let extra_retry = extra.clone();
+        let res = { let p = self.persistent.as_mut().unwrap(); p.send(cmd, extra) };
+        match res {
+            Ok(v) => Ok(v),
+            Err(_) => {
+                if let Some(mut p) = self.persistent.take() {
+                    p.kill_and_wait();
+                }
+                if self.persistent.is_none() {
+                    self.persistent = Some(PersistentJxa::spawn()?);
+                }
+                let p = self.persistent.as_mut().unwrap();
+                p.send(cmd, extra_retry)
+            }
+        }
+    }
 }
 
 impl Driver for AppleDriver {
-    fn name(&self) -> &'static str { "apple_music (osascript)" }
+    fn name(&self) -> &'static str { "apple_music (persistent JXA)" }
 
     fn load_and_play(&mut self, item: &crate::models::MediaItem) -> Result<()> {
         let id = item.music_id.as_deref().unwrap_or("").trim().to_string();
         if id.is_empty() {
             anyhow::bail!("no Music.app ID for {} — re-index with I", item.title);
         }
-        let escaped = id.replace('\\', "\\\\").replace('"', "\\\"");
-        osascript(&format!(
-            "tell application \"Music\" to play (first track of library playlist 1 whose persistent ID is \"{}\")",
-            escaped
-        ))?;
+        self.call("load", Some(("pid", serde_json::Value::String(id))))?;
         self.last_path = item.file_path.clone();
         Ok(())
     }
 
     fn pause(&mut self) -> Result<()> {
-        osascript("tell application \"Music\" to pause")?;
+        self.call("pause", None)?;
         Ok(())
     }
 
     fn resume(&mut self) -> Result<()> {
-        osascript("tell application \"Music\" to play")?;
+        self.call("play", None)?;
         Ok(())
     }
 
     fn stop(&mut self) -> Result<()> {
-        osascript("tell application \"Music\" to stop")?;
+        self.call("stop", None)?;
         Ok(())
     }
 
     fn next(&mut self) -> Result<()> {
-        osascript("tell application \"Music\" to next track")?;
+        self.call("next", None)?;
         Ok(())
     }
 
     fn previous(&mut self) -> Result<()> {
-        osascript("tell application \"Music\" to previous track")?;
+        self.call("previous", None)?;
         Ok(())
     }
 
     fn seek(&mut self, secs: f64) -> Result<()> {
-        osascript(&format!("tell application \"Music\" to set player position to {}", secs))?;
+        self.call("seek", Some(("secs", serde_json::json!(secs))))?;
         Ok(())
     }
 
     fn duration(&mut self) -> Result<f64> {
-        let s = osascript("tell application \"Music\" to duration of current track")?;
-        s.parse::<f64>().with_context(|| format!("parsing duration {:?}", s))
+        let v = self.call("duration", None)?;
+        let d = v
+            .get("duration")
+            .and_then(|x| x.as_f64())
+            .unwrap_or(0.0);
+        Ok(d)
     }
 
     fn position(&mut self) -> Result<f64> {
-        let s = osascript("tell application \"Music\" to player position")?;
-        s.parse::<f64>().with_context(|| format!("parsing position {:?}", s))
+        let v = self.call("pos", None)?;
+        let p = v.get("pos").and_then(|x| x.as_f64()).unwrap_or(0.0);
+        Ok(p)
     }
 
     fn is_paused(&mut self) -> Result<bool> {
-        let s = osascript("tell application \"Music\" to player state")?;
+        let s = self.player_state()?;
         Ok(s != "playing")
     }
 
     fn player_state(&mut self) -> Result<String> {
-        osascript("tell application \"Music\" to player state")
+        let v = self.call("state", None)?;
+        let state = v
+            .get("state")
+            .and_then(|x| x.as_str())
+            .unwrap_or("unknown")
+            .to_string();
+        Ok(state)
     }
 
-    fn current_path(&self) -> Option<&std::path::PathBuf> { self.last_path.as_ref() }
+    fn current_path(&self) -> Option<&std::path::PathBuf> {
+        self.last_path.as_ref()
+    }
 }

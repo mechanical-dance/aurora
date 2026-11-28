@@ -30,11 +30,11 @@ fn print_usage() {
          \n\
          USAGE:\n  aurora [OPTIONS]\n\n\
          OPTIONS:\n  --selftest    Run headless sanity checks (db, index, artifacts) and exit\n  --no-apple    Skip Apple Music indexing
-  --no-local    Skip local file indexing\n  --dirs DIR[,DIR]  Override local directories to scan\n  --help         Show this help"
+  --no-local    Skip local file indexing\n  --dirs DIR[,DIR]  Override local directories to scan\n  --apple-cmd-bench  Bench persistent JXA vs one-shot osascript\n  --help         Show this help"
     );
 }
 
-fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool, bool, bool, bool)> {
+fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool, bool, bool, bool, bool)> {
     let mut selftest = false;
     let mut no_apple = false;
     let mut no_local = false;
@@ -43,6 +43,7 @@ fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool, bool, boo
     let mut mpv_smoke = false;
     let mut mpv_events = false;
     let mut mpv_respawn = false;
+    let mut apple_cmd_bench = false;
     let mut headless_index = false;
     let mut dirs: Option<Vec<std::path::PathBuf>> = None;
     let mut args = std::env::args().skip(1);
@@ -55,6 +56,7 @@ fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool, bool, boo
             "--mpv-smoke" => mpv_smoke = true,
             "--mpv-events" => mpv_events = true,
             "--mpv-respawn" => mpv_respawn = true,
+            "--apple-cmd-bench" => apple_cmd_bench = true,
             "--no-apple" => no_apple = true,
             "--no-local" => no_local = true,
             "--dirs" => {
@@ -78,7 +80,7 @@ fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool, bool, boo
     let mut cfg = Config::load()?;
     if no_apple { cfg.index_apple_music = false; }
     if let Some(d) = dirs { cfg.local_dirs = d; }
-    Ok((cfg, selftest, no_apple, no_local, draw_once, shot, mpv_smoke, mpv_events, mpv_respawn, headless_index))
+    Ok((cfg, selftest, no_apple, no_local, draw_once, shot, mpv_smoke, mpv_events, mpv_respawn, apple_cmd_bench, headless_index))
 }
 
 /// Render one frame into a fixed-size TestBackend and write it as PNG,
@@ -173,6 +175,52 @@ fn render_frame_png(
     }
     img.save(out)?;
     Ok(out.to_string())
+}
+
+fn run_apple_cmd_bench(_cfg: &Config) -> Result<()> {
+    use crate::driver::apple::AppleDriver;
+    use crate::driver::Driver;
+    use crate::driver::apple::apple_osascript_call_count;
+    use std::time::Instant;
+
+    println!("apple-cmd-bench: running with Music.app open and a track loaded");
+
+    // persistent phase: pause + play x10 via the one persistent JXA process
+    let mut driver = AppleDriver::new();
+    let counter_before = apple_osascript_call_count();
+    let mut persistent_times = Vec::new();
+    for _ in 0..10 {
+        let t = Instant::now();
+        let _ = driver.pause();
+        persistent_times.push(t.elapsed().as_secs_f64());
+        let t = Instant::now();
+        let _ = driver.resume();
+        persistent_times.push(t.elapsed().as_secs_f64());
+    }
+    let avg_persistent = persistent_times.iter().sum::<f64>() / persistent_times.len() as f64;
+    let delta_persistent = apple_osascript_call_count() - counter_before;
+
+    // one-shot phase: pause + play x10 via fresh osascript each time
+    let counter_before = apple_osascript_call_count();
+    let mut one_shot_times = Vec::new();
+    for _ in 0..10 {
+        let t = Instant::now();
+        let _ = crate::driver::apple::osascript(r#"tell application "Music" to pause"#);
+        one_shot_times.push(t.elapsed().as_secs_f64());
+        let t = Instant::now();
+        let _ = crate::driver::apple::osascript(r#"tell application "Music" to play"#);
+        one_shot_times.push(t.elapsed().as_secs_f64());
+    }
+    let avg_one_shot = one_shot_times.iter().sum::<f64>() / one_shot_times.len() as f64;
+    let delta_one_shot = apple_osascript_call_count() - counter_before;
+
+    println!("apple-cmd-bench: persistent phase (one JXA process):");
+    println!("  avg round-trip: {:.3} s over {} commands", avg_persistent, persistent_times.len());
+    println!("  osascript one-shot calls during phase: {}", delta_persistent);
+    println!("apple-cmd-bench: one-shot phase (fresh osascript per command):");
+    println!("  avg round-trip: {:.3} s over {} commands", avg_one_shot, one_shot_times.len());
+    println!("  osascript one-shot calls during phase: {}", delta_one_shot);
+    Ok(())
 }
 
 fn run_shot(cfg: &Config) -> Result<()> {
@@ -441,7 +489,7 @@ fn run_mpv_smoke(cfg: &Config) -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    let (cfg, selftest, _no_apple, _no_local, draw_once, shot, mpv_smoke, mpv_events, mpv_respawn, headless_index) = parse_args()?;
+    let (cfg, selftest, _no_apple, _no_local, draw_once, shot, mpv_smoke, mpv_events, mpv_respawn, apple_cmd_bench, headless_index) = parse_args()?;
     install_panic_hook(&cfg.log_path);
     cleanup_stale_mpv_sockets(&cfg);
     if selftest {
@@ -458,6 +506,9 @@ fn main() -> Result<()> {
     }
     if mpv_respawn {
         return run_mpv_respawn(&cfg);
+    }
+    if apple_cmd_bench {
+        return run_apple_cmd_bench(&cfg);
     }
 
     if shot {

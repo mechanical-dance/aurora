@@ -153,11 +153,11 @@ fn handle_event(tx: &Sender<Event>, line: &str) {
 }
 
 /// Spawn the persistent Apple watcher process: one `osascript -` process running
-/// an infinite `repeat { delay 1 } log(pos|||dur|||state)` AppleScript loop.
-/// One line per tick is emitted on stdout; the reader thread parses it and sends
-/// `Event::AppleState`. Returns the child handle, the stop flag, and the reader
-/// thread. The watcher is the only persistent observation mechanism for Apple —
-/// commands (load/pause/seek/stop) remain one-shot osascript processes.
+/// an infinite `repeat { delay 1 } log(pos|||dur|||state|||persistentID)`
+/// AppleScript loop. One line per tick is emitted on stderr; the reader thread parses
+/// it and sends `Event::AppleState`. Returns the child handle, the stop flag, and the
+/// reader thread. Commands run through a separate persistent JXA process — see
+/// `AppleDriver::spawn_persistent`.
 pub(crate) fn spawn_apple_watcher(
     tx: Sender<Event>,
 ) -> anyhow::Result<(Arc<AtomicBool>, std::process::Child, JoinHandle<()>)> {
