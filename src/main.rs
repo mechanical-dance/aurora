@@ -33,13 +33,14 @@ fn print_usage() {
     );
 }
 
-fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool, bool)> {
+fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool, bool, bool)> {
     let mut selftest = false;
     let mut no_apple = false;
     let mut no_local = false;
     let mut draw_once = false;
     let mut shot = false;
     let mut mpv_smoke = false;
+    let mut mpv_events = false;
     let mut headless_index = false;
     let mut dirs: Option<Vec<std::path::PathBuf>> = None;
     let mut args = std::env::args().skip(1);
@@ -50,6 +51,7 @@ fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool, bool)> {
             "--draw-once" => draw_once = true,
             "--shot" => shot = true,
             "--mpv-smoke" => mpv_smoke = true,
+            "--mpv-events" => mpv_events = true,
             "--no-apple" => no_apple = true,
             "--no-local" => no_local = true,
             "--dirs" => {
@@ -73,7 +75,7 @@ fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool, bool)> {
     let mut cfg = Config::load()?;
     if no_apple { cfg.index_apple_music = false; }
     if let Some(d) = dirs { cfg.local_dirs = d; }
-    Ok((cfg, selftest, no_apple, no_local, draw_once, shot, mpv_smoke, headless_index))
+    Ok((cfg, selftest, no_apple, no_local, draw_once, shot, mpv_smoke, mpv_events, headless_index))
 }
 
 /// Render one frame into a fixed-size TestBackend and write it as PNG,
@@ -306,6 +308,87 @@ fn run_headless_index(cfg: &Config, no_local: bool) -> Result<()> {
     Ok(())
 }
 
+fn run_mpv_events(cfg: &Config) -> Result<()> {
+    use crate::driver::local::MpvDriver;
+    use crate::models::{MediaItem, SourceType};
+    let mut files = indexer::find_local_files(&cfg.local_dirs);
+    files.retain(|p| {
+        p.extension()
+            .and_then(|e| e.to_str())
+            .map(|e| matches!(e.to_ascii_lowercase().as_str(), "mp3" | "m4a" | "flac" | "wav" | "ogg" | "opus" | "aac" | "aiff"))
+            .unwrap_or(false)
+    });
+    if files.is_empty() {
+        println!("mpv-events: no local audio files found (checked {})", cfg.local_dirs.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(","));
+        return Ok(());
+    }
+    let f = files[0].clone();
+    println!("mpv-events: using {}", f.display());
+    let mut driver = MpvDriver::new();
+    let item = MediaItem::new(
+        "events-smoke".into(), "events-smoke".into(), "events-smoke".into(),
+        0, SourceType::Local, Some(f.clone()),
+    );
+    driver.load_and_play(&item)?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (stop_flag, _reader_handle) = player::spawn_reader(driver.socket_path(), tx);
+    let start = std::time::Instant::now();
+    let mut counts = std::collections::HashMap::<String, usize>::new();
+    let mut paused_once = false;
+    let mut resumed_once = false;
+    while start.elapsed() < std::time::Duration::from_secs(5) {
+        let elapsed = start.elapsed().as_secs_f64();
+        if !paused_once && elapsed >= 2.0 {
+            let _ = driver.pause();
+            paused_once = true;
+        }
+        if !resumed_once && elapsed >= 3.5 {
+            let _ = driver.resume();
+            resumed_once = true;
+        }
+        while let Ok(e) = rx.try_recv() {
+            let key = match &e {
+                player::Event::TimePos { .. } => "TimePos",
+                player::Event::PauseChanged { .. } => "PauseChanged",
+                player::Event::Duration { .. } => "Duration",
+                player::Event::TrackEnd { .. } => "TrackEnd",
+                _ => "Other",
+            };
+            *counts.entry(key.to_string()).or_insert(0) += 1;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let _ = driver.stop();
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        while let Ok(e) = rx.try_recv() {
+            let key = match &e {
+                player::Event::TimePos { .. } => "TimePos",
+                player::Event::PauseChanged { .. } => "PauseChanged",
+                player::Event::Duration { .. } => "Duration",
+                player::Event::TrackEnd { .. } => "TrackEnd",
+                _ => "Other",
+            };
+            *counts.entry(key.to_string()).or_insert(0) += 1;
+        }
+    }
+    stop_flag.store(true, std::sync::atomic::Ordering::Release);
+    println!("mpv-events: counts (5s run, pause ~2s, resume ~3.5s):");
+    for k in ["TimePos", "PauseChanged", "Duration", "TrackEnd", "Other"] {
+        println!("  {} = {}", k, counts.get(k).copied().unwrap_or(0));
+    }
+    let time_pos = counts.get("TimePos").copied().unwrap_or(0);
+    let pause_changed = counts.get("PauseChanged").copied().unwrap_or(0);
+    let duration = counts.get("Duration").copied().unwrap_or(0);
+    let track_end = counts.get("TrackEnd").copied().unwrap_or(0);
+    println!(
+        "mpv-events: {} (TimePos>=30={}, PauseChanged>=1={}, Duration>=1={}, TrackEnd==1={})",
+        if time_pos >= 30 && pause_changed >= 1 && duration >= 1 && track_end == 1 { "PASS" } else { "FAIL" },
+        time_pos >= 30, pause_changed >= 1, duration >= 1, track_end == 1
+    );
+    Ok(())
+}
+
 fn run_mpv_smoke(cfg: &Config) -> Result<()> {
     let mut files = indexer::find_local_files(&cfg.local_dirs);
     files.retain(|f| {
@@ -354,7 +437,7 @@ fn run_mpv_smoke(cfg: &Config) -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    let (cfg, selftest, _no_apple, _no_local, draw_once, shot, mpv_smoke, headless_index) = parse_args()?;
+    let (cfg, selftest, _no_apple, _no_local, draw_once, shot, mpv_smoke, mpv_events, headless_index) = parse_args()?;
     if selftest {
         return headless_selftest(&cfg);
     }
@@ -363,6 +446,9 @@ fn main() -> Result<()> {
     }
     if mpv_smoke {
         return run_mpv_smoke(&cfg);
+    }
+    if mpv_events {
+        return run_mpv_events(&cfg);
     }
 
     if shot {
@@ -460,10 +546,17 @@ fn restore_terminal(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>) 
 
 fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App) -> Result<()> {
     let mut tick = Duration::from_millis(150);
+    let mut last_draw = std::time::Instant::now();
     loop {
         app.poll_messages();
         app.maybe_sync();
-        terminal.draw(|f| app.draw(f, ""))?;
+        // Draw only on dirty marks or a slow heartbeat; TimePos events set
+        // needs_draw only when the on-screen second changes.
+        if app.needs_draw || last_draw.elapsed() >= Duration::from_millis(250) {
+            terminal.draw(|f| app.draw(f, ""))?;
+            app.needs_draw = false;
+            last_draw = std::time::Instant::now();
+        }
         if event::poll(tick)? {
             if let Event::Key(k) = event::read()? {
                 if k.kind == KeyEventKind::Press {

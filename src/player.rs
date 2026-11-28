@@ -3,7 +3,6 @@
 //! drains events in the UI loop. This is step P1.1 of Phase 1
 //! (docs/PHASE1.md).
 
-use std::io::BufRead;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -41,6 +40,8 @@ pub enum Event {
     /// Local-path stream: mpv finished a track. `reason` is "eof", "stop",
     /// "quit", or "error".
     TrackEnd { reason: String },
+    /// Local-path stream: mpv reported a duration change.
+    Duration { secs: f64 },
 }
 
 pub struct PlayerHandle {
@@ -64,46 +65,87 @@ pub fn spawn() -> PlayerHandle {
 /// Unix-socket connection. The main command stream stays on its own
 /// connection; this reader classifies raw event lines into Event variants.
 /// Returns the stop flag (set it to end the reader) and its handle.
-fn spawn_reader(sock_path: PathBuf, tx: Sender<Event>) -> (Arc<AtomicBool>, JoinHandle<()>) {
+pub(crate) fn spawn_reader(sock_path: PathBuf, tx: Sender<Event>) -> (Arc<AtomicBool>, JoinHandle<()>) {
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let handle = std::thread::spawn(move || {
         let Ok(stream) = std::os::unix::net::UnixStream::connect(&sock_path) else { return };
+        // Ask this connection for the properties it wants tracked. mpv sends
+        // property-change events only to the connection that subscribed.
+        if let Ok(mut writer) = stream.try_clone() {
+            use std::io::Write;
+            for cmd in [
+                r#"{"command":["observe_property",1,"time-pos"]}"#,
+                r#"{"command":["observe_property",2,"pause"]}"#,
+                r#"{"command":["observe_property",3,"duration"]}"#,
+            ] {
+                let _ = writer.write_all(cmd.as_bytes());
+                let _ = writer.write_all(b"\n");
+                let _ = writer.flush();
+            }
+        }
         let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(250)));
-        let mut reader = std::io::BufReader::new(stream);
-        let mut line = String::new();
+        let mut buf = String::new();
+        let mut tmp = [0u8; 4096];
+        let mut stream = stream;
         loop {
             if flag.load(Ordering::Acquire) { return; }
-            line.clear();
-            match reader.read_line(&mut line) {
+            match std::io::Read::read(&mut stream, &mut tmp) {
                 Ok(0) => return,
-                Ok(_) => {
-                    let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim()) else { continue };
-                    let Some(ev) = v.get("event").and_then(|e| e.as_str()) else { continue };
-                    match ev {
-                        "time-pos" => {
-                            if let Some(p) = v.get("data").and_then(|d| d.as_f64()) {
-                                let _ = tx.send(Event::TimePos { position: p });
-                            }
-                        }
-                        "pause" => {
-                            if let Some(p) = v.get("data").and_then(|d| d.as_bool()) {
-                                let _ = tx.send(Event::PauseChanged { paused: p });
-                            }
-                        }
-                        "end-file" => {
-                            let reason = v.get("reason").and_then(|r| r.as_str()).unwrap_or("").to_string();
-                            let _ = tx.send(Event::TrackEnd { reason });
-                        }
-                        _ => {}
+                Ok(n) => {
+                    buf.push_str(&String::from_utf8_lossy(&tmp[..n]));
+                    while let Some(pos) = buf.find('\n') {
+                        let line: String = buf.drain(..pos + 1).collect();
+                        handle_event(&tx, line.trim());
                     }
                 }
-                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        || e.kind() == std::io::ErrorKind::TimedOut =>
+                {
+                    continue
+                }
                 Err(_) => return,
             }
         }
     });
     (stop, handle)
+}
+
+fn handle_event(tx: &Sender<Event>, line: &str) {
+    if line.is_empty() { return; }
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { return };
+    // Reply lines to the observe_property commands carry no event field.
+    let Some(ev) = v.get("event").and_then(|e| e.as_str()) else { return };
+    match ev {
+        "property-change" => {
+            let Some(name) = v.get("name").and_then(|n| n.as_str()) else { return };
+            match name {
+                "time-pos" => {
+                    // data is null between tracks — skip it
+                    if let Some(p) = v.get("data").and_then(|d| d.as_f64()) {
+                        let _ = tx.send(Event::TimePos { position: p });
+                    }
+                }
+                "pause" => {
+                    if let Some(p) = v.get("data").and_then(|d| d.as_bool()) {
+                        let _ = tx.send(Event::PauseChanged { paused: p });
+                    }
+                }
+                "duration" => {
+                    if let Some(d) = v.get("data").and_then(|d| d.as_f64()) {
+                        let _ = tx.send(Event::Duration { secs: d });
+                    }
+                }
+                _ => {}
+            }
+        }
+        "end-file" => {
+            let reason = v.get("reason").and_then(|r| r.as_str()).unwrap_or("").to_string();
+            let _ = tx.send(Event::TrackEnd { reason });
+        }
+        _ => {}
+    }
 }
 
 fn stop_source(

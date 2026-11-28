@@ -59,6 +59,10 @@ impl PredictiveClock {
     }
 
     pub fn duration(&self) -> f64 { self.duration }
+
+    /// Update just the duration without disturbing the position estimate
+    /// (mpv reports a duration change while a track is already playing).
+    pub fn set_duration(&mut self, duration: f64) { self.duration = duration; }
 }
 
 #[cfg(test)]

@@ -52,7 +52,12 @@ pub struct App {
     /// Snapshot request in flight.
     pub pending_snapshot: bool,
     /// Last time-pos tick applied to the clock (local event throttle).
-    pub last_time_pos: std::time::Instant,
+    /// Set when the next redraw is warranted (state change, or the
+    /// whole second shown on screen moved). Consumed by the main loop.
+    pub needs_draw: bool,
+    /// Last whole-second shown in the clock; TimePos events only set
+    /// `needs_draw` when this changes.
+    pub last_drawn_second: Option<u64>,
     pub art_grid: Option<CrushedGrid>,
     pub art_rx: Option<Receiver<anyhow::Result<CrushedGrid>>>,
     pub art_key: Option<String>,
@@ -104,7 +109,8 @@ impl App {
             players: crate::player::spawn(),
             pending_load: None,
             pending_snapshot: false,
-            last_time_pos: std::time::Instant::now(),
+            needs_draw: true,
+        last_drawn_second: None,
             art_grid: None,
             art_rx: None,
             art_key: None,
@@ -210,6 +216,7 @@ impl App {
     }
 
     fn handle_index_msg(&mut self, msg: IndexMsg) {
+        self.needs_draw = true;
         match msg {
             IndexMsg::Status(s) => { self.index_status = s; return; }
             IndexMsg::Batch(items) => {
@@ -306,6 +313,7 @@ impl App {
         while let Ok(evt) = self.players.rx.try_recv() {
             match evt {
                 crate::player::Event::Loaded { item, position, duration } => {
+                    self.needs_draw = true;
                     self.record("play", &format!("load_and_play ok: {}", item.title));
                     self.pending_load = None;
                     if item.source_type == SourceType::AppleMusic {
@@ -337,6 +345,7 @@ impl App {
                 }
                 crate::player::Event::Snapshot { position, duration, paused, state } => {
                     self.pending_snapshot = false;
+                    self.needs_draw = true;
                     // Skip stale snapshots: a load is in flight and will set
                     // everything when it lands.
                     if self.pending_load.is_some() { continue; }
@@ -364,27 +373,39 @@ impl App {
                 crate::player::Event::TimePos { position } => {
                     if self.pending_load.is_some() { continue; }
                     if self.current.is_none() { continue; }
-                    // UI polls at ~150ms cadence; drop high-frequency ticks.
-                    if self.last_time_pos.elapsed() < std::time::Duration::from_millis(150) { continue; }
-                    self.last_time_pos = std::time::Instant::now();
                     let dur = self.clock.duration();
                     self.clock.hard_sync(position, dur);
+                    // Redraw only when the whole second shown changes.
+                    let sec = self.clock.estimated_position() as u64;
+                    if self.last_drawn_second != Some(sec) {
+                        self.last_drawn_second = Some(sec);
+                        self.needs_draw = true;
+                    }
                 }
                 crate::player::Event::PauseChanged { paused } => {
                     if self.pending_load.is_some() { continue; }
                     if self.current.is_none() { continue; }
                     if let Some(c) = self.current.as_mut() { c.paused = paused; }
                     self.clock.set_running(!paused);
+                    self.needs_draw = true;
+                }
+                crate::player::Event::Duration { secs } => {
+                    if self.pending_load.is_some() { continue; }
+                    if self.current.is_none() { continue; }
+                    self.clock.set_duration(secs);
+                    self.needs_draw = true;
                 }
                 crate::player::Event::TrackEnd { reason } => {
                     if self.pending_load.is_some() { continue; }
                     if self.current.is_none() { continue; }
+                    self.needs_draw = true;
                     if reason == "eof" {
                         self.record("track-end", &format!("eof: {}", self.current.as_ref().map(|c| c.item.title.as_str()).unwrap_or("")));
                         self.next_item();
                     }
                 }
                 crate::player::Event::Error { message, context } => {
+                    self.needs_draw = true;
                     self.pending_load = None;
                     self.pending_snapshot = false;
                     self.record("play", &format!("FAILED ({}): {}", context, message));
@@ -536,10 +557,11 @@ impl App {
     // ---------- sync ----------
 
     pub fn maybe_sync(&mut self) {
-        // Local mpv does not stream time-pos events to plain IPC clients; the
-        // reader thread only carries end-file/pause. Keep the 12s cadence
-        // snapshot for both sources.
-        let Some(_c) = &self.current else { return };
+        // Local position/state are event-driven (time-pos/pause/duration
+        // events from the reader thread). Apple Music has no event stream —
+        // keep the 12s snapshot cadence for it.
+        let Some(c) = &self.current else { return };
+        if !matches!(c.item.source_type, SourceType::AppleMusic) { return; }
         if !self.clock.needs_sync() { return; }
         if self.pending_snapshot { return; }
         self.pending_snapshot = true;
@@ -553,7 +575,7 @@ impl App {
         if self.index_rx.is_some() {
             loop {
                 match self.index_rx.as_ref().unwrap().try_recv() {
-                    Ok(IndexMsg::Status(s)) => { self.index_status = s; }
+                    Ok(IndexMsg::Status(s)) => { self.index_status = s; self.needs_draw = true; }
                     Ok(msg @ IndexMsg::Batch(_)) => self.handle_index_msg(msg),
                     Ok(msg @ (IndexMsg::Done { .. } | IndexMsg::Failed(_))) => {
                         self.index_rx = None;
@@ -570,7 +592,7 @@ impl App {
             if let Ok(res) = rx.try_recv() {
                 self.art_rx = None;
                 match res {
-                    Ok(grid) => self.art_grid = Some(grid),
+                    Ok(grid) => { self.art_grid = Some(grid); self.needs_draw = true; }
                     Err(_) => { /* keep previous art */ }
                 }
             }
@@ -604,6 +626,7 @@ impl App {
         self.confirm_in_flight = false;
         match msg {
             ConfirmMsg::Done(item, p, d, state) => {
+                self.needs_draw = true;
                 self.record(
                     "confirm",
                     &format!("state={} pos={:.1}s dur={:.1}s for: {}", state, p, d, item.title),
@@ -1218,6 +1241,7 @@ impl App {
     fn clear_error(&mut self) { self.error = None; }
 
     pub fn handle_key(&mut self, key: crossterm::event::KeyEvent) {
+        self.needs_draw = true;
         self.clear_error();
         match key.code {
             crossterm::event::KeyCode::Char('c') if key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) => { self.quit = true; return; }
