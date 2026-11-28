@@ -23,6 +23,8 @@ pub enum Command {
     Seek(f64),
     /// Ask for the current position/duration/state.
     Snapshot,
+    /// Stop mpv/Music without tearing the drivers down (no Stop call).
+    Detach,
     Shutdown,
 }
 
@@ -167,15 +169,19 @@ pub(crate) fn spawn_apple_watcher(
 repeat
   delay 1
   tell application "Music"
-    try
-      set p to player position
-      set d to duration of current track
-      set s to player state
-      set pid to persistent ID of current track
-      log (p as text) & "|||" & (d as text) & "|||" & (s as text) & "|||" & (pid as text)
-    on error
-      log "0|||0|||unknown|||"
-    end try
+    if application "Music" is running then
+      try
+        set p to player position
+        set d to duration of current track
+        set s to player state
+        set pid to persistent ID of current track
+        log (p as text) & "|||" & (d as text) & "|||" & (s as text) & "|||" & (pid as text)
+      on error
+        log "0|||0|||unknown|||"
+      end try
+    else
+      log "0|||0|||notrunning|||"
+    end if
   end tell
 end repeat
 "#;
@@ -406,6 +412,12 @@ fn run_player_with<A: Driver>(rx: Receiver<Command>, tx: Sender<Event>, mut mpv:
                     apple_pause_or_report(&s, r, &mut mpv, &mut apple, &tx);
                 respawn_reader_if_needed!(s);
                 }
+            }
+            Command::Detach => {
+                kill_reader!();
+                kill_watcher!();
+                current_source = None;
+                let _ = tx.send(Event::Snapshot { position: 0.0, duration: 0.0, paused: true, state: "stopped".to_string() });
             }
             Command::Snapshot => {
                 if let Some(s) = current_source.clone() {
