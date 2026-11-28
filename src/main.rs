@@ -232,7 +232,7 @@ fn run_shot(cfg: &Config) -> Result<()> {
         .or_else(|| app.items.first().cloned());
     if let Some(item) = pick {
         app.clock.on_load(0.0, item.duration_secs.max(1) as f64);
-        app.current = Some(crate::app::CurrentPlay { item: item.clone(), paused: false });
+        app.current = Some(crate::app::CurrentPlay { item: item.clone(), paused: false, resume_from: None });
         app.rebuild_view();
         // queue built from visible song rows
         app.play_item_for_shot(&item);

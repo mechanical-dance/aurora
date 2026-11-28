@@ -30,6 +30,9 @@ pub enum IndexMsg {
 pub(crate) struct CurrentPlay {
     pub item: MediaItem,
     pub paused: bool,
+    /// When set, the clock was frozen because the driver stopped: resume
+    /// back here on unpause. None on a normally-playing track.
+    pub resume_from: Option<f64>,
 }
 
 pub struct App {
@@ -71,6 +74,9 @@ pub struct App {
     pub index_config: Option<(Vec<PathBuf>, bool, PathBuf)>,
     /// The active queue built from the visible song rows. None when nothing
     /// is loaded or the visible list is empty.
+    /// One-shot seek request: set by the resume-track in toggle_pause, then
+    /// sent to the driver after the next load confirms.
+    pub pending_seek: Option<f64>,
     pub queue: Option<crate::queue::Queue>,
     /// Visualizer toggle: false = show artwork; true = aurora waves.
     /// Defaults to on while playing.
@@ -123,6 +129,7 @@ impl App {
             clock: PredictiveClock::new(),
             players: crate::player::spawn(),
             pending_load: None,
+            pending_seek: None,
             pending_snapshot: false,
             needs_draw: true,
         last_drawn_second: None,
@@ -380,8 +387,12 @@ impl App {
                     let mut dur = item.duration_secs as f64;
                     if duration > 0.0 { dur = duration; }
                     self.clock.on_load(position, dur);
-                    self.current = Some(CurrentPlay { item: item.clone(), paused: false });
+                    self.current = Some(CurrentPlay { item: item.clone(), paused: false, resume_from: None });
                     self.status = format!("playing: {}", item.title);
+                    if let Some(pos) = self.pending_seek.take() {
+                        let _ = self.players.tx.send(crate::player::Command::Seek(pos));
+                        self.clock.hard_sync(pos, dur);
+                    }
                 }
                 crate::player::Event::Snapshot { position, duration, paused, state } => {
                     self.pending_snapshot = false;
@@ -459,10 +470,15 @@ impl App {
                 }
                 crate::player::Event::Error { message, context } => {
                     self.needs_draw = true;
-                    self.pending_load = None;
+                    if context == "load_and_play" || context == "apple watcher" {
+                        self.pending_load = None;
+                    }
                     self.pending_snapshot = false;
                     self.record("play", &format!("FAILED ({}): {}", context, message));
-                    self.set_error("play", &message);
+                    self.set_error(
+                        if context == "mpv reader" { "mpv" } else { "play" },
+                        &message,
+                    );
                     if context == "load_and_play" || context == "apple watcher" {
                         self.clear_current_belief();
                     }
@@ -560,6 +576,16 @@ impl App {
     }
 
     pub fn toggle_pause(&mut self) {
+        // A6: if the clock was frozen because the driver stopped, resume into
+        // it: re-load the track and seek back.
+        if let Some(c) = &self.current {
+            if let Some(pos) = c.resume_from {
+                let item = c.item.clone();
+                self.pending_seek = Some(pos);
+                self.play_item(&item);
+                return;
+            }
+        }
         let paused = match &self.current {
             Some(c) => c.paused,
             None => { self.status = "nothing playing".to_string(); return; }
@@ -586,6 +612,10 @@ impl App {
                 let item = item.clone();
                 self.play_item(&item);
                 self.sync_selection_to_current();
+            } else {
+                // A7: queue exhausted — do not touch playback, just detach.
+                let _ = self.players.tx.send(crate::player::Command::Detach);
+                self.status = "end of queue".to_string();
             }
             return;
         }
@@ -662,6 +692,24 @@ impl App {
     /// First Apple watcher tick after a load confirms playback; later
     /// ticks update the clock like a hard sync.
     fn handle_apple_state(&mut self, position: f64, duration: f64, state: String, paused: bool, persistent_id: String) {
+        // A6: Music.app is not running — freeze the clock, send Detach.
+        if state == "notrunning" {
+            if let Some(c) = self.current.as_ref() {
+                if c.item.source_type == SourceType::AppleMusic {
+                    let pos = self.clock.estimated_position();
+                    self.clock.set_running(false);
+                    self.pending_seek = None;
+                    let mut c = c.clone();
+                    c.resume_from = Some(pos);
+                    c.paused = true;
+                    self.current = Some(c);
+                    self.status = "Music.app closed — space to resume".to_string();
+                    let _ = self.players.tx.send(crate::player::Command::Detach);
+                    self.needs_draw = true;
+                    return;
+                }
+            }
+        }
         if let Some(item) = self.pending_load.clone() {
             self.needs_draw = true;
             let item_id = item.music_id.clone().unwrap_or_default();
@@ -677,8 +725,12 @@ impl App {
                     &format!("state={} pos={:.1}s dur={:.1}s for: {} (persistent id {})", state, position, duration, item.title, persistent_id),
                 );
                 self.clock.on_load(position, duration);
-                self.current = Some(CurrentPlay { item: item.clone(), paused });
+                self.current = Some(CurrentPlay { item: item.clone(), paused, resume_from: None });
                 self.status = format!("playing: {}", item.title);
+                if let Some(pos) = self.pending_seek.take() {
+                    let _ = self.players.tx.send(crate::player::Command::Seek(pos));
+                    self.clock.hard_sync(pos, duration);
+                }
             } else {
                 self.pending_confirm_attempts += 1;
                 self.record(
@@ -1631,7 +1683,7 @@ mod tests {
         let item = apple_item();
         let mut app = test_app(test_db(), item.clone());
         app.restart_allowed = false; // tests never relaunch
-        app.current = Some(CurrentPlay { item: item.clone(), paused: false });
+        app.current = Some(CurrentPlay { item: item.clone(), paused: false, resume_from: None });
         app.players.tx.send(crate::player::Command::Shutdown).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
         while std::time::Instant::now() < deadline && !app.player_dead {
