@@ -26,6 +26,9 @@ impl MpvDriver {
         }
     }
 
+    /// Unix-socket path of the mpv IPC server (used by the event reader).
+    pub fn socket_path(&self) -> std::path::PathBuf { self.sock_path.clone() }
+
     fn spawn(&mut self) -> Result<()> {
         if self.stream.is_some() { return Ok(()); }
         let _ = std::fs::remove_file(&self.sock_path);

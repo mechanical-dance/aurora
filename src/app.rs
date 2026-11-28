@@ -51,6 +51,8 @@ pub struct App {
     pub pending_load: Option<MediaItem>,
     /// Snapshot request in flight.
     pub pending_snapshot: bool,
+    /// Last time-pos tick applied to the clock (local event throttle).
+    pub last_time_pos: std::time::Instant,
     pub art_grid: Option<CrushedGrid>,
     pub art_rx: Option<Receiver<anyhow::Result<CrushedGrid>>>,
     pub art_key: Option<String>,
@@ -102,6 +104,7 @@ impl App {
             players: crate::player::spawn(),
             pending_load: None,
             pending_snapshot: false,
+            last_time_pos: std::time::Instant::now(),
             art_grid: None,
             art_rx: None,
             art_key: None,
@@ -358,6 +361,29 @@ impl App {
                         self.status = "stopped".to_string();
                     }
                 }
+                crate::player::Event::TimePos { position } => {
+                    if self.pending_load.is_some() { continue; }
+                    if self.current.is_none() { continue; }
+                    // UI polls at ~150ms cadence; drop high-frequency ticks.
+                    if self.last_time_pos.elapsed() < std::time::Duration::from_millis(150) { continue; }
+                    self.last_time_pos = std::time::Instant::now();
+                    let dur = self.clock.duration();
+                    self.clock.hard_sync(position, dur);
+                }
+                crate::player::Event::PauseChanged { paused } => {
+                    if self.pending_load.is_some() { continue; }
+                    if self.current.is_none() { continue; }
+                    if let Some(c) = self.current.as_mut() { c.paused = paused; }
+                    self.clock.set_running(!paused);
+                }
+                crate::player::Event::TrackEnd { reason } => {
+                    if self.pending_load.is_some() { continue; }
+                    if self.current.is_none() { continue; }
+                    if reason == "eof" {
+                        self.record("track-end", &format!("eof: {}", self.current.as_ref().map(|c| c.item.title.as_str()).unwrap_or("")));
+                        self.next_item();
+                    }
+                }
                 crate::player::Event::Error { message, context } => {
                     self.pending_load = None;
                     self.pending_snapshot = false;
@@ -510,9 +536,12 @@ impl App {
     // ---------- sync ----------
 
     pub fn maybe_sync(&mut self) {
+        // Local mpv does not stream time-pos events to plain IPC clients; the
+        // reader thread only carries end-file/pause. Keep the 12s cadence
+        // snapshot for both sources.
+        let Some(_c) = &self.current else { return };
         if !self.clock.needs_sync() { return; }
         if self.pending_snapshot { return; }
-        if self.current.is_none() { return; }
         self.pending_snapshot = true;
         let _ = self.players.tx.send(crate::player::Command::Snapshot);
     }
@@ -554,10 +583,13 @@ impl App {
     /// Handle the deferred play-confirmation after load_and_play.
     /// Auto-advance at track end.
     fn auto_advance_if_needed(&mut self) {
-        let (paused, dur, pos) = match &self.current {
-            Some(c) => (c.paused, self.clock.duration(), self.clock.estimated_position()),
-            None => return,
-        };
+        // Local advance is driven by the end-file event; keep the estimated-
+        // clock heuristic for Apple only (no event stream there).
+        if self.pending_load.is_some() { return; }
+        let Some(c) = &self.current else { return };
+        if !matches!(c.item.source_type, SourceType::AppleMusic) { return; }
+        let paused = c.paused;
+        let (dur, pos) = (self.clock.duration(), self.clock.estimated_position());
         if paused || dur <= 0.0 { return; }
         if pos >= dur - 0.4 {
             // Avoid double auto-advance: next_item will reset the clock.

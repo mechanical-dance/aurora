@@ -3,7 +3,12 @@
 //! drains events in the UI loop. This is step P1.1 of Phase 1
 //! (docs/PHASE1.md).
 
+use std::io::BufRead;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+use std::thread::JoinHandle;
 
 use crate::driver::{apple::AppleDriver, local::MpvDriver, Driver};
 use crate::models::{MediaItem, SourceType};
@@ -29,6 +34,13 @@ pub enum Event {
     Snapshot { position: f64, duration: f64, paused: bool, state: String },
     /// Emitted on a command failure. `context` names the failing command.
     Error { message: String, context: &'static str },
+    /// Local-path stream: mpv reported a time-pos change.
+    TimePos { position: f64 },
+    /// Local-path stream: mpv reported a pause/resume change.
+    PauseChanged { paused: bool },
+    /// Local-path stream: mpv finished a track. `reason` is "eof", "stop",
+    /// "quit", or "error".
+    TrackEnd { reason: String },
 }
 
 pub struct PlayerHandle {
@@ -46,6 +58,52 @@ pub fn spawn() -> PlayerHandle {
         .spawn(move || run_player(cmd_rx, evt_tx))
         .expect("spawn player thread");
     PlayerHandle { tx: cmd_tx, rx: evt_rx }
+}
+
+/// Spawn a reader thread for a local track's mpv IPC stream on a SECOND
+/// Unix-socket connection. The main command stream stays on its own
+/// connection; this reader classifies raw event lines into Event variants.
+/// Returns the stop flag (set it to end the reader) and its handle.
+fn spawn_reader(sock_path: PathBuf, tx: Sender<Event>) -> (Arc<AtomicBool>, JoinHandle<()>) {
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let handle = std::thread::spawn(move || {
+        let Ok(stream) = std::os::unix::net::UnixStream::connect(&sock_path) else { return };
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(250)));
+        let mut reader = std::io::BufReader::new(stream);
+        let mut line = String::new();
+        loop {
+            if flag.load(Ordering::Acquire) { return; }
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) => return,
+                Ok(_) => {
+                    let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim()) else { continue };
+                    let Some(ev) = v.get("event").and_then(|e| e.as_str()) else { continue };
+                    match ev {
+                        "time-pos" => {
+                            if let Some(p) = v.get("data").and_then(|d| d.as_f64()) {
+                                let _ = tx.send(Event::TimePos { position: p });
+                            }
+                        }
+                        "pause" => {
+                            if let Some(p) = v.get("data").and_then(|d| d.as_bool()) {
+                                let _ = tx.send(Event::PauseChanged { paused: p });
+                            }
+                        }
+                        "end-file" => {
+                            let reason = v.get("reason").and_then(|r| r.as_str()).unwrap_or("").to_string();
+                            let _ = tx.send(Event::TrackEnd { reason });
+                        }
+                        _ => {}
+                    }
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
+                Err(_) => return,
+            }
+        }
+    });
+    (stop, handle)
 }
 
 fn stop_source(
@@ -86,11 +144,26 @@ fn run_player(rx: Receiver<Command>, tx: Sender<Event>) {
     let mut mpv = MpvDriver::new();
     let mut apple = AppleDriver::new();
     let mut current_source: Option<SourceType> = None;
+    let mut reader_stop: Option<Arc<AtomicBool>> = None;
+    let mut reader_handle: Option<JoinHandle<()>> = None;
+
+    // Kill any previous event reader (detached; the flag ends the loop
+    // within ≤250ms).
+    macro_rules! kill_reader {
+        () => {
+            if let Some(f) = reader_stop.take() { f.store(true, Ordering::Release); }
+            let _ = reader_handle.take();
+        };
+    }
 
     while let Ok(cmd) = rx.recv() {
         match cmd {
-            Command::Shutdown => break,
+            Command::Shutdown => {
+                kill_reader!();
+                break;
+            }
             Command::LoadAndPlay(item) => {
+                kill_reader!();
                 if let Some(s) = current_source.clone() {
                     if let Err(e) = stop_source(&s, &mut mpv, &mut apple) {
                         let _ = tx.send(Event::Error { message: e.to_string(), context: "stop previous" });
@@ -103,6 +176,11 @@ fn run_player(rx: Receiver<Command>, tx: Sender<Event>) {
                 };
                 match result {
                     Ok(()) => {
+                        if item.source_type == SourceType::Local {
+                            let (stop, handle) = spawn_reader(mpv.socket_path(), tx.clone());
+                            reader_stop = Some(stop);
+                            reader_handle = Some(handle);
+                        }
                         let (position, duration) = match item.source_type {
                             SourceType::Local => {
                                 let p = mpv.position().unwrap_or(0.0);
@@ -121,6 +199,7 @@ fn run_player(rx: Receiver<Command>, tx: Sender<Event>) {
                 }
             }
             Command::Stop => {
+                kill_reader!();
                 if let Some(s) = current_source.clone() {
                     if let Err(e) = stop_source(&s, &mut mpv, &mut apple) {
                         let _ = tx.send(Event::Error { message: e.to_string(), context: "stop" });
