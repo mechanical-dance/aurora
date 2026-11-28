@@ -571,7 +571,6 @@ fn main() -> Result<()> {
     }
 
     let mut terminal = init_terminal()?;
-    app.enable_restart();
     let result = run(&mut terminal, &mut app);
     restore_terminal(&mut terminal)?;
     result

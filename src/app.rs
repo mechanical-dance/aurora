@@ -88,11 +88,6 @@ pub struct App {
     pub cached_artist_count: usize,
     pub cached_album_count: usize,
     pub cached_art_count: usize,
-    /// Whether the live run loop may relaunch this process once after the
-    /// player thread dies. False in tests/headless modes.
-    restart_allowed: bool,
-    /// True after the one allowed relaunch.
-    restart_used: bool,
     /// True once the player thread is known to be dead. All send arms
     /// short-circuit while this is set.
     pub player_dead: bool,
@@ -150,8 +145,6 @@ impl App {
             cached_album_count: 0,
             cached_art_count: 0,
             anim_start: std::time::Instant::now(),
-            restart_allowed: false,
-            restart_used: false,
             player_dead: false,
             pending_confirm_attempts: 0,
         };
@@ -359,6 +352,14 @@ impl App {
         } else if let Some(q) = self.queue.as_mut() {
             if q.current().map(|c| c.id.as_str()) != Some(item.id.as_str()) {
                 if let Some(p) = q.items.iter().position(|it| it.id == item.id) {
+                    if q.shuffle {
+                        if let Some(prev) = q.current() {
+                            let prev_idx = q.items.iter().position(|it| it.id == prev.id);
+                            if let Some(pi) = prev_idx {
+                                q.history.push(pi);
+                            }
+                        }
+                    }
                     q.pos = p;
                 }
             }
@@ -542,29 +543,7 @@ impl App {
         self.player_dead = true;
         self.pending_load = None;
         self.clear_current_belief();
-        if !self.restart_used && self.restart_allowed {
-            self.restart_used = true;
-            self.record("player-restart", "restarting aurora once");
-            self.set_error("player", "player thread stopped — restarting aurora once");
-            self.restart_once();
-            return;
-        }
-        self.set_error("player", "player thread stopped");
-    }
-
-    /// Relaunch the current exe (same argv) and quit so the new instance
-    /// takes over. Guarded by restart_allowed; tests never reach here.
-    fn restart_once(&mut self) {
-        if let Ok(exe) = std::env::current_exe() {
-            let args: Vec<String> = std::env::args().skip(1).collect();
-            let _ = std::process::Command::new(exe).args(&args).spawn();
-            self.quit = true;
-            std::process::exit(0);
-        }
-    }
-
-    pub fn enable_restart(&mut self) {
-        self.restart_allowed = true;
+        self.set_error("player", "player thread stopped — restart aurora");
     }
 
     pub fn play_selected(&mut self) {
@@ -1089,7 +1068,7 @@ impl App {
     }
 
     fn draw_list(&mut self, f: &mut Frame, area: Rect) {
-        let rows = self.view.clone();
+        let rows = &self.view;
         let h = area.height.saturating_sub(2) as usize; // borders
 
         // Virtual scroll: render only the visible slice.
@@ -1722,7 +1701,6 @@ mod tests {
     fn player_disconnect_sets_error_and_stops_sending() {
         let item = apple_item();
         let mut app = test_app(test_db(), item.clone());
-        app.restart_allowed = false; // tests never relaunch
         app.current = Some(CurrentPlay { item: item.clone(), paused: false, resume_from: None });
         app.players.tx.send(crate::player::Command::Shutdown).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
