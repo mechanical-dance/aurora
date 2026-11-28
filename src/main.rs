@@ -17,6 +17,7 @@ use anyhow::{Context, Result};
 use ratatui::{backend::CrosstermBackend, backend::TestBackend, Terminal};
 use crossterm::event::{self, Event, KeyEventKind};
 use crossterm::{execute, terminal::{enable_raw_mode, disable_raw_mode}};
+use std::io::Write;
 
 use crate::app::App;
 use crate::driver::Driver;
@@ -438,6 +439,8 @@ fn run_mpv_smoke(cfg: &Config) -> Result<()> {
 
 fn main() -> Result<()> {
     let (cfg, selftest, _no_apple, _no_local, draw_once, shot, mpv_smoke, mpv_events, headless_index) = parse_args()?;
+    install_panic_hook();
+    cleanup_stale_mpv_sockets(&cfg);
     if selftest {
         return headless_selftest(&cfg);
     }
@@ -516,7 +519,6 @@ fn main() -> Result<()> {
 }
 
 fn init_terminal() -> Result<Terminal<CrosstermBackend<std::io::Stdout>>> {
-    install_panic_hook();
     enable_raw_mode()?;
     let mut out = std::io::stdout();
     execute!(out, crossterm::terminal::EnterAlternateScreen)?;
@@ -529,12 +531,89 @@ fn init_terminal() -> Result<Terminal<CrosstermBackend<std::io::Stdout>>> {
 fn install_panic_hook() {
     let prev = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        // Best-effort cleanup before restoring the terminal:
+        // 1) quit our own mpv (we were armed by spawning it; a panic skips
+        //    MpvDriver's Drop, so the socket never gets the quit).
+        let own_pid = std::process::id();
+        let sock = std::env::temp_dir().join(format!("aurora-{}.sock", own_pid));
+        if let Ok(mut s) = std::os::unix::net::UnixStream::connect(&sock) {
+            let _ = s.write_all(b"{\"command\":[\"quit\"]}\n");
+        }
+        // 2) stop Apple Music only if aurora loaded a track there.
+        let state = std::env::temp_dir().join(format!("aurora-{}.state", own_pid));
+        if std::fs::read_to_string(&state).map(|c| c.trim() == "apple").unwrap_or(false) {
+            let _ = std::process::Command::new("osascript")
+                .args(["-e", "tell application \"Music\" to stop"])
+                .output();
+        }
         let _ = disable_raw_mode();
         let mut out = std::io::stdout();
         let _ = execute!(out, crossterm::terminal::LeaveAlternateScreen);
         let _ = execute!(out, crossterm::cursor::Show);
         prev(info);
     }));
+}
+
+/// Startup sweep: orphan mpv processes from previous aurora runs leaked
+/// `aurora-<pid>.sock` files into the temp dir (a crash skips mpv shutdown;
+/// `--idle=yes` keeps the process alive). For each stale socket:
+/// skip if the owning pid is this process or still running (another live
+/// aurora); otherwise connect, quit, wait up to 500ms, delete the file.
+/// Also deletes stale `aurora-<pid>.state` marker files from dead pids.
+fn cleanup_stale_mpv_sockets(cfg: &Config) {
+    let tmp = std::env::temp_dir();
+    let own_pid = std::process::id();
+    let entries: Vec<_> = match std::fs::read_dir(&tmp) {
+        Ok(rd) => rd.flatten().collect(),
+        Err(_) => return,
+    };
+    for entry in &entries {
+        let name = entry.file_name();
+        let Some(name) = name.to_str().map(|s| s.to_string()) else { continue };
+        let Some(pid_str) = name.strip_prefix("aurora-") else { continue };
+        let Some(pid_str) = pid_str.strip_suffix(".sock") else { continue };
+        let Ok(pid) = pid_str.parse::<u32>() else { continue };
+        if pid == own_pid {
+            continue;
+        }
+        if pid_alive(pid) {
+            continue; // another live aurora
+        }
+        let path = entry.path();
+        let mut quit_sent = false;
+        if let Ok(mut s) = std::os::unix::net::UnixStream::connect(&path) {
+            quit_sent = s.write_all(b"{\"command\":[\"quit\"]}\n").is_ok();
+        }
+        if quit_sent {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        let _ = std::fs::remove_file(&path);
+        if quit_sent {
+            crate::log::write_log_line(&cfg.telemetry_path, "cleanup", &format!("quit stale mpv pid={}", pid));
+        } else {
+            crate::log::write_log_line(&cfg.telemetry_path, "cleanup", &format!("stale mpv pid={} (no socket response)", pid));
+        }
+    }
+    for entry in &entries {
+        let name = entry.file_name();
+        let Some(name) = name.to_str().map(|s| s.to_string()) else { continue };
+        let Some(pid_str) = name.strip_prefix("aurora-") else { continue };
+        let Some(pid_str) = pid_str.strip_suffix(".state") else { continue };
+        let Ok(pid) = pid_str.parse::<u32>() else { continue };
+        if pid == own_pid { continue; }
+        if pid_alive(pid) { continue; }
+        let _ = std::fs::remove_file(entry.path());
+    }
+}
+
+fn pid_alive(pid: u32) -> bool {
+    // `ps -p <pid>` succeeds iff the pid exists; use it instead of libc to
+    // avoid a new dependency.
+    std::process::Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "pid="])
+        .output()
+        .map(|o| o.status.success() && !o.stdout.is_empty())
+        .unwrap_or(false)
 }
 
 fn restore_terminal(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>) -> Result<()> {

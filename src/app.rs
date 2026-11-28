@@ -91,6 +91,18 @@ pub struct App {
     pub cached_art_count: usize,
 }
 
+/// Live Apple-track marker so the panic hook can stop Music.app only when
+/// aurora actually loaded a track there. The hook reads this file.
+fn write_apple_marker() {
+    let path = std::env::temp_dir().join(format!("aurora-{}.state", std::process::id()));
+    let _ = std::fs::write(&path, "apple");
+}
+
+fn remove_apple_marker() {
+    let path = std::env::temp_dir().join(format!("aurora-{}.state", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+}
+
 impl App {
     pub fn new(
         db: Db,
@@ -301,6 +313,11 @@ impl App {
         // The previous track is stopped by the player-core thread before
         // the new one loads. The UI just queues the command and waits for
         // the Loaded/Error event.
+        if item.source_type == SourceType::AppleMusic {
+            write_apple_marker();
+        } else {
+            remove_apple_marker();
+        }
         self.status = format!("loading {}", item.title);
         let _ = self.players.tx.send(crate::player::Command::LoadAndPlay(item.clone()));
         self.pending_load = Some(item.clone());
@@ -1244,7 +1261,7 @@ impl App {
         self.needs_draw = true;
         self.clear_error();
         match key.code {
-            crossterm::event::KeyCode::Char('c') if key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) => { self.quit = true; return; }
+            crossterm::event::KeyCode::Char('c') if key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) => { remove_apple_marker(); self.quit = true; return; }
             _ => {}
         }
 
@@ -1266,7 +1283,7 @@ impl App {
         }
 
         match key.code {
-            crossterm::event::KeyCode::Char('q') => self.quit = true,
+            crossterm::event::KeyCode::Char('q') => { remove_apple_marker(); self.quit = true; }
             crossterm::event::KeyCode::Down | crossterm::event::KeyCode::Char('j') => self.move_selection(1),
             crossterm::event::KeyCode::Up | crossterm::event::KeyCode::Char('k') => self.move_selection(-1),
             // Left / Right: back out of drill, clear search, or switch sections.
