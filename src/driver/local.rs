@@ -69,13 +69,18 @@ impl MpvDriver {
         loop {
             if self.sock_path.exists() { break; }
             if start.elapsed() > Duration::from_secs(5) {
+                self.reset();
                 anyhow::bail!("mpv did not create its IPC socket in time");
             }
             std::thread::sleep(Duration::from_millis(50));
         }
 
         let stream = UnixStream::connect(&self.sock_path)
-            .context("connecting to mpv IPC socket")?;
+            .context("connecting to mpv IPC socket");
+        let stream = match stream {
+            Ok(s) => s,
+            Err(e) => { self.reset(); return Err(e); }
+        };
         stream.set_read_timeout(Some(CMD_TIMEOUT))
             .context("setting mpv IPC read timeout")?;
         self.stream = Some(BufReader::new(stream));
@@ -148,10 +153,15 @@ impl MpvDriver {
     /// is returned.
     fn call(&mut self, args: Vec<serde_json::Value>) -> Result<serde_json::Value> {
         let command = serde_json::json!(args);
+        let is_loadfile = args.first().and_then(|a| a.as_str()) == Some("loadfile");
         match self.cmd(command.clone()) {
             Ok(v) => Self::require_success(v),
             Err(_first_err) => {
+                // First failure — reset, and retry only loadfile.
                 self.reset();
+                if !is_loadfile {
+                    anyhow::bail!("mpv restarted");
+                }
                 let v = self.cmd(command)?;
                 Self::require_success(v)
             }

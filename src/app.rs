@@ -506,6 +506,22 @@ impl App {
                     if context == "load_and_play" || context == "apple watcher" {
                         self.clear_current_belief();
                     }
+                    // C1: local track whose mpv reader died — freeze clock,
+                    // allow space-to-resume (same mode as A6 notrunning).
+                    if context == "mpv reader" && self.current.is_some() {
+                        if let Some(c) = self.current.as_ref() {
+                            if c.item.source_type == SourceType::Local {
+                                let pos = self.clock.estimated_position();
+                                self.clock.set_running(false);
+                                self.pending_seek = None;
+                                let mut c = c.clone();
+                                c.resume_from = Some(pos);
+                                c.paused = true;
+                                self.current = Some(c);
+                                self.status = "mpv stopped — space to resume".to_string();
+                            }
+                        }
+                    }
                 }
             }
         }

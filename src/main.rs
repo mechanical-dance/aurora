@@ -734,8 +734,14 @@ fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App
     // Signal the player thread to exit; it owns the drivers (mpv child).
     app.record("cmd-shutdown", "");
     let _ = app.players.tx.send(crate::player::Command::Shutdown);
-    // Give the player thread a short chance to shut down before process exit.
-    std::thread::sleep(std::time::Duration::from_millis(200));
+    // Give the player thread a short chance to shut down before process
+    // exit — poll `is_finished()` every 20 ms, up to 3 s.
+    if let Some(t) = &app.players.thread {
+        for _ in 0..150 {
+            if t.is_finished() { break; }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
     Ok(())
 }
 

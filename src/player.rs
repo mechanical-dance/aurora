@@ -53,6 +53,9 @@ pub enum Event {
 pub struct PlayerHandle {
     pub tx: Sender<Command>,
     pub rx: Receiver<Event>,
+    /// The OS thread running the player loop — kept so the main thread can
+    /// poll `is_finished()` instead of sleeping a fixed interval.
+    pub thread: Option<std::thread::JoinHandle<()>>,
 }
 
 /// Spawn the player thread. The handle is cheap to clone by reference;
@@ -60,11 +63,11 @@ pub struct PlayerHandle {
 pub fn spawn() -> PlayerHandle {
     let (cmd_tx, cmd_rx) = channel::<Command>();
     let (evt_tx, evt_rx) = channel::<Event>();
-    std::thread::Builder::new()
+    let handle = std::thread::Builder::new()
         .name("aurora-player".to_string())
         .spawn(move || run_player(cmd_rx, evt_tx))
         .expect("spawn player thread");
-    PlayerHandle { tx: cmd_tx, rx: evt_rx }
+    PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: Some(handle) }
 }
 
 /// Spawn a reader thread for a local track's mpv IPC stream on a SECOND
@@ -75,7 +78,10 @@ pub(crate) fn spawn_reader(sock_path: PathBuf, tx: Sender<Event>) -> (Arc<Atomic
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let handle = std::thread::spawn(move || {
-        let Ok(stream) = std::os::unix::net::UnixStream::connect(&sock_path) else { return };
+        let Ok(stream) = std::os::unix::net::UnixStream::connect(&sock_path) else {
+        let _ = tx.send(Event::Error { message: "mpv exited".to_string(), context: "mpv reader" });
+        return;
+    };
         // Ask this connection for the properties it wants tracked. mpv sends
         // property-change events only to the connection that subscribed.
         if let Ok(mut writer) = stream.try_clone() {
@@ -97,7 +103,12 @@ pub(crate) fn spawn_reader(sock_path: PathBuf, tx: Sender<Event>) -> (Arc<Atomic
         loop {
             if flag.load(Ordering::Acquire) { return; }
             match std::io::Read::read(&mut stream, &mut tmp) {
-                Ok(0) => return,
+                Ok(0) => {
+                    if !flag.load(Ordering::Acquire) {
+                        let _ = tx.send(Event::Error { message: "mpv exited".to_string(), context: "mpv reader" });
+                    }
+                    return;
+                }
                 Ok(n) => {
                     buf.push_str(&String::from_utf8_lossy(&tmp[..n]));
                     while let Some(pos) = buf.find('\n') {
@@ -111,7 +122,12 @@ pub(crate) fn spawn_reader(sock_path: PathBuf, tx: Sender<Event>) -> (Arc<Atomic
                 {
                     continue
                 }
-                Err(_) => return,
+                Err(_) => {
+                    if !flag.load(Ordering::Acquire) {
+                        let _ = tx.send(Event::Error { message: "mpv exited".to_string(), context: "mpv reader" });
+                    }
+                    return;
+                }
             }
         }
     });
@@ -216,7 +232,12 @@ end repeat
                         let _ = tx.send(Event::AppleState { position: pos, duration: dur, state, paused, persistent_id: pid });
                     }
                 }
-                Err(_) => return,
+                Err(_) => {
+                    if !flag.load(Ordering::Acquire) {
+                        let _ = tx.send(Event::Error { message: "mpv exited".to_string(), context: "mpv reader" });
+                    }
+                    return;
+                }
             }
         }
     });
@@ -347,6 +368,7 @@ fn run_player_with<A: Driver>(rx: Receiver<Command>, tx: Sender<Event>, mut mpv:
                             let (stop, handle) = spawn_reader(mpv.socket_path(), tx.clone());
                             reader_stop = Some(stop);
                             reader_handle = Some(handle);
+                            last_gen = mpv.generation();
                         } else if item.source_type == SourceType::AppleMusic {
                             let (stop, child, handle) = match watcher_spawn(tx.clone()) {
                                 Ok(out) => out,
