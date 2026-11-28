@@ -52,13 +52,10 @@ function replyErr(id, err) {
   out.writeData($(line + '\n').dataUsingEncoding($.NSUTF8StringEncoding));
 }
 function findTrack(pid) {
-  const tracks = Music.tracks();
-  for (let i = 0; i < tracks.length; i++) {
-    try {
-      if (String(tracks[i].persistentID()) === pid) return tracks[i];
-    } catch (e) {}
-  }
-  return null;
+  // Library-playlist track query: 16ms with 19,969 tracks vs ~166s for the
+  // manual linear scan.
+  const list = Music.libraryPlaylists[0].tracks.whose({ persistentID: String(pid) })();
+  return list.length ? list[0] : null;
 }
 
 let buf = '';
@@ -259,19 +256,25 @@ impl AppleDriver {
         if self.persistent.is_none() {
             self.persistent = Some(PersistentJxa::spawn()?);
         }
-        let extra_retry = extra.clone();
-        let res = { let p = self.persistent.as_mut().unwrap(); p.send(cmd, extra) };
+        let res = { let p = self.persistent.as_mut().unwrap(); p.send(cmd, extra.clone()) };
         match res {
             Ok(v) => Ok(v),
-            Err(_) => {
+            Err(e) => {
+                // Retry only on timeout or dead process. ok:false replies are
+                // configuration errors — retrying would turn them into a slow
+                // hang. next/previous are never retried (two different tracks
+                // must not be loaded by a retried call).
+                let msg = format!("{}", e);
+                let ok_false = msg.starts_with("persistent JXA: ");
+                if ok_false || cmd == "next" || cmd == "previous" {
+                    return Err(e);
+                }
                 if let Some(mut p) = self.persistent.take() {
                     p.kill_and_wait();
                 }
-                if self.persistent.is_none() {
-                    self.persistent = Some(PersistentJxa::spawn()?);
-                }
+                self.persistent = Some(PersistentJxa::spawn()?);
                 let p = self.persistent.as_mut().unwrap();
-                p.send(cmd, extra_retry)
+                p.send(cmd, extra)
             }
         }
     }
