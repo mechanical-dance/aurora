@@ -309,6 +309,7 @@ impl App {
             remove_apple_marker();
         }
         self.status = format!("loading {}", item.title);
+        self.record("cmd-load-play", &format!("{} ({})", item.title, item.source_type));
         let _ = self.players.tx.send(crate::player::Command::LoadAndPlay(item.clone()));
         self.pending_load = Some(item.clone());
         self.pending_snapshot = false;
@@ -318,6 +319,12 @@ impl App {
     /// Apply an event from the player-core thread.
     fn poll_player_events(&mut self) {
         while let Ok(evt) = self.players.rx.try_recv() {
+            match &evt {
+                crate::player::Event::Loaded { .. } => self.record("event-loaded", ""),
+                crate::player::Event::TrackEnd { .. } => self.record("event-track-end", ""),
+                crate::player::Event::Error { message, .. } => self.record("event-error", message),
+                _ => {}
+            }
             match evt {
                 crate::player::Event::Loaded { item, position, duration } => {
                     self.needs_draw = true;
@@ -506,6 +513,7 @@ impl App {
             None => { self.status = "nothing playing".to_string(); return; }
         };
         self.record("pause-toggle", &format!("paused={} state: {}", paused, self.current.as_ref().map(|c| c.item.title.as_str()).unwrap_or("?")));
+        self.record("cmd-pause", &format!("paused={}", paused));
         let _ = self.players.tx.send(if paused {
             crate::player::Command::Resume
         } else {
@@ -584,6 +592,7 @@ impl App {
         let pos = (self.clock.estimated_position() + delta)
             .max(0.0)
             .min(dur);
+        self.record("cmd-seek", &format!("pos={:.1}", pos));
         let _ = self.players.tx.send(crate::player::Command::Seek(pos));
         self.clock.hard_sync(pos, dur);
     }

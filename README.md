@@ -53,11 +53,20 @@ Helper flags:
   Batches of ~100 items stream into the UI as they're indexed, so the list
   fills up progressively; stale local files are removed once the index
   completes. Artwork is saved to `~/.cache/aurora/art/` (or `art_cache_dir` in config).
+- **Player core** (`src/player.rs`) — a dedicated thread owns both drivers.
+  The UI sends commands (`LoadAndPlay`, `Pause`, `Resume`, `Seek`, `Shutdown`)
+  over a channel and receives events (`Loaded`, `Snapshot`, `TimePos`,
+  `PauseChanged`, `Duration`, `TrackEnd`, `AppleState`, `Error`). Local
+  playback: a second mpv IPC connection streams `time-pos`/`pause`/`duration`
+  events and the `end-file` marker. Apple Music: commands stay one-shot
+  `osascript` (it cannot hold a script alive waiting on stdin) while a
+  persistent long-lived osascript watcher streams position/duration/state every
+  ~1s. The first Apple tick is the playback confirmation; subsequent ticks are a
+  hard sync every ~1s.
 - **Predictive clock** (`src/orchestrator.rs`) — renders
-  `estimated_position()` from a system-clock estimate; every ~12s (config
-  `sync_interval_secs`) a hard sync pulls the true position from the backend.
-  Local (mpv) sync happens on the UI thread (it's fast); Apple Music sync runs
-  on a background thread so the UI never blocks on osascript.
+  `estimated_position()` from a system-clock estimate; hard syncs are driven by
+  player-core events (mpv events / Apple watcher ticks) rather than a wall-clock
+  interval.
 - **Crushed-pixel art renderer** (`src/art.rs`) — nearest-neighbor downsample
   + quantized palette (8 levels/channel) + full-block `█` cells (NOT a
   half-block renderer). Rendering happens on a background thread; the
@@ -79,8 +88,7 @@ Helper flags:
   "local_dirs": ["~/Music"],
   "index_apple_music": true,
   "db_path": "~/.local/share/aurora/aurora.db",
-  "art_cache_dir": "~/.cache/aurora/art",
-  "sync_interval_secs": 12
+  "art_cache_dir": "~/.cache/aurora/art"
 }
 ```
 

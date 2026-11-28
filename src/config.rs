@@ -12,8 +12,6 @@ pub struct Config {
     pub db_path: PathBuf,
     /// Artwork cache dir (default ~/.cache/aurora/art)
     pub art_cache_dir: PathBuf,
-    /// Seconds between hard resync of the predictive clock.
-    pub sync_interval_secs: u64,
     /// Timestamped error log path (default ~/.local/share/aurora/error.log)
     pub log_path: PathBuf,
     pub telemetry_path: PathBuf,
@@ -31,7 +29,6 @@ impl Default for Config {
             index_apple_music: true,
             db_path: h.join(".local/share/aurora/aurora.db"),
             art_cache_dir: h.join(".cache/aurora/art"),
-            sync_interval_secs: 12,
             log_path: h.join(".local/share/aurora/error.log"),
             telemetry_path: h.join(".local/share/aurora/telemetry.log"),
         }
@@ -61,7 +58,6 @@ struct Partial {
     #[serde(default)] index_apple_music: Option<bool>,
     #[serde(default)] db_path: Option<PathBuf>,
     #[serde(default)] art_cache_dir: Option<PathBuf>,
-    #[serde(default)] sync_interval_secs: Option<u64>,
     #[serde(default)] log_path: Option<PathBuf>,
     #[serde(default)] telemetry_path: Option<PathBuf>,
 }
@@ -72,7 +68,6 @@ impl Partial {
         if let Some(v) = self.index_apple_music { cfg.index_apple_music = v; }
         if let Some(v) = self.db_path { cfg.db_path = v; }
         if let Some(v) = self.art_cache_dir { cfg.art_cache_dir = v; }
-        if let Some(v) = self.sync_interval_secs { cfg.sync_interval_secs = v; }
         if let Some(v) = self.log_path { cfg.log_path = v; }
         if let Some(v) = self.telemetry_path { cfg.telemetry_path = v; }
     }

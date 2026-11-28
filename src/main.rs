@@ -177,6 +177,7 @@ fn run_shot(cfg: &Config) -> Result<()> {
     let db = Db::open(&cfg.db_path)?;
     let items = db.list("").unwrap_or_default();
     let mut app = App::new(db, items);
+    app.telemetry_path = cfg.telemetry_path.clone();
     let pick = app.items.iter().find(|it| it.art_path.is_some()).cloned()
         .or_else(|| app.items.first().cloned());
     if let Some(item) = pick {
@@ -646,6 +647,7 @@ fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App
         tick = Duration::from_millis(150);
     }
     // Signal the player thread to exit; it owns the drivers (mpv child).
+    app.record("cmd-shutdown", "");
     let _ = app.players.tx.send(crate::player::Command::Shutdown);
     // Give the player thread a short chance to shut down before process exit.
     std::thread::sleep(std::time::Duration::from_millis(200));
