@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// Drift-resistant predictive clock for the virtual player.
 /// The TUI renders `estimated_position()` every frame; a low-frequency
@@ -8,19 +8,15 @@ pub struct PredictiveClock {
     base_instant: Instant,
     duration: f64,
     running: bool,
-    last_sync: Instant,
-    sync_interval: Duration,
 }
 
 impl PredictiveClock {
-    pub fn new(sync_interval_secs: u64) -> PredictiveClock {
+    pub fn new() -> PredictiveClock {
         PredictiveClock {
             base_true: 0.0,
             base_instant: Instant::now(),
             duration: 0.0,
             running: false,
-            last_sync: Instant::now(),
-            sync_interval: Duration::from_secs(sync_interval_secs),
         }
     }
 
@@ -29,7 +25,6 @@ impl PredictiveClock {
         self.base_instant = Instant::now();
         self.duration = duration;
         self.running = true;
-        self.last_sync = Instant::now();
     }
 
     pub fn set_running(&mut self, running: bool) {
@@ -37,18 +32,12 @@ impl PredictiveClock {
         self.base_true = self.estimated_position();
         self.base_instant = Instant::now();
         self.running = running;
-        self.last_sync = Instant::now();
-    }
-
-    pub fn needs_sync(&self) -> bool {
-        Instant::now().duration_since(self.last_sync) >= self.sync_interval
     }
 
     pub fn hard_sync(&mut self, true_pos: f64, duration: f64) {
         self.base_true = true_pos;
         self.duration = duration;
         self.base_instant = Instant::now();
-        self.last_sync = Instant::now();
     }
 
     pub fn estimated_position(&self) -> f64 {
@@ -68,10 +57,11 @@ impl PredictiveClock {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[test]
     fn predicts_elapsed_time() {
-        let mut c = PredictiveClock::new(10);
+        let mut c = PredictiveClock::new();
         c.on_load(5.0, 100.0);
         std::thread::sleep(Duration::from_millis(50));
         let est = c.estimated_position();
@@ -80,7 +70,7 @@ mod tests {
 
     #[test]
     fn clamps_to_duration() {
-        let mut c = PredictiveClock::new(10);
+        let mut c = PredictiveClock::new();
         c.on_load(99.5, 100.0);
         std::thread::sleep(Duration::from_millis(60));
         assert!(c.estimated_position() <= 100.0);
@@ -88,7 +78,7 @@ mod tests {
 
     #[test]
     fn hard_sync_resets_offset() {
-        let mut c = PredictiveClock::new(10);
+        let mut c = PredictiveClock::new();
         c.on_load(10.0, 100.0);
         std::thread::sleep(Duration::from_millis(30));
         c.hard_sync(12.3, 100.0);

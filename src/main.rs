@@ -176,7 +176,7 @@ fn render_frame_png(
 fn run_shot(cfg: &Config) -> Result<()> {
     let db = Db::open(&cfg.db_path)?;
     let items = db.list("").unwrap_or_default();
-    let mut app = App::new(db, items, cfg.sync_interval_secs);
+    let mut app = App::new(db, items);
     let pick = app.items.iter().find(|it| it.art_path.is_some()).cloned()
         .or_else(|| app.items.first().cloned());
     if let Some(item) = pick {
@@ -462,7 +462,7 @@ fn main() -> Result<()> {
         // Draw one frame into a non-interactive terminal to verify the UI
         let db = Db::open(&cfg.db_path)?;
         let items = db.list("").unwrap_or_default();
-        let mut app = App::new(db, items, cfg.sync_interval_secs);
+        let mut app = App::new(db, items);
         // Simulate selection so the art pipeline has something to render
         app.ensure_art(40, 12);
         app.poll_messages();
@@ -490,7 +490,7 @@ fn main() -> Result<()> {
     let db = Db::open(&cfg.db_path)?;
     let items = db.list("").unwrap_or_default();
 
-    let mut app = App::new(db, items, cfg.sync_interval_secs);
+    let mut app = App::new(db, items);
     app.log_path = cfg.log_path.clone();
     app.telemetry_path = cfg.telemetry_path.clone();
     app.record("session", "start");
@@ -628,7 +628,6 @@ fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App
     let mut last_draw = std::time::Instant::now();
     loop {
         app.poll_messages();
-        app.maybe_sync();
         // Draw only on dirty marks or a slow heartbeat; TimePos events set
         // needs_draw only when the on-screen second changes.
         if app.needs_draw || last_draw.elapsed() >= Duration::from_millis(250) {

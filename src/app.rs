@@ -26,11 +26,6 @@ pub enum IndexMsg {
 
 /// Result of the deferred play-confirmation (Apple Music path). Carries the
 /// target item so the event loop can apply the confirmed state.
-pub enum ConfirmMsg {
-    Done(MediaItem, f64, f64, String),
-    Failed(MediaItem, String),
-}
-
 #[derive(Clone)]
 pub(crate) struct CurrentPlay {
     pub item: MediaItem,
@@ -63,8 +58,6 @@ pub struct App {
     pub art_key: Option<String>,
     /// Deferred play-confirmation channel: after load_and_play we wait
     /// ~1.5s and only then trust the state Music.app reports.
-    pub confirm_rx: Option<Receiver<ConfirmMsg>>,
-    pub confirm_in_flight: bool,
     pub index_rx: Option<Receiver<IndexMsg>>,
     pub index_status: String,
     pub status: String,
@@ -107,7 +100,6 @@ impl App {
     pub fn new(
         db: Db,
         items: Vec<MediaItem>,
-        sync_interval_secs: u64,
     ) -> App {
         let mut app = App {
             db,
@@ -117,7 +109,7 @@ impl App {
             view: Vec::new(),
             selected: 0,
             current: None,
-            clock: PredictiveClock::new(sync_interval_secs),
+            clock: PredictiveClock::new(),
             players: crate::player::spawn(),
             pending_load: None,
             pending_snapshot: false,
@@ -126,8 +118,6 @@ impl App {
             art_grid: None,
             art_rx: None,
             art_key: None,
-            confirm_rx: None,
-            confirm_in_flight: false,
             index_rx: None,
             index_status: String::new(),
             status: String::new(),
@@ -332,27 +322,16 @@ impl App {
                 crate::player::Event::Loaded { item, position, duration } => {
                     self.needs_draw = true;
                     self.record("play", &format!("load_and_play ok: {}", item.title));
-                    self.pending_load = None;
                     if item.source_type == SourceType::AppleMusic {
-                        // Defer the confirmation: the transient "playing"
-                        // state observed right after the play command is
-                        // misleading — playback may stop within ~1s. Wait
-                        // and re-check.
+                        // The persistent watcher process streams state every
+                        // ~1s; its first tick is the confirmation. Keep the
+                        // pending load — the AppleState handler performs the
+                        // confirm and only then sets `current`. Do not trust
+                        // the transient state observed right after the play.
                         self.record("play", &format!("expecting confirmation for: {}", item.title));
-                        let (tx, rx) = channel();
-                        self.confirm_rx = Some(rx);
-                        self.confirm_in_flight = true;
-                        let item_for_confirm = item.clone();
-                        std::thread::spawn(move || {
-                            std::thread::sleep(std::time::Duration::from_millis(1500));
-                            let msg = match apple_state_query() {
-                                Ok((p, d, state)) => ConfirmMsg::Done(item_for_confirm.clone(), p, d, state),
-                                Err(e) => ConfirmMsg::Failed(item_for_confirm.clone(), e),
-                            };
-                            let _ = tx.send(msg);
-                        });
                         continue;
                     }
+                    self.pending_load = None;
                     // Local playback: trust the player's reported position.
                     let mut dur = item.duration_secs as f64;
                     if duration > 0.0 { dur = duration; }
@@ -419,6 +398,44 @@ impl App {
                     if reason == "eof" {
                         self.record("track-end", &format!("eof: {}", self.current.as_ref().map(|c| c.item.title.as_str()).unwrap_or("")));
                         self.next_item();
+                    }
+                }
+                crate::player::Event::AppleState { position, duration, state, paused } => {
+                    // First tick after a load confirms playback.
+                    if matches!(self.pending_load, Some(_)) {
+                        let item = self.pending_load.clone().unwrap();
+                        self.pending_load = None;
+                        self.needs_draw = true;
+                        self.record(
+                            "confirm",
+                            &format!("state={} pos={:.1}s dur={:.1}s for: {}", state, position, duration, item.title),
+                        );
+                        if state == "playing" || state == "paused" {
+                            self.clock.on_load(position, duration);
+                            self.current = Some(CurrentPlay { item: item.clone(), paused });
+                            self.status = format!("playing: {}", item.title);
+                        } else {
+                            self.set_error(
+                                "play",
+                                &format!(
+                                    "music did not confirm playback (state: {}) — the track may not be playable in Music.app",
+                                    state
+                                ),
+                            );
+                            self.clear_current_belief();
+                        }
+                    }
+                    if self.current.is_none() { continue; }
+                    self.clock.hard_sync(position, duration);
+                    if let Some(c) = self.current.as_mut() {
+                        c.paused = paused;
+                    }
+                    self.clock.set_running(!paused);
+                    // Save a redraw for each whole-second change.
+                    let sec = self.clock.estimated_position() as u64;
+                    if self.last_drawn_second != Some(sec) {
+                        self.last_drawn_second = Some(sec);
+                        self.needs_draw = true;
                     }
                 }
                 crate::player::Event::Error { message, context } => {
@@ -573,18 +590,6 @@ impl App {
 
     // ---------- sync ----------
 
-    pub fn maybe_sync(&mut self) {
-        // Local position/state are event-driven (time-pos/pause/duration
-        // events from the reader thread). Apple Music has no event stream —
-        // keep the 12s snapshot cadence for it.
-        let Some(c) = &self.current else { return };
-        if !matches!(c.item.source_type, SourceType::AppleMusic) { return; }
-        if !self.clock.needs_sync() { return; }
-        if self.pending_snapshot { return; }
-        self.pending_snapshot = true;
-        let _ = self.players.tx.send(crate::player::Command::Snapshot);
-    }
-
     // ---------- shared messages ----------
 
     pub fn poll_messages(&mut self) {
@@ -614,7 +619,6 @@ impl App {
                 }
             }
         }
-        self.poll_confirm();
         self.poll_player_events();
         self.auto_advance_if_needed();
     }
@@ -633,42 +637,6 @@ impl App {
         if pos >= dur - 0.4 {
             // Avoid double auto-advance: next_item will reset the clock.
             self.next_item();
-        }
-    }
-
-    fn poll_confirm(&mut self) {
-        let Some(rx) = self.confirm_rx.as_ref() else { return; };
-        let Ok(msg) = rx.try_recv() else { return; };
-        self.confirm_rx = None;
-        self.confirm_in_flight = false;
-        match msg {
-            ConfirmMsg::Done(item, p, d, state) => {
-                self.needs_draw = true;
-                self.record(
-                    "confirm",
-                    &format!("state={} pos={:.1}s dur={:.1}s for: {}", state, p, d, item.title),
-                );
-                if state == "playing" || state == "paused" {
-                    self.clock.on_load(p, d);
-                    self.current = Some(CurrentPlay { item: item.clone(), paused: false });
-                    self.status = format!("playing: {}", item.title);
-                } else {
-                    self.set_error(
-                        "play",
-                        &format!(
-                            "music did not confirm playback (state: {}) — the track may not be playable in Music.app",
-                            state
-                        ),
-                    );
-                    self.clear_current_belief();
-                }
-            }
-            ConfirmMsg::Failed(item, e) => {
-                self.record("confirm", &format!("FAILED: {}", e));
-                let _ = item;
-                self.set_error("play", &format!("music state unreadable: {}", e));
-                self.clear_current_belief();
-            }
         }
     }
 
@@ -1421,37 +1389,6 @@ fn truncate_chars(s: &str, max: usize) -> String {
     out.push('…');
     out
 }
-
-/// Cheap one-shot state query: returns (position, duration, player state).
-fn apple_state_query() -> Result<(f64, f64, String), String> {
-    let script = "tell application \"Music\"
-        set p to player position
-        try
-          set d to duration of current track
-        on error
-          set d to 0
-        end try
-        return (p as text) & \"|||\" & (d as text) & \"|||\" & (player state as text)
-      end tell";
-    let out = std::process::Command::new("osascript")
-        .args(["-e", script])
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).to_string());
-    }
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    let parts: Vec<&str> = text.split("|||").collect();
-    if parts.len() < 3 { return Err("unexpected apple query output".to_string()); }
-    // Music returns "missing value" when nothing is playing — treat as 0.
-    let p = if parts[0] == "missing value" { "0" } else { parts[0] };
-    let d = if parts[1] == "missing value" { "0" } else { parts[1] };
-    let p: f64 = p.parse().map_err(|_| "parse pos".to_string())?;
-    let d: f64 = d.parse().map_err(|_| "parse dur".to_string())?;
-    let st = parts[2].to_string();
-    Ok((p, d, st))
-}
-
 
 #[cfg(test)]
 mod tests {

@@ -42,6 +42,9 @@ pub enum Event {
     TrackEnd { reason: String },
     /// Local-path stream: mpv reported a duration change.
     Duration { secs: f64 },
+    /// Apple-path watch tick: position/duration/state from the persistent
+    /// long-lived osascript watcher process.
+    AppleState { position: f64, duration: f64, state: String, paused: bool },
 }
 
 pub struct PlayerHandle {
@@ -148,6 +151,81 @@ fn handle_event(tx: &Sender<Event>, line: &str) {
     }
 }
 
+/// Spawn the persistent Apple watcher process: one `osascript -` process running
+/// an infinite `repeat { delay 1 } log(pos|||dur|||state)` AppleScript loop.
+/// One line per tick is emitted on stdout; the reader thread parses it and sends
+/// `Event::AppleState`. Returns the child handle, the stop flag, and the reader
+/// thread. The watcher is the only persistent observation mechanism for Apple —
+/// commands (load/pause/seek/stop) remain one-shot osascript processes.
+pub(crate) fn spawn_apple_watcher(
+    tx: Sender<Event>,
+) -> (Arc<AtomicBool>, std::process::Child, JoinHandle<()>) {
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let script = r#"
+repeat
+  delay 1
+  tell application "Music"
+    try
+      set p to player position
+      set d to duration of current track
+      set s to player state
+      log (p as text) & "|||" & (d as text) & "|||" & (s as text)
+    on error
+      log "0|||0|||unknown"
+    end try
+  end tell
+end repeat
+"#;
+    let mut child = std::process::Command::new("osascript")
+        .arg("-")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn apple watcher");
+    if let Some(mut stdin) = child.stdin.take() {
+        use std::io::Write;
+        let _ = stdin.write_all(script.as_bytes());
+        let _ = stdin.flush();
+        drop(stdin);
+    }
+    let stdout = child.stdout.take().expect("watcher stdout");
+    let handle = std::thread::spawn(move || {
+        use std::io::{BufRead, BufReader};
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        loop {
+            if flag.load(Ordering::Acquire) { return; }
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) => return,
+                Ok(_) => {
+                    if let Some((pos, dur, state)) = parse_apple_tick(line.trim()) {
+                        let paused = state == "paused" || state == "stopped" || state == "unknown";
+                        let _ = tx.send(Event::AppleState { position: pos, duration: dur, state, paused });
+                    }
+                }
+                Err(_) => return,
+            }
+        }
+    });
+    (stop, child, handle)
+}
+
+fn parse_apple_tick(line: &str) -> Option<(f64, f64, String)> {
+    let parts: Vec<&str> = line.split("|||").collect();
+    if parts.len() < 3 { return None; }
+    let p = parts[0].trim();
+    if parts[0] == "missing value" { // defensive
+        return None;
+    }
+    let pos: f64 = p.parse().unwrap_or(0.0);
+    let dur: f64 = parts[1].trim().parse().unwrap_or(0.0);
+    let state = parts[2].trim().to_string();
+    Some((pos, dur, state))
+}
+
 fn stop_source(
     source: &SourceType,
     mpv: &mut MpvDriver,
@@ -188,6 +266,9 @@ fn run_player(rx: Receiver<Command>, tx: Sender<Event>) {
     let mut current_source: Option<SourceType> = None;
     let mut reader_stop: Option<Arc<AtomicBool>> = None;
     let mut reader_handle: Option<JoinHandle<()>> = None;
+    let mut watcher_stop: Option<Arc<AtomicBool>> = None;
+    let mut watcher_child: Option<std::process::Child> = None;
+    let mut watcher_handle: Option<JoinHandle<()>> = None;
 
     // Kill any previous event reader (detached; the flag ends the loop
     // within ≤250ms).
@@ -197,15 +278,25 @@ fn run_player(rx: Receiver<Command>, tx: Sender<Event>) {
             let _ = reader_handle.take();
         };
     }
+    // Kill the persistent Apple watcher (process + reader thread).
+    macro_rules! kill_watcher {
+        () => {
+            if let Some(f) = watcher_stop.take() { f.store(true, Ordering::Release); }
+            if let Some(mut c) = watcher_child.take() { let _ = c.kill(); }
+            let _ = watcher_handle.take();
+        };
+    }
 
     while let Ok(cmd) = rx.recv() {
         match cmd {
             Command::Shutdown => {
                 kill_reader!();
+                kill_watcher!();
                 break;
             }
             Command::LoadAndPlay(item) => {
                 kill_reader!();
+                kill_watcher!();
                 if let Some(s) = current_source.clone() {
                     if let Err(e) = stop_source(&s, &mut mpv, &mut apple) {
                         let _ = tx.send(Event::Error { message: e.to_string(), context: "stop previous" });
@@ -222,6 +313,11 @@ fn run_player(rx: Receiver<Command>, tx: Sender<Event>) {
                             let (stop, handle) = spawn_reader(mpv.socket_path(), tx.clone());
                             reader_stop = Some(stop);
                             reader_handle = Some(handle);
+                        } else if item.source_type == SourceType::AppleMusic {
+                            let (stop, child, handle) = spawn_apple_watcher(tx.clone());
+                            watcher_stop = Some(stop);
+                            watcher_child = Some(child);
+                            watcher_handle = Some(handle);
                         }
                         let (position, duration) = match item.source_type {
                             SourceType::Local => {
@@ -242,6 +338,7 @@ fn run_player(rx: Receiver<Command>, tx: Sender<Event>) {
             }
             Command::Stop => {
                 kill_reader!();
+                kill_watcher!();
                 if let Some(s) = current_source.clone() {
                     if let Err(e) = stop_source(&s, &mut mpv, &mut apple) {
                         let _ = tx.send(Event::Error { message: e.to_string(), context: "stop" });
@@ -293,5 +390,43 @@ fn report_and_snapshot(
         Err(e) => {
             let _ = tx.send(Event::Error { message: e.to_string(), context: "command" });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_apple_tick_valid() {
+        let (pos, dur, state) = parse_apple_tick("12.3|||180.5|||playing").unwrap();
+        assert!((pos - 12.3).abs() < 0.1);
+        assert!((dur - 180.5).abs() < 0.1);
+        assert_eq!(state, "playing");
+    }
+
+    #[test]
+    fn parse_apple_tick_fallback_is_unknown_paused() {
+        let (pos, dur, state) = parse_apple_tick("0|||0|||unknown").unwrap();
+        assert_eq!(pos, 0.0);
+        assert_eq!(dur, 0.0);
+        assert_eq!(state, "unknown");
+    }
+
+    #[test]
+    fn parse_apple_tick_missing_value_rejected() {
+        assert!(parse_apple_tick("missing value|||0|||unknown").is_none());
+    }
+
+    #[test]
+    fn parse_apple_tick_garbage_rejected() {
+        assert!(parse_apple_tick("garbage").is_none());
+        assert!(parse_apple_tick("").is_none());
+        assert!(parse_apple_tick("0|||0").is_none());
+    }
+
+    #[test]
+    fn event_apple_state_variant_exists() {
+        let _ = Event::AppleState { position: 1.0, duration: 10.0, state: "playing".to_string(), paused: false };
     }
 }
