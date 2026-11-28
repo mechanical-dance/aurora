@@ -18,5 +18,9 @@ pub trait Driver {
     fn duration(&mut self) -> Result<f64>;
     fn position(&mut self) -> Result<f64>;
     fn is_paused(&mut self) -> Result<bool>;
+    /// Full player state string ("playing" / "paused" / "stopped").
+    fn player_state(&mut self) -> Result<String> {
+        Ok(if self.is_paused()? { "paused".to_string() } else { "playing".to_string() })
+    }
     fn current_path(&self) -> Option<&std::path::PathBuf>;
 }

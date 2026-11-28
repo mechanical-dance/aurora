@@ -229,10 +229,10 @@ fn parse_apple_tick(line: &str) -> Option<(f64, f64, String)> {
     Some((pos, dur, state))
 }
 
-fn stop_source(
+fn stop_source<A: Driver>(
     source: &SourceType,
     mpv: &mut MpvDriver,
-    apple: &mut AppleDriver,
+    apple: &mut A,
 ) -> anyhow::Result<()> {
     match source {
         SourceType::Local => mpv.stop(),
@@ -240,10 +240,10 @@ fn stop_source(
     }
 }
 
-fn query_state(
+fn query_state<A: Driver>(
     source: &SourceType,
     mpv: &mut MpvDriver,
-    apple: &mut AppleDriver,
+    apple: &mut A,
 ) -> (f64, f64, bool, String) {
     match source {
         SourceType::Local => {
@@ -263,9 +263,13 @@ fn query_state(
     }
 }
 
+type SpawnWatcher = fn(Sender<Event>) -> anyhow::Result<(Arc<AtomicBool>, std::process::Child, JoinHandle<()>)>;
+
 fn run_player(rx: Receiver<Command>, tx: Sender<Event>) {
-    let mut mpv = MpvDriver::new();
-    let mut apple = AppleDriver::new();
+    run_player_with(rx, tx, MpvDriver::new(), AppleDriver::new(), spawn_apple_watcher)
+}
+
+fn run_player_with<A: Driver>(rx: Receiver<Command>, tx: Sender<Event>, mut mpv: MpvDriver, mut apple: A, watcher_spawn: SpawnWatcher) {
     let mut current_source: Option<SourceType> = None;
     let mut reader_stop: Option<Arc<AtomicBool>> = None;
     let mut reader_handle: Option<JoinHandle<()>> = None;
@@ -288,7 +292,7 @@ fn run_player(rx: Receiver<Command>, tx: Sender<Event>) {
     macro_rules! kill_watcher {
         () => {
             if let Some(f) = watcher_stop.take() { f.store(true, Ordering::Release); }
-            if let Some(mut c) = watcher_child.take() { let _ = c.kill(); }
+            if let Some(mut c) = watcher_child.take() { let _ = c.kill(); let _ = c.wait(); }
             let _ = watcher_handle.take();
         };
     }
@@ -337,7 +341,7 @@ fn run_player(rx: Receiver<Command>, tx: Sender<Event>) {
                             reader_stop = Some(stop);
                             reader_handle = Some(handle);
                         } else if item.source_type == SourceType::AppleMusic {
-                            let (stop, child, handle) = match spawn_apple_watcher(tx.clone()) {
+                            let (stop, child, handle) = match watcher_spawn(tx.clone()) {
                                 Ok(out) => out,
                                 Err(e) => {
                                     let _ = tx.send(Event::Error {
@@ -384,28 +388,32 @@ fn run_player(rx: Receiver<Command>, tx: Sender<Event>) {
             Command::Pause => {
                 if let Some(s) = current_source.clone() {
                     let r = match s { SourceType::Local => mpv.pause(), SourceType::AppleMusic => apple.pause() };
-                    report_and_snapshot(r, &s, &mut mpv, &mut apple, &tx);
+                    apple_pause_or_report(&s, r, &mut mpv, &mut apple, &tx);
                 respawn_reader_if_needed!(s);
                 }
             }
             Command::Resume => {
                 if let Some(s) = current_source.clone() {
                     let r = match s { SourceType::Local => mpv.resume(), SourceType::AppleMusic => apple.resume() };
-                    report_and_snapshot(r, &s, &mut mpv, &mut apple, &tx);
+                    apple_pause_or_report(&s, r, &mut mpv, &mut apple, &tx);
                 respawn_reader_if_needed!(s);
                 }
             }
             Command::Seek(secs) => {
                 if let Some(s) = current_source.clone() {
                     let r = match s { SourceType::Local => mpv.seek(secs), SourceType::AppleMusic => apple.seek(secs) };
-                    report_and_snapshot(r, &s, &mut mpv, &mut apple, &tx);
+                    apple_pause_or_report(&s, r, &mut mpv, &mut apple, &tx);
                 respawn_reader_if_needed!(s);
                 }
             }
             Command::Snapshot => {
                 if let Some(s) = current_source.clone() {
-                    let (p, d, paused, state) = query_state(&s, &mut mpv, &mut apple);
-                    let _ = tx.send(Event::Snapshot { position: p, duration: d, paused, state });
+                    if s == SourceType::Local {
+                        let (p, d, paused, state) = query_state(&s, &mut mpv, &mut apple);
+                        let _ = tx.send(Event::Snapshot { position: p, duration: d, paused, state });
+                    }
+                    // Apple: the watcher reports state every second — no
+                    // extra query needed.
                     respawn_reader_if_needed!(s);
                 }
             }
@@ -413,11 +421,29 @@ fn run_player(rx: Receiver<Command>, tx: Sender<Event>) {
     }
 }
 
-fn report_and_snapshot(
+fn apple_pause_or_report<A: Driver>(
+    source: &SourceType,
+    r: anyhow::Result<()>,
+    mpv: &mut MpvDriver,
+    apple: &mut A,
+    tx: &Sender<Event>,
+) {
+    match source {
+        SourceType::AppleMusic => match r {
+            Ok(()) => {}
+            Err(e) => {
+                let _ = tx.send(Event::Error { message: e.to_string(), context: "command" });
+            }
+        },
+        SourceType::Local => report_and_snapshot(r, source, mpv, apple, tx),
+    }
+}
+
+fn report_and_snapshot<A: Driver>(
     r: anyhow::Result<()>,
     source: &SourceType,
     mpv: &mut MpvDriver,
-    apple: &mut AppleDriver,
+    apple: &mut A,
     tx: &Sender<Event>,
 ) {
     match r {
@@ -476,6 +502,7 @@ mod watcher_smoke_tests {
     use std::time::{Duration, Instant};
 
     #[test]
+    #[ignore = "launches Music.app; run with --ignored"]
     fn watcher_process_streams_lines() {
         // Spawn the real watcher process and require at least one parsed line
         // within a bound. osascript must be available on macOS; the fallback
@@ -500,5 +527,87 @@ mod watcher_smoke_tests {
         stop.store(true, Ordering::Release);
         let _ = child.kill();
         assert!(got_line, "watcher streamed no AppleState within 8s");
+    }
+}
+
+#[cfg(test)]
+mod apple_command_tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    struct FakeAppleDriver {
+        pauses: Arc<AtomicUsize>,
+    }
+
+    impl Driver for FakeAppleDriver {
+        fn name(&self) -> &'static str { "fake-apple" }
+        fn load_and_play(&mut self, _item: &MediaItem) -> anyhow::Result<()> { Ok(()) }
+        fn pause(&mut self) -> anyhow::Result<()> { self.pauses.fetch_add(1, Ordering::Relaxed); Ok(()) }
+        fn resume(&mut self) -> anyhow::Result<()> { Ok(()) }
+        fn stop(&mut self) -> anyhow::Result<()> { Ok(()) }
+        fn next(&mut self) -> anyhow::Result<()> { Ok(()) }
+        fn previous(&mut self) -> anyhow::Result<()> { Ok(()) }
+        fn seek(&mut self, _secs: f64) -> anyhow::Result<()> { Ok(()) }
+        fn duration(&mut self) -> anyhow::Result<f64> { Ok(0.0) }
+        fn position(&mut self) -> anyhow::Result<f64> { Ok(0.0) }
+        fn is_paused(&mut self) -> anyhow::Result<bool> { Ok(true) }
+        fn current_path(&self) -> Option<&std::path::PathBuf> { None }
+    }
+
+    fn stub_watcher(
+        _tx: Sender<Event>,
+    ) -> anyhow::Result<(Arc<AtomicBool>, std::process::Child, JoinHandle<()>)> {
+        let child = std::process::Command::new("sleep").arg("30").spawn().context("spawn stub child")?;
+        let handle = std::thread::spawn(|| {});
+        Ok((Arc::new(AtomicBool::new(false)), child, handle))
+    }
+
+    #[test]
+    fn apple_pause_calls_driver_exactly_once_and_sends_no_snapshot() {
+        let pauses = Arc::new(AtomicUsize::new(0));
+        let p = pauses.clone();
+        let (cmd_tx, cmd_rx) = mpsc::channel();
+        let (evt_tx, evt_rx) = mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            run_player_with(
+                cmd_rx,
+                evt_tx,
+                MpvDriver::new(),
+                FakeAppleDriver { pauses: p },
+                stub_watcher,
+            );
+        });
+
+        let item = MediaItem::new("T".into(), "A".into(), "AL".into(), 60, SourceType::AppleMusic, None);
+        cmd_tx.send(Command::LoadAndPlay(item)).unwrap();
+
+        let mut loaded = false;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            match evt_rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(Event::Loaded { .. }) => { loaded = true; break; }
+                Ok(_) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        assert!(loaded, "no Loaded event within 3s");
+
+        cmd_tx.send(Command::Pause).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(pauses.load(Ordering::Relaxed), 1, "fake apple driver paused {} times", pauses.load(Ordering::Relaxed));
+
+        let mut snapshots = 0;
+        while let Ok(evt) = evt_rx.try_recv() {
+            if matches!(evt, Event::Snapshot { .. }) { snapshots += 1; }
+        }
+        assert_eq!(snapshots, 0, "Apple Pause sent {} Snapshot event(s); expected none", snapshots);
+
+        cmd_tx.send(Command::Shutdown).unwrap();
+        let _ = handle.join();
+        let _: Option<PathBuf> = None;
     }
 }

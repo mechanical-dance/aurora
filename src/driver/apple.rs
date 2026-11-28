@@ -1,7 +1,21 @@
 use anyhow::{Context, Result};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::Driver;
+
+/// Number of osascript invocations (instrumentation for tests).
+pub static APPLE_OSASCRIPT_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(test)]
+pub(crate) fn apple_osascript_call_count() -> usize {
+    APPLE_OSASCRIPT_CALLS.load(Ordering::Relaxed)
+}
+
+#[cfg(test)]
+pub(crate) fn reset_apple_osascript_call_count() {
+    APPLE_OSASCRIPT_CALLS.store(0, Ordering::Relaxed);
+}
 
 /// Apple Music driver: osascript → Music.app
 pub struct AppleDriver {
@@ -9,6 +23,7 @@ pub struct AppleDriver {
 }
 
 fn osascript(script: &str) -> Result<String> {
+    APPLE_OSASCRIPT_CALLS.fetch_add(1, Ordering::Relaxed);
     let out = Command::new("osascript")
         .args(["-e", script])
         .output()
@@ -21,12 +36,6 @@ fn osascript(script: &str) -> Result<String> {
 
 impl AppleDriver {
     pub fn new() -> AppleDriver { AppleDriver { last_path: None } }
-
-    /// Full player state string ("playing" / "paused" / "stopped").
-    pub fn player_state(&mut self) -> Result<String> {
-        osascript("tell application \"Music\" to player state")
-    }
-
 }
 
 impl Driver for AppleDriver {
@@ -100,6 +109,10 @@ impl Driver for AppleDriver {
     fn is_paused(&mut self) -> Result<bool> {
         let s = osascript("tell application \"Music\" to player state")?;
         Ok(s != "playing")
+    }
+
+    fn player_state(&mut self) -> Result<String> {
+        osascript("tell application \"Music\" to player state")
     }
 
     fn current_path(&self) -> Option<&std::path::PathBuf> { self.last_path.as_ref() }
