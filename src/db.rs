@@ -196,6 +196,30 @@ impl Db {
         Ok(())
     }
 
+    /// True when any Apple row carries a music_id that looks like a legacy
+    /// database id (all digits). Such rows are stale: the real persistent ID
+    /// is hex text, and the old database IDs can change after resyncs.
+    pub fn has_legacy_apple_music_ids(&self) -> bool {
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM media_items WHERE source_type='apple_music' AND music_id IS NOT NULL AND music_id != '' AND music_id GLOB '[0-9]*'",
+            [],
+            |r| r.get(0),
+        ).unwrap_or(0);
+        count > 0
+    }
+
+    /// Delete all Apple rows (used after detecting legacy-id rows).
+    pub fn clear_apple_rows(&mut self) -> Result<usize> {
+        let n = self.conn.execute("DELETE FROM media_items WHERE source_type='apple_music'", [])?;
+        Ok(n)
+    }
+
+    /// Delete a scalar meta key (e.g. "last_index_completed_at").
+    pub fn delete_meta(&mut self, key: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM meta WHERE key=?1", params![key])?;
+        Ok(())
+    }
+
     /// Set of canonical local paths currently present in the DB (for incremental indexing).
     pub fn existing_local_paths(&self) -> std::collections::HashSet<std::path::PathBuf> {
         let mut stmt = self.conn.prepare(

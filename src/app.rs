@@ -90,6 +90,9 @@ pub struct App {
     /// True once the player thread is known to be dead. All send arms
     /// short-circuit while this is set.
     pub player_dead: bool,
+    /// How many ticks the current load has been confirmed with without a
+    /// matching persistent ID; reset on each new load.
+    pending_confirm_attempts: u8,
 }
 
 /// Live Apple-track marker so the panic hook can stop Music.app only when
@@ -143,6 +146,7 @@ impl App {
             restart_allowed: false,
             restart_used: false,
             player_dead: false,
+            pending_confirm_attempts: 0,
         };
         app.rebuild_view();
         app
@@ -168,6 +172,23 @@ impl App {
             self.selected = self.view.len().saturating_sub(1);
         }
         self.recompute_counts();
+    }
+
+    /// Startup sweep: legacy Apple rows keyed by a library-local database ID
+    /// are dead after a library rebuild. Clear them and mark the Apple scan
+    /// stale (delete last_index_completed_at) so the next `i` re-scans with
+    /// persistent IDs.
+    pub fn ensure_apple_ids_fresh(&mut self) {
+        let stale = self.db.has_legacy_apple_music_ids();
+        if !stale { return; }
+        let cleared = self.db.clear_apple_rows().unwrap_or(0);
+        let _ = self.db.delete_meta("last_index_completed_at");
+        self.items.retain(|it| it.source_type != SourceType::AppleMusic);
+        self.rebuild_view();
+        self.record(
+            "startup",
+            &format!("cleared {} Apple rows keyed by old database IDs — next i re-scans (persistent IDs)", cleared),
+        );
     }
 
     // ---------- indexer ----------
@@ -327,6 +348,7 @@ impl App {
         self.record("cmd-load-play", &format!("{} ({})", item.title, item.source_type));
         let _ = self.players.tx.send(crate::player::Command::LoadAndPlay(item.clone()));
         self.pending_load = Some(item.clone());
+        self.pending_confirm_attempts = 0;
         self.pending_snapshot = false;
         self.clear_current_belief();
     }
@@ -432,8 +454,8 @@ impl App {
                         _ => {}
                     }
                 }
-                crate::player::Event::AppleState { position, duration, state, paused } => {
-                    self.handle_apple_state(position, duration, state, paused);
+                crate::player::Event::AppleState { position, duration, state, paused, persistent_id } => {
+                    self.handle_apple_state(position, duration, state, paused, persistent_id);
                 }
                 crate::player::Event::Error { message, context } => {
                     self.needs_draw = true;
@@ -639,27 +661,54 @@ impl App {
 
     /// First Apple watcher tick after a load confirms playback; later
     /// ticks update the clock like a hard sync.
-    fn handle_apple_state(&mut self, position: f64, duration: f64, state: String, paused: bool) {
+    fn handle_apple_state(&mut self, position: f64, duration: f64, state: String, paused: bool, persistent_id: String) {
         if let Some(item) = self.pending_load.clone() {
-            self.pending_load = None;
             self.needs_draw = true;
-            self.record(
-                "confirm",
-                &format!("state={} pos={:.1}s dur={:.1}s for: {}", state, position, duration, item.title),
-            );
-            if state == "playing" || state == "paused" {
+            let item_id = item.music_id.clone().unwrap_or_default();
+            let match_id = !persistent_id.is_empty()
+                && !item_id.is_empty()
+                && persistent_id.eq_ignore_ascii_case(item_id.as_str());
+            let state_ok = state == "playing" || state == "paused";
+            if state_ok && match_id {
+                self.pending_load = None;
+                self.pending_confirm_attempts = 0;
+                self.record(
+                    "confirm",
+                    &format!("state={} pos={:.1}s dur={:.1}s for: {} (persistent id {})", state, position, duration, item.title, persistent_id),
+                );
                 self.clock.on_load(position, duration);
                 self.current = Some(CurrentPlay { item: item.clone(), paused });
                 self.status = format!("playing: {}", item.title);
             } else {
-                self.set_error(
-                    "play",
-                    &format!(
-                        "music did not confirm playback (state: {}) — the track may not be playable in Music.app",
-                        state
-                    ),
+                self.pending_confirm_attempts += 1;
+                self.record(
+                    "confirm",
+                    &format!("pending tick {}/3 state={} id={}/{} for: {}", self.pending_confirm_attempts, state, persistent_id, item.music_id.as_deref().unwrap_or(""), item.title),
                 );
-                self.clear_current_belief();
+                if self.pending_confirm_attempts >= 3 {
+                    self.pending_load = None;
+                    self.pending_confirm_attempts = 0;
+                    self.set_error(
+                        "play",
+                        &format!("Music.app is playing a different track (state: {}, id: {})", state, persistent_id),
+                    );
+                    self.clear_current_belief();
+                }
+            }
+        } else if let Some(c) = self.current.as_ref() {
+            // No load pending: a changed persistent ID means Music.app moved
+            // to a different track on its own.
+            if let Some(mid) = &c.item.music_id {
+                if !persistent_id.is_empty()
+                    && !mid.trim().is_empty()
+                    && !persistent_id.eq_ignore_ascii_case(mid)
+                {
+                    let title = c.item.title.clone();
+                    self.current = None;
+                    self.clear_current_belief();
+                    self.set_error("play", &format!("Music.app changed track outside aurora (was: {})", title));
+                    return;
+                }
             }
         }
         if self.current.is_none() { return; }
@@ -1503,10 +1552,12 @@ mod tests {
     }
 
     fn apple_item() -> MediaItem {
-        MediaItem::new(
+        let mut it = MediaItem::new(
             "t".to_string(), "a".to_string(), "b".to_string(), 180,
             SourceType::AppleMusic, None,
-        )
+        );
+        it.music_id = Some("5818CD3F0E2640D4".to_string());
+        it
     }
 
     fn test_app(db: Db, item: MediaItem) -> App {
@@ -1514,11 +1565,12 @@ mod tests {
     }
 
     #[test]
-    fn apple_first_tick_confirms_load() {
+    fn apple_first_tick_confirms_load_on_matching_id() {
         let item = apple_item();
         let mut app = test_app(test_db(), item.clone());
         app.pending_load = Some(item.clone());
-        app.handle_apple_state(2.0, 180.0, "playing".to_string(), false);
+        // case-insensitive match
+        app.handle_apple_state(2.0, 180.0, "playing".to_string(), false, "5818cd3f0e2640d4".to_string());
         assert!(app.pending_load.is_none());
         assert!(app.current.is_some());
         assert!(!app.current.as_ref().unwrap().paused);
@@ -1531,21 +1583,47 @@ mod tests {
         let item = apple_item();
         let mut app = test_app(test_db(), item.clone());
         app.pending_load = Some(item.clone());
-        app.handle_apple_state(2.0, 180.0, "playing".to_string(), false);
-        app.handle_apple_state(3.0, 180.0, "paused".to_string(), true);
+        app.handle_apple_state(2.0, 180.0, "playing".to_string(), false, "5818CD3F0E2640D4".to_string());
+        app.handle_apple_state(3.0, 180.0, "paused".to_string(), true, "5818CD3F0E2640D4".to_string());
         assert!(app.current.as_ref().unwrap().paused);
     }
 
     #[test]
-    fn apple_unknown_state_clears_current_and_sets_error() {
+    fn apple_mismatched_id_does_not_confirm() {
         let item = apple_item();
         let mut app = test_app(test_db(), item.clone());
         app.pending_load = Some(item.clone());
-        app.current = None;
-        app.handle_apple_state(0.0, 0.0, "unknown".to_string(), true);
+        app.handle_apple_state(2.0, 180.0, "playing".to_string(), false, "DEADBEEF1234".to_string());
         assert!(app.current.is_none());
-        assert!(app.error.is_some());
-        assert!(app.error.unwrap().contains("did not confirm"));
+        // pending load still waiting
+        assert!(app.pending_load.is_some());
+        assert_eq!(app.pending_confirm_attempts, 1);
+    }
+
+    #[test]
+    fn apple_no_match_after_3_ticks_shows_different_track_error() {
+        let item = apple_item();
+        let mut app = test_app(test_db(), item.clone());
+        app.pending_load = Some(item.clone());
+        for _ in 0..3 {
+            app.handle_apple_state(0.0, 0.0, "playing".to_string(), true, "DEADBEEF1234".to_string());
+        }
+        assert!(app.pending_load.is_none());
+        assert!(app.current.is_none());
+        assert!(app.error.as_deref().unwrap_or("").contains("different track"));
+    }
+
+    #[test]
+    fn apple_changed_track_after_confirm_clears_current() {
+        let item = apple_item();
+        let mut app = test_app(test_db(), item.clone());
+        app.pending_load = Some(item.clone());
+        app.handle_apple_state(2.0, 180.0, "playing".to_string(), false, "5818CD3F0E2640D4".to_string());
+        assert!(app.current.is_some());
+        // later tick reports a different ID — Music moved on by itself
+        app.handle_apple_state(3.0, 180.0, "playing".to_string(), false, "DEADBEEF1234".to_string());
+        assert!(app.current.is_none());
+        assert!(app.error.as_deref().unwrap_or("").contains("changed track outside aurora"));
     }
 
     #[test]

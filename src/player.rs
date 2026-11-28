@@ -45,7 +45,7 @@ pub enum Event {
     Duration { secs: f64 },
     /// Apple-path watch tick: position/duration/state from the persistent
     /// long-lived osascript watcher process.
-    AppleState { position: f64, duration: f64, state: String, paused: bool },
+    AppleState { position: f64, duration: f64, state: String, paused: bool, persistent_id: String },
 }
 
 pub struct PlayerHandle {
@@ -171,9 +171,10 @@ repeat
       set p to player position
       set d to duration of current track
       set s to player state
-      log (p as text) & "|||" & (d as text) & "|||" & (s as text)
+      set pid to persistent ID of current track
+      log (p as text) & "|||" & (d as text) & "|||" & (s as text) & "|||" & (pid as text)
     on error
-      log "0|||0|||unknown"
+      log "0|||0|||unknown|||"
     end try
   end tell
 end repeat
@@ -204,9 +205,9 @@ end repeat
             match reader.read_line(&mut line) {
                 Ok(0) => return,
                 Ok(_) => {
-                    if let Some((pos, dur, state)) = parse_apple_tick(line.trim()) {
+                    if let Some((pos, dur, state, pid)) = parse_apple_tick(line.trim()) {
                         let paused = state == "paused" || state == "stopped" || state == "unknown";
-                        let _ = tx.send(Event::AppleState { position: pos, duration: dur, state, paused });
+                        let _ = tx.send(Event::AppleState { position: pos, duration: dur, state, paused, persistent_id: pid });
                     }
                 }
                 Err(_) => return,
@@ -216,17 +217,17 @@ end repeat
     Ok((stop, child, handle))
 }
 
-fn parse_apple_tick(line: &str) -> Option<(f64, f64, String)> {
+fn parse_apple_tick(line: &str) -> Option<(f64, f64, String, String)> {
     let parts: Vec<&str> = line.split("|||").collect();
-    if parts.len() < 3 { return None; }
-    let p = parts[0].trim();
+    if parts.len() < 4 { return None; }
     if parts[0] == "missing value" { // defensive
         return None;
     }
-    let pos: f64 = p.parse().unwrap_or(0.0);
+    let pos: f64 = parts[0].trim().parse().unwrap_or(0.0);
     let dur: f64 = parts[1].trim().parse().unwrap_or(0.0);
     let state = parts[2].trim().to_string();
-    Some((pos, dur, state))
+    let pid = parts[3].trim().to_string();
+    Some((pos, dur, state, pid))
 }
 
 fn stop_source<A: Driver>(
@@ -463,23 +464,25 @@ mod tests {
 
     #[test]
     fn parse_apple_tick_valid() {
-        let (pos, dur, state) = parse_apple_tick("12.3|||180.5|||playing").unwrap();
+        let (pos, dur, state, pid) = parse_apple_tick("12.3|||180.5|||playing|||5818CD3F0E2640D4").unwrap();
         assert!((pos - 12.3).abs() < 0.1);
         assert!((dur - 180.5).abs() < 0.1);
         assert_eq!(state, "playing");
+        assert_eq!(pid, "5818CD3F0E2640D4");
     }
 
     #[test]
     fn parse_apple_tick_fallback_is_unknown_paused() {
-        let (pos, dur, state) = parse_apple_tick("0|||0|||unknown").unwrap();
+        let (pos, dur, state, pid) = parse_apple_tick("0|||0|||unknown|||").unwrap();
         assert_eq!(pos, 0.0);
         assert_eq!(dur, 0.0);
         assert_eq!(state, "unknown");
+        assert_eq!(pid, "");
     }
 
     #[test]
     fn parse_apple_tick_missing_value_rejected() {
-        assert!(parse_apple_tick("missing value|||0|||unknown").is_none());
+        assert!(parse_apple_tick("missing value|||0|||unknown|||").is_none());
     }
 
     #[test]
@@ -487,11 +490,12 @@ mod tests {
         assert!(parse_apple_tick("garbage").is_none());
         assert!(parse_apple_tick("").is_none());
         assert!(parse_apple_tick("0|||0").is_none());
+        assert!(parse_apple_tick("1|||2|||playing").is_none());
     }
 
     #[test]
     fn event_apple_state_variant_exists() {
-        let _ = Event::AppleState { position: 1.0, duration: 10.0, state: "playing".to_string(), paused: false };
+        let _ = Event::AppleState { position: 1.0, duration: 10.0, state: "playing".to_string(), paused: false, persistent_id: "5818CD3F0E2640D4".to_string() };
     }
 }
 
@@ -506,7 +510,7 @@ mod watcher_smoke_tests {
     fn watcher_process_streams_lines() {
         // Spawn the real watcher process and require at least one parsed line
         // within a bound. osascript must be available on macOS; the fallback
-        // branch emits "0|||0|||unknown" when Music.app has nothing loaded.
+        // branch emits "0|||0|||unknown|||" when Music.app has nothing loaded.
         let (tx, rx) = mpsc::channel();
         let (stop, mut child, _handle) = spawn_apple_watcher(tx).expect("spawn apple watcher");
         let deadline = Instant::now() + Duration::from_secs(8);

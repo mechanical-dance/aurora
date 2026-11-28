@@ -499,6 +499,7 @@ fn main() -> Result<()> {
     let mut app = App::new(db, items);
     app.log_path = cfg.log_path.clone();
     app.telemetry_path = cfg.telemetry_path.clone();
+    app.ensure_apple_ids_fresh();
     app.record("session", "start");
     app.index_config = Some((
         cfg.local_dirs.clone(),

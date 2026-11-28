@@ -42,26 +42,15 @@ impl Driver for AppleDriver {
     fn name(&self) -> &'static str { "apple_music (osascript)" }
 
     fn load_and_play(&mut self, item: &crate::models::MediaItem) -> Result<()> {
-        // Prefer the precise track-id reference; fall back to a name search.
-        // `set current track to <track>` errors out in this Music.app
-        // version, so we use `play track ...` directly.
-        match &item.music_id {
-            Some(id) => {
-                let id = id.trim();
-                if !id.is_empty() {
-                    osascript(&format!("tell application \"Music\" to play track id {}", id))?;
-                    self.last_path = item.file_path.clone();
-                    return Ok(());
-                }
-            }
-            None => {}
+        let id = item.music_id.as_deref().unwrap_or("").trim().to_string();
+        if id.is_empty() {
+            anyhow::bail!("no Music.app ID for {} — re-index with I", item.title);
         }
-        let title = item.title.replace('\\', "\\\\").replace('"', "\\\"");
-        let script = format!(
-            "tell application \"Music\" to play track \"{}\"",
-            title
-        );
-        osascript(&script)?;
+        let escaped = id.replace('\\', "\\\\").replace('"', "\\\"");
+        osascript(&format!(
+            "tell application \"Music\" to play (first track of library playlist 1 whose persistent ID is \"{}\")",
+            escaped
+        ))?;
         self.last_path = item.file_path.clone();
         Ok(())
     }

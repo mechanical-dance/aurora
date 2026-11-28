@@ -165,7 +165,7 @@ fn apple_chunk(start: i64, end: i64) -> Result<Vec<MediaItem>> {
     // tracks" / internet streams) don't expose a usable name/id and must be
     // skipped rather than abort the whole chunk.
     let script = format!(
-        "tell application \"Music\"\n  set out to \"\"\n  repeat with i from {} to {}\n    set t to item i of tracks\n    try\n      set n to name of t\n      set a to artist of t\n      set al to album of t\n      set d to duration of t\n      set idStr to id of t as string\n      set out to out & n & \"|||\" & a & \"|||\" & al & \"|||\" & d & \"|||\" & idStr & linefeed\n    on error\n      -- skip unsupported tracks\n    end try\n  end repeat\n  return out\nend tell",
+        "tell application \"Music\"\n  set out to \"\"\n  repeat with i from {} to {}\n    set t to item i of tracks\n    try\n      set n to name of t\n      set a to artist of t\n      set al to album of t\n      set d to duration of t\n      set idStr to persistent ID of t as text\n      set out to out & n & \"|||\" & a & \"|||\" & al & \"|||\" & d & \"|||\" & idStr & linefeed\n    on error\n      -- skip unsupported tracks\n    end try\n  end repeat\n  return out\nend tell",
         start, end
     );
     let out = std::process::Command::new("osascript")
