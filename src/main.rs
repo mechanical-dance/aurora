@@ -9,6 +9,7 @@ mod nav;
 mod models;
 mod queue;
 mod orchestrator;
+mod player;
 
 use std::time::Duration;
 
@@ -142,7 +143,7 @@ fn render_frame_png(
     cell_h: u32,
     out: &str,
 ) -> Result<String> {
-    use image::{ImageBuffer, Rgb};
+    use image::ImageBuffer;
     let mut img = ImageBuffer::from_pixel(cols * cell_w, rows * cell_h, image::Rgb([20, 20, 26]));
     for (y, row) in buf.content().chunks(cols as usize).enumerate() {
         for (x, cell) in row.iter().enumerate() {
@@ -187,7 +188,6 @@ fn run_shot(cfg: &Config) -> Result<()> {
     std::thread::sleep(std::time::Duration::from_millis(700));
     app.poll_messages();
 
-        use image::{ImageBuffer, Rgb};
     let (cols, rows) = (128u32, 40u32);
     let mut terminal = Terminal::new(TestBackend::new(cols as u16, rows as u16))?;
     terminal.draw(|f| app.draw(f, ""))?;
@@ -474,6 +474,10 @@ fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App
         if app.quit { break; }
         tick = Duration::from_millis(150);
     }
+    // Signal the player thread to exit; it owns the drivers (mpv child).
+    let _ = app.players.tx.send(crate::player::Command::Shutdown);
+    // Give the player thread a short chance to shut down before process exit.
+    std::thread::sleep(std::time::Duration::from_millis(200));
     Ok(())
 }
 

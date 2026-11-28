@@ -267,7 +267,6 @@ pub fn run_index_incremental(
         tx
     });
     let mut live: HashSet<PathBuf> = HashSet::new();
-    let mut total = 0usize;
     let files = find_local_files(&dirs);
     let mut batch: Vec<MediaItem> = Vec::new();
     let mut skipped = 0usize;
@@ -283,7 +282,6 @@ pub fn run_index_incremental(
     let skipped_files = files.len();
     let total = skipped_files;
     for (i, f) in files.into_iter().enumerate() {
-        let canon = std::fs::canonicalize(&f).unwrap_or(f.clone());
         match index_local_file(&f, &cache_dir) {
             Ok(item) => batch.push(item),
             Err(e) => {

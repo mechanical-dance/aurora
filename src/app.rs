@@ -12,7 +12,6 @@ use ratatui::{
 
 use crate::art::{spawn_render, CrushedGrid};
 use crate::db::Db;
-use crate::driver::{apple::AppleDriver, local::MpvDriver, Driver};
 use crate::indexer;
 use crate::models::{MediaItem, SourceType};
 use crate::orchestrator::PredictiveClock;
@@ -22,12 +21,6 @@ pub enum IndexMsg {
     Status(String),
     Batch(Vec<MediaItem>),
     Done { live_paths: HashSet<PathBuf> },
-    Failed(String),
-}
-
-/// One-shot message from the background sync thread.
-pub enum SyncMsg {
-    Done(f64, f64, bool, String),
     Failed(String),
 }
 
@@ -53,13 +46,14 @@ pub struct App {
     pub selected: usize,
     pub current: Option<CurrentPlay>,
     pub clock: PredictiveClock,
-    pub mpv: MpvDriver,
-    pub apple: AppleDriver,
+    pub players: crate::player::PlayerHandle,
+    /// Play command in flight: an event has not arrived yet.
+    pub pending_load: Option<MediaItem>,
+    /// Snapshot request in flight.
+    pub pending_snapshot: bool,
     pub art_grid: Option<CrushedGrid>,
     pub art_rx: Option<Receiver<anyhow::Result<CrushedGrid>>>,
     pub art_key: Option<String>,
-    pub sync_rx: Option<Receiver<SyncMsg>>,
-    pub sync_in_flight: bool,
     /// Deferred play-confirmation channel: after load_and_play we wait
     /// ~1.5s and only then trust the state Music.app reports.
     pub confirm_rx: Option<Receiver<ConfirmMsg>>,
@@ -105,13 +99,12 @@ impl App {
             selected: 0,
             current: None,
             clock: PredictiveClock::new(sync_interval_secs),
-            mpv: MpvDriver::new(),
-            apple: AppleDriver::new(),
+            players: crate::player::spawn(),
+            pending_load: None,
+            pending_snapshot: false,
             art_grid: None,
             art_rx: None,
             art_key: None,
-            sync_rx: None,
-            sync_in_flight: false,
             confirm_rx: None,
             confirm_in_flight: false,
             index_rx: None,
@@ -168,8 +161,6 @@ impl App {
         let apple_stale = self.apple_scan_stale();
         let apple = apple && (force || apple_stale);
         let (tx, rx) = channel();
-        self.sync_rx = None;
-        self.sync_in_flight = false;
         self.index_rx = Some(rx);
         self.index_status = "indexing…".to_string();
         self.record("index-start", &format!("force={} incremental={} apple={}", force, !force, apple));
@@ -253,13 +244,6 @@ impl App {
 
     // ---------- playback ----------
 
-    fn driver_for(&mut self, source: SourceType) -> &mut dyn Driver {
-        match source {
-            SourceType::AppleMusic => &mut self.apple,
-            SourceType::Local => &mut self.mpv,
-        }
-    }
-
     /// Used by --shot to exercise the playing pipeline without playing sound.
     pub fn play_item_for_shot(&mut self, item: &MediaItem) {
         self.build_queue_for(&item.id);
@@ -304,61 +288,85 @@ impl App {
                 }
             }
         }
-        // Stop the previous track before loading a different one. The
-        // old driver must be stopped even if the new source is the same
-        // driver family — otherwise two tracks play at once.
-        if let Some(old) = self.current.as_ref() {
-            if old.item.id != item.id {
-                let old_source = old.item.source_type.clone();
-                if let Err(e) = self.driver_for(old_source).stop() {
-                    self.record("play", &format!("stop previous failed: {}", e));
-                }
-            }
-        }
+        // The previous track is stopped by the player-core thread before
+        // the new one loads. The UI just queues the command and waits for
+        // the Loaded/Error event.
         self.status = format!("loading {}", item.title);
-        let source = item.source_type.clone();
-        let result = self.driver_for(source).load_and_play(item);
-        match result {
-            Ok(()) => {
-                self.record("play", &format!("load_and_play ok: {}", item.title));
-                if item.source_type == SourceType::AppleMusic {
-                    // Defer the confirmation: the transient "playing" state
-                    // observed right after the play command is misleading —
-                    // playback may stop within ~1s. Wait and re-check.
-                    self.clear_current_belief();
-                    self.record(
-                        "play",
-                        &format!("expecting confirmation for: {}", item.title),
-                    );
-                    let (tx, rx) = channel();
-                    self.confirm_rx = Some(rx);
-                    self.confirm_in_flight = true;
-                    let item_for_confirm = item.clone();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_millis(1500));
-                        let msg = match apple_state_query() {
-                            Ok((p, d, state)) => ConfirmMsg::Done(item_for_confirm.clone(), p, d, state),
-                            Err(e) => ConfirmMsg::Failed(item_for_confirm.clone(), e),
-                        };
-                        let _ = tx.send(msg);
-                    });
-                    return;
+        let _ = self.players.tx.send(crate::player::Command::LoadAndPlay(item.clone()));
+        self.pending_load = Some(item.clone());
+        self.pending_snapshot = false;
+        self.clear_current_belief();
+    }
+
+    /// Apply an event from the player-core thread.
+    fn poll_player_events(&mut self) {
+        while let Ok(evt) = self.players.rx.try_recv() {
+            match evt {
+                crate::player::Event::Loaded { item, position, duration } => {
+                    self.record("play", &format!("load_and_play ok: {}", item.title));
+                    self.pending_load = None;
+                    if item.source_type == SourceType::AppleMusic {
+                        // Defer the confirmation: the transient "playing"
+                        // state observed right after the play command is
+                        // misleading — playback may stop within ~1s. Wait
+                        // and re-check.
+                        self.record("play", &format!("expecting confirmation for: {}", item.title));
+                        let (tx, rx) = channel();
+                        self.confirm_rx = Some(rx);
+                        self.confirm_in_flight = true;
+                        let item_for_confirm = item.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_millis(1500));
+                            let msg = match apple_state_query() {
+                                Ok((p, d, state)) => ConfirmMsg::Done(item_for_confirm.clone(), p, d, state),
+                                Err(e) => ConfirmMsg::Failed(item_for_confirm.clone(), e),
+                            };
+                            let _ = tx.send(msg);
+                        });
+                        continue;
+                    }
+                    // Local playback: trust the player's reported position.
+                    let mut dur = item.duration_secs as f64;
+                    if duration > 0.0 { dur = duration; }
+                    self.clock.on_load(position, dur);
+                    self.current = Some(CurrentPlay { item: item.clone(), paused: false });
+                    self.status = format!("playing: {}", item.title);
                 }
-                // Local playback: trust the driver's position read.
-                let mut pos = 0.0;
-                let mut dur = item.duration_secs as f64;
-                if let Ok(p) = self.driver_for(item.source_type.clone()).position() { pos = p; }
-                if let Ok(d) = self.driver_for(item.source_type.clone()).duration() {
-                    if d > 0.0 { dur = d; }
+                crate::player::Event::Snapshot { position, duration, paused, state } => {
+                    self.pending_snapshot = false;
+                    // Skip stale snapshots: a load is in flight and will set
+                    // everything when it lands.
+                    if self.pending_load.is_some() { continue; }
+                    // Stopping emits a zero snapshot with state="stopped" —
+                    // that clears the belief on the UI side.
+                    if state == "stopped" {
+                        self.current = None;
+                        self.art_rx = None;
+                        self.art_grid = None;
+                        self.art_key = None;
+                        self.status = "stopped".to_string();
+                        continue;
+                    }
+                    if self.current.is_none() { continue; }
+                    self.clock.hard_sync(position, duration);
+                    if let Some(c) = self.current.as_mut() {
+                        c.paused = paused;
+                    }
+                    self.clock.set_running(!paused);
+                    if state == "stopped" {
+                        self.current = None;
+                        self.status = "stopped".to_string();
+                    }
                 }
-                self.clock.on_load(pos, dur);
-                self.current = Some(CurrentPlay { item: item.clone(), paused: false });
-                self.status = format!("playing: {}", item.title);
-            }
-            Err(e) => {
-                self.record("play", &format!("FAILED: {}", e));
-                self.set_error("play", &e.to_string());
-                self.clear_current_belief();
+                crate::player::Event::Error { message, context } => {
+                    self.pending_load = None;
+                    self.pending_snapshot = false;
+                    self.record("play", &format!("FAILED ({}): {}", context, message));
+                    self.set_error("play", &message);
+                    if context == "load_and_play" {
+                        self.clear_current_belief();
+                    }
+                }
             }
         }
     }
@@ -412,28 +420,19 @@ impl App {
     }
 
     pub fn toggle_pause(&mut self) {
-        let (source, paused) = match &self.current {
-            Some(c) => (c.item.source_type.clone(), c.paused),
+        let paused = match &self.current {
+            Some(c) => c.paused,
             None => { self.status = "nothing playing".to_string(); return; }
         };
         self.record("pause-toggle", &format!("paused={} state: {}", paused, self.current.as_ref().map(|c| c.item.title.as_str()).unwrap_or("?")));
-        if paused {
-            if let Err(e) = self.driver_for(source.clone()).resume() {
-                self.status = format!("resume failed: {}", e);
-                return;
-            }
-            if let Some(c) = self.current.as_mut() { c.paused = false; }
-            self.clock.set_running(true);
-            self.status = "resumed".to_string();
+        let _ = self.players.tx.send(if paused {
+            crate::player::Command::Resume
         } else {
-            if let Err(e) = self.driver_for(source.clone()).pause() {
-                self.status = format!("pause failed: {}", e);
-                return;
-            }
-            if let Some(c) = self.current.as_mut() { c.paused = true; }
-            self.clock.set_running(false);
-            self.status = "paused".to_string();
-        }
+            crate::player::Command::Pause
+        });
+        if let Some(c) = self.current.as_mut() { c.paused = !paused; }
+        self.clock.set_running(paused);
+        self.status = if paused { "resumed".to_string() } else { "paused".to_string() };
     }
 
     pub fn next_item(&mut self) {
@@ -497,17 +496,14 @@ impl App {
 
     /// Jump relative to estimated position.
     pub fn seek_delta(&mut self, delta: f64) {
-        let (source, dur) = match &self.current {
-            Some(c) => (c.item.source_type.clone(), self.clock.duration()),
+        let dur = match &self.current {
+            Some(c) => (c.item.duration_secs as f64).max(self.clock.duration()),
             None => { self.status = "nothing playing".to_string(); return; }
-        };
+        }.max(1.0);
         let pos = (self.clock.estimated_position() + delta)
             .max(0.0)
-            .min(dur.max(1.0));
-        if let Err(e) = self.driver_for(source.clone()).seek(pos) {
-            self.status = format!("seek failed: {}", e);
-            return;
-        }
+            .min(dur);
+        let _ = self.players.tx.send(crate::player::Command::Seek(pos));
         self.clock.hard_sync(pos, dur);
     }
 
@@ -515,67 +511,10 @@ impl App {
 
     pub fn maybe_sync(&mut self) {
         if !self.clock.needs_sync() { return; }
-        if self.sync_in_flight { return; }
-        let Some(cur) = self.current.clone() else { return; };
-        self.sync_in_flight = true;
-        match cur.item.source_type {
-            SourceType::AppleMusic => {
-                let (tx, rx) = channel();
-                self.sync_rx = Some(rx);
-                std::thread::spawn(move || {
-                    let r = apple_sync_query();
-                    let msg = match r {
-                        Ok((p, d, paused, state)) => SyncMsg::Done(p, d, paused, state),
-                        Err(e) => SyncMsg::Failed(e),
-                    };
-                    let _ = tx.send(msg);
-                });
-            }
-            SourceType::Local => {
-                self.sync_in_flight = false;
-                match self.mpv.position().and_then(|p| {
-                    let d = self.mpv.duration().unwrap_or(0.0);
-                    Ok((p, d))
-                }) {
-                    Ok((p, d)) => {
-                        let paused = self.mpv.is_paused().unwrap_or(cur.paused);
-                        self.clock.hard_sync(p, d);
-                        if let Some(c) = self.current.as_mut() { c.paused = paused; }
-                    }
-                    Err(_) => { /* keep predictive clock */ }
-                }
-            }
-        }
-    }
-
-    fn poll_sync(&mut self) {
-        if let Some(rx) = self.sync_rx.as_ref() {
-            if let Ok(msg) = rx.try_recv() {
-                match msg {
-                    SyncMsg::Done(p, d, paused, state) => {
-                        self.record("sync", &format!("state={} pos={:.1}s dur={:.1}s paused={}", state, p, d, paused));
-                        self.clock.hard_sync(p, d);
-                        if let Some(cur) = self.current.as_mut() {
-                            cur.paused = paused;
-                            self.clock.set_running(!paused);
-                        }
-                        // If Music says stopped, the belief is stale — stop claiming
-                        // we're playing something.
-                        if state == "stopped" {
-                            self.current = None;
-                            self.status = "stopped".to_string();
-                        }
-                        self.sync_in_flight = false;
-                    }
-                    SyncMsg::Failed(e) => {
-                        self.record("sync", &format!("FAILED: {}", e));
-                        if !e.is_empty() { self.set_error("sync", &e); }
-                    }
-                }
-                self.sync_rx = None;
-                self.sync_in_flight = false;
-            }
-        }
+        if self.pending_snapshot { return; }
+        if self.current.is_none() { return; }
+        self.pending_snapshot = true;
+        let _ = self.players.tx.send(crate::player::Command::Snapshot);
     }
 
     // ---------- shared messages ----------
@@ -608,7 +547,7 @@ impl App {
             }
         }
         self.poll_confirm();
-        self.poll_sync();
+        self.poll_player_events();
         self.auto_advance_if_needed();
     }
 
@@ -1440,38 +1379,6 @@ fn apple_state_query() -> Result<(f64, f64, String), String> {
     Ok((p, d, st))
 }
 
-/// Background osascript query for Apple Music state (no shared driver state).
-fn apple_sync_query() -> Result<(f64, f64, bool, String), String> {
-    // Note: "set st to player state" is a syntax error (-2741) — inline it.
-    // Also tolerate the "no current track" case from a stopped player.
-    let script = "tell application \"Music\"
-        set p to player position
-        try
-          set d to duration of current track
-        on error
-          set d to 0
-        end try
-        return (p as text) & \"|||\" & (d as text) & \"|||\" & (player state as text)
-      end tell";
-    let out = std::process::Command::new("osascript")
-        .args(["-e", script])
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).to_string());
-    }
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    let parts: Vec<&str> = text.split("|||").collect();
-    if parts.len() < 3 { return Err("unexpected apple query output".to_string()); }
-    // Music returns "missing value" when nothing is playing — treat as 0.
-    let p = if parts[0] == "missing value" { "0" } else { parts[0] };
-    let d = if parts[1] == "missing value" { "0" } else { parts[1] };
-    let p: f64 = p.parse().map_err(|_| "parse pos".to_string())?;
-    let d: f64 = d.parse().map_err(|_| "parse dur".to_string())?;
-    let st = parts[2].to_string();
-    let paused = st != "playing";
-    Ok((p, d, paused, st))
-}
 
 #[cfg(test)]
 mod tests {

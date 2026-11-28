@@ -22,6 +22,11 @@ fn osascript(script: &str) -> Result<String> {
 impl AppleDriver {
     pub fn new() -> AppleDriver { AppleDriver { last_path: None } }
 
+    /// Full player state string ("playing" / "paused" / "stopped").
+    pub fn player_state(&mut self) -> Result<String> {
+        osascript("tell application \"Music\" to player state")
+    }
+
 }
 
 impl Driver for AppleDriver {
