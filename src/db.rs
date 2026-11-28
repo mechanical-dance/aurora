@@ -201,7 +201,7 @@ impl Db {
     /// is hex text, and the old database IDs can change after resyncs.
     pub fn has_legacy_apple_music_ids(&self) -> bool {
         let count: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM media_items WHERE source_type='apple_music' AND music_id IS NOT NULL AND music_id != '' AND music_id GLOB '[0-9]*'",
+            "SELECT COUNT(*) FROM media_items WHERE source_type='apple_music' AND music_id IS NOT NULL AND music_id != '' AND LENGTH(music_id) != 16",
             [],
             |r| r.get(0),
         ).unwrap_or(0);
@@ -212,6 +212,31 @@ impl Db {
     pub fn clear_apple_rows(&mut self) -> Result<usize> {
         let n = self.conn.execute("DELETE FROM media_items WHERE source_type='apple_music'", [])?;
         Ok(n)
+    }
+
+    /// Delete Apple rows whose persistent ID is not in `ids` (used after a
+    /// complete, successful Apple scan to drop stale rows).
+    pub fn remove_stale_apple(&mut self, ids: &std::collections::HashSet<String>) -> Result<usize> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, music_id FROM media_items WHERE source_type='apple_music'",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut deleted = 0usize;
+        for (id, mid) in rows {
+            let alive = mid.as_ref().map(|m| {
+                let m = m.trim();
+                !m.is_empty() && ids.contains(m)
+            }).unwrap_or(false);
+            if !alive {
+                self.conn.execute("DELETE FROM media_items WHERE id=?1", params![id])?;
+                deleted += 1;
+            }
+        }
+        Ok(deleted)
     }
 
     /// Delete a scalar meta key (e.g. "last_index_completed_at").

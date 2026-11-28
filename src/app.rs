@@ -20,7 +20,7 @@ use crate::nav::{self, Drill, Nav, RowKind, Section, ViewRow};
 pub enum IndexMsg {
     Status(String),
     Batch(Vec<MediaItem>),
-    Done { live_paths: HashSet<PathBuf> },
+    Done { live_paths: HashSet<PathBuf>, apple_ok: bool, apple_ids: Option<std::collections::HashSet<String>> },
     Failed(String),
 }
 
@@ -183,19 +183,37 @@ impl App {
 
     /// Startup sweep: legacy Apple rows keyed by a library-local database ID
     /// are dead after a library rebuild. Clear them and mark the Apple scan
-    /// stale (delete last_index_completed_at) so the next `i` re-scans with
+    /// stale (delete apple_indexed_at) so the next `i` re-scans with
     /// persistent IDs.
     pub fn ensure_apple_ids_fresh(&mut self) {
         let stale = self.db.has_legacy_apple_music_ids();
         if !stale { return; }
         let cleared = self.db.clear_apple_rows().unwrap_or(0);
-        let _ = self.db.delete_meta("last_index_completed_at");
+        let _ = self.db.delete_meta("apple_indexed_at");
         self.items.retain(|it| it.source_type != SourceType::AppleMusic);
         self.rebuild_view();
         self.record(
             "startup",
             &format!("cleared {} Apple rows keyed by old database IDs — next i re-scans (persistent IDs)", cleared),
         );
+    }
+
+    /// Status line shown at startup when the cache is not empty:
+    /// "last indexed <N> <unit> ago (<count> items) — i to re-index".
+    pub fn startup_index_status(&self) -> String {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+        let ago = self.db.get_meta("last_index_completed_at")
+            .and_then(|ts| ts.parse::<u64>().ok())
+            .map(|epoch| now.saturating_sub(epoch));
+        let count = self.db.get_meta("last_index_count").unwrap_or_else(|| self.items.len().to_string());
+        let ago_str = match ago {
+            Some(secs) if secs < 3600 => format!("{} minutes ago", secs / 60),
+            Some(secs) if secs < 48 * 3600 => format!("{}h ago", secs / 3600),
+            Some(secs) => format!("{} days ago", secs / 86400),
+            None => "never".to_string(),
+        };
+        format!("last indexed {} ({} items) — i to re-index", ago_str, count)
     }
 
     // ---------- indexer ----------
@@ -222,7 +240,7 @@ impl App {
                     let msg = match ev {
                         indexer::IndexEvent::Batch(items) => IndexMsg::Batch(items),
                         indexer::IndexEvent::Status(s) => IndexMsg::Status(s),
-                        indexer::IndexEvent::Done { live_paths } => IndexMsg::Done { live_paths },
+                        indexer::IndexEvent::Done { live_paths, apple_ok, apple_ids } => IndexMsg::Done { live_paths, apple_ok, apple_ids },
                     };
                     if tx2.send(msg).is_err() { return; }
                 }
@@ -238,10 +256,10 @@ impl App {
         });
     }
 
-    /// True when the stored "last_index_completed_at" is missing or older
+    /// True when the stored "apple_indexed_at" is missing or older
     /// than 24h. Used to skip a fresh Apple re-scan on `i`.
     fn apple_scan_stale(&self) -> bool {
-        let Some(ts) = self.db.get_meta("last_index_completed_at") else { return true; };
+        let Some(ts) = self.db.get_meta("apple_indexed_at") else { return true; };
         let Some(epoch) = ts.parse::<u64>().ok() else { return true; };
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
@@ -263,16 +281,22 @@ impl App {
             IndexMsg::Batch(items) => {
                 self.apply_index_batch(items);
             }
-            IndexMsg::Done { live_paths } => {
+            IndexMsg::Done { live_paths, apple_ok, apple_ids } => {
                 if let Err(e) = self.db.remove_stale_local(&live_paths) {
                     self.set_error("index", &format!("apply failed: {}", e));
                     self.index_status = format!("index apply failed: {}", e);
                     return;
                 }
-                // Record the freshness marker used by apple_scan_stale.
+                if let Some(ids) = &apple_ids {
+                    let _ = self.db.remove_stale_apple(ids);
+                }
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+                if apple_ok {
+                    let _ = self.db.set_meta("apple_indexed_at", &now.to_string());
+                }
                 let _ = self.db.set_meta("last_index_completed_at", &now.to_string());
+                let _ = self.db.set_meta("last_index_count", &self.items.len().to_string());
                 self.refresh_list();
                 self.index_rx = None;
                 self.index_status = format!("indexed {} items (just now)", self.items.len());

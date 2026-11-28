@@ -183,7 +183,7 @@ fn parse_apple_output(stdout: &[u8]) -> Vec<MediaItem> {
     let mut items = Vec::new();
     for line in String::from_utf8_lossy(stdout).lines() {
         let parts: Vec<&str> = line.splitn(5, "|||").collect();
-        if parts.len() < 3 { continue; }
+        if parts.len() < 4 { continue; }
         let dur: i64 = parts[3].trim().parse::<f64>().unwrap_or(0.0) as i64;
         let music_id = if parts.len() >= 5 && !parts[4].trim().is_empty() {
             Some(parts[4].trim().to_string())
@@ -202,17 +202,26 @@ fn parse_apple_output(stdout: &[u8]) -> Vec<MediaItem> {
 }
 
 /// Index all apple music tracks, sending a Batch per chunk so the app sees
-/// progress. Returns the number of items indexed.
+/// progress. Returns the number of items indexed and the set of persistent
+/// IDs seen (Some only on a complete, successful scan — used to remove
+/// stale Apple rows).
 pub fn index_apple_music(
     events: Option<std::sync::mpsc::Sender<IndexEvent>>,
-) -> Result<usize> {
+) -> Result<(usize, std::collections::HashSet<String>)> {
     let total = apple_track_count()?;
     const CHUNK: i64 = 200;
     let mut indexed = 0usize;
     let mut start = 1i64;
+    let mut ids: std::collections::HashSet<String> = std::collections::HashSet::new();
     while start <= total {
         let end = (start + CHUNK - 1).min(total);
         let chunk = apple_chunk(start, end).context("apple music chunk")?;
+        for item in &chunk {
+            if let Some(mid) = &item.music_id {
+                let mid = mid.trim();
+                if !mid.is_empty() { ids.insert(mid.to_string()); }
+            }
+        }
         if let Some(tx) = &events {
             let _ = tx.send(IndexEvent::Batch(chunk.clone()));
             let _ = tx.send(IndexEvent::Status(format!(
@@ -224,7 +233,7 @@ pub fn index_apple_music(
         indexed += chunk.len();
         start = end + 1;
     }
-    Ok(indexed)
+    Ok((indexed, ids))
 }
 
 /// Indexer events streamed to the app so the list fills up progressively
@@ -236,7 +245,9 @@ pub enum IndexEvent {
     /// Human-readable progress line.
     Status(String),
     /// Index finished; carries the full live local-path set (for stale removal).
-    Done { live_paths: HashSet<PathBuf> },
+    /// apple_ok is true only if the Apple scan completed; apple_ids is the
+    /// set of persistent IDs seen — Some only on a complete successful scan.
+    Done { live_paths: HashSet<PathBuf>, apple_ok: bool, apple_ids: Option<std::collections::HashSet<String>> },
 }
 
 const BATCH_SIZE: usize = 100;
@@ -310,13 +321,19 @@ pub fn run_index_incremental(
         skipped_files, skipped,
         if already > 0 { format!(", {} already cached", already) } else { String::new() },
     )));
-    if apple {
+    let (apple_ok, apple_ids) = if apple {
         let _ = events.send(IndexEvent::Status("scanning Apple Music…".to_string()));
-        if let Err(e) = index_apple_music(Some(events.clone())) {
-            let _ = events.send(IndexEvent::Status(format!("apple music skipped: {}", e)));
+        match index_apple_music(Some(events.clone())) {
+            Ok((_, ids)) => (true, Some(ids)),
+            Err(e) => {
+                let _ = events.send(IndexEvent::Status(format!("apple music skipped: {}", e)));
+                (false, None)
+            }
         }
-    }
-    let _ = events.send(IndexEvent::Done { live_paths: live });
+    } else {
+        (false, None)
+    };
+    let _ = events.send(IndexEvent::Done { live_paths: live, apple_ok, apple_ids });
     Ok(())
 }
 

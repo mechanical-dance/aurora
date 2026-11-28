@@ -338,7 +338,7 @@ fn run_headless_index(cfg: &Config, no_local: bool) -> Result<()> {
                     apple_items += items.iter().filter(|i| matches!(i.source_type, models::SourceType::AppleMusic)).count();
                 }
                 indexer::IndexEvent::Status(s) => println!("  {}", s),
-                indexer::IndexEvent::Done { live_paths: lp } => {
+                indexer::IndexEvent::Done { live_paths: lp, apple_ids: _, .. } => {
                     live_paths = lp;
                     break;
                 }
@@ -566,7 +566,7 @@ fn main() -> Result<()> {
             true, // empty cache: full index
         );
     } else {
-        app.index_status = "press i to re-index".to_string();
+        app.index_status = app.startup_index_status();
         app.status = app.index_status.clone();
     }
 
