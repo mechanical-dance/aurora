@@ -1,4 +1,5 @@
 mod action;
+mod theme;
 mod overlay;
 mod app;
 mod art;

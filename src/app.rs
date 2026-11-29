@@ -109,6 +109,7 @@ pub struct App {
     pub show_visualizer: bool,
     pub list_height: usize,
     pub overlay: Overlay,
+    pub theme: crate::theme::Theme,
     pub keymap: Keymap,
     /// Start instant for the visualizer animation clock.
     pub anim_start: std::time::Instant,
@@ -173,6 +174,7 @@ impl App {
             show_visualizer: false,
             list_height: 0,
             overlay: Overlay::None,
+            theme: crate::theme::default_theme(),
             keymap: default_keymap(),
             cached_artist_count: 0,
             cached_album_count: 0,
@@ -971,11 +973,11 @@ impl App {
             " IDLE"
         };
         let status_style = if self.current.is_some() && !self.current.as_ref().unwrap().paused {
-            Style::default().fg(Color::Rgb(80, 230, 160)).add_modifier(Modifier::BOLD)
+            Style::default().fg(crate::theme::color(self.theme.playing)).add_modifier(Modifier::BOLD)
         } else if self.current.is_some() {
-            Style::default().fg(Color::Rgb(255, 200, 100)).add_modifier(Modifier::BOLD)
+            Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(Color::Rgb(120, 120, 130))
+            Style::default().fg(crate::theme::color(self.theme.dim))
         };
         let track_count = self.items.len();
         let artist_count = self.cached_artist_count;
@@ -994,7 +996,7 @@ impl App {
             ),
             Span::styled(
                 format!("   {}   ", if self.index_status.is_empty() { "—" } else { &self.index_status }),
-                Style::default().fg(Color::Rgb(110, 110, 120)),
+                Style::default().fg(crate::theme::color(self.theme.panel_fg)),
             ),
             Span::styled(section_bit.clone(), Style::default().fg(Color::Rgb(200, 210, 230)).add_modifier(Modifier::BOLD)),
         ];
@@ -1047,7 +1049,7 @@ impl App {
         let mut lines: Vec<Line> = Vec::new();
         lines.push(Line::from(Span::styled(
             truncate_to_width("  Sections", area.width.saturating_sub(2)),
-            Style::default().fg(Color::Rgb(110, 110, 120)).add_modifier(Modifier::BOLD),
+            Style::default().fg(crate::theme::color(self.theme.panel_fg)).add_modifier(Modifier::BOLD),
         )));
         lines.push(Line::from(""));
         for section in Section::ALL {
@@ -1062,7 +1064,7 @@ impl App {
             let style = if active {
                 Style::default().fg(Color::Rgb(230, 230, 240)).add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(Color::Rgb(140, 140, 155))
+                Style::default().fg(crate::theme::color(self.theme.dim))
             };
             let text_w = truncate_to_width(&text, area.width.saturating_sub(4));
             let marker_style = if active {
@@ -1077,7 +1079,7 @@ impl App {
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
             truncate_to_width(&format!(" sort: {}", self.sort_label()), area.width.saturating_sub(2)),
-            Style::default().fg(Color::Rgb(110, 110, 120)),
+            Style::default().fg(crate::theme::color(self.theme.panel_fg)),
         )));
         if let Some(q) = &self.queue {
             lines.push(Line::from(""));
@@ -1090,7 +1092,7 @@ impl App {
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
                 truncate_to_width("drill:", area.width.saturating_sub(2)),
-                Style::default().fg(Color::Rgb(140, 140, 150)),
+                Style::default().fg(crate::theme::color(self.theme.dim)),
             )));
             let label = match drill { Drill::Artist(a) => a.as_str(), Drill::Album(a) => a.as_str() };
             lines.push(Line::from(Span::styled(truncate_to_width(label, area.width.saturating_sub(2)), Style::default().fg(Color::Rgb(200, 220, 255)))));
@@ -1099,11 +1101,11 @@ impl App {
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
                 truncate_to_width(&format!("/{}", self.nav.search), area.width.saturating_sub(2)),
-                Style::default().fg(Color::Rgb(255, 220, 150)).add_modifier(Modifier::BOLD),
+                Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD),
             )));
         }
         let widget = Paragraph::new(lines)
-            .block(Block::default().borders(Borders::RIGHT).border_style(Style::default().fg(Color::Rgb(60, 60, 70))))
+            .block(Block::default().borders(Borders::RIGHT).border_style(Style::default().fg(crate::theme::color(self.theme.muted))))
             .style(Style::default().bg(Color::Rgb(22, 22, 28)));
         f.render_widget(widget, area);
     }
@@ -1146,7 +1148,7 @@ impl App {
             let (text, style): (String, Style) = match row.kind {
                 RowKind::Header => (
                     format!("  {}", row.label),
-                    Style::default().fg(Color::Rgb(110, 110, 120)).add_modifier(Modifier::BOLD),
+                    Style::default().fg(crate::theme::color(self.theme.panel_fg)).add_modifier(Modifier::BOLD),
                 ),
                 RowKind::Artist | RowKind::Album => (
                     format!("  {}  {}", truncate_chars(&row.label, 30), row.detail),
@@ -1161,9 +1163,9 @@ impl App {
                     (
                         format!("{} {}  {}", marker, truncate_chars(&row.label, 30), dur),
                         if playing {
-                            Style::default().fg(Color::Rgb(255, 235, 170)).add_modifier(Modifier::BOLD)
+                            Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)
                         } else {
-                            Style::default().fg(Color::Rgb(170, 170, 178))
+                            Style::default().fg(crate::theme::color(self.theme.dim))
                         },
                     )
                 }
@@ -1179,7 +1181,7 @@ impl App {
         let total = self.items.len();
         let title = truncate_to_width(&format!(" library — {} tracks ", total), area.width.saturating_sub(2));
         let widget = Paragraph::new(lines)
-            .block(Block::default().borders(Borders::ALL).title(title).border_style(Style::default().fg(Color::Rgb(60, 60, 70))));
+            .block(Block::default().borders(Borders::ALL).title(title).border_style(Style::default().fg(crate::theme::color(self.theme.muted))));
         f.render_widget(widget, area);
     }
 
@@ -1217,12 +1219,12 @@ impl App {
                     art_lines.push(Line::from(spans));
                 }
                 if art_lines.is_empty() {
-                    art_lines.push(Line::from(Span::styled("(no art)", Style::default().fg(Color::Rgb(140, 140, 140)))));
+                    art_lines.push(Line::from(Span::styled("(no art)", Style::default().fg(crate::theme::color(self.theme.dim)))));
                 }
             } else if self.art_rx.is_some() {
-                art_lines.push(Line::from(Span::styled(" (loading art…)", Style::default().fg(Color::Rgb(140, 140, 140)))));
+                art_lines.push(Line::from(Span::styled(" (loading art…)", Style::default().fg(crate::theme::color(self.theme.dim)))));
             } else {
-                art_lines.push(Line::from(Span::styled(" (artwork omitted · nothing playing)", Style::default().fg(Color::Rgb(140, 140, 140)))));
+                art_lines.push(Line::from(Span::styled(" (artwork omitted · nothing playing)", Style::default().fg(crate::theme::color(self.theme.dim)))));
             }
 
             let art_title = self.current.as_ref()
@@ -1233,7 +1235,7 @@ impl App {
                 .unwrap_or_else(|| "no artwork".to_string());
             let art_title = truncate_to_width(&art_title, art_area.width.saturating_sub(10));
             let art_widget = Paragraph::new(art_lines)
-                .block(Block::default().borders(Borders::ALL).title(format!(" art ▸ {} · {} ", art_title, crate::art::detected_terminal())).border_style(Style::default().fg(Color::Rgb(60, 60, 70))));
+                .block(Block::default().borders(Borders::ALL).title(format!(" art ▸ {} · {} ", art_title, crate::art::detected_terminal())).border_style(Style::default().fg(crate::theme::color(self.theme.muted))));
             f.render_widget(art_widget, art_area);
         }
 
@@ -1242,19 +1244,19 @@ impl App {
         let details_w = rows[1].width.saturating_sub(2);
         if let Some(cur) = &self.current {
             let i = &cur.item;
-            lines.push(Line::from(Span::styled(truncate_to_width(&i.title, details_w), Style::default().fg(Color::Rgb(255, 235, 180)).add_modifier(Modifier::BOLD))));
-            lines.push(Line::from(Span::styled(truncate_to_width(&i.artist, details_w), Style::default().fg(Color::Rgb(190, 190, 200)))));
-            lines.push(Line::from(Span::styled(truncate_to_width(&format!("{} · {}", i.album, source_label(i.source_type.clone())), details_w), Style::default().fg(Color::Rgb(150, 150, 160)))));
+            lines.push(Line::from(Span::styled(truncate_to_width(&i.title, details_w), Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD))));
+            lines.push(Line::from(Span::styled(truncate_to_width(&i.artist, details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
+            lines.push(Line::from(Span::styled(truncate_to_width(&format!("{} · {}", i.album, source_label(i.source_type.clone())), details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
             lines.push(Line::default());
             let dur = self.clock.duration();
             if dur > 0.0 {
                 let pos = self.clock.estimated_position();
-                lines.push(Line::from(Span::styled(truncate_to_width(&format!("⏱  {} / {}", fmt_secs(pos), fmt_secs(dur)), details_w), Style::default().fg(Color::Rgb(170, 220, 170)))));
+                lines.push(Line::from(Span::styled(truncate_to_width(&format!("⏱  {} / {}", fmt_secs(pos), fmt_secs(dur)), details_w), Style::default().fg(crate::theme::color(self.theme.playing)))));
             } else {
                 lines.push(Line::default());
             }
             if let Some(p) = &i.file_path {
-                lines.push(Line::from(Span::styled(truncate_to_width(&p.to_string_lossy().into_owned(), details_w), Style::default().fg(Color::Rgb(110, 110, 120)))));
+                lines.push(Line::from(Span::styled(truncate_to_width(&p.to_string_lossy().into_owned(), details_w), Style::default().fg(crate::theme::color(self.theme.panel_fg)))));
             }
             lines.push(Line::default());
             lines.push(Line::from(Span::styled(
@@ -1262,18 +1264,18 @@ impl App {
                 Style::default().add_modifier(Modifier::BOLD).fg(Color::Rgb(255, 255, 255)),
             )));
         } else {
-            lines.push(Line::from(Span::styled(truncate_to_width("Nothing loaded.", details_w), Style::default().fg(Color::Rgb(180, 180, 190)).add_modifier(Modifier::BOLD))));
+            lines.push(Line::from(Span::styled(truncate_to_width("Nothing loaded.", details_w), Style::default().fg(crate::theme::color(self.theme.dim)).add_modifier(Modifier::BOLD))));
             lines.push(Line::default());
             if !self.index_status.is_empty() {
-                lines.push(Line::from(Span::styled(truncate_to_width(&format!("indexing: {}", self.index_status), details_w), Style::default().fg(Color::Rgb(150, 150, 160)))));
+                lines.push(Line::from(Span::styled(truncate_to_width(&format!("indexing: {}", self.index_status), details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
             } else if let Some(err) = &self.error {
                 lines.push(Line::from(Span::styled(truncate_to_width(err, details_w), Style::default().fg(Color::Rgb(255, 150, 150)).add_modifier(Modifier::BOLD))));
             } else if !self.status.is_empty() {
-                lines.push(Line::from(Span::styled(truncate_to_width(&self.status, details_w), Style::default().fg(Color::Rgb(150, 150, 160)))));
+                lines.push(Line::from(Span::styled(truncate_to_width(&self.status, details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
             }
         }
         let details_widget = Paragraph::new(lines)
-            .block(Block::default().borders(Borders::ALL).title(" details ").border_style(Style::default().fg(Color::Rgb(60, 60, 70))));
+            .block(Block::default().borders(Borders::ALL).title(" details ").border_style(Style::default().fg(crate::theme::color(self.theme.muted))));
         f.render_widget(details_widget, rows[1]);
     }
 
@@ -1294,7 +1296,7 @@ impl App {
 
         let outer = Block::default()
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(Color::Rgb(60, 60, 70)));
+            .border_style(Style::default().fg(crate::theme::color(self.theme.muted)));
         f.render_widget(outer, area);
 
         let bg = Color::Rgb(11, 14, 24);
@@ -1385,7 +1387,7 @@ impl App {
         };
         let title = Paragraph::new(Line::from(Span::styled(
             mode,
-            Style::default().fg(Color::Rgb(150, 230, 180)).add_modifier(Modifier::BOLD),
+            Style::default().fg(crate::theme::color(self.theme.playing)).add_modifier(Modifier::BOLD),
         )))
         .style(Style::default().bg(bg));
         f.render_widget(title, title_area);
@@ -1398,7 +1400,7 @@ impl App {
         // bordered outer box; center row carries the block bar and times.
         let outer = Block::default()
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(Color::Rgb(60, 60, 70)));
+            .border_style(Style::default().fg(crate::theme::color(self.theme.muted)));
         let inner = outer.inner(area);
         f.render_widget(outer, area);
 
@@ -1412,15 +1414,15 @@ impl App {
         let filled = ((bar_w2 as f64) * ratio).round() as usize;
 
         let mut spans: Vec<Span> = Vec::new();
-        spans.push(Span::styled(pos_text.clone(), Style::default().fg(Color::Rgb(140, 140, 150))));
+        spans.push(Span::styled(pos_text.clone(), Style::default().fg(crate::theme::color(self.theme.dim))));
         spans.push(Span::raw("  "));
         let mut bar = String::new();
         for i in 0..bar_w2 {
             bar.push(if i < filled { '█' } else { '░' });
         }
-        spans.push(Span::styled(bar, Style::default().fg(Color::Rgb(80, 220, 160))));
+        spans.push(Span::styled(bar, Style::default().fg(crate::theme::color(self.theme.playing))));
         spans.push(Span::raw("  "));
-        spans.push(Span::styled(dur_text.clone(), Style::default().fg(Color::Rgb(140, 140, 150))));
+        spans.push(Span::styled(dur_text.clone(), Style::default().fg(crate::theme::color(self.theme.dim))));
         let line = Line::from(spans);
         let mut line_area = Rect { x: inner.x, y: inner.y, width: inner.width, height: 1 };
         // vertical center in the bordered box
@@ -1439,7 +1441,7 @@ impl App {
             };
             let prompt = Line::from(Span::styled(
                 truncate_to_width(&query, area.width),
-                Style::default().fg(Color::Rgb(140, 255, 190)),
+                Style::default().fg(crate::theme::color(self.theme.playing)),
             ));
             f.render_widget(
                 Paragraph::new(prompt).style(Style::default().bg(Color::Rgb(14, 22, 18))),
@@ -1487,7 +1489,7 @@ impl App {
             Span::styled("/ ", Style::default().fg(Color::Rgb(90, 110, 100))),
             Span::styled(
                 truncate_to_width(&parts.join(" · "), area.width.saturating_sub(2)),
-                Style::default().fg(Color::Rgb(120, 120, 130)),
+                Style::default().fg(crate::theme::color(self.theme.dim)),
             ),
         ]);
         f.render_widget(Paragraph::new(hints), area);
