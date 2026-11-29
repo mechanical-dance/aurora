@@ -1156,12 +1156,25 @@ impl App {
                 ),
                 RowKind::Song => {
                     let marker = if playing { "▶" } else { " " };
-                    let dur = row.item_idx
-                        .and_then(|i| self.items.get(i))
-                        .map(|it| fmt_secs(it.duration_secs as f64))
-                        .unwrap_or_default();
+                    let cols = TableCols::from_width(area.width);
+                    let item = row.item_idx.and_then(|i| self.items.get(i));
+                    let (title, artist, album, dur) = match item {
+                        Some(it) => (
+                            truncate_to_width(&it.title, cols.title),
+                            truncate_to_width(&it.artist, cols.artist),
+                            truncate_to_width(&it.album, cols.album),
+                            fmt_secs(it.duration_secs as f64),
+                        ),
+                        None => (truncate_chars(&row.label, cols.title as usize), String::new(), String::new(), String::new()),
+                    };
+                    let pad = |s: &str, w: u16| -> String {
+                        let mut t = s.to_string();
+                        let cur = unicode_width::UnicodeWidthStr::width(t.as_str());
+                        if cur < w as usize { t.push_str(&" ".repeat(w as usize - cur)); }
+                        t
+                    };
                     (
-                        format!("{} {}  {}", marker, truncate_chars(&row.label, 30), dur),
+                        format!("{}  {}  {}  {}  {}", marker, pad(&title, cols.title), pad(&artist, cols.artist), pad(&album, cols.album), dur),
                         if playing {
                             Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)
                         } else {
@@ -1747,6 +1760,30 @@ fn source_label(s: SourceType) -> &'static str {
     match s {
         SourceType::AppleMusic => "apple_music",
         SourceType::Local => "local",
+    }
+}
+
+/// Column widths for the song table. Computed from the list area so columns
+/// always fit the screen. Title gets the most room; artist and album share the
+/// remainder; the duration column is fixed.
+pub struct TableCols {
+    pub title: u16,
+    pub artist: u16,
+    pub album: u16,
+    pub dur: u16,
+}
+
+impl TableCols {
+    /// `total` is the full inner width available to the table (minus borders).
+    pub fn from_width(total: u16) -> Self {
+        let avail = total.saturating_sub(2);
+        let dur = 6u16; // "mm:ss" fixed
+        let separators = 6u16; // 3 gaps of 2
+        let remaining = avail.saturating_sub(dur + separators);
+        let title = (remaining * 40 / 100).max(14);
+        let artist = (remaining * 25 / 100).max(10);
+        let album = (remaining * 35 / 100).max(10);
+        TableCols { title, artist, album, dur }
     }
 }
 
