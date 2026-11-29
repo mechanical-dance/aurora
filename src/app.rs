@@ -1405,11 +1405,44 @@ impl App {
             );
             return;
         }
-        // Idle: show the hints line with a dim slash affordance.
+        // Idle: built from the keymap so it always matches real bindings.
+        let actions = [
+            Action::MoveDown,
+            Action::Play,
+            Action::Search,
+            Action::TogglePause,
+            Action::Next,
+            Action::Prev,
+            Action::CycleSort,
+            Action::ToggleShuffle,
+            Action::Help,
+            Action::Quit,
+        ];
+        let mut parts: Vec<String> = Vec::new();
+        for a in actions {
+            let entry = self.keymap.iter().find(|(_, v)| **v == a);
+            if let Some((combo, _)) = entry {
+                let label = crate::action::key_label(combo);
+                let short: &str = match a {
+                    Action::MoveDown => "move",
+                    Action::Play => "play",
+                    Action::Search => "search",
+                    Action::TogglePause => "pause",
+                    Action::Next => "next",
+                    Action::Prev => "prev",
+                    Action::CycleSort => "sort",
+                    Action::ToggleShuffle => "shuffle",
+                    Action::Help => "help",
+                    Action::Quit => "quit",
+                    _ => a.name(),
+                };
+                parts.push(format!("{} {}", label, short));
+            }
+        }
         let hints = Line::from(vec![
             Span::styled("/ ", Style::default().fg(Color::Rgb(90, 110, 100))),
             Span::styled(
-                truncate_to_width("↑/↓ move · ENT play · s sort · / search · S shuffle · R repeat · SPACE pause · N/P track · i index · Q quit", area.width.saturating_sub(2)),
+                truncate_to_width(&parts.join(" · "), area.width.saturating_sub(2)),
                 Style::default().fg(Color::Rgb(120, 120, 130)),
             ),
         ]);
