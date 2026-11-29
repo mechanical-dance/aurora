@@ -37,6 +37,29 @@ pub(crate) struct CurrentPlay {
     pub resume_from: Option<f64>,
 }
 
+/// Rectangles captured in the last `draw` call — hit-tested on mouse scroll.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Panes {
+    pub list: Rect,
+    pub sidebar: Rect,
+    pub right: Rect,
+    pub hints: Rect,
+}
+
+impl Panes {
+    fn contains(&self, col: u16, row: u16) -> Option<Pane> {
+        let pos = ratatui::layout::Position::new(col, row);
+        if self.list.width > 0 && self.list.contains(pos) { return Some(Pane::List); }
+        if self.sidebar.width > 0 && self.sidebar.contains(pos) { return Some(Pane::Sidebar); }
+        if self.right.width > 0 && self.right.contains(pos) { return Some(Pane::Right); }
+        if self.hints.width > 0 && self.hints.contains(pos) { return Some(Pane::Hints); }
+        None
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pane { List, Sidebar, Right, Hints }
+
 pub struct App {
     pub db: Db,
     pub items: Vec<MediaItem>,
@@ -55,6 +78,7 @@ pub struct App {
     /// Set when the next redraw is warranted (state change, or the
     /// whole second shown on screen moved). Consumed by the main loop.
     pub needs_draw: bool,
+    pub panes: Panes,
     /// Last whole-second shown in the clock; TimePos events only set
     /// `needs_draw` when this changes.
     pub last_drawn_second: Option<u64>,
@@ -132,6 +156,7 @@ impl App {
             pending_seek: None,
             pending_snapshot: false,
             needs_draw: true,
+            panes: Panes::default(),
         last_drawn_second: None,
             art_grid: None,
             art_rx: None,
@@ -898,6 +923,7 @@ impl App {
             self.draw_top(f, layout[0]);
             self.draw_main(f, layout[1]);
             self.draw_hints(f, layout[2]);
+            self.panes.hints = layout[2];
             match self.overlay {
                 Overlay::None => {}
                 Overlay::Help { .. } => overlay::draw_help(f, area, self),
@@ -927,6 +953,8 @@ impl App {
         self.draw_main(f, layout[1]);
         self.draw_bottom_gauge(f, layout[2]);
         self.draw_hints(f, layout[3]);
+
+        self.panes.hints = layout[3];
 
         // Overlay above everything (help/palette).
         match self.overlay {
@@ -1010,6 +1038,9 @@ impl App {
         if sidebar_w > 0 { self.draw_sidebar(f, cols[0]); }
         self.draw_list(f, cols[1]);
         if right_w > 0 { self.draw_right(f, cols[2]); }
+        self.panes.list = cols[1];
+        self.panes.sidebar = cols[0];
+        self.panes.right = cols[2];
     }
 
     fn draw_sidebar(&mut self, f: &mut Frame, area: Rect) {
@@ -1535,6 +1566,22 @@ impl App {
             }
             Overlay::None => {}
         }
+    }
+
+    /// Wheel → move through the list. Ignored while an overlay is open.
+    pub fn handle_mouse(&mut self, m: crossterm::event::MouseEvent) {
+        if self.overlay.is_open() { return; }
+        let pane = self.panes.contains(m.column, m.row);
+        match (m.kind, pane) {
+            (crossterm::event::MouseEventKind::ScrollUp, Some(Pane::List)) => {
+                for _ in 0..3 { self.dispatch(Action::MoveUp); }
+            }
+            (crossterm::event::MouseEventKind::ScrollDown, Some(Pane::List)) => {
+                for _ in 0..3 { self.dispatch(Action::MoveDown); }
+            }
+            _ => {}
+        }
+        self.needs_draw = true;
     }
 
     pub fn handle_key(&mut self, key: crossterm::event::KeyEvent) {

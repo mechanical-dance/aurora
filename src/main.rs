@@ -613,7 +613,7 @@ fn main() -> Result<()> {
 fn init_terminal() -> Result<Terminal<CrosstermBackend<std::io::Stdout>>> {
     enable_raw_mode()?;
     let mut out = std::io::stdout();
-    execute!(out, crossterm::terminal::EnterAlternateScreen)?;
+    execute!(out, crossterm::terminal::EnterAlternateScreen, crossterm::event::EnableMouseCapture)?;
     Ok(Terminal::new(CrosstermBackend::new(out))?)
 }
 
@@ -655,7 +655,7 @@ fn install_panic_hook(log_path: &std::path::Path) {
             }
             let _ = disable_raw_mode();
             let mut out = std::io::stdout();
-            let _ = execute!(out, crossterm::terminal::LeaveAlternateScreen);
+            let _ = execute!(out, crossterm::terminal::LeaveAlternateScreen, crossterm::event::DisableMouseCapture);
             let _ = execute!(out, crossterm::cursor::Show);
             MAIN_CLEANUP_RAN.store(true, std::sync::atomic::Ordering::SeqCst);
             prev(info);
@@ -737,7 +737,7 @@ fn pid_alive(pid: u32) -> bool {
 
 fn restore_terminal(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>) -> Result<()> {
     disable_raw_mode()?;
-    execute!(terminal.backend_mut(), crossterm::terminal::LeaveAlternateScreen)?;
+    execute!(terminal.backend_mut(), crossterm::terminal::LeaveAlternateScreen, crossterm::event::DisableMouseCapture)?;
     terminal.show_cursor()?;
     Ok(())
 }
@@ -766,17 +766,17 @@ fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App
         }
         tick = heartbeat;
         if event::poll(tick)? {
-            if let Event::Key(k) = event::read()? {
-                if k.kind == KeyEventKind::Press {
-                    app.handle_key(k);
-                }
+            match event::read()? {
+                Event::Key(k) if k.kind == KeyEventKind::Press => app.handle_key(k),
+                Event::Mouse(m) => app.handle_mouse(m),
+                _ => {}
             }
             // Drain any pending events (burst of keys/scroll) before drawing.
             while event::poll(Duration::ZERO)? {
-                if let Event::Key(k) = event::read()? {
-                    if k.kind == KeyEventKind::Press {
-                        app.handle_key(k);
-                    }
+                match event::read()? {
+                    Event::Key(k) if k.kind == KeyEventKind::Press => app.handle_key(k),
+                    Event::Mouse(m) => app.handle_mouse(m),
+                    _ => {}
                 }
             }
         }
