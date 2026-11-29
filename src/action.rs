@@ -1,3 +1,4 @@
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
     Quit,
     MoveUp,
@@ -123,4 +124,111 @@ impl Action {
             Action::CycleSort | Action::Search | Action::Index | Action::ForceIndex | Action::Refresh => "library",
         }
     }
+}
+
+pub type Keymap = std::collections::HashMap<KeyCombo, Action>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct KeyCombo {
+    pub code: crossterm::event::KeyCode,
+    pub ctrl: bool,
+}
+
+pub fn parse_key(s: &str) -> Option<KeyCombo> {
+    let s = s.trim();
+    if s.is_empty() { return None; }
+    if let Some(rest) = s.strip_prefix("ctrl+") {
+        let mut chars = rest.chars();
+        let c = chars.next()?;
+        if c.is_ascii() && chars.next().is_none() {
+            return Some(KeyCombo { code: crossterm::event::KeyCode::Char(c), ctrl: true });
+        }
+        return None;
+    }
+    match s {
+        "space" => Some(KeyCombo { code: crossterm::event::KeyCode::Char(' '), ctrl: false }),
+        "enter" | "return" => Some(KeyCombo { code: crossterm::event::KeyCode::Enter, ctrl: false }),
+        "esc" | "escape" => Some(KeyCombo { code: crossterm::event::KeyCode::Esc, ctrl: false }),
+        "tab" => Some(KeyCombo { code: crossterm::event::KeyCode::Tab, ctrl: false }),
+        "backspace" => Some(KeyCombo { code: crossterm::event::KeyCode::Backspace, ctrl: false }),
+        "up" => Some(KeyCombo { code: crossterm::event::KeyCode::Up, ctrl: false }),
+        "down" => Some(KeyCombo { code: crossterm::event::KeyCode::Down, ctrl: false }),
+        "left" => Some(KeyCombo { code: crossterm::event::KeyCode::Left, ctrl: false }),
+        "right" => Some(KeyCombo { code: crossterm::event::KeyCode::Right, ctrl: false }),
+        "pageup" => Some(KeyCombo { code: crossterm::event::KeyCode::PageUp, ctrl: false }),
+        "pagedown" => Some(KeyCombo { code: crossterm::event::KeyCode::PageDown, ctrl: false }),
+        "home" => Some(KeyCombo { code: crossterm::event::KeyCode::Home, ctrl: false }),
+        "end" => Some(KeyCombo { code: crossterm::event::KeyCode::End, ctrl: false }),
+        _ => {
+            let mut chars = s.chars();
+            let c = chars.next()?;
+            if chars.next().is_none() {
+                Some(KeyCombo { code: crossterm::event::KeyCode::Char(c), ctrl: false })
+            } else {
+                None
+            }
+        }
+    }
+}
+
+pub fn key_label(k: &KeyCombo) -> String {
+    let base = match k.code {
+        crossterm::event::KeyCode::Char(' ') => "space".to_string(),
+        crossterm::event::KeyCode::Char(c) => c.to_string(),
+        crossterm::event::KeyCode::Enter => "enter".to_string(),
+        crossterm::event::KeyCode::Esc => "esc".to_string(),
+        crossterm::event::KeyCode::Tab => "tab".to_string(),
+        crossterm::event::KeyCode::Backspace => "backspace".to_string(),
+        crossterm::event::KeyCode::Up => "up".to_string(),
+        crossterm::event::KeyCode::Down => "down".to_string(),
+        crossterm::event::KeyCode::Left => "left".to_string(),
+        crossterm::event::KeyCode::Right => "right".to_string(),
+        crossterm::event::KeyCode::PageUp => "pageup".to_string(),
+        crossterm::event::KeyCode::PageDown => "pagedown".to_string(),
+        crossterm::event::KeyCode::Home => "home".to_string(),
+        crossterm::event::KeyCode::End => "end".to_string(),
+        _ => "?".to_string(),
+    };
+    if k.ctrl {
+        format!("ctrl+{}", base.to_lowercase())
+    } else {
+        base
+    }
+}
+
+pub fn default_keymap() -> Keymap {
+    let mut m = Keymap::new();
+    let mut put = |keys: &[&str], action: Action| {
+        for k in keys {
+            if let Some(combo) = parse_key(k) {
+                m.insert(combo, action);
+            }
+        }
+    };
+    put(&["q"], Action::Quit);
+    put(&["j", "down"], Action::MoveDown);
+    put(&["k", "up"], Action::MoveUp);
+    put(&["h", "left"], Action::Left);
+    put(&["l", "right"], Action::Right);
+    put(&["enter"], Action::Play);
+    put(&["space"], Action::TogglePause);
+    put(&["n", "N"], Action::Next);
+    put(&["b", "p"], Action::Prev);
+    put(&["["], Action::SeekBack);
+    put(&["]"], Action::SeekForward);
+    put(&["s"], Action::CycleSort);
+    put(&["S"], Action::ToggleShuffle);
+    put(&["R"], Action::CycleRepeat);
+    put(&["v"], Action::ToggleVisualizer);
+    put(&["/"], Action::Search);
+    put(&["i"], Action::Index);
+    put(&["I"], Action::ForceIndex);
+    put(&["r"], Action::Refresh);
+    put(&["pageup"], Action::PageUp);
+    put(&["pagedown"], Action::PageDown);
+    put(&["home", "g"], Action::Top);
+    put(&["end", "G"], Action::Bottom);
+    put(&["?"], Action::Help);
+    put(&[":"], Action::Palette);
+    m
 }

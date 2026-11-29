@@ -15,7 +15,7 @@ use crate::db::Db;
 use crate::indexer;
 use crate::models::{MediaItem, SourceType};
 use crate::orchestrator::PredictiveClock;
-use crate::action::Action;
+use crate::action::{default_keymap, Action, KeyCombo, Keymap};
 use crate::nav::{self, Drill, Nav, RowKind, Section, ViewRow};
 
 pub enum IndexMsg {
@@ -85,6 +85,7 @@ pub struct App {
     pub list_height: usize,
     pub help_open: bool,
     pub palette_open: bool,
+    pub keymap: Keymap,
     /// Start instant for the visualizer animation clock.
     pub anim_start: std::time::Instant,
     /// Cached counts for the top bar — computed once in rebuild_view, not
@@ -148,6 +149,7 @@ impl App {
             list_height: 0,
             help_open: false,
             palette_open: false,
+            keymap: default_keymap(),
             cached_artist_count: 0,
             cached_album_count: 0,
             cached_art_count: 0,
@@ -1465,31 +1467,12 @@ impl App {
             return;
         }
 
-        let action = match key.code {
-            crossterm::event::KeyCode::Char('q') => Some(Action::Quit),
-            crossterm::event::KeyCode::Down | crossterm::event::KeyCode::Char('j') => Some(Action::MoveDown),
-            crossterm::event::KeyCode::Up | crossterm::event::KeyCode::Char('k') => Some(Action::MoveUp),
-            crossterm::event::KeyCode::Left | crossterm::event::KeyCode::Char('h') => Some(Action::Left),
-            crossterm::event::KeyCode::Right | crossterm::event::KeyCode::Char('l') => Some(Action::Right),
-            crossterm::event::KeyCode::Enter => Some(Action::Play),
-            crossterm::event::KeyCode::Char('s') => Some(Action::CycleSort),
-            // / toggles search mode — never appends a literal slash.
-            crossterm::event::KeyCode::Char('/') => Some(Action::Search),
-            crossterm::event::KeyCode::Char('i') => Some(Action::Index),
-            crossterm::event::KeyCode::Char('I') => Some(Action::ForceIndex),
-            crossterm::event::KeyCode::Char('r') => Some(Action::Refresh),
-            crossterm::event::KeyCode::Char(' ') => Some(Action::TogglePause),
-            crossterm::event::KeyCode::Char('n') | crossterm::event::KeyCode::Char('N') => Some(Action::Next),
-            crossterm::event::KeyCode::Char('b') | crossterm::event::KeyCode::Char('p') => Some(Action::Prev),
-            crossterm::event::KeyCode::Char('S') => Some(Action::ToggleShuffle),
-            crossterm::event::KeyCode::Char('R') => Some(Action::CycleRepeat),
-            crossterm::event::KeyCode::Char('v') => Some(Action::ToggleVisualizer),
-            crossterm::event::KeyCode::Char('[') => Some(Action::SeekBack),
-            crossterm::event::KeyCode::Char(']') => Some(Action::SeekForward),
-            _ => None,
+        let combo = KeyCombo {
+            code: key.code,
+            ctrl: key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL),
         };
-        if let Some(a) = action {
-            self.dispatch(a);
+        if let Some(a) = self.keymap.get(&combo) {
+            self.dispatch(*a);
         }
     }
 
