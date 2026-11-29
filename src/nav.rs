@@ -1,6 +1,14 @@
 //! Discrete navigation: sections (Songs / Artists / Albums), sorting,
 //! drill-down and search.
 
+use nucleo_matcher::{Matcher, Config, Utf32Str};
+use nucleo_matcher::pattern::{Pattern, CaseMatching, Normalization};
+
+/// Score `hay` against `needle`; None = no match. Higher = better.
+pub fn fuzzy_score(m: &mut Matcher, p: &Pattern, hay: &str, buf: &mut Vec<char>) -> Option<u32> {
+    p.score(Utf32Str::new(hay, buf), m)
+}
+
 use std::collections::HashMap;
 use crate::models::MediaItem;
 
@@ -78,10 +86,6 @@ pub struct ViewRow {
     pub drill: Option<Drill>,
 }
 
-fn needle_matches_song(it: &MediaItem, needle: &str) -> bool {
-    format!("{} {} {}", it.title, it.artist, it.album).to_lowercase().contains(needle)
-}
-
 fn canon_artist(it: &MediaItem) -> String { it.artist.trim().to_lowercase() }
 fn canon_album(it: &MediaItem) -> String { it.album.trim().to_lowercase() }
 
@@ -120,6 +124,41 @@ impl Default for Nav {
 
 struct Grouped { label: String, count: usize, canonical: String }
 
+
+/// Score a display-name (artist/album) group name against the needle.
+/// Match songs against the needle: returns (index, score), best first.
+fn fuzzy_song_matches(items: &[MediaItem], needle: &str) -> Vec<(usize, u32)> {
+    if needle.is_empty() {
+        return items.iter().enumerate().map(|(i, _)| (i, 0)).collect();
+    }
+    let mut m = Matcher::new(Config::DEFAULT);
+    let p = Pattern::parse(needle, CaseMatching::Ignore, Normalization::Smart);
+    let mut buf: Vec<char> = Vec::new();
+    let mut out = Vec::new();
+    for (i, it) in items.iter().enumerate() {
+        let hay = format!("{} {} {}", it.title, it.artist, it.album);
+        if let Some(score) = fuzzy_score(&mut m, &p, &hay, &mut buf) {
+            out.push((i, score));
+        }
+    }
+    out
+}
+
+fn display_score(needle: &str, display: &str, canonical: &str) -> u32 {
+    if needle.is_empty() { return 0; }
+    let mut m = Matcher::new(Config::DEFAULT);
+    let p = Pattern::parse(needle, CaseMatching::Ignore, Normalization::Smart);
+    let mut buf: Vec<char> = Vec::new();
+    let sd = fuzzy_score(&mut m, &p, display, &mut buf).unwrap_or(0);
+    let sc = fuzzy_score(&mut m, &p, canonical, &mut buf).unwrap_or(0);
+    sd.max(sc)
+}
+
+fn fuzzy_display_matches(needle: &str, display: &str, canonical: &str) -> bool {
+    if needle.is_empty() { return true; }
+    display_score(needle, display, canonical) > 0
+}
+
 fn group_by_artist(items: &[MediaItem], needle: &str) -> Vec<Grouped> {
     let mut map: HashMap<String, (String, usize)> = HashMap::new();
     for it in items {
@@ -129,10 +168,18 @@ fn group_by_artist(items: &[MediaItem], needle: &str) -> Vec<Grouped> {
         entry.1 += 1;
     }
     let mut out: Vec<Grouped> = map.into_iter()
-        .filter(|(_, (d, _))| needle.is_empty() || d.to_lowercase().contains(needle))
+        .filter(|(canon, (d, _))| needle.is_empty() || fuzzy_display_matches(needle, d, canon))
         .map(|(canon, (display, count))| Grouped { label: display, count, canonical: canon })
         .collect();
-    out.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+    if needle.is_empty() {
+        out.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+    } else {
+        out.sort_by(|a, b| {
+            let sa = display_score(needle, a.label.as_str(), a.canonical.as_str());
+            let sb = display_score(needle, b.label.as_str(), b.canonical.as_str());
+            sb.cmp(&sa).then(a.label.to_lowercase().cmp(&b.label.to_lowercase()))
+        });
+    }
     out
 }
 
@@ -145,10 +192,18 @@ fn group_by_album(items: &[MediaItem], needle: &str) -> Vec<Grouped> {
         entry.1 += 1;
     }
     let mut out: Vec<Grouped> = map.into_iter()
-        .filter(|(_, (d, _))| needle.is_empty() || d.to_lowercase().contains(needle))
+        .filter(|(canon, (d, _))| needle.is_empty() || fuzzy_display_matches(needle, d, canon))
         .map(|(canon, (display, count))| Grouped { label: display, count, canonical: canon })
         .collect();
-    out.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+    if needle.is_empty() {
+        out.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+    } else {
+        out.sort_by(|a, b| {
+            let sa = display_score(needle, a.label.as_str(), a.canonical.as_str());
+            let sb = display_score(needle, b.label.as_str(), b.canonical.as_str());
+            sb.cmp(&sa).then(a.label.to_lowercase().cmp(&b.label.to_lowercase()))
+        });
+    }
     out
 }
 
@@ -193,10 +248,12 @@ pub fn view(items: &[MediaItem], nav: &Nav) -> Vec<ViewRow> {
 fn search_view(items: &[MediaItem], needle: &str) -> Vec<ViewRow> {
     let mut rows = Vec::new();
 
-    let song_idxs: Vec<usize> = items.iter().enumerate()
-        .filter(|(_, it)| needle_matches_song(it, needle))
-        .map(|(i, _)| i)
-        .collect();
+    let mut scored: Vec<(usize, u32)> = fuzzy_song_matches(items, needle);
+    let song_title = |i: usize| items[i].title.to_lowercase();
+    if !needle.is_empty() {
+        scored.sort_by(|(a, sa), (b, sb)| sb.cmp(sa).then(song_title(*a).cmp(&song_title(*b))));
+    }
+    let song_idxs: Vec<usize> = scored.into_iter().map(|(i, _)| i).collect();
     rows.push(ViewRow { kind: RowKind::Header, label: format!("songs ({})", song_idxs.len()), detail: String::new(), item_idx: None, drill: None });
     for i in song_idxs {
         let it = &items[i];
