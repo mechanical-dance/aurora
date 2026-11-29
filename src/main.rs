@@ -726,6 +726,14 @@ fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App
                     app.handle_key(k);
                 }
             }
+            // Drain any pending events (burst of keys/scroll) before drawing.
+            while event::poll(Duration::ZERO)? {
+                if let Event::Key(k) = event::read()? {
+                    if k.kind == KeyEventKind::Press {
+                        app.handle_key(k);
+                    }
+                }
+            }
         }
         if app.quit { break; }
         tick = Duration::from_millis(150);
