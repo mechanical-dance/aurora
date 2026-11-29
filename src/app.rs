@@ -1570,10 +1570,10 @@ impl App {
                             self.dispatch(*a);
                         }
                     }
-                    crossterm::event::KeyCode::Up | crossterm::event::KeyCode::Char('k') => {
+                    crossterm::event::KeyCode::Up => {
                         *selected = selected.saturating_sub(1);
                     }
-                    crossterm::event::KeyCode::Down | crossterm::event::KeyCode::Char('j') => {
+                    crossterm::event::KeyCode::Down => {
                         *selected = (*selected + 1).min(max);
                     }
                     crossterm::event::KeyCode::Backspace => { query.pop(); *selected = 0; }
