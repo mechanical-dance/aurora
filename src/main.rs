@@ -711,15 +711,26 @@ fn restore_terminal(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>) 
 fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App) -> Result<()> {
     let mut tick = Duration::from_millis(150);
     let mut last_draw = std::time::Instant::now();
+    // 66 ms heartbeat while the visualizer is on screen and playing;
+    // 250 ms otherwise.
+    let heartbeat = |app: &App| {
+        if app.show_visualizer && app.current.as_ref().map_or(false, |c| !c.paused) {
+            Duration::from_millis(66)
+        } else {
+            Duration::from_millis(250)
+        }
+    };
     loop {
         app.poll_messages();
         // Draw only on dirty marks or a slow heartbeat; TimePos events set
         // needs_draw only when the on-screen second changes.
-        if app.needs_draw || last_draw.elapsed() >= Duration::from_millis(250) {
+        let heartbeat = heartbeat(app);
+        if app.needs_draw || last_draw.elapsed() >= heartbeat {
             terminal.draw(|f| app.draw(f, ""))?;
             app.needs_draw = false;
             last_draw = std::time::Instant::now();
         }
+        tick = heartbeat;
         if event::poll(tick)? {
             if let Event::Key(k) = event::read()? {
                 if k.kind == KeyEventKind::Press {
@@ -736,7 +747,6 @@ fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App
             }
         }
         if app.quit { break; }
-        tick = Duration::from_millis(150);
     }
     // Signal the player thread to exit; it owns the drivers (mpv child).
     app.record("cmd-shutdown", "");
