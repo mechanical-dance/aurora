@@ -1233,7 +1233,7 @@ impl App {
                 .unwrap_or_else(|| "no artwork".to_string());
             let art_title = truncate_to_width(&art_title, art_area.width.saturating_sub(10));
             let art_widget = Paragraph::new(art_lines)
-                .block(Block::default().borders(Borders::ALL).title(format!(" art ▸ {} ", art_title)).border_style(Style::default().fg(Color::Rgb(60, 60, 70))));
+                .block(Block::default().borders(Borders::ALL).title(format!(" art ▸ {} · {} ", art_title, crate::art::detected_terminal())).border_style(Style::default().fg(Color::Rgb(60, 60, 70))));
             f.render_widget(art_widget, art_area);
         }
 

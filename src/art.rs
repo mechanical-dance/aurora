@@ -1,3 +1,5 @@
+//! Real-art rendering + terminal detection.
+
 use anyhow::{Context, Result};
 use image::{DynamicImage, GenericImageView};
 
@@ -98,6 +100,12 @@ mod tests {
     use super::*;
     use image::{DynamicImage, ImageBuffer, Rgb, RgbImage};
 
+    #[test]
+    fn detected_terminal_returns_known_or_fallback() {
+        let d = super::detected_terminal();
+        assert!(matches!(d, "ghostty" | "kitty" | "iterm2" | "terminal"));
+    }
+
     fn tiny(w: u32, h: u32, color: (u8, u8, u8)) -> DynamicImage {
         let img = ImageBuffer::from_fn(w, h, |_x, _y| Rgb([color.0, color.1, color.2]));
         DynamicImage::ImageRgb8(img)
@@ -152,5 +160,23 @@ mod tests {
         assert_eq!(c, (0, 0, 252));
         // quantization is monotonic: bigger input -> never smaller output
         assert!(quantize((0, 0, 200)).2 >= quantize((0, 0, 32)).2);
+    }
+}
+
+/// Terminal family detected from TERM / TERM_PROGRAM. Used to surface the
+/// real-art-support line and any future kitty/ghostty/iterm2 image path.
+/// Falls back to "terminal" (half-block renderer today; always works).
+pub fn detected_terminal() -> &'static str {
+    let term = std::env::var("TERM").unwrap_or_default().to_lowercase();
+    let tp = std::env::var("TERM_PROGRAM").unwrap_or_default().to_lowercase();
+    let hay = format!("{term} {tp}");
+    if hay.contains("ghostty") {
+        "ghostty"
+    } else if hay.contains("kitty") {
+        "kitty"
+    } else if hay.contains("iterm") {
+        "iterm2"
+    } else {
+        "terminal"
     }
 }
