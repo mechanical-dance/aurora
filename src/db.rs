@@ -39,6 +39,18 @@ CREATE INDEX IF NOT EXISTS idx_media_title ON media_items(title);
 ";
 
 impl Db {
+    /// Run `f` inside a transaction; commit on success, roll back on error.
+    fn in_tx<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        self.conn.execute_batch("BEGIN")?;
+        let r = f(self);
+        if r.is_ok() {
+            self.conn.execute_batch("COMMIT")?;
+        } else {
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
+        r
+    }
+
     pub fn open(path: &Path) -> Result<Db> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
@@ -64,8 +76,8 @@ impl Db {
     /// Collapse duplicate rows for the same file/track (legacy uuid-id cache).
     /// Idempotent: with deterministic ids there is nothing to collapse.
     fn dedupe_cache(&mut self) -> Result<usize> {
-        self.conn.execute_batch("BEGIN")?;
-        let mut stmt = self.conn.prepare(
+        self.in_tx(|db| -> Result<usize> {
+        let mut stmt = db.conn.prepare(
             "SELECT id, file_path FROM media_items WHERE source_type='local'")?;
         let rows = stmt.query_map([], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
@@ -86,7 +98,7 @@ impl Db {
         for (key, ids) in &mut groups {
             let keep_id = ids[0].clone();
             for id in &ids[1..] {
-                self.conn.execute("DELETE FROM media_items WHERE id=?1", params![id])?;
+                db.conn.execute("DELETE FROM media_items WHERE id=?1", params![id])?;
                 deleted += 1;
             }
             if !key.starts_with("_id_") {
@@ -97,12 +109,12 @@ impl Db {
             }
         }
         for (old, new) in renumber {
-            self.conn.execute(
+            db.conn.execute(
                 "UPDATE media_items SET id=?1 WHERE id=?2",
                 params![new, old],
             )?;
         }
-        let mut stmt = self.conn.prepare(
+        let mut stmt = db.conn.prepare(
             "SELECT id, title, artist, music_id FROM media_items WHERE source_type='apple_music'")?;
         let rows = stmt.query_map([], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
@@ -121,15 +133,15 @@ impl Db {
             let keep = ids[0].0.clone();
             let keep_music_id = ids[0].1.clone();
             for (id, _) in ids.iter().skip(1) {
-                self.conn.execute("DELETE FROM media_items WHERE id=?1", params![id])?;
+                db.conn.execute("DELETE FROM media_items WHERE id=?1", params![id])?;
                 deleted += 1;
             }
             // Identity: music_id when known, else the legacy title|artist.
             let new_id = match &keep_music_id {
                 Some(mid) => format!("apple:{}", mid),
                 None => {
-                    let s: String = self.conn.query_row("SELECT title FROM media_items WHERE id=?1", params![keep], |r| r.get(0))?;
-                    let a: String = self.conn.query_row("SELECT artist FROM media_items WHERE id=?1", params![keep], |r| r.get(0))?;
+                    let s: String = db.conn.query_row("SELECT title FROM media_items WHERE id=?1", params![keep], |r| r.get(0))?;
+                    let a: String = db.conn.query_row("SELECT artist FROM media_items WHERE id=?1", params![keep], |r| r.get(0))?;
                     format!("apple:{}|{}", s, a)
                 }
             };
@@ -138,13 +150,13 @@ impl Db {
             }
         }
         for (old, new) in renumber {
-            self.conn.execute(
+            db.conn.execute(
                 "UPDATE media_items SET id=?1 WHERE id=?2",
                 params![new, old],
             )?;
         }
-        self.conn.execute_batch("COMMIT")?;
         Ok(deleted)
+        })
     }
 
     pub fn upsert_media(&mut self, item: &MediaItem) -> Result<()> {
@@ -168,17 +180,17 @@ impl Db {
 
     /// Batch-update a list of items in a single transaction.
     pub fn upsert_many(&mut self, items: &[MediaItem]) -> Result<()> {
-        self.conn.execute_batch("BEGIN")?;
-        for item in items {
-            self.upsert_media(item)?;
-        }
-        self.conn.execute_batch("COMMIT")?;
-        Ok(())
+        self.in_tx(|db| {
+            for item in items {
+                let _ = db.upsert_media(item);
+            }
+            Ok(())
+        })
     }
 
     pub fn remove_stale_local(&mut self, live_paths: &std::collections::HashSet<PathBuf>) -> Result<usize> {
-        self.conn.execute_batch("BEGIN")?;
-        let mut stmt = self.conn.prepare("SELECT id, file_path FROM media_items WHERE source_type='local'")?;
+        self.in_tx(|db| -> Result<usize> {
+        let mut stmt = db.conn.prepare("SELECT id, file_path FROM media_items WHERE source_type='local'")?;
         let rows = stmt
             .query_map([], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
@@ -189,12 +201,12 @@ impl Db {
             let p = path.map(std::path::PathBuf::from);
             let alive = p.as_ref().map(|p| live_paths.contains(p)).unwrap_or(false);
             if !alive {
-                self.conn.execute("DELETE FROM media_items WHERE id=?1", params![id])?;
+                db.conn.execute("DELETE FROM media_items WHERE id=?1", params![id])?;
                 deleted += 1;
             }
         }
-        self.conn.execute_batch("COMMIT")?;
         Ok(deleted)
+        })
     }
 
     /// Read a scalar meta key (e.g. "last_index_completed_at").
@@ -231,8 +243,8 @@ impl Db {
     /// Delete Apple rows whose persistent ID is not in `ids` (used after a
     /// complete, successful Apple scan to drop stale rows).
     pub fn remove_stale_apple(&mut self, ids: &std::collections::HashSet<String>) -> Result<usize> {
-        self.conn.execute_batch("BEGIN")?;
-        let mut stmt = self.conn.prepare(
+        self.in_tx(|db| -> Result<usize> {
+        let mut stmt = db.conn.prepare(
             "SELECT id, music_id FROM media_items WHERE source_type='apple_music'",
         )?;
         let rows = stmt
@@ -247,12 +259,12 @@ impl Db {
                 !m.is_empty() && ids.contains(m)
             }).unwrap_or(false);
             if !alive {
-                self.conn.execute("DELETE FROM media_items WHERE id=?1", params![id])?;
+                db.conn.execute("DELETE FROM media_items WHERE id=?1", params![id])?;
                 deleted += 1;
             }
         }
-        self.conn.execute_batch("COMMIT")?;
         Ok(deleted)
+        })
     }
 
     /// Delete a scalar meta key (e.g. "last_index_completed_at").
