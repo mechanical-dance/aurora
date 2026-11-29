@@ -1850,6 +1850,18 @@ mod tests {
         assert_eq!(unicode_width::UnicodeWidthStr::width(truncate_chars("漢字ab", 5).as_str()), 5);
     }
 
+    #[test]
+    fn table_cols_always_fits_screen() {
+        // Title gets the most room; total columns + dur fixed + 3 gaps stay within total width.
+        let cols = TableCols::from_width(120);
+        assert!(cols.title >= 14);
+        assert!(cols.artist >= 10);
+        assert!(cols.album >= 10);
+        assert_eq!(cols.dur, 6);
+        let total = cols.title as u32 + cols.artist as u32 + cols.album as u32 + cols.dur as u32 + 6;
+        assert!(total <= 118); // 120 minus minus borders
+    }
+
     fn test_db() -> Db {
         let dir = std::env::temp_dir().join(format!("aurora-app-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
