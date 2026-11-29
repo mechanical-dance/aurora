@@ -471,14 +471,14 @@ impl App {
                     match reason.as_str() {
                         "eof" => {
                             self.record("track-end", &format!("eof: {}", self.current.as_ref().map(|c| c.item.title.as_str()).unwrap_or("")));
-                            self.next_item();
+                            self.auto_next();
                         }
                         "error" => {
                             let title = self.current.as_ref().map(|c| c.item.title.clone()).unwrap_or_default();
                             let audio_error = format!("mpv could not play {}", title);
                             self.record("track-end", &format!("error: {}", title));
                             self.set_error("play", &audio_error);
-                            self.next_item();
+                            self.auto_next();
                         }
                         _ => {}
                     }
@@ -618,6 +618,19 @@ impl App {
         self.status = if paused { "resumed".to_string() } else { "paused".to_string() };
     }
 
+    /// Advance because the track ended (not a key press).
+    fn auto_next(&mut self) {
+        let next = self.queue.as_mut().and_then(|q| q.next().cloned());
+        match next {
+            Some(item) => { self.play_item(&item); self.sync_selection_to_current(); }
+            None => {
+                let _ = self.players.tx.send(crate::player::Command::Detach);
+                self.clear_current_belief();
+                self.status = "end of queue".to_string();
+            }
+        }
+    }
+
     pub fn next_item(&mut self) {
         if let Some(q) = self.queue.as_mut() {
             if let Some(item) = q.next() {
@@ -625,8 +638,6 @@ impl App {
                 self.play_item(&item);
                 self.sync_selection_to_current();
             } else {
-                // A7: queue exhausted — do not touch playback, just detach.
-                let _ = self.players.tx.send(crate::player::Command::Detach);
                 self.status = "end of queue".to_string();
             }
             return;
@@ -833,8 +844,8 @@ impl App {
         let (dur, pos) = (self.clock.duration(), self.clock.estimated_position());
         if paused || dur <= 0.0 { return; }
         if pos >= dur - 0.4 {
-            // Avoid double auto-advance: next_item will reset the clock.
-            self.next_item();
+            // Avoid double auto-advance: auto_next will reset the clock.
+            self.auto_next();
         }
     }
 
