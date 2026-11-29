@@ -48,17 +48,33 @@ impl Config {
         let json_path = h.join(".config/aurora/config.json");
         let mut cfg = Config::default();
         if toml_path.exists() {
-            let text = std::fs::read_to_string(&toml_path)
-                .with_context(|| format!("reading {}", toml_path.display()))?;
-            let over: PartialToml = toml::from_str(&text)
-                .with_context(|| format!("parsing {}", toml_path.display()))?;
-            over.apply(&mut cfg)?;
+            let attempt = (|| -> Result<PartialToml> {
+                let text = std::fs::read_to_string(&toml_path)
+                    .with_context(|| format!("reading {}", toml_path.display()))?;
+                let over: PartialToml = toml::from_str(&text)
+                    .with_context(|| format!("parsing {}", toml_path.display()))?;
+                Ok(over)
+            })();
+            match attempt {
+                Ok(over) => {
+                    if let Err(e) = over.apply(&mut cfg) {
+                        cfg.warnings.push(format!("config: {e}"));
+                    }
+                }
+                Err(e) => cfg.warnings.push(format!("config: {e}")),
+            }
         } else if json_path.exists() {
-            let text = std::fs::read_to_string(&json_path)
-                .with_context(|| format!("reading {}", json_path.display()))?;
-            let over: Partial = serde_json::from_str(&text)
-                .with_context(|| format!("parsing {}", json_path.display()))?;
-            over.apply(&mut cfg);
+            let attempt = (|| -> Result<Partial> {
+                let text = std::fs::read_to_string(&json_path)
+                    .with_context(|| format!("reading {}", json_path.display()))?;
+                let over: Partial = serde_json::from_str(&text)
+                    .with_context(|| format!("parsing {}", json_path.display()))?;
+                Ok(over)
+            })();
+            match attempt {
+                Ok(over) => over.apply(&mut cfg),
+                Err(e) => cfg.warnings.push(format!("config: {e}")),
+            }
         }
         Ok(cfg)
     }
