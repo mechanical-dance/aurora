@@ -30,15 +30,42 @@ Helper flags:
 | key | action |
 |---|---|
 | ↑/↓ or j/k | move selection |
-| ← / → | switch section (Songs / Artists / Albums) |
+| PgUp/PgDn | move a page |
+| g / G (home/end) | top / bottom |
+| ← / → | move drill or section (Songs / Artists / Albums) |
 | Enter | play selected track (first track for album/artist) |
-| s | cycle sort order (title/artist/album/duration) |
+| s | cycle sort order |
 | / | search |
 | Space | pause / resume |
 | [ / ] | seek ∓10s |
-| N / P | next / previous track |
-| i | re-index now |
+| n/N, b/p | next / previous track |
+| S | shuffle (off by default) |
+| R | cycle repeat (off → all → one) |
+| v | toggle visualizer |
+| i / I | incremental / full re-index |
+| r | refresh library view |
+| ? | help overlay |
+| : | command palette |
 | Q or Ctrl-C | quit |
+
+All bindings are configurable in `~/.config/aurora/config.toml` under
+`[keys]` (see below). `aurora --print-config` prints the effective config
+(defaults merged with yours).
+
+## Config
+
+`~/.config/aurora/config.toml` (all optional):
+
+```toml
+local_dirs = ["~/Music"]        # local scan dirs
+index_apple_music = true        # scan Apple Music too
+
+[keys]                          # override any binding; see `aurora --print-config`
+"q" = ["q"]                     # keep / change keys
+"i" = ["F5"]                    # re-bind the re-index key
+```
+
+Reload with `r` if the file changes while aurora is running.
 
 ## Architecture
 

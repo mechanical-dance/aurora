@@ -27,34 +27,36 @@ pub enum Action {
     Palette,
 }
 
+/// All actions, in definition order.
+pub const ALL: &'static [Action] = &[
+    Action::Quit,
+    Action::MoveUp,
+    Action::MoveDown,
+    Action::PageUp,
+    Action::PageDown,
+    Action::Top,
+    Action::Bottom,
+    Action::Left,
+    Action::Right,
+    Action::Play,
+    Action::TogglePause,
+    Action::Next,
+    Action::Prev,
+    Action::SeekBack,
+    Action::SeekForward,
+    Action::CycleSort,
+    Action::ToggleShuffle,
+    Action::CycleRepeat,
+    Action::ToggleVisualizer,
+    Action::Search,
+    Action::Index,
+    Action::ForceIndex,
+    Action::Refresh,
+    Action::Help,
+    Action::Palette,
+];
+
 impl Action {
-    pub const ALL: &'static [Action] = &[
-        Action::Quit,
-        Action::MoveUp,
-        Action::MoveDown,
-        Action::PageUp,
-        Action::PageDown,
-        Action::Top,
-        Action::Bottom,
-        Action::Left,
-        Action::Right,
-        Action::Play,
-        Action::TogglePause,
-        Action::Next,
-        Action::Prev,
-        Action::SeekBack,
-        Action::SeekForward,
-        Action::CycleSort,
-        Action::ToggleShuffle,
-        Action::CycleRepeat,
-        Action::ToggleVisualizer,
-        Action::Search,
-        Action::Index,
-        Action::ForceIndex,
-        Action::Refresh,
-        Action::Help,
-        Action::Palette,
-    ];
 
     pub const fn name(&self) -> &'static str {
         match self {

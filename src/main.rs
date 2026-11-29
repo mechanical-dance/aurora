@@ -31,11 +31,11 @@ fn print_usage() {
          \n\
          USAGE:\n  aurora [OPTIONS]\n\n\
          OPTIONS:\n  --selftest    Run headless sanity checks (db, index, artifacts) and exit\n  --no-apple    Skip Apple Music indexing
-  --no-local    Skip local file indexing\n  --dirs DIR[,DIR]  Override local directories to scan\n  --apple-cmd-bench  Bench persistent JXA vs one-shot osascript\n  --help         Show this help"
+  --no-local    Skip local file indexing\n  --dirs DIR[,DIR]  Override local directories to scan\n  --apple-cmd-bench  Bench persistent JXA vs one-shot osascript\n  --print-config  Print the effective config as TOML and exit\n  --help         Show this help"
     );
 }
 
-fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool, bool, bool, bool, bool)> {
+fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool, bool, bool, bool, bool, bool)> {
     let mut selftest = false;
     let mut no_apple = false;
     let mut no_local = false;
@@ -46,6 +46,7 @@ fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool, bool, boo
     let mut mpv_respawn = false;
     let mut apple_cmd_bench = false;
     let mut headless_index = false;
+    let mut print_config = false;
     let mut dirs: Option<Vec<std::path::PathBuf>> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -54,6 +55,7 @@ fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool, bool, boo
             "--index" => headless_index = true,
             "--draw-once" => draw_once = true,
             "--shot" => shot = true,
+            "--print-config" => print_config = true,
             "--mpv-smoke" => mpv_smoke = true,
             "--mpv-events" => mpv_events = true,
             "--mpv-respawn" => mpv_respawn = true,
@@ -81,7 +83,28 @@ fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool, bool, boo
     let mut cfg = Config::load()?;
     if no_apple { cfg.index_apple_music = false; }
     if let Some(d) = dirs { cfg.local_dirs = d; }
-    Ok((cfg, selftest, no_apple, no_local, draw_once, shot, mpv_smoke, mpv_events, mpv_respawn, apple_cmd_bench, headless_index))
+    Ok((cfg, selftest, no_apple, no_local, draw_once, shot, mpv_smoke, mpv_events, mpv_respawn, apple_cmd_bench, headless_index, print_config))
+}
+
+fn print_config(cfg: &Config) {
+    let mut by_action: std::collections::BTreeMap<&'static str, Vec<String>> = std::collections::BTreeMap::new();
+    for (combo, action) in cfg.keymap.iter() {
+        by_action.entry(action.name()).or_default().push(crate::action::key_label(combo));
+    }
+    for (_, keys) in by_action.iter_mut() { keys.sort(); }
+
+    println!("# aurora — effective config (printed by `aurora --print-config`)");
+    println!("local_dirs = [{}]", cfg.local_dirs.iter().map(|p| format!("\"{}\"", p.display())).collect::<Vec<_>>().join(", "));
+    println!("index_apple_music = {}", cfg.index_apple_music);
+    println!("db_path = \"{}\"", cfg.db_path.display());
+    println!("art_cache_dir = \"{}\"", cfg.art_cache_dir.display());
+    println!("log_path = \"{}\"", cfg.log_path.display());
+    println!("telemetry_path = \"{}\"", cfg.telemetry_path.display());
+    println!();
+    println!("[keys]");
+    for (name, keys) in by_action {
+        println!("{} = [{}]", name, keys.iter().map(|k| format!("\"{}\"", k)).collect::<Vec<_>>().join(", "));
+    }
 }
 
 /// Render one frame into a fixed-size TestBackend and write it as PNG,
@@ -229,6 +252,7 @@ fn run_shot(cfg: &Config) -> Result<()> {
     let items = db.list("").unwrap_or_default();
     let mut app = App::new(db, items);
     app.telemetry_path = cfg.telemetry_path.clone();
+    app.keymap = cfg.keymap.clone();
     let pick = app.items.iter().find(|it| it.art_path.is_some()).cloned()
         .or_else(|| app.items.first().cloned());
     if let Some(item) = pick {
@@ -490,7 +514,11 @@ fn run_mpv_smoke(cfg: &Config) -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    let (cfg, selftest, _no_apple, _no_local, draw_once, shot, mpv_smoke, mpv_events, mpv_respawn, apple_cmd_bench, headless_index) = parse_args()?;
+    let (cfg, selftest, _no_apple, _no_local, draw_once, shot, mpv_smoke, mpv_events, mpv_respawn, apple_cmd_bench, headless_index, print_config_flag) = parse_args()?;
+    if print_config_flag {
+        print_config(&cfg);
+        return Ok(());
+    }
     install_panic_hook(&cfg.log_path);
     cleanup_stale_mpv_sockets(&cfg);
     if selftest {
@@ -551,6 +579,10 @@ fn main() -> Result<()> {
     let mut app = App::new(db, items);
     app.log_path = cfg.log_path.clone();
     app.telemetry_path = cfg.telemetry_path.clone();
+    app.keymap = cfg.keymap.clone();
+    if !cfg.warnings.is_empty() {
+        app.status = format!("config warnings: {}", cfg.warnings.join("; "));
+    }
     app.ensure_apple_ids_fresh();
     app.record("session", "start");
     app.index_config = Some((
