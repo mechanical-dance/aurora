@@ -15,6 +15,7 @@ use crate::db::Db;
 use crate::indexer;
 use crate::models::{MediaItem, SourceType};
 use crate::orchestrator::PredictiveClock;
+use crate::action::Action;
 use crate::nav::{self, Drill, Nav, RowKind, Section, ViewRow};
 
 pub enum IndexMsg {
@@ -81,6 +82,9 @@ pub struct App {
     /// Visualizer toggle: false = show artwork; true = aurora waves.
     /// Defaults to on while playing.
     pub show_visualizer: bool,
+    pub list_height: usize,
+    pub help_open: bool,
+    pub palette_open: bool,
     /// Start instant for the visualizer animation clock.
     pub anim_start: std::time::Instant,
     /// Cached counts for the top bar — computed once in rebuild_view, not
@@ -141,6 +145,9 @@ impl App {
             quit: false,
             queue: None,
             show_visualizer: true,
+            list_height: 0,
+            help_open: false,
+            palette_open: false,
             cached_artist_count: 0,
             cached_album_count: 0,
             cached_art_count: 0,
@@ -1072,6 +1079,7 @@ impl App {
     fn draw_list(&mut self, f: &mut Frame, area: Rect) {
         let rows = &self.view;
         let h = area.height.saturating_sub(2) as usize; // borders
+        self.list_height = h;
 
         // Virtual scroll: render only the visible slice.
         let mut start = 0usize;
@@ -1432,6 +1440,7 @@ impl App {
     /// Any key press counts as the user acting on an error.
     fn clear_error(&mut self) { self.error = None; }
 
+    /// Handle a single key press. Maps the key to an `Action` and dispatches.
     pub fn handle_key(&mut self, key: crossterm::event::KeyEvent) {
         self.needs_draw = true;
         self.clear_error();
@@ -1448,7 +1457,6 @@ impl App {
                     self.rebuild_view();
                 }
                 crossterm::event::KeyCode::Enter => { self.search_mode = false; }
-                // second slash exits search mode — never appends a slash
                 crossterm::event::KeyCode::Char('/') => { self.search_mode = false; }
                 crossterm::event::KeyCode::Backspace => { self.nav.search.pop(); self.rebuild_view(); }
                 crossterm::event::KeyCode::Char(c) => { self.nav.search.push(c); self.rebuild_view(); }
@@ -1457,12 +1465,47 @@ impl App {
             return;
         }
 
-        match key.code {
-            crossterm::event::KeyCode::Char('q') => { remove_apple_marker(); self.quit = true; }
-            crossterm::event::KeyCode::Down | crossterm::event::KeyCode::Char('j') => self.move_selection(1),
-            crossterm::event::KeyCode::Up | crossterm::event::KeyCode::Char('k') => self.move_selection(-1),
+        let action = match key.code {
+            crossterm::event::KeyCode::Char('q') => Some(Action::Quit),
+            crossterm::event::KeyCode::Down | crossterm::event::KeyCode::Char('j') => Some(Action::MoveDown),
+            crossterm::event::KeyCode::Up | crossterm::event::KeyCode::Char('k') => Some(Action::MoveUp),
+            crossterm::event::KeyCode::Left | crossterm::event::KeyCode::Char('h') => Some(Action::Left),
+            crossterm::event::KeyCode::Right | crossterm::event::KeyCode::Char('l') => Some(Action::Right),
+            crossterm::event::KeyCode::Enter => Some(Action::Play),
+            crossterm::event::KeyCode::Char('s') => Some(Action::CycleSort),
+            // / toggles search mode — never appends a literal slash.
+            crossterm::event::KeyCode::Char('/') => Some(Action::Search),
+            crossterm::event::KeyCode::Char('i') => Some(Action::Index),
+            crossterm::event::KeyCode::Char('I') => Some(Action::ForceIndex),
+            crossterm::event::KeyCode::Char('r') => Some(Action::Refresh),
+            crossterm::event::KeyCode::Char(' ') => Some(Action::TogglePause),
+            crossterm::event::KeyCode::Char('n') | crossterm::event::KeyCode::Char('N') => Some(Action::Next),
+            crossterm::event::KeyCode::Char('b') | crossterm::event::KeyCode::Char('p') => Some(Action::Prev),
+            crossterm::event::KeyCode::Char('S') => Some(Action::ToggleShuffle),
+            crossterm::event::KeyCode::Char('R') => Some(Action::CycleRepeat),
+            crossterm::event::KeyCode::Char('v') => Some(Action::ToggleVisualizer),
+            crossterm::event::KeyCode::Char('[') => Some(Action::SeekBack),
+            crossterm::event::KeyCode::Char(']') => Some(Action::SeekForward),
+            _ => None,
+        };
+        if let Some(a) = action {
+            self.dispatch(a);
+        }
+    }
+
+    /// One arm per `Action`, called by `handle_key`.
+    pub fn dispatch(&mut self, a: Action) {
+        self.needs_draw = true;
+        match a {
+            Action::Quit => { remove_apple_marker(); self.quit = true; }
+            Action::MoveDown => self.move_selection(1),
+            Action::MoveUp => self.move_selection(-1),
+            Action::PageDown => self.move_selection_pages(1),
+            Action::PageUp => self.move_selection_pages(-1),
+            Action::Top => self.move_selection_extreme(true),
+            Action::Bottom => self.move_selection_extreme(false),
             // Left / Right: back out of drill, clear search, or switch sections.
-            crossterm::event::KeyCode::Left | crossterm::event::KeyCode::Char('h') => {
+            Action::Left => {
                 if self.nav.search.is_empty() && self.nav.drill.is_some() {
                     self.nav.drill = None;
                     self.rebuild_view();
@@ -1476,7 +1519,7 @@ impl App {
                     self.selected = 0;
                 }
             }
-            crossterm::event::KeyCode::Right | crossterm::event::KeyCode::Char('l') => {
+            Action::Right => {
                 if !self.nav.search.is_empty() {
                     self.nav.search.clear();
                     self.rebuild_view();
@@ -1487,8 +1530,13 @@ impl App {
                     self.selected = 0;
                 }
             }
-            crossterm::event::KeyCode::Enter => self.play_selected(),
-            crossterm::event::KeyCode::Char('s') => {
+            Action::Play => self.play_selected(),
+            Action::TogglePause => self.toggle_pause(),
+            Action::Next => self.next_item(),
+            Action::Prev => self.prev_item(),
+            Action::SeekBack => self.seek_delta(-10.0),
+            Action::SeekForward => self.seek_delta(10.0),
+            Action::CycleSort => {
                 match self.nav.section {
                     Section::Songs => self.nav.song_sort = self.nav.song_sort.next(),
                     Section::Artists => self.nav.artists_sort = self.nav.artists_sort.next(),
@@ -1497,37 +1545,30 @@ impl App {
                 self.rebuild_view();
                 self.selected = 0;
             }
-            // / toggles search mode — never appends a literal slash.
-            crossterm::event::KeyCode::Char('/') => { self.search_mode = !self.search_mode; }
-            // i incremental (skip known-cached files, skip Apple if fresh).
-            // I full force-rescan.
-            crossterm::event::KeyCode::Char('i') => {
+            Action::ToggleShuffle => self.toggle_shuffle(),
+            Action::CycleRepeat => self.cycle_repeat(),
+            Action::ToggleVisualizer => { self.show_visualizer = !self.show_visualizer; }
+            Action::Search => { self.search_mode = !self.search_mode; }
+            Action::Index => {
                 if let Some((dirs, apple, cache)) = self.index_config.clone() {
                     self.start_index(dirs, apple, cache, false);
                 } else {
                     self.status = "no index configuration".to_string();
                 }
             }
-            crossterm::event::KeyCode::Char('I') => {
+            Action::ForceIndex => {
                 if let Some((dirs, apple, cache)) = self.index_config.clone() {
                     self.start_index(dirs, apple, cache, true);
                 } else {
                     self.status = "no index configuration".to_string();
                 }
             }
-            crossterm::event::KeyCode::Char('r') => {
+            Action::Refresh => {
                 self.status = "refreshing library".to_string();
                 self.refresh_list();
             }
-            crossterm::event::KeyCode::Char(' ') => self.toggle_pause(),
-            crossterm::event::KeyCode::Char('n') | crossterm::event::KeyCode::Char('N') => self.next_item(),
-            crossterm::event::KeyCode::Char('b') | crossterm::event::KeyCode::Char('p') => self.prev_item(),
-            crossterm::event::KeyCode::Char('S') => self.toggle_shuffle(),
-            crossterm::event::KeyCode::Char('R') => self.cycle_repeat(),
-            crossterm::event::KeyCode::Char('v') => { self.show_visualizer = !self.show_visualizer; }
-            crossterm::event::KeyCode::Char('[') => self.seek_delta(-10.0),
-            crossterm::event::KeyCode::Char(']') => self.seek_delta(10.0),
-            _ => {}
+            Action::Help => { self.help_open = true; }
+            Action::Palette => { self.palette_open = true; }
         }
     }
 
@@ -1546,6 +1587,27 @@ impl App {
             }
         }
     }
+
+    /// Move by a page (list height).
+    fn move_selection_pages(&mut self, pages: i32) {
+        let page = self.list_height.max(1) as i32;
+        self.move_selection(pages * page);
+    }
+
+    /// Jump to the first (`top == true`) or last non-header row.
+    fn move_selection_extreme(&mut self, top: bool) {
+        if self.view.is_empty() { return; }
+        let mut pos = if top { 0usize } else { self.view.len() - 1 };
+        while (top && pos < self.view.len()) || (!top && pos < self.view.len()) {
+            let row = &self.view[pos];
+            if row.kind != RowKind::Header {
+                self.selected = pos;
+                return;
+            }
+            if top { pos += 1; } else { if pos == 0 { return; } pos -= 1; }
+        }
+    }
+
 }
 
 fn source_label(s: SourceType) -> &'static str {
