@@ -64,6 +64,7 @@ impl Db {
     /// Collapse duplicate rows for the same file/track (legacy uuid-id cache).
     /// Idempotent: with deterministic ids there is nothing to collapse.
     fn dedupe_cache(&mut self) -> Result<usize> {
+        self.conn.execute_batch("BEGIN")?;
         let mut stmt = self.conn.prepare(
             "SELECT id, file_path FROM media_items WHERE source_type='local'")?;
         let rows = stmt.query_map([], |r| {
@@ -142,6 +143,7 @@ impl Db {
                 params![new, old],
             )?;
         }
+        self.conn.execute_batch("COMMIT")?;
         Ok(deleted)
     }
 
@@ -164,7 +166,18 @@ impl Db {
     }
 
 
+    /// Batch-update a list of items in a single transaction.
+    pub fn upsert_many(&mut self, items: &[MediaItem]) -> Result<()> {
+        self.conn.execute_batch("BEGIN")?;
+        for item in items {
+            self.upsert_media(item)?;
+        }
+        self.conn.execute_batch("COMMIT")?;
+        Ok(())
+    }
+
     pub fn remove_stale_local(&mut self, live_paths: &std::collections::HashSet<PathBuf>) -> Result<usize> {
+        self.conn.execute_batch("BEGIN")?;
         let mut stmt = self.conn.prepare("SELECT id, file_path FROM media_items WHERE source_type='local'")?;
         let rows = stmt
             .query_map([], |r| {
@@ -180,6 +193,7 @@ impl Db {
                 deleted += 1;
             }
         }
+        self.conn.execute_batch("COMMIT")?;
         Ok(deleted)
     }
 
@@ -217,6 +231,7 @@ impl Db {
     /// Delete Apple rows whose persistent ID is not in `ids` (used after a
     /// complete, successful Apple scan to drop stale rows).
     pub fn remove_stale_apple(&mut self, ids: &std::collections::HashSet<String>) -> Result<usize> {
+        self.conn.execute_batch("BEGIN")?;
         let mut stmt = self.conn.prepare(
             "SELECT id, music_id FROM media_items WHERE source_type='apple_music'",
         )?;
@@ -236,6 +251,7 @@ impl Db {
                 deleted += 1;
             }
         }
+        self.conn.execute_batch("COMMIT")?;
         Ok(deleted)
     }
 

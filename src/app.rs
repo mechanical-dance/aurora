@@ -260,9 +260,7 @@ impl App {
     }
 
     fn apply_index_batch(&mut self, items: Vec<MediaItem>) {
-        for item in &items {
-            let _ = self.db.upsert_media(item);
-        }
+        let _ = self.db.upsert_many(&items);
         self.index_status = "indexing…".to_string();
         self.refresh_list();
     }
