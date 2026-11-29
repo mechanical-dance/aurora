@@ -93,7 +93,7 @@ fn print_config(cfg: &Config) {
     for (combo, action) in cfg.keymap.iter() {
         by_action.entry(action.name()).or_default().push(crate::action::key_label(combo));
     }
-    for (_, keys) in by_action.iter_mut() { keys.sort(); }
+    for (_, keys) in by_action.iter_mut() { keys.sort_by(|a, b| (a.len(), a).cmp(&(b.len(), b))); }
 
     println!("# aurora — effective config (printed by `aurora --print-config`)");
     println!("local_dirs = [{}]", cfg.local_dirs.iter().map(|p| format!("\"{}\"", p.display())).collect::<Vec<_>>().join(", "));

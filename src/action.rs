@@ -173,6 +173,17 @@ pub fn parse_key(s: &str) -> Option<KeyCombo> {
     }
 }
 
+/// Return the sorted list of label strings for the given action (by label length, then label).
+/// Callers that show one key should take the first element.
+pub fn key_labels(keymap: &Keymap, action: Action) -> Vec<String> {
+    let mut v: Vec<String> = keymap.iter()
+        .filter(|(_, v)| **v == action)
+        .map(|(c, _)| key_label(c))
+        .collect();
+    v.sort_by(|a, b| (a.len(), a).cmp(&(b.len(), b)));
+    v
+}
+
 pub fn key_label(k: &KeyCombo) -> String {
     let base = match k.code {
         crossterm::event::KeyCode::Char(' ') => "space".to_string(),

@@ -1478,9 +1478,9 @@ impl App {
         ];
         let mut parts: Vec<String> = Vec::new();
         for a in actions {
-            let entry = self.keymap.iter().find(|(_, v)| **v == a);
-            if let Some((combo, _)) = entry {
-                let label = crate::action::key_label(combo);
+            let labels = crate::action::key_labels(&self.keymap, a);
+            if let Some(label) = labels.first() {
+                let label = label.clone();
                 let short: &str = match a {
                     Action::MoveDown => "move",
                     Action::Play => "play",

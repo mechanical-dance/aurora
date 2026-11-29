@@ -7,7 +7,7 @@ use ratatui::{
     Frame,
 };
 
-use crate::action::{key_label, Action};
+use crate::action::Action;
 use crate::app::App;
 
 pub enum Overlay {
@@ -37,11 +37,7 @@ pub fn help_lines(app: &App) -> Vec<(String, String)> {
         if !groups.iter().any(|(name, _)| *name == g) {
             groups.push((g, Vec::new()));
         }
-        let keys: String = app.keymap.iter()
-            .filter(|(_, v)| **v == *a)
-            .map(|(c, _)| key_label(c))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let keys: String = crate::action::key_labels(&app.keymap, *a).join(" ");
         groups.iter_mut().find(|(name, _)| *name == g).unwrap().1.push((keys, a.describe().to_string()));
     }
     let mut out: Vec<(String, String)> = Vec::new();
@@ -160,11 +156,7 @@ pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
     let inner = Rect::new(box_area.x + 1, box_area.y + 1, box_area.width.saturating_sub(2), box_area.height.saturating_sub(2));
     let mut lines: Vec<Line> = Vec::new();
     for (i, (a, _)) in rows.iter().enumerate() {
-        let keys: String = app.keymap.iter()
-            .filter(|(_, v)| **v == *a)
-            .map(|(c, _)| key_label(c))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let keys: String = crate::action::key_labels(&app.keymap, *a).join(" ");
         let selected = i == selected;
         let fg = if selected { Color::Rgb(255, 220, 120) } else { Color::Rgb(180, 190, 180) };
         lines.push(Line::from(vec![
