@@ -16,6 +16,7 @@ use crate::indexer;
 use crate::models::{MediaItem, SourceType};
 use crate::orchestrator::PredictiveClock;
 use crate::action::{default_keymap, Action, KeyCombo, Keymap};
+use crate::overlay::{self, Overlay};
 use crate::nav::{self, Drill, Nav, RowKind, Section, ViewRow};
 
 pub enum IndexMsg {
@@ -83,8 +84,7 @@ pub struct App {
     /// Defaults to on while playing.
     pub show_visualizer: bool,
     pub list_height: usize,
-    pub help_open: bool,
-    pub palette_open: bool,
+    pub overlay: Overlay,
     pub keymap: Keymap,
     /// Start instant for the visualizer animation clock.
     pub anim_start: std::time::Instant,
@@ -147,8 +147,7 @@ impl App {
             queue: None,
             show_visualizer: true,
             list_height: 0,
-            help_open: false,
-            palette_open: false,
+            overlay: Overlay::None,
             keymap: default_keymap(),
             cached_artist_count: 0,
             cached_album_count: 0,
@@ -899,6 +898,11 @@ impl App {
             self.draw_top(f, layout[0]);
             self.draw_main(f, layout[1]);
             self.draw_hints(f, layout[2]);
+            match self.overlay {
+                Overlay::None => {}
+                Overlay::Help { .. } => overlay::draw_help(f, area, self),
+                Overlay::Palette { .. } => overlay::draw_palette(f, area, self),
+            }
             return;
         }
 
@@ -923,6 +927,13 @@ impl App {
         self.draw_main(f, layout[1]);
         self.draw_bottom_gauge(f, layout[2]);
         self.draw_hints(f, layout[3]);
+
+        // Overlay above everything (help/palette).
+        match self.overlay {
+            Overlay::None => {}
+            Overlay::Help { .. } => overlay::draw_help(f, area, self),
+            Overlay::Palette { .. } => overlay::draw_palette(f, area, self),
+        }
     }
 
     fn draw_top(&mut self, f: &mut Frame, area: Rect) {
@@ -1476,12 +1487,67 @@ impl App {
     fn clear_error(&mut self) { self.error = None; }
 
     /// Handle a single key press. Maps the key to an `Action` and dispatches.
+    fn handle_overlay_key(&mut self, key: crossterm::event::KeyEvent) {
+        let is_palette = matches!(self.overlay, Overlay::Palette { .. });
+        let is_help = matches!(self.overlay, Overlay::Help { .. });
+        let query = if is_palette {
+            match &self.overlay { Overlay::Palette { query, .. } => query.clone(), _ => String::new() }
+        } else { String::new() };
+        let rows = if is_palette { overlay::palette_matches(self, &query, 10) } else { Vec::new() };
+        let total = if is_help { overlay::help_lines(self).len() } else { 0usize };
+        match &mut self.overlay {
+            Overlay::Help { scroll } => {
+                match key.code {
+                    crossterm::event::KeyCode::Down | crossterm::event::KeyCode::Char('j') => {
+                        *scroll = (*scroll + 1).min(total.saturating_sub(1));
+                    }
+                    crossterm::event::KeyCode::Up | crossterm::event::KeyCode::Char('k') => {
+                        *scroll = scroll.saturating_sub(1);
+                    }
+                    crossterm::event::KeyCode::PageDown => { *scroll = (*scroll + 8).min(total.saturating_sub(1)); }
+                    crossterm::event::KeyCode::PageUp => { *scroll = scroll.saturating_sub(8); }
+                    crossterm::event::KeyCode::Esc | crossterm::event::KeyCode::Char('?') | crossterm::event::KeyCode::Char('q') => {
+                        self.overlay = Overlay::None;
+                    }
+                    _ => {}
+                }
+            }
+            Overlay::Palette { query, selected } => {
+                let max = rows.len().saturating_sub(1);
+                match key.code {
+                    crossterm::event::KeyCode::Esc => { self.overlay = Overlay::None; }
+                    crossterm::event::KeyCode::Enter => {
+                        if let Some((a, _)) = rows.get(*selected) {
+                            self.overlay = Overlay::None;
+                            self.dispatch(*a);
+                        }
+                    }
+                    crossterm::event::KeyCode::Up | crossterm::event::KeyCode::Char('k') => {
+                        *selected = selected.saturating_sub(1);
+                    }
+                    crossterm::event::KeyCode::Down | crossterm::event::KeyCode::Char('j') => {
+                        *selected = (*selected + 1).min(max);
+                    }
+                    crossterm::event::KeyCode::Backspace => { query.pop(); *selected = 0; }
+                    crossterm::event::KeyCode::Char(c) => { query.push(c); *selected = 0; }
+                    _ => {}
+                }
+            }
+            Overlay::None => {}
+        }
+    }
+
     pub fn handle_key(&mut self, key: crossterm::event::KeyEvent) {
         self.needs_draw = true;
         self.clear_error();
         match key.code {
             crossterm::event::KeyCode::Char('c') if key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) => { remove_apple_marker(); self.quit = true; return; }
             _ => {}
+        }
+
+        if self.overlay.is_open() {
+            self.handle_overlay_key(key);
+            return;
         }
 
         if self.search_mode {
@@ -1583,8 +1649,8 @@ impl App {
                 self.status = "refreshing library".to_string();
                 self.refresh_list();
             }
-            Action::Help => { self.help_open = true; }
-            Action::Palette => { self.palette_open = true; }
+            Action::Help => { self.overlay = Overlay::Help { scroll: 0 }; }
+            Action::Palette => { self.overlay = Overlay::Palette { query: String::new(), selected: 0 }; }
         }
     }
 

@@ -1,0 +1,208 @@
+//! Centered overlays — help and the command palette.
+use ratatui::{
+    layout::Rect,
+    style::{Color, Style},
+    text::{Line, Span},
+    widgets::{Block, Borders, Clear, Paragraph},
+    Frame,
+};
+
+use crate::action::{key_label, Action};
+use crate::app::App;
+
+pub enum Overlay {
+    None,
+    Help { scroll: usize },
+    /// Command palette state (kept for D1; unused until then).
+    Palette { query: String, selected: usize },
+}
+
+impl Overlay {
+    pub fn is_open(&self) -> bool {
+        !matches!(self, Overlay::None)
+    }
+    pub fn maybe_help_mut(&mut self) -> Option<&mut usize> {
+        match self {
+            Overlay::Help { scroll } => Some(scroll),
+            _ => None,
+        }
+    }
+}
+
+/// Build the help lines grouped by [`Action::group`].
+pub fn help_lines(app: &App) -> Vec<(String, String)> {
+    let mut groups: Vec<(&'static str, Vec<(String, String)>)> = Vec::new();
+    for a in crate::action::ALL {
+        let g = a.group();
+        if !groups.iter().any(|(name, _)| *name == g) {
+            groups.push((g, Vec::new()));
+        }
+        let keys: String = app.keymap.iter()
+            .filter(|(_, v)| **v == *a)
+            .map(|(c, _)| key_label(c))
+            .collect::<Vec<_>>()
+            .join(" ");
+        groups.iter_mut().find(|(name, _)| *name == g).unwrap().1.push((keys, a.describe().to_string()));
+    }
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (g, mut actions) in groups {
+        out.push(("".to_string(), g.to_uppercase()));
+        actions.sort_by(|a, b| a.1.cmp(&b.1));
+        out.extend(actions);
+    }
+    out
+}
+
+/// Draw the help overlay (centered 80% × 80%, dim backdrop).
+pub fn draw_help(f: &mut Frame, area: Rect, app: &App) {
+    let x = area.x + area.width / 10;
+    let y = area.y + area.height / 10;
+    let w = area.width * 8 / 10;
+    let h = area.height * 8 / 10;
+    let box_area = Rect::new(x, y, w.max(20), h.max(10));
+
+    f.render_widget(Clear, box_area);
+    let block = Block::default()
+        .title(" help ")
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(Color::Rgb(90, 120, 110)));
+    f.render_widget(block.clone(), box_area);
+
+    let inner = Rect::new(
+        box_area.x + 1,
+        box_area.y + 1,
+        box_area.width.saturating_sub(2),
+        box_area.height.saturating_sub(2),
+    );
+    let body_h = inner.height as usize;
+    let lines = help_lines(app);
+    let total = lines.len();
+
+    let mut scroll = 0usize;
+    if let Overlay::Help { scroll: s } = &app.overlay {
+        scroll = *s;
+    }
+    scroll = scroll.min(total.saturating_sub(body_h));
+
+    let mut rendered: Vec<Line> = Vec::new();
+    for (i, (keys, desc)) in lines.iter().enumerate().skip(scroll).take(body_h) {
+        let line = if keys.is_empty() {
+            // Group header
+            Line::from(Span::styled(
+                format!("  {}", desc),
+                Style::default().fg(Color::Rgb(90, 220, 160)).add_modifier(ratatui::style::Modifier::BOLD),
+            ))
+        } else {
+            Line::from(vec![
+                Span::styled(format!("  {:<12}", keys), Style::default().fg(Color::Rgb(200, 220, 200))),
+                Span::styled(desc.clone(), Style::default().fg(Color::Rgb(150, 150, 160))),
+            ])
+        };
+        let _ = i;
+        rendered.push(line);
+    }
+    let para = Paragraph::new(rendered);
+    f.render_widget(para, inner);
+
+    // Footer
+    let footer_y = box_area.y + box_area.height.saturating_sub(1);
+    let footer = Line::from(Span::styled(
+        truncate_to_width("Esc/Enter close · j/k scroll · ctrl+c quit", box_area.width as usize),
+        Style::default().fg(Color::Rgb(90, 90, 100)),
+    ));
+    f.render_widget(Paragraph::new(footer), Rect::new(box_area.x + 1, footer_y, box_area.width.saturating_sub(2), 1));
+}
+
+/// Match actions against a query using the E1 fuzzy helper.
+pub fn palette_matches(app: &App, query: &str, max_rows: usize) -> Vec<(Action, u32)> {
+    if query.is_empty() {
+        return crate::action::ALL.iter().copied().map(|a| (a, 0)).collect();
+    }
+    let mut m = nucleo_matcher::Matcher::new(nucleo_matcher::Config::DEFAULT);
+    let p = nucleo_matcher::pattern::Pattern::parse(query, nucleo_matcher::pattern::CaseMatching::Ignore, nucleo_matcher::pattern::Normalization::Smart);
+    let mut buf: Vec<char> = Vec::new();
+    let mut out: Vec<(Action, u32)> = Vec::new();
+    for a in crate::action::ALL {
+        let hay = format!("{} {}", a.name(), a.describe());
+        if let Some(score) = p.score(nucleo_matcher::Utf32Str::new(&hay, &mut buf), &mut m) {
+            out.push((*a, score));
+        }
+    }
+    out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.name().cmp(b.0.name())));
+    out.truncate(max_rows);
+    out
+}
+
+/// Draw the command palette (box above the hints line).
+pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
+    let rows = palette_matches(app, match &app.overlay {
+        Overlay::Palette { query, .. } => query,
+        _ => "",
+    }, 10);
+    if rows.is_empty() {
+        return;
+    }
+    let selected = match &app.overlay {
+        Overlay::Palette { selected, .. } => *selected,
+        _ => 0,
+    };
+    let box_width = area.width.saturating_sub(4).min(60);
+    let box_height = (rows.len() + 2) as u16;
+    let box_area = Rect::new(area.x + 2, area.y + area.height.saturating_sub(box_height + 1), box_width, box_height.min(area.height.saturating_sub(1)));
+    f.render_widget(Clear, box_area);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(Color::Rgb(90, 120, 110)))
+        .title(" :  ");
+    f.render_widget(block, box_area);
+
+    let inner = Rect::new(box_area.x + 1, box_area.y + 1, box_area.width.saturating_sub(2), box_area.height.saturating_sub(2));
+    let mut lines: Vec<Line> = Vec::new();
+    for (i, (a, _)) in rows.iter().enumerate() {
+        let keys: String = app.keymap.iter()
+            .filter(|(_, v)| **v == *a)
+            .map(|(c, _)| key_label(c))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let selected = i == selected;
+        let fg = if selected { Color::Rgb(255, 220, 120) } else { Color::Rgb(180, 190, 180) };
+        lines.push(Line::from(vec![
+            Span::styled(format!("{:<16}", a.name()), Style::default().fg(fg).add_modifier(ratatui::style::Modifier::BOLD)),
+            Span::styled(format!("  {:<22}", a.describe()), Style::default().fg(Color::Rgb(130, 140, 130))),
+            Span::styled(format!("  {}", keys), Style::default().fg(Color::Rgb(90, 110, 100))),
+        ]));
+    }
+    let inner_h = inner.height as usize;
+    let offset = selected.saturating_sub(inner_h.saturating_sub(1));
+    let take = inner_h.saturating_sub(1); // reserve bottom row for the prompt
+    let rendered: Vec<Line> = lines.into_iter().skip(offset).take(take).collect();
+    let para = Paragraph::new(rendered);
+    f.render_widget(para, Rect::new(inner.x, inner.y, inner.width, inner.height.saturating_sub(1)));
+
+    // Bottom row: the `:<query>▍` prompt
+    let query = match &app.overlay {
+        Overlay::Palette { query, .. } => query.as_str(),
+        _ => "",
+    };
+    let prompt = Line::from(Span::styled(
+        truncate_to_width(&format!(":{}▍", query), inner.width as usize),
+        Style::default().fg(Color::Rgb(200, 230, 200)).add_modifier(ratatui::style::Modifier::BOLD),
+    ));
+    f.render_widget(Paragraph::new(prompt), Rect::new(inner.x, inner.y + inner.height.saturating_sub(1), inner.width, 1));
+}
+
+/// Truncate to display width.
+fn truncate_to_width(s: &str, max_w: usize) -> String {
+    use unicode_width::UnicodeWidthStr;
+    if UnicodeWidthStr::width(s) <= max_w { return s.to_string(); }
+    let mut out = String::new();
+    let mut w = 0;
+    for c in s.chars() {
+        let cw = UnicodeWidthStr::width(c.to_string().as_str());
+        if w + cw > max_w.saturating_sub(1) { break; }
+        out.push(c); w += cw;
+    }
+    out.push('…');
+    out
+}
