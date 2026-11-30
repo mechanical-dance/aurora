@@ -134,6 +134,8 @@ pub struct App {
     pub muted: bool,
     pub list_height: usize,
     pub overlay: Overlay,
+    /// Two-step delete arm for a Playlists row (P4).
+    pub armed_delete: Option<(String, String)>,
     pub theme: crate::theme::Theme,
     pub keymap: Keymap,
     /// Start instant for the visualizer animation clock.
@@ -209,6 +211,7 @@ impl App {
             volume: 100,
             muted: false,
             overlay: Overlay::None,
+            armed_delete: None,
             theme: crate::theme::default_theme(),
             keymap: default_keymap(),
             cached_artist_count: 0,
@@ -582,6 +585,41 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Delete a local playlist via the two-step x-again flow (P4).
+    fn playlist_remove(&mut self) {
+        let Some(row) = self.view.get(self.selected).cloned() else { return };
+        if row.kind != RowKind::Playlist {
+            self.status = "no playlist selected".to_string();
+            return;
+        }
+        let Some(crate::nav::Drill::Playlist(id)) = row.drill else {
+            self.status = "no playlist selected".to_string();
+            return;
+        };
+        let Some(summary) = self.playlists.iter().find(|p| p.id == id).cloned() else {
+            self.status = "playlist not found".to_string();
+            return;
+        };
+        if summary.source_type == "apple_music" {
+            self.status = "Apple playlists are read-only".to_string();
+            return;
+        }
+        if self.armed_delete.as_ref().map(|(aid, _)| aid.as_str()) == Some(id.as_str()) {
+            self.armed_delete = None;
+            match self.db.delete_playlist(&id) {
+                Ok(_) => {
+                    self.status = format!("deleted playlist {}", summary.name);
+                    if let Ok(ps) = self.db.list_playlists() { self.playlists = ps; }
+                    self.rebuild_view();
+                }
+                Err(e) => self.status = format!("delete failed: {}", e),
+            }
+            return;
+        }
+        self.armed_delete = Some((id.clone(), summary.name.clone()));
+        self.status = format!("x again to delete {}", summary.name);
     }
 
     fn play_item(&mut self, item: &MediaItem) {
@@ -2178,6 +2216,10 @@ impl App {
             ctrl: key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL),
         };
         if let Some(a) = self.keymap.get(&combo) {
+            // Any key other than the confirming x clears the two-step delete arm.
+            if !(matches!(*a, Action::QueueRemove) && self.nav.section == Section::Playlists) {
+                self.armed_delete = None;
+            }
             self.dispatch(*a);
         }
     }
@@ -2240,7 +2282,9 @@ impl App {
             Action::ToggleVisualizer => { self.show_visualizer = !self.show_visualizer; }
             Action::AddToQueue => { self.add_to_queue(); }
             Action::PlayNext => { self.play_next(); }
-            Action::QueueRemove => { self.queue_remove(); }
+            Action::QueueRemove => {
+                if self.nav.section == Section::Playlists { self.playlist_remove(); } else { self.queue_remove(); }
+            }
             Action::QueueMoveUp => { self.queue_move(-1); }
             Action::QueueMoveDown => { self.queue_move(1); }
             Action::SaveQueue => {
