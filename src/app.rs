@@ -88,6 +88,9 @@ pub struct App {
     pub players: crate::player::PlayerHandle,
     /// Play command in flight: an event has not arrived yet.
     pub pending_load: Option<MediaItem>,
+    /// End-file arrived before the Loaded event (sub-second local files).
+    /// Consumed by the Loaded handler, which then calls auto_next.
+    pub pending_eof: bool,
     /// Snapshot request in flight.
     pub pending_snapshot: bool,
     /// Last time-pos tick applied to the clock (local event throttle).
@@ -229,6 +232,7 @@ impl App {
             clock: PredictiveClock::new(),
             players: crate::player::spawn(),
             pending_load: None,
+            pending_eof: false,
             pending_seek: None,
             pending_snapshot: false,
             needs_draw: true,
@@ -821,6 +825,7 @@ impl App {
             let _ = self.players.tx.send(crate::player::Command::LoadAndPlay(item.clone()));
         }
         self.pending_load = Some(item.clone());
+        self.pending_eof = false;
         self.pending_confirm_attempts = 0;
         self.pending_snapshot = false;
         self.clear_current_belief();
@@ -859,6 +864,12 @@ impl App {
                     if let Some(pos) = self.pending_seek.take() {
                         let _ = self.players.tx.send(crate::player::Command::Seek(pos));
                         self.clock.hard_sync(pos, dur);
+                    }
+                    // End-file fired while the load was in flight (sub-second
+                    // file): advance the queue now that the track is set.
+                    if self.pending_eof {
+                        self.pending_eof = false;
+                        self.auto_next();
                     }
                 }
                 crate::player::Event::Snapshot { position, duration, paused, state } => {
@@ -914,6 +925,13 @@ impl App {
                     self.needs_draw = true;
                 }
                 crate::player::Event::TrackEnd { reason } => {
+                    // A sub-second local file can hit end-file before the
+                    // Loaded event lands: remember it; the Loaded handler
+                    // below advances the queue once the load is confirmed.
+                    if reason == "eof" && self.pending_load.as_ref().map(|i| i.source_type != SourceType::AppleMusic).unwrap_or(false) {
+                        self.pending_eof = true;
+                        continue;
+                    }
                     if self.pending_load.is_some() { continue; }
                     if self.current.is_none() { continue; }
                     self.needs_draw = true;
@@ -2625,6 +2643,7 @@ impl App {
         self.lyrics_scroll_max = 0;
         self.lyrics_last_id = None;
         self.last_watcher_state = None;
+        self.pending_eof = false;
     }
 
     /// Surface an error: write it to the log file and keep it visible in
@@ -3126,6 +3145,7 @@ mod tests {
         assert_eq!(wrapped_line_count("漢字漢", 5), 2);
     }
 
+    #[test]
     fn truncate_by_screen_columns_not_chars() {
         // '漢' at 2 columns each; width 5 → fit 2 chars (4 cols) + ellipsis
         let out = truncate_to_width("漢字漢字漢", 5);
@@ -3180,6 +3200,13 @@ mod tests {
         it
     }
 
+    fn local_item(title: &str, dur: i64) -> MediaItem {
+        MediaItem::new(
+            title.to_string(), "a".to_string(), "b".to_string(), dur,
+            SourceType::Local, None,
+        )
+    }
+
     fn test_app(db: Db, db_path: std::path::PathBuf, item: MediaItem) -> App {
         App::new(db, vec![item], db_path)
     }
@@ -3223,6 +3250,40 @@ mod tests {
         while let Ok(cmd) = cmd_rx.try_recv() { cmds.push(cmd); }
         assert!(cmds.is_empty(), "expected no commands, sent: {:?}", cmds);
         assert_eq!(app.current.as_ref().unwrap().item.id, item.id);
+    }
+
+    #[test]
+    fn sub_second_local_file_advances_queue_after_loaded_both_orders() {
+        for order in [0usize, 1usize] {
+            let item = local_item("short", 1);
+            let next = local_item("next", 180);
+            let (db, dbf) = test_db();
+            let mut app = test_app(db, dbf, item.clone());
+            let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+            let (evt_tx, evt_rx) = std::sync::mpsc::channel();
+            app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+            app.queue = Some(crate::queue::Queue::new(vec![item.clone(), next.clone()], 0));
+            app.pending_load = Some(item.clone());
+            app.pending_eof = false;
+            let loaded = crate::player::Event::Loaded { item: item.clone(), position: 0.0, duration: 0.1 };
+            let eof = crate::player::Event::TrackEnd { reason: "eof".to_string() };
+            if order == 0 {
+                // end-file before Loaded
+                let _ = evt_tx.send(eof);
+                let _ = evt_tx.send(loaded);
+            } else {
+                // Loaded before end-file
+                let _ = evt_tx.send(loaded);
+                let _ = evt_tx.send(eof);
+            }
+            app.poll_player_events();
+            let cmds: Vec<_> = cmd_rx.try_iter().collect();
+            assert!(
+                cmds.iter().any(|c| matches!(c, crate::player::Command::LoadAndPlay(_))),
+                "order {}: expected LoadAndPlay for the next track, sent: {:?}", order, cmds
+            );
+            assert_eq!(app.queue.as_ref().unwrap().pos, 1, "order {}: expected queue to advance", order);
+        }
     }
 
     #[test]

@@ -17,11 +17,6 @@ pub(crate) fn apple_osascript_call_count() -> usize {
     APPLE_OSASCRIPT_CALLS.load(Ordering::Relaxed)
 }
 
-#[cfg(test)]
-pub(crate) fn reset_apple_osascript_call_count() {
-    APPLE_OSASCRIPT_CALLS.store(0, Ordering::Relaxed);
-}
-
 /// Apple Music driver: one persistent JXA process (stdin/stdout),
 /// with one-shot osascript fallback for the bench.
 pub struct AppleDriver {
