@@ -9,6 +9,8 @@ mod util;
 mod visualizer;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod snapshots;
 
 use util::*;
 
