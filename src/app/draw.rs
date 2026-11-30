@@ -586,8 +586,7 @@ impl App {
         "no lyrics for this song".to_string()
     }
 
-    /// Animated aurora ribbons in the art pane: a living gradient sweep with
-    /// faint twinkling stars. Frozen and dim while paused.
+    /// Lyrics pane: synced lines follow the clock, plain text scrolls.
     pub(super) fn draw_lyrics(&mut self, f: &mut Frame, area: Rect) {
         let block = Block::default()
             .borders(Borders::ALL)

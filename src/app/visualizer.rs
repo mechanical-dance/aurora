@@ -2,6 +2,8 @@
 use super::*;
 
 impl App {
+    /// Animated aurora ribbons in the art pane: a living gradient sweep with
+    /// faint twinkling stars. Frozen and dim while paused.
     pub(super) fn draw_visualizer(&self, f: &mut Frame, area: Rect, playing: bool) {
         let cols = area.width.saturating_sub(2) as usize;
         let rows = area.height.saturating_sub(2) as usize;
