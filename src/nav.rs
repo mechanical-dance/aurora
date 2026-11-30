@@ -13,24 +13,26 @@ use std::collections::HashMap;
 use crate::models::MediaItem;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Section { Songs, Artists, Albums }
+pub enum Section { Songs, Artists, Albums, Playlists, Queue }
 
 impl Section {
-    pub const ALL: [Section; 3] = [Section::Songs, Section::Artists, Section::Albums];
+    pub const ALL: [Section; 5] = [Section::Songs, Section::Artists, Section::Albums, Section::Playlists, Section::Queue];
     pub fn label(&self) -> &'static str {
         match self {
             Section::Songs => "songs",
             Section::Artists => "artists",
             Section::Albums => "albums",
+            Section::Playlists => "playlists",
+            Section::Queue => "queue",
         }
     }
     pub fn next(&self) -> Section {
         let i = Section::ALL.iter().position(|s| s == self).unwrap_or(0);
-        Section::ALL[(i + 1) % 3]
+        Section::ALL[(i + 1) % 5]
     }
     pub fn prev(&self) -> Section {
         let i = Section::ALL.iter().position(|s| s == self).unwrap_or(0);
-        Section::ALL[(i + 2) % 3]
+        Section::ALL[(i + 4) % 5]
     }
 }
 
@@ -83,6 +85,7 @@ pub struct ViewRow {
     pub label: String,
     pub detail: String,
     pub item_idx: Option<usize>,
+    pub queue_idx: Option<usize>,
     pub drill: Option<Drill>,
 }
 
@@ -207,13 +210,61 @@ fn group_by_album(items: &[MediaItem], needle: &str) -> Vec<Grouped> {
     out
 }
 
-pub fn view(items: &[MediaItem], nav: &Nav) -> Vec<ViewRow> {
+fn queue_view(queue: Option<&crate::queue::Queue>) -> Vec<ViewRow> {
+    let Some(q) = queue else {
+        return vec![ViewRow {
+            kind: RowKind::Header,
+            label: "queue is empty — a adds the selected song".to_string(),
+            detail: String::new(),
+            item_idx: None,
+            queue_idx: None,
+            drill: None,
+        }];
+    };
+    let rows: Vec<ViewRow> = q
+        .items
+        .iter()
+        .enumerate()
+        .map(|(i, it)| {
+            let detail = format!("{} · {}", artist_display(it), album_display(it));
+            ViewRow {
+                kind: RowKind::Song,
+                label: it.title.clone(),
+                detail,
+                item_idx: None,
+                queue_idx: Some(i),
+                drill: None,
+            }
+        })
+        .collect();
+    if rows.is_empty() {
+        return vec![ViewRow {
+            kind: RowKind::Header,
+            label: "queue is empty — a adds the selected song".to_string(),
+            detail: String::new(),
+            item_idx: None,
+            queue_idx: None,
+            drill: None,
+        }];
+    }
+    rows
+}
+
+pub fn view(items: &[MediaItem], nav: &Nav, queue: Option<&crate::queue::Queue>) -> Vec<ViewRow> {
+    if nav.section == Section::Queue {
+        return queue_view(queue);
+    }
     let needle = nav.search.trim().to_lowercase();
     if !needle.is_empty() {
         return search_view(items, &needle);
     }
     match nav.section {
         Section::Songs => song_view(items, nav),
+        Section::Queue => unreachable!("handled above"),
+        Section::Playlists => {
+            // Filled in by the Playlists view (P3); empty until then.
+            Vec::new()
+        }
         Section::Artists => {
             let mut groups = group_by_artist(items, "");
             match nav.artists_sort {
@@ -225,6 +276,7 @@ pub fn view(items: &[MediaItem], nav: &Nav) -> Vec<ViewRow> {
                 label: g.label,
                 detail: format!("{} tracks", g.count),
                 item_idx: None,
+                queue_idx: None,
                 drill: Some(Drill::Artist(g.canonical)),
             }).collect()
         }
@@ -239,6 +291,7 @@ pub fn view(items: &[MediaItem], nav: &Nav) -> Vec<ViewRow> {
                 label: g.label,
                 detail: format!("{} tracks", g.count),
                 item_idx: None,
+                queue_idx: None,
                 drill: Some(Drill::Album(g.canonical)),
             }).collect()
         }
@@ -254,7 +307,7 @@ fn search_view(items: &[MediaItem], needle: &str) -> Vec<ViewRow> {
         scored.sort_by(|(a, sa), (b, sb)| sb.cmp(sa).then(song_title(*a).cmp(&song_title(*b))));
     }
     let song_idxs: Vec<usize> = scored.into_iter().map(|(i, _)| i).collect();
-    rows.push(ViewRow { kind: RowKind::Header, label: format!("songs ({})", song_idxs.len()), detail: String::new(), item_idx: None, drill: None });
+    rows.push(ViewRow { kind: RowKind::Header, label: format!("songs ({})", song_idxs.len()), detail: String::new(), item_idx: None, queue_idx: None, drill: None });
     for i in song_idxs {
         let it = &items[i];
         rows.push(ViewRow {
@@ -262,30 +315,33 @@ fn search_view(items: &[MediaItem], needle: &str) -> Vec<ViewRow> {
             label: it.title.clone(),
             detail: format!("{} · {}", artist_display(it), album_display(it)),
             item_idx: Some(i),
+            queue_idx: None,
             drill: None,
         });
     }
 
     let artists = group_by_artist(items, needle);
-    rows.push(ViewRow { kind: RowKind::Header, label: format!("artists ({})", artists.len()), detail: String::new(), item_idx: None, drill: None });
+    rows.push(ViewRow { kind: RowKind::Header, label: format!("artists ({})", artists.len()), detail: String::new(), item_idx: None, queue_idx: None, drill: None });
     for g in artists {
         rows.push(ViewRow {
             kind: RowKind::Artist,
             label: g.label,
             detail: format!("{} tracks", g.count),
             item_idx: None,
+            queue_idx: None,
             drill: Some(Drill::Artist(g.canonical)),
         });
     }
 
     let albums = group_by_album(items, needle);
-    rows.push(ViewRow { kind: RowKind::Header, label: format!("albums ({})", albums.len()), detail: String::new(), item_idx: None, drill: None });
+    rows.push(ViewRow { kind: RowKind::Header, label: format!("albums ({})", albums.len()), detail: String::new(), item_idx: None, queue_idx: None, drill: None });
     for g in albums {
         rows.push(ViewRow {
             kind: RowKind::Album,
             label: g.label,
             detail: format!("{} tracks", g.count),
             item_idx: None,
+            queue_idx: None,
             drill: Some(Drill::Album(g.canonical)),
         });
     }
@@ -326,6 +382,7 @@ fn song_view(items: &[MediaItem], nav: &Nav) -> Vec<ViewRow> {
             label: "◂ back".to_string(),
             detail: drill_detail(dr),
             item_idx: None,
+            queue_idx: None,
             drill: None,
         });
     }
@@ -336,6 +393,7 @@ fn song_view(items: &[MediaItem], nav: &Nav) -> Vec<ViewRow> {
             label: it.title.clone(),
             detail: format!("{} · {}", artist_display(it), album_display(it)),
             item_idx: Some(i),
+            queue_idx: None,
             drill: None,
         });
     }
@@ -371,7 +429,7 @@ mod tests {
             item("c", "Artist Two", "C", 30),
         ];
         let nav = Nav::default();
-        let rows = view(&items, &nav);
+        let rows = view(&items, &nav, None);
         assert_eq!(rows.len(), 3);
     }
 
@@ -383,12 +441,12 @@ mod tests {
             item("c", "Alpha", "C", 30),
         ];
         let nav = Nav { section: Section::Artists, ..Nav::default() };
-        let rows = view(&items, &nav);
+        let rows = view(&items, &nav, None);
         let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
         assert_eq!(labels, vec!["Alpha", "Zeta"]);
 
         let drill_nav = Nav { section: Section::Songs, drill: Some(Drill::Artist("alpha".to_string())), ..Nav::default() };
-        let drilled = view(&items, &drill_nav);
+        let drilled = view(&items, &drill_nav, None);
         assert_eq!(drilled[0].kind, RowKind::Header);
         assert_eq!(drilled[1].label, "b");
         assert_eq!(drilled[2].label, "c");
@@ -402,8 +460,45 @@ mod tests {
             item("Third", "Z", "Hello Album", 1),
         ];
         let nav = Nav { search: "hello".to_string(), ..Nav::default() };
-        let rows = view(&items, &nav);
+        let rows = view(&items, &nav, None);
         let headers: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Header).map(|r| r.label.as_str()).collect();
         assert_eq!(headers, vec!["songs (3)", "artists (1)", "albums (1)"]);
+    }
+}
+
+#[cfg(test)]
+mod queue_view_tests {
+    use super::*;
+    use crate::models::MediaItem;
+
+    fn item(title: &str, artist: &str, album: &str, dur: i64) -> MediaItem {
+        MediaItem {
+            id: title.to_string(), title: title.to_string(), artist: artist.to_string(),
+            album: album.to_string(), duration_secs: dur, source_type: crate::models::SourceType::Local,
+            file_path: None, art_path: None, music_id: None,
+        }
+    }
+
+    #[test]
+    fn empty_queue_shows_header() {
+        let items = vec![item("a", "x", "y", 1)];
+        let nav = Nav { section: Section::Queue, ..Nav::default() };
+        let rows = view(&items, &nav, None);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].kind, RowKind::Header);
+        assert!(rows[0].label.contains("queue is empty"));
+    }
+
+    #[test]
+    fn queue_lists_items_in_order_with_queue_idx() {
+        let items = vec![item("a", "x", "y", 1), item("b", "x", "y", 2)];
+        let queue = crate::queue::Queue::new(items.clone(), 1);
+        let nav = Nav { section: Section::Queue, ..Nav::default() };
+        let rows = view(&items, &nav, Some(&queue));
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].queue_idx, Some(0));
+        assert_eq!(rows[1].queue_idx, Some(1));
+        assert_eq!(rows[0].label, "a");
+        assert_eq!(rows[1].label, "b");
     }
 }

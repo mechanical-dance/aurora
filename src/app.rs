@@ -123,6 +123,8 @@ pub struct App {
     /// sent to the driver after the next load confirms.
     pub pending_seek: Option<f64>,
     pub queue: Option<crate::queue::Queue>,
+    /// Playlists from the local cache (name-sorted). Loaded on entry to the Playlists section.
+    pub playlists: Vec<crate::db::PlaylistSummary>,
     /// Visualizer toggle: false = show artwork; true = aurora waves.
     /// Defaults to on while playing.
     pub show_visualizer: bool,
@@ -201,6 +203,7 @@ impl App {
             index_config: None,
             quit: false,
             queue: None,
+            playlists: Vec::new(),
             show_visualizer: false,
             list_height: 0,
             volume: 100,
@@ -241,7 +244,7 @@ impl App {
 
     /// Recompute the section view from the items + nav state.
     pub fn rebuild_view(&mut self) {
-        self.view = nav::view(&self.items, &self.nav);
+        self.view = nav::view(&self.items, &self.nav, self.queue.as_ref());
         if self.selected >= self.view.len() {
             self.selected = self.view.len().saturating_sub(1);
         }
@@ -622,7 +625,16 @@ impl App {
         };
         match row.kind {
             RowKind::Song => {
-                if let Some(idx) = row.item_idx {
+                if let Some(qi) = row.queue_idx {
+                    if let Some(q) = self.queue.as_mut() {
+                        if qi < q.items.len() {
+                            let item = q.items[qi].clone();
+                            q.pos = qi;
+                            self.play_item(&item);
+                            self.sync_selection_to_current();
+                        }
+                    }
+                } else if let Some(idx) = row.item_idx {
                     if let Some(item) = self.items.get(idx).cloned() {
                         self.play_item(&item);
                         self.sync_selection_to_current();
@@ -745,8 +757,12 @@ impl App {
     /// Keep the selection on the currently playing track (Song row).
     fn sync_selection_to_current(&mut self) {
         let Some(cur) = self.current.clone() else { return; };
+        let q_ids: Option<Vec<String>> = self.queue.as_ref().map(|q| q.items.iter().map(|i| i.id.clone()).collect());
         if let Some(i) = self.view.iter().position(|r| {
-            r.item_idx.map(|idx| self.items.get(idx).map(|it| it.id == cur.item.id).unwrap_or(false)).unwrap_or(false)
+            r.queue_idx
+                .and_then(|qi| q_ids.as_ref().and_then(|ids| ids.get(qi).cloned()))
+                .map(|id| id == cur.item.id)
+                .unwrap_or_else(|| r.item_idx.map(|idx| self.items.get(idx).map(|it| it.id == cur.item.id).unwrap_or(false)).unwrap_or(false))
         }) {
             self.selected = i;
         }
@@ -1257,6 +1273,7 @@ impl App {
             Section::Songs => self.nav.song_sort.label().to_string(),
             Section::Artists => self.nav.artists_sort.label().to_string(),
             Section::Albums => self.nav.albums_sort.label().to_string(),
+            Section::Playlists | Section::Queue => "queue".to_string(),
         }
     }
 
@@ -1297,6 +1314,8 @@ impl App {
                 Section::Songs => (section.label(), self.items.len()),
                 Section::Artists => (section.label(), self.distinct_artists()),
                 Section::Albums => (section.label(), self.distinct_albums()),
+                Section::Playlists => (section.label(), self.playlists.len()),
+                Section::Queue => (section.label(), self.queue.as_ref().map(|q| q.items.len()).unwrap_or(0)),
             };
             let marker = if active { "▶" } else { "·" };
             let text = format!("{}   {}", label, count);
@@ -1375,6 +1394,8 @@ impl App {
         let end = (start + h).min(rows.len());
 
         let playing_id = self.current.as_ref().map(|c| c.item.id.clone());
+        let queue_pos = self.queue.as_ref().map(|q| q.pos).unwrap_or(0);
+        let queue_items: Option<&Vec<MediaItem>> = self.queue.as_ref().map(|q| &q.items);
         let table_cols = TableCols::from_width(area.width.saturating_sub(2));
         let mut lines: Vec<Line> = Vec::new();
         for (offset, row) in rows[start..end].iter().enumerate() {
@@ -1382,8 +1403,14 @@ impl App {
             let is_selected = idx_in_view == self.selected;
 
             let playing = playing_id.as_ref().map(|pid| {
-                row.item_idx.map(|i| self.items.get(i).map(|it| &it.id == pid).unwrap_or(false)).unwrap_or(false)
+                row.item_idx.map(|i| self.items.get(i).map(|it| &it.id == pid).unwrap_or(false))
+                    .or_else(|| row.queue_idx.and_then(|qi| queue_items.and_then(|qs| qs.get(qi))).map(|it| &it.id == pid))
+                    .unwrap_or(false)
             }).unwrap_or(false);
+            // Items before pos in the queue are dimmed (history).
+            let dimmed = row.queue_idx
+                .map(|qi| qi < queue_pos)
+                .unwrap_or(false);
 
             let (text, style): (String, Style) = match row.kind {
                 RowKind::Header => (
@@ -1397,7 +1424,8 @@ impl App {
                 RowKind::Song => {
                     let marker = if playing { "▶" } else { " " };
                     let cols = &table_cols;
-                    let item = row.item_idx.and_then(|i| self.items.get(i));
+                    let item = row.item_idx.and_then(|i| self.items.get(i))
+                        .or_else(|| row.queue_idx.and_then(|qi| queue_items.and_then(|qs| qs.get(qi))));
                     let (title, artist, album, dur) = match item {
                         Some(it) => (
                             truncate_to_width(&it.title, cols.title),
@@ -1428,8 +1456,10 @@ impl App {
                         text,
                         if playing {
                             Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)
-                        } else {
+                        } else if dimmed {
                             Style::default().fg(crate::theme::color(self.theme.dim))
+                        } else {
+                            Style::default().fg(crate::theme::color(self.theme.bright))
                         },
                     )
                 }
@@ -1443,7 +1473,12 @@ impl App {
             lines.push(Line::from(Span::styled(row_text, style)));
         }
         let total = self.items.len();
-        let title = truncate_to_width(&format!(" library — {} tracks ", total), area.width.saturating_sub(2));
+        let title_text = match self.nav.section {
+            Section::Queue => format!(" queue — {} tracks ", self.queue.as_ref().map(|q| q.items.len()).unwrap_or(0)),
+            Section::Playlists => " playlists ".to_string(),
+            _ => format!(" library — {} tracks ", total),
+        };
+        let title = truncate_to_width(&title_text, area.width.saturating_sub(2));
         let widget = Paragraph::new(lines)
             .block(Block::default().borders(Borders::ALL).title(title).border_style(Style::default().fg(crate::theme::color(self.theme.border))));
         f.render_widget(widget, area);
@@ -1997,6 +2032,7 @@ impl App {
                     Section::Songs => self.nav.song_sort = self.nav.song_sort.next(),
                     Section::Artists => self.nav.artists_sort = self.nav.artists_sort.next(),
                     Section::Albums => self.nav.albums_sort = self.nav.albums_sort.next(),
+                    Section::Playlists | Section::Queue => {}
                 }
                 self.rebuild_view();
                 self.selected = 0;
