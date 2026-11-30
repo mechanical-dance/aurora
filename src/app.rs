@@ -289,9 +289,13 @@ impl App {
         });
     }
 
-    /// True when the stored "apple_indexed_at" is missing or older
-    /// than 24h. Used to skip a fresh Apple re-scan on `i`.
+    /// True when the stored "apple_indexed_at" is missing, older than 24h, or
+    /// Music.app's track count differs from the DB's. Used to skip a fresh
+    /// Apple re-scan on `i`.
     fn apple_scan_stale(&self) -> bool {
+        if let Some(n) = music_track_count() {
+            if n != self.db.count_apple().unwrap_or(0) { return true; }
+        }
         let Some(ts) = self.db.get_meta("apple_indexed_at") else { return true; };
         let Some(epoch) = ts.parse::<u64>().ok() else { return true; };
         let now = std::time::SystemTime::now()
@@ -1835,6 +1839,17 @@ impl TableCols {
         }
         TableCols { title, artist, album }
     }
+}
+
+/// Track count reported by a running Music.app; None if it isn't running
+/// (never launches it) or the query fails.
+fn music_track_count() -> Option<usize> {
+    let running = std::process::Command::new("pgrep").args(["-x", "Music"]).status().ok()?.success();
+    if !running { return None; }
+    let out = std::process::Command::new("osascript")
+        .args(["-l", "JavaScript", "-e", "Application('Music').libraryPlaylists[0].tracks.length"])
+        .output().ok()?;
+    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
 
 fn fmt_secs(s: f64) -> String {

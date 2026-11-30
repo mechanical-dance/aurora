@@ -310,6 +310,12 @@ impl Db {
         Ok(n as usize)
     }
 
+    pub fn count_apple(&self) -> Result<usize> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM media_items WHERE source_type='apple_music'", [], |r| r.get(0))?;
+        Ok(n as usize)
+    }
+
     pub fn count_art(&self) -> Result<usize> {
         let n: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM media_items WHERE art_path IS NOT NULL AND art_path != ''",
