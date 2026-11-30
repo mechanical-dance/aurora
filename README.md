@@ -49,6 +49,7 @@ Helper flags:
 | : | command palette (all actions) |
 | : set-apple-token | store the Apple lyrics token (palette only) |
 | w | save queue as a playlist |
+| B / L / P | collapse / expand sidebar / library / now playing |
 | Q or Ctrl-C | quit |
 
 Media keys — next/previous are handled for local playback (mpv IPC) and
@@ -72,6 +73,9 @@ index_apple_music = true        # scan Apple Music too
 [keys]                          # override any binding; see `aurora --print-config`
 "q" = ["q"]                     # keep / change keys
 "i" = ["F5"]                    # re-bind the re-index key
+
+[theme]                         # backgrounds: "default" (terminal) or "#rrggbb"
+top_bg = "default"             # top bar
 ```
 
 Reload with `r` if the file changes while aurora is running.
