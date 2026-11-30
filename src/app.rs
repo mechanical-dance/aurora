@@ -1578,7 +1578,7 @@ impl App {
             let label = match drill {
                 Drill::Artist(a) => a.as_str(),
                 Drill::Album(a) => a.as_str(),
-                Drill::Playlist(id) => id.as_str(),
+                Drill::Playlist(id) => self.playlists.iter().find(|p| p.id == *id).map(|p| p.name.as_str()).unwrap_or(id.as_str()),
             };
             lines.push(Line::from(Span::styled(truncate_to_width(label, area.width.saturating_sub(2)), Style::default().fg(crate::theme::color(self.theme.bright)))));
         }
