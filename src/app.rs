@@ -1005,6 +1005,9 @@ impl App {
                 if let Some(qi) = row.queue_idx {
                     if let Some(q) = self.queue.as_mut() {
                         if qi < q.items.len() {
+                            let already_current = q.pos == qi
+                                && self.current.as_ref().map(|c| c.item.id == q.items[qi].id).unwrap_or(false);
+                            if already_current { return; }
                             let item = q.items[qi].clone();
                             q.pos = qi;
                             self.play_item(&item);
@@ -2856,6 +2859,7 @@ impl App {
                     self.nav.section = self.nav.section.prev();
                     self.rebuild_view();
                     self.selected = 0;
+                    if self.nav.section == Section::Queue { self.sync_selection_to_current(); }
                 }
             }
             Action::Right => {
@@ -2867,6 +2871,7 @@ impl App {
                     self.nav.drill = None;
                     self.rebuild_view();
                     self.selected = 0;
+                    if self.nav.section == Section::Queue { self.sync_selection_to_current(); }
                 }
             }
             Action::Play => self.play_selected(),
@@ -3198,6 +3203,26 @@ mod tests {
         for cmd in cmds {
             assert!(!matches!(cmd, crate::player::Command::SetVolume(_) | crate::player::Command::SetMute(_)), "confirm sent {:?}; expected no SetVolume/SetMute", cmd);
         }
+    }
+
+    #[test]
+    fn play_selected_on_current_queue_row_does_nothing() {
+        let item = apple_item();
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, item.clone());
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(vec![item.clone()], 0));
+        app.current = Some(CurrentPlay { item: item.clone(), paused: false, resume_from: None });
+        app.nav.section = Section::Queue;
+        app.rebuild_view();
+        assert_eq!(app.view[app.selected].queue_idx, Some(0));
+        app.play_selected();
+        let mut cmds = Vec::new();
+        while let Ok(cmd) = cmd_rx.try_recv() { cmds.push(cmd); }
+        assert!(cmds.is_empty(), "expected no commands, sent: {:?}", cmds);
+        assert_eq!(app.current.as_ref().unwrap().item.id, item.id);
     }
 
     #[test]
