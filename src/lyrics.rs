@@ -121,7 +121,7 @@ fn load_apple(item: &MediaItem, db_path: &std::path::Path) -> (Option<Lyrics>, O
                 amp_token = Some(fresh);
             }
             Err(_) => {
-                return (None, Some("apple token expired — :set-apple-token".to_string()));
+                return (None, Some("apple token expired — : set-apple-token".to_string()));
             }
         }
     }
@@ -172,11 +172,11 @@ fn load_apple(item: &MediaItem, db_path: &std::path::Path) -> (Option<Lyrics>, O
                                     continue 'attempt;
                                 }
                                 Err(_) => {
-                                    return (None, Some("apple token expired — :set-apple-token".to_string()));
+                                    return (None, Some("apple token expired — : set-apple-token".to_string()));
                                 }
                             }
                         }
-                        return (None, Some("apple token expired — :set-apple-token".to_string()));
+                        return (None, Some("apple token expired — : set-apple-token".to_string()));
                     }
                     code => {
                         last_outcome = Some(format!("HTTP {}", code));

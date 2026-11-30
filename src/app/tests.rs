@@ -422,3 +422,58 @@ fn album_done_lands_in_items_and_db() {
     let item_in_db = row.iter().find(|i| i.music_id.as_deref() == Some("5818CD3F0E2640D4")).unwrap();
     assert_eq!(item_in_db.catalog_id.as_deref(), Some("song-1"));
 }
+
+    #[test]
+    fn spawn_catalog_pass_keeps_inflight_receiver() {
+        use crate::catalog::CatalogMsg;
+        let (mut db, path) = test_db();
+        let item = apple_item();
+        db.upsert_media(&item).unwrap();
+        let mut app = test_app(db, path, item);
+        let (tx, rx) = std::sync::mpsc::channel::<CatalogMsg>();
+        app.catalog_rx = Some(rx);
+        app.spawn_catalog_pass();
+        assert!(app.catalog_rx.is_some(), "in-flight receiver must not be replaced");
+        let _ = tx.send(CatalogMsg::Status("catalog ids: still working".to_string()));
+        app.poll_messages();
+        assert_eq!(app.index_status, "catalog ids: still working");
+    }
+
+    #[test]
+    fn lyrics_non_token_status_does_not_use_token_slot() {
+        let (db, path) = test_db();
+        let item = local_item("song", 100);
+        let id = item.id.clone();
+        let mut app = test_app(db, path, item.clone());
+        app.current = Some(CurrentPlay { item: item.clone(), paused: true, resume_from: None });
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.lyrics_rx = Some(rx);
+        let status_before = app.status.clone();
+        let _ = tx.send((id.clone(), None, Some("no lyrics for this song".to_string())));
+        app.poll_messages();
+        assert_eq!(app.lyrics_status.get(&id).map(String::as_str), Some("no lyrics for this song"));
+        assert!(!app.apple_token_hint_shown);
+        assert_eq!(app.status, status_before);
+        let (tx2, rx2) = std::sync::mpsc::channel();
+        app.lyrics_rx = Some(rx2);
+        let _ = tx2.send((id.clone(), None, Some("apple token expired — : set-apple-token".to_string())));
+        app.poll_messages();
+        assert_eq!(app.status, "apple token expired — : set-apple-token");
+        assert!(app.apple_token_hint_shown);
+    }
+
+    #[test]
+    fn drop_token_lyrics_status_removes_only_token_entries() {
+        let (db, path) = test_db();
+        let item = apple_item();
+        let mut app = test_app(db, path, item);
+        app.lyrics_cache.insert("a".to_string(), None);
+        app.lyrics_cache.insert("b".to_string(), None);
+        app.lyrics_status.insert("a".to_string(), ": set-apple-token".to_string());
+        app.lyrics_status.insert("b".to_string(), "no lyrics for this song".to_string());
+        app.drop_token_lyrics_status();
+        assert!(!app.lyrics_cache.contains_key("a"));
+        assert!(!app.lyrics_status.contains_key("a"));
+        assert!(app.lyrics_cache.contains_key("b"));
+        assert_eq!(app.lyrics_status.get("b").map(String::as_str), Some("no lyrics for this song"));
+    }

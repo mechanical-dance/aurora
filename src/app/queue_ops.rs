@@ -184,6 +184,23 @@ impl App {
         };
     }
 
+    /// Drop cached lyrics and stale status lines for every song whose status
+    /// line names a missing token, plus the current track as today.
+    pub(super) fn drop_token_lyrics_status(&mut self) {
+        let mut ids: Vec<String> = self.lyrics_status.iter()
+            .filter(|(_, line)| line.contains("set-apple-token"))
+            .map(|(id, _)| id.clone())
+            .collect();
+        if let Some(c) = self.current.as_ref() {
+            let id = c.item.id.clone();
+            if !ids.contains(&id) { ids.push(id); }
+        }
+        for id in ids {
+            self.lyrics_cache.remove(&id);
+            self.lyrics_status.remove(&id);
+        }
+    }
+
     /// Save the media-user-token in the macOS Keychain, then re-check the
     /// current track's lyrics.
     pub(super) fn save_apple_token(&mut self, text: String) {
@@ -199,9 +216,8 @@ impl App {
                 // Match untried rows now that a token exists.
                 self.spawn_catalog_pass();
                 // Refresh the current track's lyrics now that a token exists.
-                let id = self.current.as_ref().map(|c| c.item.id.clone());
-                if let Some(id) = id {
-                    self.lyrics_cache.remove(&id);
+                self.drop_token_lyrics_status();
+                if self.current.is_some() {
                     self.lyrics = None;
                 }
                 self.ensure_lyrics();

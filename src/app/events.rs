@@ -312,7 +312,7 @@ impl App {
                 match status {
                     Some(line) => {
                         self.lyrics_status.insert(id.clone(), line.clone());
-                        if !self.apple_token_hint_shown {
+                        if line.contains("set-apple-token") && !self.apple_token_hint_shown {
                             self.apple_token_hint_shown = true;
                             self.status = line;
                             self.needs_draw = true;
