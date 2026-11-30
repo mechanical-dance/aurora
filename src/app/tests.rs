@@ -395,3 +395,30 @@ fn art_hidden_while_fade_overlay_is_up() {
     assert!(!text.contains("\x1b_Ga=p"), "overlay up must not re-place the image:\n{text:?}");
     assert!(app.kitty_placed.is_none(), "placed image is dropped while the overlay is up");
 }
+
+#[test]
+fn album_done_lands_in_items_and_db() {
+    use crate::catalog::CatalogMsg;
+    let (mut db, path) = test_db();
+    let item = apple_item();
+    let id = item.id.clone();
+    db.upsert_media(&item).unwrap();
+    let mut app = test_app(db, path.clone(), item);
+    let (tx, rx) = std::sync::mpsc::channel::<CatalogMsg>();
+    app.catalog_rx = Some(rx);
+    let _ = tx.send(CatalogMsg::AlbumDone {
+        catalog_id: "album-1".to_string(),
+        assignments: vec![(id.clone(), "song-1".to_string())],
+    });
+    app.poll_messages();
+
+    let it = app.items.iter().find(|i| i.id == id).unwrap();
+    assert_eq!(it.catalog_id.as_deref(), Some("song-1"));
+
+    // Db::open dedupes apple rows by music_id (legacy id "apple:t|a" becomes "apple:<music_id>"),
+    // so read back by music_id, not id.
+    let db2 = Db::open(&path).unwrap();
+    let row = db2.list("").unwrap();
+    let item_in_db = row.iter().find(|i| i.music_id.as_deref() == Some("5818CD3F0E2640D4")).unwrap();
+    assert_eq!(item_in_db.catalog_id.as_deref(), Some("song-1"));
+}

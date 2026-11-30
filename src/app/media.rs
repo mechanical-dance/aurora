@@ -53,7 +53,7 @@ impl App {
     /// F5: one album-level lookup per album that still has a track with
     /// `catalog_id` NULL, then a per-track match against the album's track
     /// list. Resumable (only NULL rows); force resets "" to NULL first.
-    pub(super) fn spawn_catalog_pass(&mut self) {
+    pub fn spawn_catalog_pass(&mut self) {
         let rows = match self.db.untried_catalog_rows() {
             Ok(r) => r,
             Err(e) => { self.index_status = format!("catalog ids: {}", e); return; }

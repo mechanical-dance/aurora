@@ -189,13 +189,15 @@ impl App {
     pub(super) fn save_apple_token(&mut self, text: String) {
         let token = text.trim().to_string();
         if token.is_empty() {
-            self.status = "token required".to_string();
+            self.show_fade("token required".to_string());
             return;
         }
         match crate::catalog::set_apple_token(&token) {
             Ok(()) => {
                 self.has_apple_token = true;
                 self.show_fade("apple token saved".to_string());
+                // Match untried rows now that a token exists.
+                self.spawn_catalog_pass();
                 // Refresh the current track's lyrics now that a token exists.
                 let id = self.current.as_ref().map(|c| c.item.id.clone());
                 if let Some(id) = id {
@@ -205,7 +207,7 @@ impl App {
                 self.ensure_lyrics();
             }
             Err(e) => {
-                self.status = format!("token save failed: {}", e);
+                self.show_fade(format!("token save failed: {}", e));
             }
         }
     }

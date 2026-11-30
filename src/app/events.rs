@@ -1,6 +1,14 @@
 //! Events: Apple sync, message polling, auto-advance.
 use super::*;
 
+/// Parse the pass's "catalog ids: albums N/M" progress line into
+/// (done, total) for the lyrics pane.
+fn parse_catalog_progress(s: &str) -> Option<(usize, usize)> {
+    let rest = s.strip_prefix("catalog ids: albums ")?;
+    let (done, total) = rest.split_once('/')?;
+    Some((done.parse().ok()?, total.parse().ok()?))
+}
+
 impl App {
     /// First Apple watcher tick after a load confirms playback; later
     /// ticks update the clock like a hard sync.
@@ -257,7 +265,13 @@ impl App {
             loop {
                 match rx.try_recv() {
                     Ok(msg) => match msg {
-                        CatalogMsg::Status(s) => { self.index_status = s; self.needs_draw = true; }
+                        CatalogMsg::Status(s) => {
+                            self.index_status = s.clone();
+                            if let Some((d, t)) = parse_catalog_progress(&s) {
+                                self.catalog_progress = Some((d, t));
+                            }
+                            self.needs_draw = true;
+                        }
                         CatalogMsg::Token(t) => { let _ = self.db.set_meta("amp_token", &t); }
                         CatalogMsg::AlbumDone { catalog_id, assignments } => {
                             for (item_id, cid) in &assignments {
@@ -275,6 +289,7 @@ impl App {
                                     if c.item.id == *item_id { c.item.catalog_id = cid_opt.clone(); }
                                 }
                                 self.lyrics_cache.remove(item_id);
+                                self.lyrics_status.remove(item_id);
                                 if self.current.as_ref().map(|c| c.item.id.as_str()) == Some(item_id.as_str()) {
                                     self.lyrics = None;
                                 }
@@ -283,7 +298,7 @@ impl App {
                         }
                     },
                     Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => { self.catalog_rx = None; break; }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => { self.catalog_rx = None; self.catalog_progress = None; break; }
                 }
             }
         }
@@ -293,12 +308,17 @@ impl App {
             if let Ok((id, lyrics, status)) = rx.try_recv() {
                 self.lyrics_rx = None;
                 self.lyrics_cache.insert(id.clone(), lyrics.clone());
-                if let Some(line) = status {
-                    if !self.apple_token_hint_shown {
-                        self.apple_token_hint_shown = true;
-                        self.status = line;
-                        self.needs_draw = true;
+                self.record("lyrics", &format!("{}: {:?}", id, status));
+                match status {
+                    Some(line) => {
+                        self.lyrics_status.insert(id.clone(), line.clone());
+                        if !self.apple_token_hint_shown {
+                            self.apple_token_hint_shown = true;
+                            self.status = line;
+                            self.needs_draw = true;
+                        }
                     }
+                    None => { self.lyrics_status.remove(&id); }
                 }
                 if self.current.as_ref().map(|c| c.item.id.clone()).as_deref() == Some(id.as_str()) {
                     self.lyrics = lyrics;

@@ -140,6 +140,13 @@ pub struct App {
     pub lyrics_last_id: Option<String>,
     /// In-flight lyrics load.
     pub lyrics_rx: Option<Receiver<LyricsMsg>>,
+    /// Per-item-id status from the last fetch (e.g. "no lyrics for this
+    /// song", "lyrics request failed: HTTP 500"). Rendered in the lyrics
+    /// pane when the track has no lyrics.
+    pub lyrics_status: std::collections::HashMap<String, String>,
+    /// Progress from the catalog pass (albums done / albums total), parsed
+    /// from the pass's status lines. None when the pass hasn't started.
+    pub catalog_progress: Option<(usize, usize)>,
     pub prefetch_rx: Option<std::sync::mpsc::Receiver<String>>,
     pub prefetch_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub catalog_rx: Option<std::sync::mpsc::Receiver<CatalogMsg>>,
@@ -291,6 +298,8 @@ impl App {
             lyrics_scroll_max: 0,
             lyrics_last_id: None,
             lyrics_rx: None,
+            lyrics_status: std::collections::HashMap::new(),
+            catalog_progress: None,
             prefetch_rx: None,
             prefetch_cancel: None,
             catalog_rx: None,

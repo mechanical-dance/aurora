@@ -555,6 +555,37 @@ impl App {
     }
 
 
+    /// The empty-state line for the lyrics pane. The pane never stays
+    /// silent: every state says why the lyrics are missing.
+    fn lyrics_empty_message(&self, item: &MediaItem, fetching: bool) -> String {
+        // In-flight fetch.
+        if fetching {
+            return "fetching lyrics…".to_string();
+        }
+        // No token stored → the no-token hint (fix 2), Apple Music only.
+        if !self.has_apple_token && item.source_type == SourceType::AppleMusic {
+            return "no apple lyrics token — : set-apple-token".to_string();
+        }
+        if item.source_type == SourceType::AppleMusic {
+            match item.catalog_id.as_deref() {
+                None => {
+                    // Never tried (or the pass died): say so, with the counter.
+                    return match self.catalog_progress {
+                        Some((done, total)) => format!("matching apple catalog ids… ({done}/{total} albums)"),
+                        None => "matching apple catalog ids…".to_string(),
+                    };
+                }
+                Some("") => return "no apple catalog match for this song".to_string(),
+                Some(_) => {}
+            }
+        }
+        // Per-item status from the last fetch.
+        if let Some(line) = self.lyrics_status.get(&item.id) {
+            return line.clone();
+        }
+        "no lyrics for this song".to_string()
+    }
+
     /// Animated aurora ribbons in the art pane: a living gradient sweep with
     /// faint twinkling stars. Frozen and dim while paused.
     pub(super) fn draw_lyrics(&mut self, f: &mut Frame, area: Rect) {
@@ -574,30 +605,17 @@ impl App {
             f.render_widget(msg, inner);
             return;
         };
-        let Some(lyrics) = self.lyrics.as_ref() else {
-            let msg = if !self.has_apple_token
-                && cur.item.source_type == SourceType::AppleMusic
-            {
-                "no apple lyrics token — : set-apple-token"
-            } else {
-                "no lyrics"
-            };
-            let msg = Paragraph::new(msg).style(Style::default().fg(crate::theme::color(self.theme.dim)));
+        if self.lyrics.is_none() {
+            let line = self.lyrics_empty_message(&cur.item, self.lyrics_rx.is_some());
+            let msg = Paragraph::new(line).style(Style::default().fg(crate::theme::color(self.theme.dim)));
             f.render_widget(msg, inner);
             return;
-        };
-        let _ = cur;
+        }
+        let Some(lyrics) = self.lyrics.as_ref() else { return; };
         match lyrics {
             Lyrics::Synced(lines) => {
                 if lines.is_empty() {
-                    let msg = if !self.has_apple_token
-                        && cur.item.source_type == SourceType::AppleMusic
-                    {
-                        "no apple lyrics token — : set-apple-token"
-                    } else {
-                        "no lyrics"
-                    };
-                    let msg = Paragraph::new(msg).style(Style::default().fg(crate::theme::color(self.theme.dim)));
+                    let msg = Paragraph::new("no lyrics for this song").style(Style::default().fg(crate::theme::color(self.theme.dim)));
                     f.render_widget(msg, inner);
                     return;
                 }

@@ -24,7 +24,8 @@ pub type LyricsMsg = (String, Option<Lyrics>, Option<String>);
 
 /// Spawn a background thread; the receiver yields
 /// `(item_id, Option<Lyrics>, Option<status_line>)`. `status_line` is a
-/// one-line message to show once (e.g. "apple token expired"), or None.
+/// one-line message naming why no lyrics were found (the pane shows it
+/// verbatim); it is None only when lyrics were found.
 pub fn spawn_load(
     item: MediaItem,
     db_path: PathBuf,
@@ -38,60 +39,72 @@ pub fn spawn_load(
     rx
 }
 
-/// Synchronous load. Called off the UI thread by [`spawn_load`].
+/// Synchronous load. Called off the UI thread by [`spawn_load`]. Every
+/// exit returns a status line; a load that yields no lyrics always carries
+/// one (the lyrics pane renders it verbatim).
 pub fn load(item: &MediaItem, db_path: &std::path::Path) -> (Option<Lyrics>, Option<String>) {
     match item.source_type {
-        SourceType::Local => (load_local(item), None),
+        SourceType::Local => load_local(item),
         SourceType::AppleMusic => load_apple(item, db_path),
     }
 }
 
-fn load_local(item: &MediaItem) -> Option<Lyrics> {
-    let path = item.file_path.as_ref()?;
+fn load_local(item: &MediaItem) -> (Option<Lyrics>, Option<String>) {
+    let path = match item.file_path.as_ref() {
+        Some(p) => p,
+        None => return (None, Some("no lyrics for this song".to_string())),
+    };
     // Same stem as the audio file, .lrc extension.
     let mut lrc_path = path.clone();
     lrc_path.set_extension("lrc");
     if let Ok(text) = std::fs::read_to_string(&lrc_path) {
         let parsed = parse_lrc(&text);
         if !parsed.is_empty() {
-            return Some(Lyrics::Synced(parsed));
+            return (Some(Lyrics::Synced(parsed)), None);
         }
         // .lrc with no timestamps at all: keep the text as plain lyrics.
         let trimmed = text.trim().to_string();
         if !trimmed.is_empty() {
-            return Some(Lyrics::Plain(trimmed));
+            return (Some(Lyrics::Plain(trimmed)), None);
         }
     }
-    embedded_lyrics(path).and_then(|t| {
+    if let Some(t) = embedded_lyrics(path) {
         let parsed = parse_lrc(&t);
         if !parsed.is_empty() {
-            Some(Lyrics::Synced(parsed))
-        } else {
-            let t = t.trim().to_string();
-            if t.is_empty() { None } else { Some(Lyrics::Plain(t)) }
+            return (Some(Lyrics::Synced(parsed)), None);
         }
-    })
+        let trimmed = t.trim().to_string();
+        if !trimmed.is_empty() {
+            return (Some(Lyrics::Plain(trimmed)), None);
+        }
+    }
+    (None, Some("no lyrics for this song".to_string()))
 }
 
 /// Apple lyrics via the signed-in web-player API.
 ///
-/// Returns `(lyrics, status_line)`: `status_line` is Some only for the
-/// "token missing"/"token expired" cases (shown once per run).
+/// Returns `(lyrics, status_line)`; `status_line` is Some whenever no
+/// lyrics come back (the pane shows it verbatim), None only when lyrics
+/// were found.
 fn load_apple(item: &MediaItem, db_path: &std::path::Path) -> (Option<Lyrics>, Option<String>) {
     let cid = item.catalog_id.as_deref().unwrap_or("").trim();
     if cid.is_empty() {
-        return (None, None);
+        return (None, Some("matching apple catalog ids…".to_string()));
     }
 
     // Cached raw TTML: parse at load, never re-fetch.
     if let Ok(db) = crate::db::Db::open(db_path) {
         if let Some(cached) = db.get_lyrics_ttml(&item.id) {
-            return (plain_or_none(parse_ttml(&cached)), None);
+            let lyrics = plain_or_none(parse_ttml(&cached));
+            if let Some(l) = lyrics {
+                return (Some(l), None);
+            }
+            return (None, Some("no lyrics for this song".to_string()));
         }
     }
 
     let Some(token) = catalog::apple_token() else {
-        return (None, Some(":set-apple-token to enable apple lyrics".to_string()));
+        return (None, Some(": set-apple-token".to_string()));
     };
 
     // Bearer is the web-player token (meta `amp_token`); the Keychain token
@@ -122,6 +135,7 @@ fn load_apple(item: &MediaItem, db_path: &std::path::Path) -> (Option<Lyrics>, O
     let mut ttml: String = String::new();
     let mut got = false;
     let mut retried = false;
+    let mut last_outcome: Option<String> = None;
 
     'attempt: loop {
         let headers: Vec<(&str, String)> = vec![
@@ -133,41 +147,54 @@ fn load_apple(item: &MediaItem, db_path: &std::path::Path) -> (Option<Lyrics>, O
         ];
         let headers_ref: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
         for (url, src) in &urls {
-            let Ok(result) = catalog::curl_get_full(url, &headers_ref) else { continue };
-            match result.status {
-                200 => {
-                    source = src;
-                    ttml = extract_ttml(&result.body);
-                    got = true;
-                    break;
-                }
-                404 => continue, // fall back to the other endpoint
-                401 | 403 => {
-                    if !retried {
-                        retried = true;
-                        match catalog::fetch_amp_token() {
-                            Ok(fresh) => {
-                                if let Ok(mut db) = crate::db::Db::open(db_path) {
-                                    let _ = db.set_meta("amp_token", &fresh);
+            let result = catalog::curl_get_full(url, &headers_ref);
+            match result {
+                Ok(result) => match result.status {
+                    200 => {
+                        source = src;
+                        ttml = extract_ttml(&result.body);
+                        got = true;
+                        break;
+                    }
+                    404 => {
+                        last_outcome = Some("HTTP 404".to_string());
+                        continue; // fall back to the other endpoint
+                    }
+                    401 | 403 => {
+                        if !retried {
+                            retried = true;
+                            match catalog::fetch_amp_token() {
+                                Ok(fresh) => {
+                                    if let Ok(mut db) = crate::db::Db::open(db_path) {
+                                        let _ = db.set_meta("amp_token", &fresh);
+                                    }
+                                    amp_token = Some(fresh);
+                                    continue 'attempt;
                                 }
-                                amp_token = Some(fresh);
-                                continue 'attempt;
-                            }
-                            Err(_) => {
-                                return (None, Some("apple token expired — :set-apple-token".to_string()));
+                                Err(_) => {
+                                    return (None, Some("apple token expired — :set-apple-token".to_string()));
+                                }
                             }
                         }
+                        return (None, Some("apple token expired — :set-apple-token".to_string()));
                     }
-                    return (None, Some("apple token expired — :set-apple-token".to_string()));
+                    code => {
+                        last_outcome = Some(format!("HTTP {}", code));
+                        continue;
+                    }
+                },
+                Err(e) => {
+                    last_outcome = Some(format!("curl error: {:#}", e));
+                    continue;
                 }
-                _ => continue,
             }
         }
         break;
     }
 
     if !got {
-        return (None, None);
+        let why = last_outcome.unwrap_or_else(|| "unknown error".to_string());
+        return (None, Some(format!("lyrics request failed: {}", why)));
     }
 
     let lyrics = parse_ttml(&ttml);
@@ -179,7 +206,10 @@ fn load_apple(item: &MediaItem, db_path: &std::path::Path) -> (Option<Lyrics>, O
             .unwrap_or(0);
         let _ = db.set_lyrics_ttml(&item.id, source, &ttml, now);
     }
-    (plain_or_none(lyrics), None)
+    match plain_or_none(lyrics) {
+        Some(l) => (Some(l), None),
+        None => (None, Some("no lyrics for this song".to_string())),
+    }
 }
 
 /// An empty `Lyrics::Plain` is treated as no lyrics (the pane would render

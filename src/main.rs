@@ -619,6 +619,9 @@ fn main() -> Result<()> {
     app.has_apple_token = catalog::apple_token().is_some();
     app.ensure_apple_ids_fresh();
     app.record("session", "start");
+    // Catalog pass: rows with no catalog id yet get matched in the
+    // background, whether or not the index is running.
+    app.spawn_catalog_pass();
     app.index_config = Some((
         cfg.local_dirs.clone(),
         cfg.exclude_dirs.clone(),
