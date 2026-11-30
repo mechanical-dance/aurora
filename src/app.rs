@@ -184,6 +184,10 @@ pub struct App {
     pending_confirm_attempts: u8,
     /// Last state reported by the Apple watcher (e.g. "playing", "stopped").
     last_watcher_state: Option<String>,
+    /// When the current Apple track first reached `pos >= dur - 0.4`; used to
+    /// distinguish "stuck at the end" from "at the end" (estimated_position
+    /// is capped at the duration).
+    apple_end_since: Option<std::time::Instant>,
     /// Pid list of the queue window last mirrored into Music.app's
     /// `aurora queue` playlist. Re-sync only when the current item's pid
     /// is missing or near the window's end, or the window itself changed.
@@ -285,6 +289,7 @@ impl App {
             player_dead: false,
             pending_confirm_attempts: 0,
             last_watcher_state: None,
+            apple_end_since: None,
             mirror_sync_key: None,
             locked: false,
             last_input: std::time::Instant::now(),
@@ -829,6 +834,7 @@ impl App {
         }
         self.pending_load = Some(item.clone());
         self.pending_eof = false;
+        self.apple_end_since = None;
         self.pending_confirm_attempts = 0;
         self.pending_snapshot = false;
         self.clear_current_belief();
@@ -1209,23 +1215,8 @@ impl App {
         let next = self.queue.as_mut().and_then(|q| q.next().cloned());
         match next {
             Some(item) => {
-                // Spec M3: Music.app advances by itself through the
-                // mirrored window — don't play the track; the AppleState
-                // branch follows it instead. Keep that only while Music.app
-                // is actually advancing: if the watcher reports `stopped`
-                // or the current track sits at its end, aurora plays it.
-                if item.source_type == SourceType::AppleMusic {
-                    let pid = item.music_id.clone().unwrap_or_default();
-                    if !pid.is_empty() && self.mirrored_window_pids().contains(&pid) {
-                        let watcher_stopped = self.last_watcher_state.as_deref() == Some("stopped");
-                        let dur = self.clock.duration();
-                        let pos = self.clock.estimated_position();
-                        let at_end = dur > 0.0 && pos >= dur - 0.4;
-                        if !watcher_stopped && !at_end {
-                            return;
-                        }
-                    }
-                }
+                // The mirrored-window skip is decided by the caller
+                // (auto_advance_if_needed); auto_next always plays the next.
                 self.play_item(&item);
                 self.sync_selection_to_current();
             }
@@ -1418,6 +1409,7 @@ impl App {
                         self.clock.hard_sync(position, duration);
                         self.clock.set_running(!paused);
                         self.sync_selection_to_current();
+                        self.apple_end_since = None;
                         self.record("follow", &format!("{} ({})", item.title, new_id));
                         self.status = format!("playing: {}", item.title);
                         self.needs_draw = true;
@@ -1457,6 +1449,7 @@ impl App {
                 self.current = Some(CurrentPlay { item: item.clone(), paused, resume_from: None });
                 self.clock.on_load(position, duration);
                 self.sync_selection_to_current();
+                self.apple_end_since = None;
                 self.record("follow", &format!("adopt: {} ({})", item.title, new_id));
                 self.status = format!("playing: {}", item.title);
                 self.needs_draw = true;
@@ -1645,6 +1638,31 @@ impl App {
         let (dur, pos) = (self.clock.duration(), self.clock.estimated_position());
         if paused || dur <= 0.0 { return; }
         if pos >= dur - 0.4 {
+            // Distinguish "stuck at the end" from "at the end": estimated_position
+            // is capped at the duration, so track when we first reached the end.
+            if self.apple_end_since.is_none() {
+                self.apple_end_since = Some(std::time::Instant::now());
+            }
+            let next = self.queue.as_ref().and_then(|q| q.peek_next().cloned());
+            if let Some(item) = next {
+                if item.source_type == SourceType::AppleMusic {
+                    let pid = item.music_id.clone().unwrap_or_default();
+                    if !pid.is_empty() && self.mirrored_window_pids().contains(&pid) {
+                        // Music.app advances on its own through the mirrored
+                        // window — don't play the track; the AppleState
+                        // branch follows it instead. Play only when the
+                        // watcher reports `stopped` or the track has sat at
+                        // its end for >= 3 s (stuck).
+                        let watcher_stopped = self.last_watcher_state.as_deref() == Some("stopped");
+                        let stuck = self.apple_end_since
+                            .map(|t| t.elapsed() >= std::time::Duration::from_secs(3))
+                            .unwrap_or(false);
+                        if !watcher_stopped && !stuck {
+                            return;
+                        }
+                    }
+                }
+            }
             // Avoid double auto-advance: auto_next will reset the clock.
             self.auto_next();
         }
@@ -2646,6 +2664,7 @@ impl App {
         self.lyrics_scroll_max = 0;
         self.lyrics_last_id = None;
         self.last_watcher_state = None;
+        self.apple_end_since = None;
         self.pending_eof = false;
     }
 
@@ -3374,6 +3393,59 @@ mod tests {
         // sends are suppressed while the thread is dead
         app.play_item(&item);
         assert_eq!(app.status, "player thread stopped");
+    }
+
+    #[test]
+    fn apple_end_of_track_waits_for_music_app_advance() {
+        let current = apple_item();
+        let mut next_item = apple_item();
+        next_item.id = "next-id".to_string();
+        next_item.title = "next".to_string();
+        next_item.music_id = Some("NEXT-PID".to_string());
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, current.clone());
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(vec![current.clone(), next_item.clone()], 0));
+        app.current = Some(CurrentPlay { item: current.clone(), paused: false, resume_from: None });
+        app.clock.hard_sync(179.9, 180.0);
+        // Apple current at its end, Apple next in the mirrored window: no
+        // QueueSync/LoadInQueue — Music.app advances on its own.
+        app.auto_advance_if_needed();
+        let cmds: Vec<_> = cmd_rx.try_iter().collect();
+        assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::QueueSync(_) | crate::player::Command::LoadInQueue(_))),
+            "expected no QueueSync/LoadInQueue, sent: {:?}", cmds);
+        // Watcher reports stopped: aurora must play the next track.
+        app.last_watcher_state = Some("stopped".to_string());
+        app.auto_advance_if_needed();
+        let cmds: Vec<_> = cmd_rx.try_iter().collect();
+        assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::QueueSync(_))),
+            "expected QueueSync, sent: {:?}", cmds);
+        assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::LoadInQueue(_))),
+            "expected LoadInQueue, sent: {:?}", cmds);
+    }
+
+    #[test]
+    fn apple_end_of_track_stuck_plays_after_3s() {
+        let current = apple_item();
+        let mut next_item = apple_item();
+        next_item.id = "next-id".to_string();
+        next_item.title = "next".to_string();
+        next_item.music_id = Some("NEXT-PID".to_string());
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, current.clone());
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(vec![current.clone(), next_item.clone()], 0));
+        app.current = Some(CurrentPlay { item: current.clone(), paused: false, resume_from: None });
+        app.clock.hard_sync(179.9, 180.0);
+        app.apple_end_since = Some(std::time::Instant::now() - std::time::Duration::from_secs(3));
+        app.auto_advance_if_needed();
+        let cmds: Vec<_> = cmd_rx.try_iter().collect();
+        assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::LoadInQueue(_))),
+            "expected LoadInQueue, sent: {:?}", cmds);
     }
 
     #[test]

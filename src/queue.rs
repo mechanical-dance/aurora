@@ -59,6 +59,26 @@ impl Queue {
         self.items.get(self.pos)
     }
 
+    /// Peek at the next track without mutating the queue (same repeat/shuffle
+    /// logic as `next`). Returns None when the queue is exhausted with
+    /// repeat=Off.
+    pub fn peek_next(&self) -> Option<&MediaItem> {
+        if self.items.is_empty() { return None; }
+        if self.repeat == RepeatMode::One {
+            // Replay the same track.
+            return self.current();
+        }
+        if self.pos + 1 >= self.items.len() {
+            if self.repeat == RepeatMode::All {
+                return self.items.first();
+            } else {
+                return None;
+            }
+        } else {
+            return self.items.get(self.pos + 1);
+        }
+    }
+
     /// Advance to the next track. Returns the new current item (or None when
     /// the queue is exhausted with repeat=Off).
     pub fn next(&mut self) -> Option<&MediaItem> {
