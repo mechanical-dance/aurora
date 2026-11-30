@@ -74,10 +74,11 @@ impl NameOnlySort {
 pub enum Drill {
     Artist(String), // canonical artist (lowercase, trimmed)
     Album(String),  // canonical album (lowercase, trimmed)
+    Playlist(String), // playlist id
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RowKind { Header, Song, Artist, Album }
+pub enum RowKind { Header, Song, Artist, Album, Playlist }
 
 #[derive(Debug, Clone)]
 pub struct ViewRow {
@@ -250,9 +251,18 @@ fn queue_view(queue: Option<&crate::queue::Queue>) -> Vec<ViewRow> {
     rows
 }
 
-pub fn view(items: &[MediaItem], nav: &Nav, queue: Option<&crate::queue::Queue>) -> Vec<ViewRow> {
+pub fn view(
+    items: &[MediaItem],
+    nav: &Nav,
+    queue: Option<&crate::queue::Queue>,
+    playlists: &[crate::db::PlaylistSummary],
+    playlist_items: &std::collections::HashMap<String, Vec<String>>,
+) -> Vec<ViewRow> {
     if nav.section == Section::Queue {
         return queue_view(queue);
+    }
+    if nav.section == Section::Playlists {
+        return playlist_view(items, nav, playlists, playlist_items);
     }
     let needle = nav.search.trim().to_lowercase();
     if !needle.is_empty() {
@@ -261,10 +271,7 @@ pub fn view(items: &[MediaItem], nav: &Nav, queue: Option<&crate::queue::Queue>)
     match nav.section {
         Section::Songs => song_view(items, nav),
         Section::Queue => unreachable!("handled above"),
-        Section::Playlists => {
-            // Filled in by the Playlists view (P3); empty until then.
-            Vec::new()
-        }
+        Section::Playlists => unreachable!("handled above"),
         Section::Artists => {
             let mut groups = group_by_artist(items, "");
             match nav.artists_sort {
@@ -375,6 +382,7 @@ fn song_view(items: &[MediaItem], nav: &Nav) -> Vec<ViewRow> {
         let name = match dr {
             Drill::Artist(a) => a,
             Drill::Album(a) => a,
+            Drill::Playlist(id) => id,
         };
         let _ = name;
         rows.push(ViewRow {
@@ -400,10 +408,76 @@ fn song_view(items: &[MediaItem], nav: &Nav) -> Vec<ViewRow> {
     rows
 }
 
+fn playlist_source_label(source_type: &str) -> &'static str {
+    if source_type == "apple_music" { "apple" } else { "local" }
+}
+
+fn playlist_view(
+    items: &[MediaItem],
+    nav: &Nav,
+    playlists: &[crate::db::PlaylistSummary],
+    playlist_items: &std::collections::HashMap<String, Vec<String>>,
+) -> Vec<ViewRow> {
+    if let Some(Drill::Playlist(id)) = &nav.drill {
+        let Some(track_ids) = playlist_items.get(id) else {
+            return vec![ViewRow {
+                kind: RowKind::Header,
+                label: "playlist not found".to_string(),
+                detail: String::new(),
+                item_idx: None, queue_idx: None, drill: None,
+            }];
+        };
+        let mut rows = Vec::new();
+        for mid in track_ids {
+            if let Some(idx) = items.iter().position(|i| &i.id == mid) {
+                let it = &items[idx];
+                rows.push(ViewRow {
+                    kind: RowKind::Song,
+                    label: it.title.clone(),
+                    detail: format!("{} · {}", artist_display(it), album_display(it)),
+                    item_idx: Some(idx), queue_idx: None, drill: None,
+                });
+            }
+        }
+        if rows.is_empty() {
+            return vec![ViewRow {
+                kind: RowKind::Header,
+                label: "empty playlist".to_string(),
+                detail: String::new(),
+                item_idx: None, queue_idx: None, drill: None,
+            }];
+        }
+        return rows;
+    }
+    let needle = nav.search.trim().to_lowercase();
+    let mut rows: Vec<ViewRow> = playlists
+        .iter()
+        .filter(|p| needle.is_empty() || fuzzy_display_matches(needle.as_str(), p.name.as_str(), p.name.as_str()))
+        .map(|p| ViewRow {
+            kind: RowKind::Playlist,
+            label: p.name.clone(),
+            detail: format!("{} track{} · {}", p.count, if p.count == 1 { "" } else { "s" }, playlist_source_label(&p.source_type)),
+            item_idx: None, queue_idx: None,
+            drill: Some(Drill::Playlist(p.id.clone())),
+        })
+        .collect();
+    rows.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+    if rows.is_empty() && needle.is_empty() {
+        return vec![ViewRow {
+            kind: RowKind::Header,
+            label: "no playlists yet — save the queue with w".to_string(),
+            detail: String::new(),
+            item_idx: None, queue_idx: None, drill: None,
+        }];
+    }
+    rows
+}
+
 fn drill_detail(dr: &Drill) -> String {
     match dr {
         Drill::Artist(a) => a.clone(),
         Drill::Album(a) => a.clone(),
+        Drill::Playlist(id) => id.clone(),
     }
 }
 
@@ -429,7 +503,7 @@ mod tests {
             item("c", "Artist Two", "C", 30),
         ];
         let nav = Nav::default();
-        let rows = view(&items, &nav, None);
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new());
         assert_eq!(rows.len(), 3);
     }
 
@@ -441,12 +515,12 @@ mod tests {
             item("c", "Alpha", "C", 30),
         ];
         let nav = Nav { section: Section::Artists, ..Nav::default() };
-        let rows = view(&items, &nav, None);
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new());
         let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
         assert_eq!(labels, vec!["Alpha", "Zeta"]);
 
         let drill_nav = Nav { section: Section::Songs, drill: Some(Drill::Artist("alpha".to_string())), ..Nav::default() };
-        let drilled = view(&items, &drill_nav, None);
+        let drilled = view(&items, &drill_nav, None, &[], &std::collections::HashMap::new());
         assert_eq!(drilled[0].kind, RowKind::Header);
         assert_eq!(drilled[1].label, "b");
         assert_eq!(drilled[2].label, "c");
@@ -460,7 +534,7 @@ mod tests {
             item("Third", "Z", "Hello Album", 1),
         ];
         let nav = Nav { search: "hello".to_string(), ..Nav::default() };
-        let rows = view(&items, &nav, None);
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new());
         let headers: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Header).map(|r| r.label.as_str()).collect();
         assert_eq!(headers, vec!["songs (3)", "artists (1)", "albums (1)"]);
     }
@@ -483,7 +557,7 @@ mod queue_view_tests {
     fn empty_queue_shows_header() {
         let items = vec![item("a", "x", "y", 1)];
         let nav = Nav { section: Section::Queue, ..Nav::default() };
-        let rows = view(&items, &nav, None);
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new());
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].kind, RowKind::Header);
         assert!(rows[0].label.contains("queue is empty"));
@@ -494,7 +568,7 @@ mod queue_view_tests {
         let items = vec![item("a", "x", "y", 1), item("b", "x", "y", 2)];
         let queue = crate::queue::Queue::new(items.clone(), 1);
         let nav = Nav { section: Section::Queue, ..Nav::default() };
-        let rows = view(&items, &nav, Some(&queue));
+        let rows = view(&items, &nav, Some(&queue), &[], &std::collections::HashMap::new());
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].queue_idx, Some(0));
         assert_eq!(rows[1].queue_idx, Some(1));

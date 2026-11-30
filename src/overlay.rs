@@ -32,14 +32,6 @@ impl Overlay {
     pub fn is_open(&self) -> bool {
         !matches!(self, Overlay::None)
     }
-
-    /// Mutable access to the prompt text (callers must ensure Prompt is open).
-    pub fn prompt_text_mut(&mut self) -> &mut String {
-        match self {
-            Overlay::Prompt { text, .. } => text,
-            _ => unreachable!("prompt_text_mut on non-prompt"),
-        }
-    }
 }
 
 /// Build the help lines grouped by [`Action::group`].
@@ -264,7 +256,6 @@ pub fn draw_prompt(f: &mut Frame, area: Rect, app: &App) {
         w += cw;
         kept.push(c);
     }
-    let label_w = unicode_width::UnicodeWidthStr::width(label_part.as_str());
     let label_part_cut = kept[..label_part.chars().count().min(kept.chars().count())].to_string();
     let text_part = kept[label_part_cut.chars().count()..].to_string();
     let spans = vec![

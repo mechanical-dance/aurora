@@ -244,7 +244,18 @@ impl App {
 
     /// Recompute the section view from the items + nav state.
     pub fn rebuild_view(&mut self) {
-        self.view = nav::view(&self.items, &self.nav, self.queue.as_ref());
+        let playlist_items: std::collections::HashMap<String, Vec<String>> = self
+            .playlists
+            .iter()
+            .filter_map(|p| {
+                self.db
+                    .playlist_items(&p.id)
+                    .ok()
+                    .filter(|i| !i.is_empty())
+                    .map(|ids| (p.id.clone(), ids))
+            })
+            .collect();
+        self.view = nav::view(&self.items, &self.nav, self.queue.as_ref(), &self.playlists, &playlist_items);
         if self.selected >= self.view.len() {
             self.selected = self.view.len().saturating_sub(1);
         }
@@ -796,11 +807,12 @@ impl App {
                     }
                 }
             }
-            RowKind::Artist | RowKind::Album => {
+            RowKind::Artist | RowKind::Album | RowKind::Playlist => {
                 if let Some(drill) = row.drill.clone() {
                     self.nav.section = match drill {
                         Drill::Artist(_) => Section::Artists,
                         Drill::Album(_) => Section::Albums,
+                        Drill::Playlist(_) => Section::Playlists,
                     };
                     self.nav.drill = Some(drill);
                     self.nav.search.clear();
@@ -1341,7 +1353,7 @@ impl App {
                 Overlay::Help { .. } => overlay::draw_help(f, area, self),
                 Overlay::Palette { .. } => overlay::draw_palette(f, area, self),
                 Overlay::Quit => overlay::draw_quit(f, area, self),
-                Overlay::Prompt { .. } => overlay::draw_prompt(f, area, self),
+                Overlay::Prompt { .. } => {}
             }
             return;
         }
@@ -1517,7 +1529,11 @@ impl App {
                 truncate_to_width("drill:", area.width.saturating_sub(2)),
                 Style::default().fg(crate::theme::color(self.theme.dim)),
             )));
-            let label = match drill { Drill::Artist(a) => a.as_str(), Drill::Album(a) => a.as_str() };
+            let label = match drill {
+                Drill::Artist(a) => a.as_str(),
+                Drill::Album(a) => a.as_str(),
+                Drill::Playlist(id) => id.as_str(),
+            };
             lines.push(Line::from(Span::styled(truncate_to_width(label, area.width.saturating_sub(2)), Style::default().fg(crate::theme::color(self.theme.bright)))));
         }
         if !self.nav.search.is_empty() {
@@ -1582,7 +1598,7 @@ impl App {
                     format!("  {}", row.label),
                     Style::default().fg(crate::theme::color(self.theme.panel_fg)).add_modifier(Modifier::BOLD),
                 ),
-                RowKind::Artist | RowKind::Album => (
+                RowKind::Artist | RowKind::Album | RowKind::Playlist => (
                     format!("  {}  {}", truncate_chars(&row.label, 30), row.detail),
                     Style::default().fg(crate::theme::color(self.theme.bright)),
                 ),
