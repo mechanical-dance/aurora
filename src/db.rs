@@ -132,6 +132,9 @@ impl Db {
         if !playlist_cols.contains(&"music_id".to_string()) {
             conn.execute("ALTER TABLE playlists ADD COLUMN music_id TEXT", [])?;
         }
+        if !playlist_cols.contains(&"touched_seq".to_string()) {
+            conn.execute("ALTER TABLE playlists ADD COLUMN touched_seq INTEGER NOT NULL DEFAULT 0", [])?;
+        }
         let mut db = Db { conn };
         db.dedupe_cache()?;
         Ok(db)
@@ -492,7 +495,7 @@ impl Db {
         let id = format!("local:{}", uuid::Uuid::new_v4());
         self.in_tx(|db| {
             db.conn.execute(
-                "INSERT INTO playlists (id, name, source_type) VALUES (?1, ?2, 'local')",
+                "INSERT INTO playlists (id, name, source_type, touched_seq) VALUES (?1, ?2, 'local', (SELECT COALESCE(MAX(touched_seq), 0) + 1 FROM playlists))",
                 params![id, name],
             )?;
             for (pos, mid) in ids.iter().enumerate() {
@@ -504,6 +507,33 @@ impl Db {
             Ok(())
         })?;
         Ok(id)
+    }
+
+    /// Append one track to a local playlist and mark it most recent.
+    pub fn append_to_playlist(&mut self, id: &str, media_id: &str) -> Result<()> {
+        self.in_tx(|db| {
+            let src: String = db.conn.query_row(
+                "SELECT source_type FROM playlists WHERE id=?1", params![id], |r| r.get(0))?;
+            anyhow::ensure!(src == "local", "apple playlists are read-only");
+            db.conn.execute(
+                "INSERT INTO playlist_items (playlist_id, media_id, position)
+                 VALUES (?1, ?2, (SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_items WHERE playlist_id=?1))",
+                params![id, media_id])?;
+            db.conn.execute(
+                "UPDATE playlists SET touched_seq=(SELECT COALESCE(MAX(touched_seq), 0) + 1 FROM playlists) WHERE id=?1",
+                params![id])?;
+            Ok(())
+        })
+    }
+
+    /// Local playlists, most recently created or added to first: (id, name).
+    pub fn recent_local_playlists(&self, limit: usize) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name FROM playlists WHERE source_type='local'
+             ORDER BY touched_seq DESC, name COLLATE NOCASE LIMIT ?1")?;
+        let rows = stmt.query_map(params![limit as i64], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
     }
 
     pub fn playlist_id_by_name(&self, name: &str) -> Result<Option<String>> {
@@ -798,6 +828,25 @@ mod playlist_tests {
         assert!(db.create_playlist("mine", &["local:m1".to_string()]).is_err());
         assert!(db.delete_playlist(&id).unwrap() > 0);
         assert!(db.list_playlists().unwrap().is_empty());
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn recent_local_playlists_and_append() {
+        let tmp = std::env::temp_dir().join(format!("aurora-test-recent-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        let mut db = Db::open(&tmp).unwrap();
+        db.upsert_media(&mk("local:m1", "one")).unwrap();
+        db.upsert_media(&mk("local:m2", "two")).unwrap();
+        let a = db.create_playlist("a", &["local:m1".to_string()]).unwrap();
+        let b = db.create_playlist("b", &["local:m2".to_string()]).unwrap();
+        let recent = db.recent_local_playlists(10).unwrap();
+        assert_eq!(recent.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), vec![b.as_str(), a.as_str()]);
+        db.append_to_playlist(&a, "local:m2").unwrap();
+        let recent = db.recent_local_playlists(10).unwrap();
+        assert_eq!(recent.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), vec![a.as_str(), b.as_str()]);
+        assert_eq!(db.playlist_items(&a).unwrap(), vec!["local:m1".to_string(), "local:m2".to_string()]);
+        assert_eq!(db.recent_local_playlists(1).unwrap().len(), 1);
         let _ = std::fs::remove_file(&tmp);
     }
 
