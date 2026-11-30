@@ -662,7 +662,7 @@ impl App {
             .filter(|id| self.items.iter().any(|i| &i.id == *id))
             .cloned()
             .collect::<Vec<String>>());
-        let pos = state.pos.min(items.len().saturating_sub(1));
+        let pos = items.iter().position(|i| i.id == item.id).unwrap_or(0);
         let repeat = match state.repeat.as_str() {
             "all" => crate::queue::RepeatMode::All,
             "one" => crate::queue::RepeatMode::One,
