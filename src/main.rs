@@ -262,6 +262,7 @@ fn run_shot(cfg: &Config) -> Result<()> {
     app.picker = ratatui_image::picker::Picker::from_fontsize((8, 16));
     app.telemetry_path = cfg.telemetry_path.clone();
     app.keymap = cfg.keymap.clone();
+    app.theme = cfg.theme.clone();
     let pick = app.items.iter().find(|it| it.art_path.is_some()).cloned()
         .or_else(|| app.items.first().cloned());
     if let Some(item) = pick {
@@ -593,6 +594,7 @@ fn main() -> Result<()> {
     app.log_path = cfg.log_path.clone();
     app.telemetry_path = cfg.telemetry_path.clone();
     app.keymap = cfg.keymap.clone();
+    app.theme = cfg.theme.clone();
     if !cfg.warnings.is_empty() {
         app.status = format!("config warnings: {}", cfg.warnings.join("; "));
     }
