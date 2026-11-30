@@ -151,42 +151,41 @@ JSON.stringify({ name: T.name(), artist: T.artist(), album: T.album(),
     if !out.status.success() {
         anyhow::bail!("apple music bulk failed: {}", String::from_utf8_lossy(&out.stderr));
     }
-    Ok(parse_apple_bulk_output(&out.stdout))
+    parse_apple_bulk_output(&out.stdout)
 }
 
 /// Parse the JSON output of the bulk JXA call. `name`/`artist`/`album`/
 /// `duration`/`pid` come back as parallel arrays of equal length.
-fn parse_apple_bulk_output(stdout: &[u8]) -> Vec<MediaItem> {
+fn parse_apple_bulk_output(stdout: &[u8]) -> Result<Vec<MediaItem>> {
     #[derive(serde::Deserialize)]
     struct Raw {
-        name: Vec<String>,
-        artist: Vec<String>,
-        album: Vec<String>,
+        name: Vec<Option<String>>,
+        artist: Vec<Option<String>>,
+        album: Vec<Option<String>>,
         duration: Vec<f64>,
-        pid: Vec<String>,
+        pid: Vec<Option<String>>,
     }
-    let raw: Raw = match serde_json::from_slice(stdout) {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("apple bulk failed to parse: {} ({:?})", e, String::from_utf8_lossy(stdout));
-            return Vec::new();
-        }
-    };
+    let raw: Raw = serde_json::from_slice(stdout)
+        .map_err(|e| anyhow::anyhow!("apple bulk failed to parse: {}", e))?;
     let n = raw.name.len().min(raw.artist.len()).min(raw.album.len())
         .min(raw.duration.len()).min(raw.pid.len());
     let mut items = Vec::new();
     for i in 0..n {
+        let name = raw.name[i].clone().unwrap_or_default();
+        let artist = raw.artist[i].clone().unwrap_or_default();
+        let album = raw.album[i].clone().unwrap_or_default();
         let dur = raw.duration[i] as i64;
-        let music_id = if !raw.pid[i].trim().is_empty() {
-            Some(raw.pid[i].trim().to_string())
+        let pid = raw.pid[i].clone().unwrap_or_default();
+        let music_id = if !pid.trim().is_empty() {
+            Some(pid.trim().to_string())
         } else {
             None
         };
         items.push(index_apple_music_item_with_id(
-            &raw.name[i], &raw.artist[i], &raw.album[i], dur, music_id,
+            &name, &artist, &album, dur, music_id,
         ));
     }
-    items
+    Ok(items)
 }
 
 /// Enumerate user playlists (skip special/smart ones) with persistent IDs.
@@ -232,6 +231,9 @@ pub fn index_apple_music(
     events: Option<std::sync::mpsc::Sender<IndexEvent>>,
 ) -> Result<(usize, std::collections::HashSet<String>)> {
     let items = apple_bulk().context("apple music scan")?;
+    if items.is_empty() {
+        anyhow::bail!("apple music scan returned 0 tracks");
+    }
     let total = items.len();
     let mut ids: std::collections::HashSet<String> = std::collections::HashSet::new();
     for item in &items {
@@ -420,6 +422,23 @@ mod tests {
 #[cfg(test)]
 mod apple_bulk_tests {
     use super::*;
+
+    #[test]
+    fn parse_apple_bulk_output_null_name_is_kept() {
+        let stdout = br#"{"name":[null,"Track"],"artist":["Artist","Artist"],"album":["Album","Album"],"duration":[1.5,2.5],"pid":[null,"abc123"]}"#;
+        let items = parse_apple_bulk_output(stdout).unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].title, "");
+        assert_eq!(items[0].music_id, None);
+        assert_eq!(items[1].title, "Track");
+        assert_eq!(items[1].music_id.as_deref(), Some("abc123"));
+    }
+
+    #[test]
+    fn parse_apple_bulk_output_garbage_is_err() {
+        let err = parse_apple_bulk_output(b"not json at all");
+        assert!(err.is_err());
+    }
 
     /// Disabled by default: needs Music.app running. Set APPLE_TESTS=1.
     #[test]
