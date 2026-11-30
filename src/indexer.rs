@@ -289,7 +289,7 @@ pub fn run_index_incremental(
     dirs: Vec<PathBuf>,
     apple: bool,
     cache_dir: PathBuf,
-    skip_existing: Option<std::collections::HashSet<PathBuf>>,
+    skip_existing: Option<std::collections::HashMap<PathBuf, (i64, i64)>>,
     events: Option<std::sync::mpsc::Sender<IndexEvent>>,
 ) -> Result<()> {
     let events = events.unwrap_or_else(|| {
@@ -305,8 +305,20 @@ pub fn run_index_incremental(
         let canon = std::fs::canonicalize(f).unwrap_or(f.clone());
         live.insert(canon.clone());
         match &skip_existing {
-            Some(existing) if existing.contains(&canon) => { already += 1; false }
-            _ => true,
+            Some(existing) => match existing.get(&canon) {
+                Some((mtime, size)) => {
+                    let ok = std::fs::metadata(&canon).map(|m| {
+                        let mt = m.modified().ok()
+                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map(|d| d.as_nanos() as i64)
+                            .unwrap_or(0);
+                        mt == *mtime && m.len() as i64 == *size
+                    }).unwrap_or(false);
+                    if ok { already += 1; false } else { true }
+                }
+                None => true,
+            }
+            None => true,
         }
     }).collect();
     let skipped_files = files.len();

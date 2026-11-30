@@ -18,7 +18,9 @@ CREATE TABLE IF NOT EXISTS media_items (
     source_type TEXT NOT NULL,
     file_path TEXT,
     art_path TEXT,
-    music_id TEXT
+    music_id TEXT,
+    mtime INTEGER,
+    size INTEGER
 );
 CREATE TABLE IF NOT EXISTS playlists (
     id TEXT PRIMARY KEY,
@@ -67,6 +69,17 @@ impl Db {
         };
         if needs_migration {
             conn.execute("ALTER TABLE media_items ADD COLUMN music_id TEXT", [])?;
+        }
+        let media_cols = {
+            let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('media_items')")?;
+            let cols: Vec<String> = stmt.query_map([], |r| r.get(0))?.collect::<Result<Vec<_>, _>>()?;
+            cols
+        };
+        if !media_cols.contains(&"mtime".to_string()) {
+            conn.execute("ALTER TABLE media_items ADD COLUMN mtime INTEGER", [])?;
+        }
+        if !media_cols.contains(&"size".to_string()) {
+            conn.execute("ALTER TABLE media_items ADD COLUMN size INTEGER", [])?;
         }
         // migrate playlists that lack source_type/music_id
         let playlist_cols = {
@@ -172,18 +185,32 @@ impl Db {
     }
 
     pub fn upsert_media(&mut self, item: &MediaItem) -> Result<()> {
+        let (mtime, size): (Option<i64>, Option<i64>) = match &item.file_path {
+            Some(p) => {
+                let meta = std::fs::metadata(p).ok();
+                let mtime = meta.as_ref()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_nanos() as i64);
+                let size = meta.as_ref().map(|m| m.len() as i64);
+                (mtime, size)
+            }
+            None => (None, None),
+        };
         self.conn.execute(
-            "INSERT INTO media_items(id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)
+            "INSERT INTO media_items(id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,mtime,size)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
              ON CONFLICT(id) DO UPDATE SET title=excluded.title, artist=excluded.artist,
                album=excluded.album, duration_secs=excluded.duration_secs,
-               file_path=excluded.file_path, art_path=excluded.art_path, music_id=excluded.music_id",
+               file_path=excluded.file_path, art_path=excluded.art_path, music_id=excluded.music_id,
+               mtime=excluded.mtime, size=excluded.size",
             params![
                 item.id, item.title, item.artist, item.album, item.duration_secs,
                 item.source_type.to_string(),
                 item.file_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
                 item.art_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
                 item.music_id,
+                mtime, size,
             ],
         )?;
         Ok(())
@@ -286,14 +313,16 @@ impl Db {
     }
 
     /// Set of canonical local paths currently present in the DB (for incremental indexing).
-    pub fn existing_local_paths(&self) -> std::collections::HashSet<std::path::PathBuf> {
+    /// Canonical path -> (mtime_nanos, size) for every cached local file.
+    pub fn existing_local_files(&self) -> std::collections::HashMap<std::path::PathBuf, (i64, i64)> {
         let mut stmt = self.conn.prepare(
-            "SELECT file_path FROM media_items WHERE source_type='local' AND file_path IS NOT NULL").unwrap();
-        let rows: Vec<String> = stmt.query_map([], |r| r.get(0)).unwrap()
-            .filter_map(|r| r.ok()).collect();
-        rows.into_iter().map(|p| {
+            "SELECT file_path, mtime, size FROM media_items WHERE source_type='local' AND file_path IS NOT NULL AND mtime IS NOT NULL AND size IS NOT NULL").unwrap();
+        let rows: Vec<(String, i64, i64)> = stmt.query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        }).unwrap().filter_map(|r| r.ok()).collect();
+        rows.into_iter().map(|(p, m, s)| {
             let pb = std::path::PathBuf::from(p);
-            std::fs::canonicalize(&pb).unwrap_or(pb)
+            (std::fs::canonicalize(&pb).unwrap_or(pb), (m, s))
         }).collect()
     }
 

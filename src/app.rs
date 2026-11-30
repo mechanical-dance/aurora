@@ -353,7 +353,7 @@ impl App {
         }
         // Incremental mode: skip local files already in the cache.
         // Apple Music is re-scanned only when stale (>24h) or forced.
-        let skip_existing = if force { None } else { Some(self.db.existing_local_paths()) };
+        let skip_existing = if force { None } else { Some(self.db.existing_local_files()) };
         let apple_stale = self.apple_scan_stale();
         let apple = apple && (force || apple_stale);
         let (tx, rx) = channel();
