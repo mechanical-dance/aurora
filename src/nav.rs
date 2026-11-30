@@ -428,8 +428,11 @@ fn playlist_view(
             }];
         };
         let mut rows = Vec::new();
+        let by_id: std::collections::HashMap<&str, usize> = items.iter().enumerate()
+            .map(|(i, it)| (it.id.as_str(), i))
+            .collect();
         for mid in track_ids {
-            if let Some(idx) = items.iter().position(|i| &i.id == mid) {
+            if let Some(&idx) = by_id.get(mid.as_str()) {
                 let it = &items[idx];
                 rows.push(ViewRow {
                     kind: RowKind::Song,

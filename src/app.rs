@@ -125,6 +125,9 @@ pub struct App {
     pub queue: Option<crate::queue::Queue>,
     /// Playlists from the local cache (name-sorted). Loaded on entry to the Playlists section.
     pub playlists: Vec<crate::db::PlaylistSummary>,
+    /// Cached per-playlist media-id lists (id → ordered media ids). Refreshed
+    /// alongside `playlists`, not on every rebuild_view.
+    pub playlist_items: std::collections::HashMap<String, Vec<String>>,
     /// Channel for the in-flight Apple playlist import (spawned at index Done).
     pub apple_import_rx: Option<Receiver<anyhow::Result<Vec<crate::db::ApplePlaylistImport>>>>,
     /// Visualizer toggle: false = show artwork; true = aurora waves.
@@ -208,6 +211,7 @@ impl App {
             quit: false,
             queue: None,
             playlists: Vec::new(),
+            playlist_items: std::collections::HashMap::new(),
             apple_import_rx: None,
             show_visualizer: false,
             list_height: 0,
@@ -231,8 +235,22 @@ impl App {
         if let Some(m) = app.db.get_meta("muted") {
             app.muted = m == "true" || m == "1";
         }
+        app.reload_playlists();
         app.rebuild_view();
         app
+    }
+
+    /// Reload the playlist cache (playlists + per-playlist item lists). Called
+    /// whenever playlists change: startup, save_queue, delete_playlist, Apple import.
+    fn reload_playlists(&mut self) {
+        if let Ok(ps) = self.db.list_playlists() { self.playlists = ps; }
+        let mut cache = std::collections::HashMap::new();
+        for p in &self.playlists {
+            if let Ok(ids) = self.db.playlist_items(&p.id) {
+                if !ids.is_empty() { cache.insert(p.id.clone(), ids); }
+            }
+        }
+        self.playlist_items = cache;
     }
 
     /// Count artists/albums/art once per data refresh — never per frame.
@@ -250,18 +268,7 @@ impl App {
 
     /// Recompute the section view from the items + nav state.
     pub fn rebuild_view(&mut self) {
-        let playlist_items: std::collections::HashMap<String, Vec<String>> = self
-            .playlists
-            .iter()
-            .filter_map(|p| {
-                self.db
-                    .playlist_items(&p.id)
-                    .ok()
-                    .filter(|i| !i.is_empty())
-                    .map(|ids| (p.id.clone(), ids))
-            })
-            .collect();
-        self.view = nav::view(&self.items, &self.nav, self.queue.as_ref(), &self.playlists, &playlist_items);
+        self.view = nav::view(&self.items, &self.nav, self.queue.as_ref(), &self.playlists, &self.playlist_items);
         if self.selected >= self.view.len() {
             self.selected = self.view.len().saturating_sub(1);
         }
@@ -546,7 +553,8 @@ impl App {
         match self.db.create_playlist(&name, &ids) {
             Ok(_) => {
                 self.status = format!("saved playlist {} ({} tracks)", name, q_len);
-                if let Ok(ps) = self.db.list_playlists() { self.playlists = ps; }
+                self.reload_playlists();
+                self.rebuild_view();
             }
             Err(e) => {
                 let msg = e.to_string();
@@ -589,7 +597,7 @@ impl App {
             match self.db.delete_playlist(&id) {
                 Ok(_) => {
                     self.status = format!("deleted playlist {}", summary.name);
-                    if let Ok(ps) = self.db.list_playlists() { self.playlists = ps; }
+                    self.reload_playlists();
                     self.rebuild_view();
                 }
                 Err(e) => self.status = format!("delete failed: {}", e),
@@ -1193,7 +1201,7 @@ impl App {
                         Ok(matched) => self.record("apple-playlists-indexed", &format!("{} playlists, {} tracks", n, matched)),
                         Err(e) => self.record("apple-playlists-failed", &e.to_string()),
                     }
-                    if let Ok(ps) = self.db.list_playlists() { self.playlists = ps; }
+                    self.reload_playlists();
                     self.rebuild_view();
                     self.needs_draw = true;
                 }
