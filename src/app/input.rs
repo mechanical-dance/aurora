@@ -313,12 +313,14 @@ impl App {
         self.volume = (cur + delta).clamp(0, 100) as u8;
         let _ = self.db.set_meta("volume", &self.volume.to_string());
         let _ = self.players.tx.send(crate::player::Command::SetVolume(self.volume));
+        self.show_volume_overlay();
         self.needs_draw = true;
     }
 
     pub fn toggle_mute(&mut self) {
         self.muted = !self.muted;
         let _ = self.players.tx.send(crate::player::Command::SetMute(self.muted));
+        self.show_volume_overlay();
         self.needs_draw = true;
     }
 

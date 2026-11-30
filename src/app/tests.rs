@@ -336,3 +336,62 @@
         assert_eq!(truncate_to_width("12345", 5), "12345");
         assert_eq!(truncate_to_width("anything", 0), "");
     }
+
+#[test]
+fn volume_key_starts_fading_overlay() {
+    let (db, path) = test_db();
+    let item = local_item("song", 100);
+    let mut app = test_app(db, path, item);
+    assert!(app.fade_overlay.is_none());
+    app.adjust_volume(10);
+    let started_1 = app.fade_overlay.as_ref().map(|o| o.started);
+    assert!(started_1.is_some(), "volume key should start the fade overlay");
+    let text = app.fade_overlay.as_ref().unwrap().text.clone();
+    assert!(text.starts_with("vol "), "expected vol overlay, got: {text:?}");
+    // Each key press restarts the overlay.
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    app.adjust_volume(10);
+    let started_2 = app.fade_overlay.as_ref().map(|o| o.started).unwrap();
+    assert!(started_2 > started_1.unwrap(), "a second key press restarts the fade");
+}
+
+#[test]
+fn mute_key_shows_muted_overlay() {
+    let (db, path) = test_db();
+    let item = local_item("song", 100);
+    let mut app = test_app(db, path, item);
+    app.toggle_mute();
+    let text = app.fade_overlay.as_ref().map(|o| o.text.clone()).unwrap();
+    assert_eq!(text, "muted");
+}
+
+#[test]
+fn fade_overlay_disappears_after_its_window() {
+    let (db, path) = test_db();
+    let item = local_item("song", 100);
+    let mut app = test_app(db, path, item);
+    app.show_fade("vol 50".to_string());
+    // Force the overlay into its decayed state.
+    if let Some(overlay) = app.fade_overlay.as_mut() {
+        overlay.started = std::time::Instant::now() - std::time::Duration::from_secs(2);
+    }
+    assert!(!app.fade_overlay_active(), "overlay past its window should expire");
+    assert!(app.fade_overlay.is_none(), "expired overlay is cleared");
+}
+
+#[test]
+fn art_hidden_while_fade_overlay_is_up() {
+    use crate::app::ArtBackend;
+    let (db, path) = test_db();
+    let item = local_item("song", 100);
+    let mut app = test_app(db, path, item);
+    app.art_backend = ArtBackend::KittyClassic;
+    app.kitty_placed = Some(Rect::new(1, 1, 10, 10));
+    app.show_fade("vol 50".to_string());
+    let mut out = Vec::new();
+    app.flush_kitty(&mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.contains("\x1b_Ga=d,d=i"), "overlay up should emit the kitty hide escape:\n{text:?}");
+    assert!(!text.contains("\x1b_Ga=p"), "overlay up must not re-place the image:\n{text:?}");
+    assert!(app.kitty_placed.is_none(), "placed image is dropped while the overlay is up");
+}

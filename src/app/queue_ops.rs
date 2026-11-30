@@ -194,7 +194,8 @@ impl App {
         }
         match crate::catalog::set_apple_token(&token) {
             Ok(()) => {
-                self.status = "apple token saved".to_string();
+                self.has_apple_token = true;
+                self.show_fade("apple token saved".to_string());
                 // Refresh the current track's lyrics now that a token exists.
                 let id = self.current.as_ref().map(|c| c.item.id.clone());
                 if let Some(id) = id {

@@ -176,3 +176,12 @@ fn lyrics_pane_shows_no_token_hint() {
     let s = render(&mut app, 100, 30);
     assert!(!s.contains("no apple lyrics token"), "pane should not show the hint with a token stored:\n{s}");
 }
+
+#[test]
+fn fade_overlay_renders_over_the_list() {
+    let mut app = snap_app(items());
+    app.show_volume_overlay();
+    let s = render(&mut app, 100, 30);
+    assert!(s.contains("vol"), "overlay text should render over the list:\n{s}");
+    assert!(app.fade_overlay.is_some(), "overlay should still be active");
+}

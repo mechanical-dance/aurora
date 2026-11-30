@@ -36,6 +36,7 @@ impl App {
                 Overlay::Quit => overlay::draw_quit(f, area, self),
                 Overlay::Prompt { .. } => {}
             }
+            self.draw_fade_overlay(f, area);
             return;
         }
 
@@ -75,6 +76,44 @@ impl App {
             Overlay::Quit => overlay::draw_quit(f, area, self),
             Overlay::Prompt { .. } => {}
         }
+        self.draw_fade_overlay(f, area);
+    }
+
+    /// Draw the transient volume/mute/token fading overlay, last in the
+    /// frame and over everything. Bright for 0.5 s, then fades over ~0.3 s
+    /// through 3 progressively dimmer steps, then disappears.
+    pub(super) fn draw_fade_overlay(&mut self, f: &mut Frame, area: Rect) {
+        const FULL_SECS: f32 = 0.5;
+        const STEP_SECS: f32 = 0.1;
+        const SCALES: [f32; 4] = [1.0, 0.66, 0.4, 0.2];
+        if !self.fade_overlay_active() { return; }
+        self.needs_draw = true;
+        let elapsed = self.fade_overlay.as_ref().unwrap().started.elapsed().as_secs_f32();
+        let step = if elapsed < FULL_SECS { 0 } else { ((elapsed - FULL_SECS) / STEP_SECS) as usize + 1 };
+        let step = step.min(SCALES.len() - 1);
+        let text = self.fade_overlay.as_ref().unwrap().text.clone();
+        let scale = |c: (u8, u8, u8)| (
+            (c.0 as f32 * SCALES[step]) as u8,
+            (c.1 as f32 * SCALES[step]) as u8,
+            (c.2 as f32 * SCALES[step]) as u8,
+        );
+        let w = (unicode_width::UnicodeWidthStr::width(text.as_str()) as u16) + 4;
+        let box_area = Rect::new(
+            area.x + area.width.saturating_sub(w) / 2,
+            area.y + area.height.saturating_sub(3) / 2,
+            w,
+            3,
+        );
+        f.render_widget(ratatui::widgets::Clear, box_area);
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(crate::theme::color(scale(self.theme.overlay_border))));
+        f.render_widget(block, box_area);
+        let inner = Rect::new(box_area.x + 1, box_area.y + 1, box_area.width.saturating_sub(2), 1);
+        let para = Paragraph::new(text)
+            .alignment(ratatui::layout::Alignment::Center)
+            .style(Style::default().fg(crate::theme::color(scale(self.theme.accent))).add_modifier(Modifier::BOLD));
+        f.render_widget(para, inner);
     }
 
     pub(super) fn draw_top(&mut self, f: &mut Frame, area: Rect) {

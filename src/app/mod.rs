@@ -224,6 +224,19 @@ pub struct App {
     /// pane shows the no-token hint instead of an empty pane when it's
     /// false.
     pub has_apple_token: bool,
+    /// Transient overlay shown in place of the volume/mute state and token
+    /// feedback. Drawn last, over everything (including the Kitty image).
+    /// None when the overlay has faded out.
+    pub fade_overlay: Option<FadeOverlay>,
+}
+
+/// A small fading message box (volume, mute, token feedback).
+#[derive(Debug, Clone)]
+pub struct FadeOverlay {
+    /// When the overlay was started (each key press restarts it).
+    pub started: std::time::Instant,
+    /// Pre-computed one-line text, e.g. `vol 70  ███████░░░` or `muted`.
+    pub text: String,
 }
 
 /// Live Apple-track marker so the panic hook can stop Music.app only when
@@ -318,6 +331,7 @@ impl App {
             marquee_since: std::time::Instant::now(),
             marquee_key: None,
             has_apple_token: false,
+            fade_overlay: None,
         };
         // Load persisted volume (default 100). Mute is not persisted —
         // it starts off each launch.
@@ -397,6 +411,36 @@ impl App {
             None => "never".to_string(),
         };
         format!("last indexed {} ({} items) — i to re-index", ago_str, count)
+    }
+
+    /// True while the fade overlay exists and is within its 0.8 s window.
+    /// Expires (and clears) the overlay past that window.
+    pub fn fade_overlay_active(&mut self) -> bool {
+        let Some(o) = &self.fade_overlay else { return false };
+        if o.started.elapsed().as_secs_f32() >= 0.8 {
+            self.fade_overlay = None;
+            return false;
+        }
+        true
+    }
+
+    /// Start (restart) the fading overlay with `text`.
+    pub fn show_fade(&mut self, text: String) {
+        self.fade_overlay = Some(FadeOverlay { started: std::time::Instant::now(), text });
+        self.needs_draw = true;
+    }
+
+    /// Start the volume overlay (`vol N  ███████░░░` bar) or `muted`.
+    pub fn show_volume_overlay(&mut self) {
+        let text = if self.muted {
+            "muted".to_string()
+        } else {
+            let filled = ((self.volume as f32 / 100.0) * 10.0).round() as usize;
+            let filled = filled.min(10);
+            let bar = format!("{}{}", "█".repeat(filled), "░".repeat(10 - filled));
+            format!("vol {}  {}", self.volume, bar)
+        };
+        self.show_fade(text);
     }
 
     /// Record a telemetry event. Never breaks playback.

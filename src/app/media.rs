@@ -129,6 +129,15 @@ impl App {
     /// `terminal.draw` in the interactive loop. No-op for Ratatui backend.
     pub fn flush_kitty(&mut self, out: &mut dyn std::io::Write) -> std::io::Result<()> {
         if self.art_backend != ArtBackend::KittyClassic { return Ok(()); }
+        // Overlay up: hide the image instead (it would flash behind the box).
+        if self.fade_overlay.is_some() {
+            self.kitty_want = None;
+            if self.kitty_placed.is_some() {
+                write!(out, "{}", crate::kitty::hide())?;
+                self.kitty_placed = None;
+            }
+            return Ok(());
+        }
         // Image gone (track cleared / art dropped)? Release the transmission.
         if self.art_image.is_none() && self.kitty_sent_key.is_some() {
             write!(out, "{}", crate::kitty::free())?;
