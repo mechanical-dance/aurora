@@ -754,7 +754,6 @@ fn restore_terminal(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>) 
 }
 
 fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App) -> Result<()> {
-    let mut tick = Duration::from_millis(150);
     let mut last_draw = std::time::Instant::now();
     // 66 ms heartbeat while the visualizer is on screen and playing;
     // 250 ms otherwise.
@@ -775,7 +774,7 @@ fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App
             app.needs_draw = false;
             last_draw = std::time::Instant::now();
         }
-        tick = heartbeat;
+        let tick = heartbeat;
         if event::poll(tick)? {
             match event::read()? {
                 Event::Key(k) if k.kind == KeyEventKind::Press => app.handle_key(k),

@@ -1,7 +1,7 @@
 //! Centered overlays — help and the command palette.
 use ratatui::{
     layout::Rect,
-    style::{Color, Style},
+    style::Style,
     text::{Line, Span},
     widgets::{Block, Borders, Clear, Paragraph},
     Frame,
@@ -20,12 +20,6 @@ pub enum Overlay {
 impl Overlay {
     pub fn is_open(&self) -> bool {
         !matches!(self, Overlay::None)
-    }
-    pub fn maybe_help_mut(&mut self) -> Option<&mut usize> {
-        match self {
-            Overlay::Help { scroll } => Some(scroll),
-            _ => None,
-        }
     }
 }
 
@@ -110,7 +104,7 @@ pub fn draw_help(f: &mut Frame, area: Rect, app: &App) {
 }
 
 /// Match actions against a query using the E1 fuzzy helper.
-pub fn palette_matches(app: &App, query: &str, max_rows: usize) -> Vec<(Action, u32)> {
+pub fn palette_matches(_app: &App, query: &str, max_rows: usize) -> Vec<(Action, u32)> {
     if query.is_empty() {
         return crate::action::ALL.iter().copied().map(|a| (a, 0)).collect();
     }

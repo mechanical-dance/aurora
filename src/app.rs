@@ -1805,7 +1805,6 @@ pub struct TableCols {
     pub title: u16,
     pub artist: u16,
     pub album: u16,
-    pub dur: u16,
 }
 
 impl TableCols {
@@ -1818,13 +1817,13 @@ impl TableCols {
         let fixed = 9u16; // 1 marker + 4 gaps of 2
         let dur = 5u16;
         let rest = total.saturating_sub(fixed + dur);
-        let artist = (rest * 25 / 100);
-        let title = (rest * 40 / 100);
+        let artist = rest * 25 / 100;
+        let title = rest * 40 / 100;
         let album = rest.saturating_sub(artist + title);
         if album < 30 {
-            return TableCols { title: rest, artist: 0, album: 0, dur };
+            return TableCols { title: rest, artist: 0, album: 0 };
         }
-        TableCols { title, artist, album, dur }
+        TableCols { title, artist, album }
     }
 }
 
@@ -1897,7 +1896,7 @@ mod tests {
             let cols = TableCols::from_width(width);
             if cols.artist > 0 {
                 // Normal layout: total after truncation + gaps is within the frame.
-                let total = cols.title as u32 + cols.artist as u32 + cols.album as u32 + cols.dur as u32 + 9;
+                let total = cols.title as u32 + cols.artist as u32 + cols.album as u32 + 9;
                 assert!(total <= width as u32, "width {width} too wide");
             } else {
                 // Title-only mode: marker + title fits the screen.

@@ -1,8 +1,8 @@
 use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::path::PathBuf;
 use std::collections::HashMap;
-use crate::action::{self, Action, KeyCombo, Keymap};
+use crate::action::{self, Keymap};
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -198,17 +198,6 @@ impl PartialToml {
 }
 
 fn apply_theme(cfg: &mut Config, t: &PartialTheme) {
-    fn set_field<F>(cfg: &mut Config, val: &Option<String>, field: &str, f: F)
-    where
-        F: FnOnce(&mut Config, (u8, u8, u8)),
-    {
-        if let Some(s) = val {
-            match parse_hex(s) {
-                Some(rgb) => f(cfg, rgb),
-                None => cfg.warnings.push(format!("theme.{}: bad hex '{}'", field, s)),
-            }
-        }
-    }
     let tgt = &mut cfg.theme;
     let mut assign = |name: &str, v: &Option<String>, slot: fn(&mut crate::theme::Theme, (u8, u8, u8))| {
         if let Some(s) = v {
