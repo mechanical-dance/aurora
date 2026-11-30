@@ -253,6 +253,7 @@ fn run_shot(cfg: &Config) -> Result<()> {
     let db = Db::open(&cfg.db_path)?;
     let items = db.list("").unwrap_or_default();
     let mut app = App::new(db, items);
+    app.picker = ratatui_image::picker::Picker::from_fontsize((8, 16));
     app.telemetry_path = cfg.telemetry_path.clone();
     app.keymap = cfg.keymap.clone();
     let pick = app.items.iter().find(|it| it.art_path.is_some()).cloned()
@@ -264,7 +265,7 @@ fn run_shot(cfg: &Config) -> Result<()> {
         // queue built from visible song rows
         app.play_item_for_shot(&item);
     }
-    app.ensure_art(44, 16);
+    app.ensure_art();
     app.poll_messages();
     std::thread::sleep(std::time::Duration::from_millis(700));
     app.poll_messages();
@@ -548,11 +549,13 @@ fn main() -> Result<()> {
 
     if draw_once {
         // Draw one frame into a non-interactive terminal to verify the UI
+        let picker = ratatui_image::picker::Picker::from_fontsize((8, 16));
         let db = Db::open(&cfg.db_path)?;
         let items = db.list("").unwrap_or_default();
         let mut app = App::new(db, items);
+        app.picker = picker;
         // Simulate selection so the art pipeline has something to render
-        app.ensure_art(40, 12);
+        app.ensure_art();
         app.poll_messages();
         let mut buffer = Vec::<u8>::new();
         {
@@ -606,6 +609,8 @@ fn main() -> Result<()> {
     }
 
     let mut terminal = init_terminal()?;
+    app.picker = ratatui_image::picker::Picker::from_query_stdio()
+        .unwrap_or_else(|_| ratatui_image::picker::Picker::from_fontsize((8, 16)));
     let result = run(&mut terminal, &mut app);
     restore_terminal(&mut terminal)?;
     result

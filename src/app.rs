@@ -10,7 +10,8 @@ use ratatui::{
     Frame,
 };
 
-use crate::art::{spawn_render, CrushedGrid};
+use crate::art::spawn_load;
+use ratatui_image::protocol::StatefulProtocol;
 use crate::db::Db;
 use crate::indexer;
 use crate::models::{MediaItem, SourceType};
@@ -82,9 +83,10 @@ pub struct App {
     /// Last whole-second shown in the clock; TimePos events only set
     /// `needs_draw` when this changes.
     pub last_drawn_second: Option<u64>,
-    pub art_grid: Option<CrushedGrid>,
-    pub art_rx: Option<Receiver<anyhow::Result<CrushedGrid>>>,
+    pub art: Option<StatefulProtocol>,
+    pub art_rx: Option<Receiver<anyhow::Result<image::DynamicImage>>>,
     pub art_key: Option<String>,
+    pub picker: ratatui_image::picker::Picker,
     /// Deferred play-confirmation channel: after load_and_play we wait
     /// ~1.5s and only then trust the state Music.app reports.
     pub index_rx: Option<Receiver<IndexMsg>>,
@@ -159,9 +161,10 @@ impl App {
             needs_draw: true,
             panes: Panes::default(),
         last_drawn_second: None,
-            art_grid: None,
+            art: None,
             art_rx: None,
             art_key: None,
+            picker: ratatui_image::picker::Picker::from_fontsize((8, 16)),
             index_rx: None,
             index_status: String::new(),
             status: String::new(),
@@ -456,7 +459,7 @@ impl App {
                     if state == "stopped" {
                         self.current = None;
                         self.art_rx = None;
-                        self.art_grid = None;
+                        self.art = None;
                         self.art_key = None;
                         self.status = "stopped".to_string();
                         continue;
@@ -856,7 +859,10 @@ impl App {
             if let Ok(res) = rx.try_recv() {
                 self.art_rx = None;
                 match res {
-                    Ok(grid) => { self.art_grid = Some(grid); self.needs_draw = true; }
+                    Ok(img) => {
+                        self.art = Some(self.picker.new_resize_protocol(img));
+                        self.needs_draw = true;
+                    }
                     Err(_) => { /* keep previous art */ }
                 }
             }
@@ -884,22 +890,17 @@ impl App {
 
     // ---------- art pipeline ----------
 
-    pub fn ensure_art(&mut self, cols: u32, rows: u32) {
+    pub fn ensure_art(&mut self) {
         let art_path = self.current.as_ref()
             .and_then(|c| c.item.art_path.clone());
-        let key = format!(
-            "{}|{}|{}",
-            art_path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "_none_".into()),
-            cols, rows
-        );
+        let key = art_path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "_none_".into());
         if self.art_key.as_deref() == Some(key.as_str()) { return; }
         self.art_key = Some(key);
         match art_path {
-            Some(p) => { self.art_rx = Some(spawn_render(p, cols, rows)); }
+            Some(p) => { self.art_rx = Some(spawn_load(p)); self.art = None; }
             None => {
-                // Nothing playing: no grid at all, so the pane shows a label
                 self.art_rx = None;
-                self.art_grid = None;
+                self.art = None;
             }
         }
     }
@@ -1216,29 +1217,7 @@ impl App {
         if show_vis {
             self.draw_visualizer(f, art_area, is_playing);
         } else {
-            let cols = art_area.width.saturating_sub(2) as u32; // borders
-            let rows_count = art_area.height.saturating_sub(2) as u32;
-            self.ensure_art(cols, rows_count);
-
-            let mut art_lines: Vec<Line> = Vec::new();
-            if let Some(grid) = &self.art_grid {
-                let clip = rows_count as usize;
-                for row in grid.rows.iter().take(clip) {
-                    let mut spans: Vec<Span> = Vec::with_capacity(row.len());
-                    for &(r, g, b) in row {
-                        let fg = Color::Rgb(r, g, b);
-                        spans.push(Span::styled("█", Style::default().fg(fg)));
-                    }
-                    art_lines.push(Line::from(spans));
-                }
-                if art_lines.is_empty() {
-                    art_lines.push(Line::from(Span::styled("(no art)", Style::default().fg(crate::theme::color(self.theme.dim)))));
-                }
-            } else if self.art_rx.is_some() {
-                art_lines.push(Line::from(Span::styled(" (loading art…)", Style::default().fg(crate::theme::color(self.theme.dim)))));
-            } else {
-                art_lines.push(Line::from(Span::styled(" (artwork omitted · nothing playing)", Style::default().fg(crate::theme::color(self.theme.dim)))));
-            }
+            self.ensure_art();
 
             let art_title = self.current.as_ref()
                 .map(|c| {
@@ -1247,9 +1226,19 @@ impl App {
                 })
                 .unwrap_or_else(|| "no artwork".to_string());
             let art_title = truncate_to_width(&art_title, art_area.width.saturating_sub(10));
-            let art_widget = Paragraph::new(art_lines)
-                .block(Block::default().borders(Borders::ALL).title(format!(" art ▸ {} · {} ", art_title, crate::art::detected_terminal())).border_style(Style::default().fg(crate::theme::color(self.theme.muted))));
-            f.render_widget(art_widget, art_area);
+            let block = Block::default()
+                .borders(Borders::ALL)
+                .title(format!(" art ▸ {} ", art_title))
+                .border_style(Style::default().fg(crate::theme::color(self.theme.muted)));
+            let inner = block.inner(art_area);
+            f.render_widget(block, art_area);
+            if let Some(art) = &mut self.art {
+                f.render_stateful_widget(ratatui_image::StatefulImage::default(), inner, art);
+            } else if self.art_rx.is_some() {
+                f.render_widget(Paragraph::new(" (loading art…)").style(Style::default().fg(crate::theme::color(self.theme.dim))), inner);
+            } else {
+                f.render_widget(Paragraph::new(" (artwork omitted · nothing playing)").style(Style::default().fg(crate::theme::color(self.theme.dim))), inner);
+            }
         }
 
         // --- details ---
@@ -1519,7 +1508,7 @@ impl App {
     fn clear_current_belief(&mut self) {
         self.current = None;
         self.art_rx = None;
-        self.art_grid = None;
+        self.art = None;
         self.art_key = None;
     }
 
