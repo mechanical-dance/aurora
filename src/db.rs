@@ -68,6 +68,18 @@ impl Db {
         if needs_migration {
             conn.execute("ALTER TABLE media_items ADD COLUMN music_id TEXT", [])?;
         }
+        // migrate playlists that lack source_type/music_id
+        let playlist_cols = {
+            let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('playlists')")?;
+            let cols: Vec<String> = stmt.query_map([], |r| r.get(0))?.collect::<Result<Vec<_>, _>>()?;
+            cols
+        };
+        if !playlist_cols.contains(&"source_type".to_string()) {
+            conn.execute("ALTER TABLE playlists ADD COLUMN source_type TEXT NOT NULL DEFAULT 'local'", [])?;
+        }
+        if !playlist_cols.contains(&"music_id".to_string()) {
+            conn.execute("ALTER TABLE playlists ADD COLUMN music_id TEXT", [])?;
+        }
         let mut db = Db { conn };
         db.dedupe_cache()?;
         Ok(db)
@@ -325,6 +337,131 @@ impl Db {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct PlaylistSummary {
+    pub id: String,
+    pub name: String,
+    pub source_type: String,
+    pub count: usize,
+}
+
+/// One Apple playlist discovered by the indexer: a playlist in Music.app with
+/// its (persistent-ID) tracks in order. Tracks are matched to media_items by
+/// music_id during import.
+#[derive(Debug, Clone)]
+pub struct ApplePlaylistImport {
+    pub pid: String,
+    pub name: String,
+    pub track_pids: Vec<String>,
+}
+
+impl Db {
+    pub fn list_playlists(&self) -> Result<Vec<PlaylistSummary>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT p.id, p.name, p.source_type, COUNT(pi.media_id) AS c FROM playlists p LEFT JOIN playlist_items pi ON pi.playlist_id = p.id GROUP BY p.id ORDER BY p.name COLLATE NOCASE"
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(PlaylistSummary {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                source_type: r.get(2)?,
+                count: r.get::<_, i64>(3)? as usize,
+            })
+        })?.collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Media ids for a playlist, in playlist order.
+    pub fn playlist_items(&self, id: &str) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT media_id FROM playlist_items WHERE playlist_id = ?1 ORDER BY position"
+        )?;
+        let rows = stmt.query_map(params![id], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Create a local playlist and store the track ids (must already exist in
+    /// media_items). Errors if the name is taken. Returns the new id.
+    pub fn create_playlist(&mut self, name: &str, ids: &[String]) -> Result<String> {
+        let name = name.trim();
+        anyhow::ensure!(!name.is_empty(), "playlist name can't be empty");
+        if self.playlist_id_by_name(name)?.is_some() {
+            anyhow::bail!("playlist exists: {}", name);
+        }
+        let id = format!("local:{}", uuid::Uuid::new_v4());
+        self.in_tx(|db| {
+            db.conn.execute(
+                "INSERT INTO playlists (id, name, source_type) VALUES (?1, ?2, 'local')",
+                params![id, name],
+            )?;
+            for (pos, mid) in ids.iter().enumerate() {
+                db.conn.execute(
+                    "INSERT INTO playlist_items (playlist_id, media_id, position) VALUES (?1, ?2, ?3)",
+                    params![id, mid, pos as i64],
+                )?;
+            }
+            Ok(())
+        })?;
+        Ok(id)
+    }
+
+    pub fn playlist_id_by_name(&self, name: &str) -> Result<Option<String>> {
+        let mut stmt = self.conn.prepare("SELECT id FROM playlists WHERE name = ?1")?;
+        let mut rows = stmt.query(params![name])?;
+        match rows.next()? {
+            Some(r) => Ok(Some(r.get(0)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn delete_playlist(&mut self, id: &str) -> Result<usize> {
+        self.in_tx(|db| {
+            db.conn.execute("DELETE FROM playlist_items WHERE playlist_id = ?1", params![id])?;
+            let n = db.conn.execute("DELETE FROM playlists WHERE id = ?1", params![id])?;
+            Ok(n)
+        })
+    }
+
+    /// Replace all apple_music playlists with the given set. Returns the number
+    /// of media rows matched to the Apple playlists (for the status line).
+    pub fn replace_apple_playlists(&mut self, playlists: &[ApplePlaylistImport]) -> Result<usize> {
+        self.in_tx(|db| {
+            db.conn.execute("DELETE FROM playlist_items WHERE playlist_id IN (SELECT id FROM playlists WHERE source_type='apple_music')", [])?;
+            db.conn.execute("DELETE FROM playlists WHERE source_type='apple_music'", [])?;
+            // map music_id -> media_id
+            let mut by_music: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+            {
+                let mut stmt = db.conn.prepare("SELECT id, music_id FROM media_items WHERE source_type='apple_music' AND music_id IS NOT NULL")?;
+                let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                for (id, mid) in rows {
+                    by_music.insert(mid, id);
+                }
+            }
+            let mut total_matched = 0usize;
+            for p in playlists {
+                let id = format!("apple:{}", p.pid);
+                db.conn.execute(
+                    "INSERT INTO playlists (id, name, source_type, music_id) VALUES (?1, ?2, 'apple_music', ?3)",
+                    params![id, p.name, p.pid],
+                )?;
+                let mut matched = 0usize;
+                for (pos, pid) in p.track_pids.iter().enumerate() {
+                    if let Some(media_id) = by_music.get(pid) {
+                        db.conn.execute(
+                            "INSERT OR IGNORE INTO playlist_items (playlist_id, media_id, position) VALUES (?1, ?2, ?3)",
+                            params![id, media_id, pos as i64],
+                        )?;
+                        matched += 1;
+                    }
+                }
+                total_matched += matched;
+            }
+            Ok(total_matched)
+        })
+    }
+}
+
 fn row_to_item(r: &rusqlite::Row) -> rusqlite::Result<MediaItem> {
     let st: String = r.get(5)?;
     let source_type = if st == "apple_music" { SourceType::AppleMusic } else { SourceType::Local };
@@ -401,5 +538,76 @@ mod tests {
         let b = MediaItem::new("t".into(), "a".into(), "al".into(), 1, SourceType::Local, Some(PathBuf::from("/nope/x.mp3")));
         assert_eq!(a.id, b.id);
         assert!(a.id.starts_with("local:"));
+    }
+}
+
+#[cfg(test)]
+mod playlist_tests {
+    use super::*;
+    use crate::models::{MediaItem, SourceType};
+
+    fn mk(id: &str, title: &str) -> MediaItem {
+        MediaItem {
+            id: id.to_string(),
+            title: title.to_string(),
+            artist: "artist".to_string(),
+            album: "album".to_string(),
+            duration_secs: 100,
+            source_type: SourceType::Local,
+            file_path: None,
+            art_path: None,
+            music_id: None,
+        }
+    }
+
+    #[test]
+    fn create_and_list_playlist() {
+        let tmp = std::env::temp_dir().join(format!("aurora-test-playlist-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        let mut db = Db::open(&tmp).unwrap();
+        let m1 = mk("local:m1", "one");
+        let m2 = mk("local:m2", "two");
+        db.upsert_media(&m1).unwrap();
+        db.upsert_media(&m2).unwrap();
+        let id = db.create_playlist("mine", &vec!["local:m1".to_string(), "local:m2".to_string()]).unwrap();
+        let playlists = db.list_playlists().unwrap();
+        assert_eq!(playlists.len(), 1);
+        assert_eq!(playlists[0].name, "mine");
+        assert_eq!(playlists[0].source_type, "local");
+        assert_eq!(playlists[0].count, 2);
+        assert_eq!(db.playlist_items(&id).unwrap(), vec!["local:m1".to_string(), "local:m2".to_string()]);
+        // duplicate name fails
+        assert!(db.create_playlist("mine", &vec!["local:m1".to_string()]).is_err());
+        assert!(db.delete_playlist(&id).unwrap() > 0);
+        assert!(db.list_playlists().unwrap().is_empty());
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn replace_apple_playlists_roundtrip() {
+        let tmp = std::env::temp_dir().join(format!("aurora-test-applepl-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        let mut db = Db::open(&tmp).unwrap();
+        // one Apple track known by music_id
+        db.upsert_media(&MediaItem {
+            id: "apple:sid".to_string(),
+            title: "t".to_string(), artist: "a".to_string(), album: "al".to_string(),
+            duration_secs: 60, source_type: SourceType::AppleMusic,
+            file_path: None, art_path: None, music_id: Some("sid".to_string()),
+        }).unwrap();
+        let pid_import = ApplePlaylistImport {
+            pid: "pl1".to_string(),
+            name: "Apple favorites".to_string(),
+            track_pids: vec!["sid".to_string(), "unknown".to_string()],
+        };
+        let matched = db.replace_apple_playlists(&[pid_import]).unwrap();
+        assert_eq!(matched, 1);
+        let playlists = db.list_playlists().unwrap();
+        assert_eq!(playlists.len(), 1);
+        assert_eq!(playlists[0].source_type, "apple_music");
+        assert_eq!(playlists[0].count, 1);
+        let items = db.playlist_items(&playlists[0].id).unwrap();
+        assert_eq!(items, vec!["apple:sid".to_string()]);
+        let _ = std::fs::remove_file(&tmp);
     }
 }

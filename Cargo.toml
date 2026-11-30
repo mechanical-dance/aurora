@@ -22,6 +22,7 @@ toml = "1.2.3"
 nucleo-matcher = "0.3.1"
 ratatui-image = { version = "8.1", default-features = false, features = ["crossterm"] }
 base64 = "0.22"
+uuid = { version = "1.29.3", features = ["v4"] }
 
 [profile.release]
 opt-level = 3
