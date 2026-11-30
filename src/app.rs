@@ -1350,7 +1350,11 @@ impl App {
                     self.clock.hard_sync(pos, duration);
                 }
             } else {
-                self.pending_confirm_attempts += 1;
+                // Unknown state while Music.app starts the track is not a
+                // real mismatch — don't count it toward the give-up limit.
+                if state != "unknown" {
+                    self.pending_confirm_attempts += 1;
+                }
                 self.record(
                     "confirm",
                     &format!("pending tick {}/3 state={} id={}/{} for: {}", self.pending_confirm_attempts, state, persistent_id, item.music_id.as_deref().unwrap_or(""), item.title),
@@ -1393,6 +1397,7 @@ impl App {
                         self.clock.hard_sync(position, duration);
                         self.clock.set_running(!paused);
                         self.sync_selection_to_current();
+                        self.record("follow", &format!("{} ({})", item.title, new_id));
                         self.status = format!("playing: {}", item.title);
                         self.needs_draw = true;
                         return;
@@ -1403,6 +1408,38 @@ impl App {
                     self.set_error("play", &format!("Music.app changed track outside aurora (was: {})", title));
                     return;
                 }
+            }
+        } else if state == "playing" && !persistent_id.trim().is_empty() {
+            // Neither pending nor current: adopt a track Music.app is
+            // already playing that aurora lost track of.
+            let new_id = persistent_id.trim().to_string();
+            let match_qi = self.queue.as_ref().and_then(|q| {
+                q.items.iter().position(|it| {
+                    it.music_id.as_deref()
+                        .map(|m| m.trim().eq_ignore_ascii_case(&new_id))
+                        .unwrap_or(false)
+                })
+            });
+            let item = match match_qi {
+                Some(qi) => {
+                    let q = self.queue.as_mut().unwrap();
+                    q.pos = qi;
+                    Some(q.items[qi].clone())
+                }
+                None => self.items.iter().find(|it| {
+                    it.music_id.as_deref()
+                        .map(|m| m.trim().eq_ignore_ascii_case(&new_id))
+                        .unwrap_or(false)
+                }).cloned(),
+            };
+            if let Some(item) = item {
+                self.current = Some(CurrentPlay { item: item.clone(), paused, resume_from: None });
+                self.clock.on_load(position, duration);
+                self.sync_selection_to_current();
+                self.record("follow", &format!("adopt: {} ({})", item.title, new_id));
+                self.status = format!("playing: {}", item.title);
+                self.needs_draw = true;
+                return;
             }
         }
         if self.current.is_none() { return; }
@@ -1599,6 +1636,8 @@ impl App {
             self.art_rx = None;
             self.art = None;
             self.art_key = None;
+            self.art_image = None;
+            self.kitty_want = None;
             return;
         };
         let item = current.item.clone();
@@ -2578,6 +2617,8 @@ impl App {
         self.art_rx = None;
         self.art = None;
         self.art_key = None;
+        self.art_image = None;
+        self.kitty_want = None;
         self.lyrics = None;
         self.lyrics_rx = None;
         self.lyrics_scroll = 0;
