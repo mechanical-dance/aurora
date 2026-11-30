@@ -267,6 +267,7 @@ fn run_shot(cfg: &Config) -> Result<()> {
     app.telemetry_path = cfg.telemetry_path.clone();
     app.keymap = cfg.keymap.clone();
     app.theme = cfg.theme.clone();
+    app.auto_lock_secs = cfg.auto_lock_secs;
     let pick = app.items.iter().find(|it| it.art_path.is_some()).cloned()
         .or_else(|| app.items.first().cloned());
     if let Some(item) = pick {
@@ -599,6 +600,7 @@ fn main() -> Result<()> {
     app.telemetry_path = cfg.telemetry_path.clone();
     app.keymap = cfg.keymap.clone();
     app.theme = cfg.theme.clone();
+    app.auto_lock_secs = cfg.auto_lock_secs;
     if !cfg.warnings.is_empty() {
         app.status = format!("config warnings: {}", cfg.warnings.join("; "));
     }

@@ -23,6 +23,8 @@ pub struct Config {
     /// Art protocol: "auto" | "kitty-classic" | "halfblocks" | "ratatui".
     /// Unknown values warn and fall back to "auto".
     pub art_protocol: String,
+    /// Lock the UI after this many seconds without input (0 = off).
+    pub auto_lock_secs: u64,
 }
 
 fn home() -> PathBuf {
@@ -40,6 +42,7 @@ impl Default for Config {
             log_path: h.join(".local/share/aurora/error.log"),
             telemetry_path: h.join(".local/share/aurora/telemetry.log"),
             art_protocol: "auto".to_string(),
+            auto_lock_secs: 0,
             keymap: action::default_keymap(),
             theme: crate::theme::Theme::default(),
             warnings: Vec::new(),
@@ -96,6 +99,7 @@ struct Partial {
     #[serde(default)] log_path: Option<PathBuf>,
     #[serde(default)] telemetry_path: Option<PathBuf>,
     #[serde(default)] art_protocol: Option<String>,
+    #[serde(default)] auto_lock_secs: Option<u64>,
 }
 
 impl Partial {
@@ -113,6 +117,7 @@ impl Partial {
                 cfg.warnings.push(format!("unknown art_protocol '{}' — using 'auto'", v));
             }
         }
+        if let Some(v) = self.auto_lock_secs { cfg.auto_lock_secs = v; }
     }
 }
 
@@ -126,6 +131,7 @@ struct PartialToml {
     #[serde(default)] log_path: Option<PathBuf>,
     #[serde(default)] telemetry_path: Option<PathBuf>,
     #[serde(default)] art_protocol: Option<String>,
+    #[serde(default)] auto_lock_secs: Option<u64>,
     #[serde(default)] keys: Option<HashMap<String, Vec<String>>>,
     #[serde(default)] theme: Option<PartialTheme>,
 }
@@ -188,6 +194,8 @@ impl PartialToml {
                 cfg.warnings.push(format!("unknown art_protocol '{}' — using 'auto'", v));
             }
         }
+
+        if let Some(v) = self.auto_lock_secs { cfg.auto_lock_secs = v; }
 
         if let Some(t) = self.theme {
             apply_theme(cfg, &t);

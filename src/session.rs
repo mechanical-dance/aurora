@@ -19,6 +19,9 @@ pub struct SessionState {
     pub repeat: String,                 // RepeatMode::label()
     pub volume: u8,
     pub muted: bool,
+    /// Locked state saved alongside the session.
+    #[serde(default)]
+    pub locked: bool,
 }
 
 pub fn save(db: &mut Db, state: &SessionState) -> anyhow::Result<()> {

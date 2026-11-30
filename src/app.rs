@@ -169,6 +169,12 @@ pub struct App {
     /// `aurora queue` playlist (pos, ahead count, before count). Re-sync
     /// when the signature changes.
     pub mirror_sync_key: Option<(usize, usize, usize)>,
+    /// Locked UI: ignore everything except the lock key and Ctrl+C.
+    pub locked: bool,
+    /// Last accepted-input instant (drives auto_lock_secs).
+    last_input: std::time::Instant,
+    /// Auto-lock after this many seconds without input (0 = off).
+    pub auto_lock_secs: u64,
     /// Clock for the long-title marquee (reset when the selected row or the
     /// current track changes).
     marquee_since: std::time::Instant,
@@ -250,6 +256,9 @@ impl App {
             player_dead: false,
             pending_confirm_attempts: 0,
             mirror_sync_key: None,
+            locked: false,
+            last_input: std::time::Instant::now(),
+            auto_lock_secs: 0,
             marquee_since: std::time::Instant::now(),
             marquee_key: None,
         };
@@ -1051,6 +1060,8 @@ impl App {
             self.clock.set_running(false);
             self.status = "restored — space to resume".to_string();
         }
+        self.locked = state.locked;
+        self.last_input = std::time::Instant::now();
         self.sync_selection_to_current();
     }
 
@@ -1073,6 +1084,7 @@ impl App {
                     repeat,
                     volume: self.volume,
                     muted: self.muted,
+                    locked: self.locked,
                 };
                 let _ = crate::session::save(&mut self.db, &state);
             }
@@ -1359,6 +1371,14 @@ impl App {
     // ---------- shared messages ----------
 
     pub fn poll_messages(&mut self) {
+        // Auto-lock after the configured idle time.
+        if self.auto_lock_secs > 0 && !self.locked
+            && self.last_input.elapsed() >= std::time::Duration::from_secs(self.auto_lock_secs)
+        {
+            self.locked = true;
+            self.status = "locked".to_string();
+            self.needs_draw = true;
+        }
         // indexer: drain all pending messages
         if self.index_rx.is_some() {
             loop {
@@ -1698,6 +1718,9 @@ impl App {
             Span::styled(vol_bit, Style::default().fg(crate::theme::color(self.theme.label_dim))),
             Span::styled(section_bit.clone(), Style::default().fg(crate::theme::color(self.theme.section_header)).add_modifier(Modifier::BOLD)),
         ];
+        if self.locked {
+            spans.push(Span::styled(" locked", Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)));
+        }
         let status_w = status.chars().count();
         let used = spans.iter().map(|sp| sp.content.chars().count()).sum::<usize>() + status_w;
         let pad = area.width.saturating_sub(used as u16) as usize;
@@ -2495,6 +2518,8 @@ impl App {
 
     /// Wheel → move through the list. Ignored while an overlay is open.
     pub fn handle_mouse(&mut self, m: crossterm::event::MouseEvent) {
+        if self.locked { return; }
+        self.last_input = std::time::Instant::now();
         if self.overlay.is_open() { return; }
         let pane = self.panes.contains(m.column, m.row);
         match (m.kind, pane) {
@@ -2513,15 +2538,35 @@ impl App {
         self.needs_draw = true;
         self.clear_error();
 
-        // Quit is intercepted before any dialog or search-mode handler.
-        // Ctrl+C always intercepts; the Quit key intercepts unless the user
-        // is typing in the search box (where 'q' is a valid search char).
-        let ctrl_c = key.code == crossterm::event::KeyCode::Char('c')
-            && key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL);
         let combo = KeyCombo {
             code: key.code,
             ctrl: key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL),
         };
+        let ctrl_c = key.code == crossterm::event::KeyCode::Char('c')
+            && key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL);
+
+        // Lock mode: ignore everything except the lock key and Ctrl+C.
+        if self.locked {
+            if matches!(self.keymap.get(&combo), Some(Action::ToggleLock)) {
+                self.locked = false;
+                self.last_input = std::time::Instant::now();
+                self.status = "unlocked".to_string();
+                self.needs_draw = true;
+                return;
+            }
+            if !ctrl_c {
+                self.status = "locked — ctrl+l to unlock".to_string();
+                self.needs_draw = true;
+                return;
+            }
+            // Ctrl+C falls through to the quit handling below.
+        } else {
+            self.last_input = std::time::Instant::now();
+        }
+
+        // Quit is intercepted before any dialog or search-mode handler.
+        // Ctrl+C always intercepts; the Quit key intercepts unless the user
+        // is typing in the search box (where 'q' is a valid search char).
         let is_quit = ctrl_c
             || matches!(self.keymap.get(&combo), Some(Action::Quit));
         let prompt_open = matches!(self.overlay, Overlay::Prompt { .. });
@@ -2557,10 +2602,6 @@ impl App {
             return;
         }
 
-        let combo = KeyCombo {
-            code: key.code,
-            ctrl: key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL),
-        };
         if let Some(a) = self.keymap.get(&combo) {
             // Any key other than the confirming x clears the two-step delete arm.
             if !(matches!(*a, Action::QueueRemove) && self.nav.section == Section::Playlists) {
@@ -2627,6 +2668,11 @@ impl App {
             Action::CycleRepeat => self.cycle_repeat(),
             Action::ToggleVisualizer => { self.show_visualizer = !self.show_visualizer; }
             Action::ToggleLyrics => { self.show_lyrics = !self.show_lyrics; }
+            Action::ToggleLock => {
+                self.locked = !self.locked;
+                self.last_input = std::time::Instant::now();
+                self.status = if self.locked { "locked".to_string() } else { "unlocked".to_string() };
+            }
             Action::AddToQueue => { self.add_to_queue(); }
             Action::PlayNext => { self.play_next(); }
             Action::QueueRemove => {
