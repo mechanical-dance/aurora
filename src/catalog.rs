@@ -150,6 +150,7 @@ fn request_with_backoff(
     tx: &Sender<CatalogMsg>,
 ) -> Result<Option<HttpResult>> {
     let mut attempt: u32 = 0;
+    let mut token_refetched = false;
     loop {
         let Some(token) = auth.clone() else {
             return Ok(None);
@@ -171,11 +172,14 @@ fn request_with_backoff(
         match r.status {
             200 => return Ok(Some(r)),
             401 | 403 => {
+                if token_refetched {
+                    return Ok(None);
+                }
+                token_refetched = true;
                 match fetch_amp_token() {
                     Ok(fresh) => {
                         let _ = tx.send(CatalogMsg::Token(fresh.clone()));
                         *auth = Some(fresh);
-                        attempt = 0;
                         continue;
                     }
                     Err(e) => {
@@ -322,7 +326,7 @@ fn run(items: Vec<CatalogItem>, mut token: Option<String>, tx: Sender<CatalogMsg
         // Search albums (one request at most per 0.6s).
         let search_url = format!(
             "https://amp-api.music.apple.com/v1/catalog/us/search?types=albums&limit=5&term={}",
-            urlencode(&artist)
+            urlencode(&format!("{album} {artist}"))
         );
         let elapsed = last_request.elapsed();
         if elapsed < Duration::from_millis(600) {
@@ -353,11 +357,10 @@ fn run(items: Vec<CatalogItem>, mut token: Option<String>, tx: Sender<CatalogMsg
             }
         }
 
-        let album_id = search_result
-            .ok()
-            .flatten()
-            .map(|r| parse_first_album_hit(&r.body, &artist, &album).unwrap_or_default())
-            .unwrap_or_default();
+        let album_id = match search_result {
+            Ok(Some(r)) => parse_first_album_hit(&r.body, &artist, &album).unwrap_or_default(),
+            _ => continue, // failure: leave rows NULL, retry next pass
+        };
 
         // Fetch the album's tracks (one request at most per 0.6s).
         let mut matched_tracks: Vec<(String, String)> = Vec::new();
@@ -373,7 +376,7 @@ fn run(items: Vec<CatalogItem>, mut token: Option<String>, tx: Sender<CatalogMsg
             );
             match request_with_backoff(&tracks_url, &headers, &mut token, &tx) {
                 Ok(Some(r)) => matched_tracks = parse_album_tracks(&r.body),
-                _ => {}
+                _ => continue, // failure: leave rows NULL, retry next pass
             }
         }
 
