@@ -11,6 +11,7 @@ use ratatui::{
 };
 
 use crate::art::{spawn_load, spawn_apple_art, music_is_running};
+use crate::lyrics::{self, Lyrics};
 use ratatui_image::protocol::StatefulProtocol;
 use crate::db::Db;
 use crate::indexer;
@@ -103,6 +104,12 @@ pub struct App {
     pub kitty_sent_key: Option<String>,
     pub kitty_placed: Option<ratatui::layout::Rect>,
     pub kitty_want: Option<ratatui::layout::Rect>,
+    /// Cached lyrics for the current track (None while loading or if absent).
+    pub lyrics: Option<Lyrics>,
+    /// Per-item-id lyrics cache (None = no lyrics).
+    pub lyrics_cache: std::collections::HashMap<String, Option<Lyrics>>,
+    /// In-flight lyrics load.
+    pub lyrics_rx: Option<Receiver<(String, Option<Lyrics>)>>,
     pub art_backend: ArtBackend,
     /// Deferred play-confirmation channel: after load_and_play we wait
     /// ~1.5s and only then trust the state Music.app reports.
@@ -209,6 +216,9 @@ impl App {
             kitty_sent_key: None,
             kitty_placed: None,
             kitty_want: None,
+            lyrics: None,
+            lyrics_cache: std::collections::HashMap::new(),
+            lyrics_rx: None,
             art_backend: ArtBackend::Ratatui,
             index_rx: None,
             index_status: String::new(),
@@ -1421,6 +1431,18 @@ impl App {
             }
         }
         self.poll_player_events();
+        // lyrics: drain an in-flight load
+        if let Some(rx) = self.lyrics_rx.as_ref() {
+            if let Ok((id, lyrics)) = rx.try_recv() {
+                self.lyrics_rx = None;
+                self.lyrics_cache.insert(id.clone(), lyrics.clone());
+                if self.current.as_ref().map(|c| c.item.id.clone()).as_deref() == Some(id.as_str()) {
+                    self.lyrics = lyrics;
+                    self.needs_draw = true;
+                }
+            }
+        }
+        self.ensure_lyrics();
         self.auto_advance_if_needed();
         self.maybe_sync_mirror();
     }
@@ -1481,6 +1503,27 @@ impl App {
                 self.art = None;
             }
         }
+    }
+
+    /// Kick a background lyrics load for the current track (cached per
+    /// item id). Resets `self.lyrics` when the track or its cache entry ends.
+    pub fn ensure_lyrics(&mut self) {
+        let Some(current) = self.current.as_ref() else {
+            self.lyrics = None;
+            self.lyrics_rx = None;
+            return;
+        };
+        let id = current.item.id.clone();
+        if self.lyrics_cache.contains_key(&id) {
+            self.lyrics = self.lyrics_cache.get(&id).cloned().unwrap_or(None);
+            return;
+        }
+        if self.lyrics_rx.is_some() {
+            // In-flight load for this exact item.
+            return;
+        }
+        let rx = lyrics::spawn_load(current.item.clone());
+        self.lyrics_rx = Some(rx);
     }
 
     // ---------- kitty-classic graphics ----------
@@ -2277,6 +2320,8 @@ impl App {
         self.art_rx = None;
         self.art = None;
         self.art_key = None;
+        self.lyrics = None;
+        self.lyrics_rx = None;
     }
 
     /// Surface an error: write it to the log file and keep it visible in

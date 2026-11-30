@@ -15,6 +15,7 @@ mod queue;
 mod orchestrator;
 mod session;
 mod player;
+mod lyrics;
 
 use std::time::Duration;
 
