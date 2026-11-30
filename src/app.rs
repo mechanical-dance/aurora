@@ -1037,7 +1037,7 @@ impl App {
             "search".to_string()
         };
         let mut spans = vec![
-            Span::styled(" aurora", Style::default().fg(crate::theme::color(self.theme.title)).add_modifier(Modifier::BOLD)),
+            Span::styled(format!(" aurora v{}", env!("CARGO_PKG_VERSION")), Style::default().fg(crate::theme::color(self.theme.title)).add_modifier(Modifier::BOLD)),
             Span::styled(
                 format!("   {} tracks · {} artists · {} albums · {} art", track_count, artist_count, album_count, art_count),
                 Style::default().fg(crate::theme::color(self.theme.label_dim)),

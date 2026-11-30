@@ -29,11 +29,11 @@ use crate::db::Db;
 
 fn print_usage() {
     eprintln!(
-        "aurora — unified macOS TUI music player\n\
+        "aurora v{} — unified macOS TUI music player\n\
          \n\
          USAGE:\n  aurora [OPTIONS]\n\n\
-         OPTIONS:\n  --selftest    Run headless sanity checks (db, index, artifacts) and exit\n  --no-apple    Skip Apple Music indexing
-  --no-local    Skip local file indexing\n  --dirs DIR[,DIR]  Override local directories to scan\n  --apple-cmd-bench  Bench persistent JXA vs one-shot osascript\n  --print-config  Print the effective config as TOML and exit\n  --help         Show this help"
+         OPTIONS:\n  --selftest    Run headless sanity checks (db, index, artifacts) and exit\n  --no-apple    Skip Apple Music indexing\n  --no-local    Skip local file indexing\n  --dirs DIR[,DIR]  Override local directories to scan\n  --apple-cmd-bench  Bench persistent JXA vs one-shot osascript\n  --print-config  Print the effective config as TOML and exit\n  --help         Show this help",
+        env!("CARGO_PKG_VERSION")
     );
 }
 
