@@ -683,7 +683,11 @@ impl App {
             && apple_pid.as_deref().and_then(|p| crate::art::apple_current_track_pid().map(|cur| cur == p.to_string())).unwrap_or(false);
 
         if reattach {
-            self.current = Some(CurrentPlay { item: item.clone(), paused: false, resume_from: None });
+            // Paused at the saved position; the watcher corrects if Music is
+            // actually playing. The clock starts stopped.
+            self.current = Some(CurrentPlay { item: item.clone(), paused: true, resume_from: None });
+            self.clock.hard_sync(state.position, state.duration);
+            self.clock.set_running(false);
             let _ = self.players.tx.send(crate::player::Command::Attach(item.clone()));
             self.status = "reattached to Music.app".to_string();
         } else {
