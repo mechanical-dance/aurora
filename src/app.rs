@@ -416,7 +416,6 @@ impl App {
             if q.current().map(|c| c.id.as_str()) != Some(item.id.as_str()) {
                 if let Some(p) = q.items.iter().position(|it| it.id == item.id) {
                     q.pos = p;
-                    if q.shuffle { q.history.push(p); }
                 }
             }
         }

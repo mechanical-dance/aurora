@@ -5,7 +5,6 @@
 
 use crate::models::MediaItem;
 use rand::seq::SliceRandom;
-use rand::RngExt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepeatMode {
@@ -37,9 +36,8 @@ pub struct Queue {
     pub pos: usize,
     pub shuffle: bool,
     pub repeat: RepeatMode,
-    /// Indices played in this session, in order; current item is the last entry.
-    pub history: Vec<usize>,
     /// The pre-shuffle order, kept so toggling shuffle off restores it.
+    /// Items in `original_order` are the same MediaItems as in `items`.
     original_order: Option<Vec<MediaItem>>,
 }
 
@@ -53,7 +51,6 @@ impl Queue {
             pos,
             shuffle: false,
             repeat: RepeatMode::Off,
-            history: vec![pos],
             original_order: None,
         }
     }
@@ -70,37 +67,15 @@ impl Queue {
             // Replay the same track.
             return self.current();
         }
-        let next_pos = if self.shuffle {
-            let mut rng = rand::rng();
-            let candidates: Vec<usize> = (0..self.items.len())
-                .filter(|p| !self.history.contains(p))
-                .collect();
-            if candidates.is_empty() {
-                // Everyone already played this session. Wrap only under repeat::All.
-                if self.repeat == RepeatMode::All {
-                    self.history.clear();
-                    0
-                } else {
-                    return None;
-                }
+        if self.pos + 1 >= self.items.len() {
+            if self.repeat == RepeatMode::All {
+                self.pos = 0;
             } else {
-                let pick = rng.random_range(0..candidates.len());
-                candidates[pick]
+                return None;
             }
         } else {
-            if self.pos + 1 >= self.items.len() {
-                if self.repeat == RepeatMode::All {
-                    self.history.clear();
-                    0
-                } else {
-                    return None;
-                }
-            } else {
-                self.pos + 1
-            }
-        };
-        self.pos = next_pos;
-        self.history.push(next_pos);
+            self.pos += 1;
+        }
         self.current()
     }
 
@@ -108,19 +83,12 @@ impl Queue {
     /// when at the start of history with repeat=Off).
     pub fn prev(&mut self) -> Option<&MediaItem> {
         if self.items.is_empty() { return None; }
-        if self.shuffle {
-            // Walk play history backwards.
-            if self.history.len() > 1 {
-                self.history.pop(); // drop current
-                self.pos = *self.history.last().unwrap();
-                return self.current();
-            }
+        if self.pos > 0 { self.pos -= 1; }
+        else if self.repeat == RepeatMode::All {
+            self.pos = self.items.len() - 1;
+        } else {
             return None;
         }
-        // Non-shuffle: walk positions back, wrapping under repeat::All.
-        if self.pos > 0 { self.pos -= 1; }
-        else if self.repeat == RepeatMode::All { self.pos = self.items.len() - 1; }
-        else { return None; }
         self.current()
     }
 
@@ -146,7 +114,6 @@ impl Queue {
             new_items.extend(others);
             self.items = new_items;
             self.pos = 0;
-            self.history = vec![0];
         } else {
             // Restore the pre-shuffle order; land on the current item.
             let current_id = self.current().map(|i| i.id.clone());
@@ -156,8 +123,33 @@ impl Queue {
             self.pos = current_id
                 .and_then(|id| self.items.iter().position(|it| it.id == id))
                 .unwrap_or(0);
-            self.history = vec![self.pos];
         }
+    }
+
+    pub fn original_ids(&self) -> Option<Vec<String>> {
+        self.original_order.as_ref().map(|v| v.iter().map(|i| i.id.clone()).collect())
+    }
+
+    /// Rebuild a queue from session-saved parts.
+    pub fn from_parts(
+        items: Vec<MediaItem>,
+        original: Option<Vec<String>>,
+        pos: usize,
+        shuffle: bool,
+        repeat: RepeatMode,
+    ) -> Self {
+        let original_order = original.and_then(|ids| {
+            let mut v = Vec::new();
+            for id in ids {
+                if let Some(it) = items.iter().find(|i| i.id == id) {
+                    v.push(it.clone());
+                }
+            }
+            if v.is_empty() { None } else { Some(v) }
+        });
+        // If shuffle is on, keep the current order as-is but store original.
+        let pos = pos.min(items.len().saturating_sub(1));
+        Queue { items, pos, shuffle, repeat, original_order }
     }
 
     /// Cycle repeat mode off -> all -> one -> off.
@@ -227,7 +219,6 @@ mod tests {
     fn prev_goes_back_and_stops() {
         let mut q = queue3();
         q.pos = 1;
-        q.history = vec![0, 1];
         assert_eq!(q.prev().map(|i| i.title.as_str()), Some("one"));
         assert_eq!(q.prev().map(|i| i.title.as_str()), None);
     }
@@ -253,23 +244,25 @@ mod tests {
     }
 
     #[test]
-    fn shuffle_next_stops_when_exhausted() {
+    fn shuffle_walks_positions_like_normal_mode() {
         let mut q = queue3();
         q.toggle_shuffle();
-        // keep advancing; must terminate without wrapping to 0 after all played
-        let mut seen = std::collections::HashSet::new();
-        seen.insert(q.current().map(|i| i.title.clone()).unwrap());
-        loop {
-            match q.next() {
-                Some(it) => {
-                    if seen.contains(&it.title) { panic!("repeated track: {}", it.title); }
-                    seen.insert(it.title.clone());
-                }
-                None => break,
-            }
-            if seen.len() > 10 { panic!("never terminated"); }
-        }
-        assert_eq!(seen.len(), 3);
+        assert!(q.shuffle);
+        assert_eq!(q.current().map(|i| i.title.as_str()), Some("one"));
+        // 3 items; walk to positions 1 and 2, then wrap (repeat Off -> None)
+        let (t1, t2) = (q.items[1].title.clone(), q.items[2].title.clone());
+        assert_eq!(q.next().map(|i| i.title.clone()), Some(t1));
+        assert_eq!(q.next().map(|i| i.title.clone()), Some(t2));
+        assert_eq!(q.next().map(|i| i.title.as_str()), None);
+    }
+
+    #[test]
+    fn shuffle_prev_steps_back() {
+        let mut q = queue3();
+        q.toggle_shuffle();
+        let (t1, t0) = (q.items[1].title.clone(), q.items[0].title.clone());
+        assert_eq!(q.next().map(|i| i.title.clone()), Some(t1));
+        assert_eq!(q.prev().map(|i| i.title.clone()), Some(t0));
     }
 
     #[test]
