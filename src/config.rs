@@ -7,6 +7,7 @@ use crate::action::{self, Action, KeyCombo, Keymap};
 #[derive(Debug, Clone)]
 pub struct Config {
     pub keymap: Keymap,
+    pub theme: crate::theme::Theme,
     pub warnings: Vec<String>,
     /// Directories scanned for local audio files.
     pub local_dirs: Vec<PathBuf>,
@@ -36,6 +37,7 @@ impl Default for Config {
             log_path: h.join(".local/share/aurora/error.log"),
             telemetry_path: h.join(".local/share/aurora/telemetry.log"),
             keymap: action::default_keymap(),
+            theme: crate::theme::Theme::default(),
             warnings: Vec::new(),
         }
     }
@@ -112,6 +114,50 @@ struct PartialToml {
     #[serde(default)] log_path: Option<PathBuf>,
     #[serde(default)] telemetry_path: Option<PathBuf>,
     #[serde(default)] keys: Option<HashMap<String, Vec<String>>>,
+    #[serde(default)] theme: Option<PartialTheme>,
+}
+
+/// `[theme]` overrides. Every field optional, values `"#rrggbb"`.
+#[derive(Debug, Default, Deserialize)]
+struct PartialTheme {
+    #[serde(default)] panel_bg: Option<String>,
+    #[serde(default)] top_bg: Option<String>,
+    #[serde(default)] search_bg: Option<String>,
+    #[serde(default)] border: Option<String>,
+    #[serde(default)] panel_fg: Option<String>,
+    #[serde(default)] bright: Option<String>,
+    #[serde(default)] dim: Option<String>,
+    #[serde(default)] muted: Option<String>,
+    #[serde(default)] accent: Option<String>,
+    #[serde(default)] playing: Option<String>,
+    #[serde(default)] error: Option<String>,
+    #[serde(default)] title: Option<String>,
+    #[serde(default)] section_header: Option<String>,
+    #[serde(default)] label_dim: Option<String>,
+    #[serde(default)] hover: Option<String>,
+    #[serde(default)] outline_dim: Option<String>,
+    #[serde(default)] selected_row_bg: Option<String>,
+    #[serde(default)] white: Option<String>,
+    #[serde(default)] paused: Option<String>,
+    #[serde(default)] visualizer_bg: Option<String>,
+    #[serde(default)] search_hint: Option<String>,
+    #[serde(default)] art_bg: Option<String>,
+    #[serde(default)] overlay_border: Option<String>,
+    #[serde(default)] overlay_key: Option<String>,
+    #[serde(default)] overlay_selected: Option<String>,
+    #[serde(default)] overlay_unselected: Option<String>,
+    #[serde(default)] overlay_desc: Option<String>,
+    #[serde(default)] overlay_playing: Option<String>,
+    #[serde(default)] overlay_outline: Option<String>,
+    #[serde(flatten)]
+    extra: HashMap<String, toml::Value>,
+}
+
+fn parse_hex(s: &str) -> Option<(u8, u8, u8)> {
+    let t = s.trim().strip_prefix('#').unwrap_or(s.trim());
+    if t.len() != 6 { return None; }
+    let v = u32::from_str_radix(t, 16).ok()?;
+    Some(((v >> 16) as u8, (v >> 8) as u8, v as u8))
 }
 
 impl PartialToml {
@@ -123,6 +169,9 @@ impl PartialToml {
         if let Some(v) = self.log_path { cfg.log_path = v; }
         if let Some(v) = self.telemetry_path { cfg.telemetry_path = v; }
 
+        if let Some(t) = self.theme {
+            apply_theme(cfg, &t);
+        }
         if let Some(keys) = self.keys {
             for (name, key_strs) in keys {
                 // Find the action by name
@@ -145,5 +194,87 @@ impl PartialToml {
             }
         }
         Ok(())
+    }
+}
+
+fn apply_theme(cfg: &mut Config, t: &PartialTheme) {
+    fn set_field<F>(cfg: &mut Config, val: &Option<String>, field: &str, f: F)
+    where
+        F: FnOnce(&mut Config, (u8, u8, u8)),
+    {
+        if let Some(s) = val {
+            match parse_hex(s) {
+                Some(rgb) => f(cfg, rgb),
+                None => cfg.warnings.push(format!("theme.{}: bad hex '{}'", field, s)),
+            }
+        }
+    }
+    let tgt = &mut cfg.theme;
+    let mut assign = |name: &str, v: &Option<String>, slot: fn(&mut crate::theme::Theme, (u8, u8, u8))| {
+        if let Some(s) = v {
+            match parse_hex(s) {
+                Some(rgb) => slot(tgt, rgb),
+                None => cfg.warnings.push(format!("theme.{}: bad hex '{}'", name, s)),
+            }
+        }
+    };
+    assign("panel_bg", &t.panel_bg, |th, c| th.panel_bg = c);
+    assign("top_bg", &t.top_bg, |th, c| th.top_bg = c);
+    assign("search_bg", &t.search_bg, |th, c| th.search_bg = c);
+    assign("border", &t.border, |th, c| th.border = c);
+    assign("panel_fg", &t.panel_fg, |th, c| th.panel_fg = c);
+    assign("bright", &t.bright, |th, c| th.bright = c);
+    assign("dim", &t.dim, |th, c| th.dim = c);
+    assign("muted", &t.muted, |th, c| th.muted = c);
+    assign("accent", &t.accent, |th, c| th.accent = c);
+    assign("playing", &t.playing, |th, c| th.playing = c);
+    assign("error", &t.error, |th, c| th.error = c);
+    assign("title", &t.title, |th, c| th.title = c);
+    assign("section_header", &t.section_header, |th, c| th.section_header = c);
+    assign("label_dim", &t.label_dim, |th, c| th.label_dim = c);
+    assign("hover", &t.hover, |th, c| th.hover = c);
+    assign("outline_dim", &t.outline_dim, |th, c| th.outline_dim = c);
+    assign("selected_row_bg", &t.selected_row_bg, |th, c| th.selected_row_bg = c);
+    assign("white", &t.white, |th, c| th.white = c);
+    assign("paused", &t.paused, |th, c| th.paused = c);
+    assign("visualizer_bg", &t.visualizer_bg, |th, c| th.visualizer_bg = c);
+    assign("search_hint", &t.search_hint, |th, c| th.search_hint = c);
+    assign("art_bg", &t.art_bg, |th, c| th.art_bg = c);
+    assign("overlay_border", &t.overlay_border, |th, c| th.overlay_border = c);
+    assign("overlay_key", &t.overlay_key, |th, c| th.overlay_key = c);
+    assign("overlay_selected", &t.overlay_selected, |th, c| th.overlay_selected = c);
+    assign("overlay_unselected", &t.overlay_unselected, |th, c| th.overlay_unselected = c);
+    assign("overlay_desc", &t.overlay_desc, |th, c| th.overlay_desc = c);
+    assign("overlay_playing", &t.overlay_playing, |th, c| th.overlay_playing = c);
+    assign("overlay_outline", &t.overlay_outline, |th, c| th.overlay_outline = c);
+    for name in t.extra.keys() {
+        cfg.warnings.push(format!("unknown theme field '{}'", name));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn theme_override_parses_hex() {
+        let toml_str = "[theme]\naccent = \"#aabbcc\"\n";
+        let over: PartialToml = toml::from_str(toml_str).unwrap();
+        let mut cfg = Config::default();
+        over.apply(&mut cfg).unwrap();
+        assert_eq!(cfg.theme.accent, (0xaa, 0xbb, 0xcc));
+    }
+
+    #[test]
+    fn theme_bad_hex_and_unknown_field_warn_but_do_not_crash() {
+        let toml_str = "[theme]\nborder = \"not-hex\"\nbogus = \"#000000\"\n";
+        let over: PartialToml = toml::from_str(toml_str).unwrap();
+        let mut cfg = Config::default();
+        over.apply(&mut cfg).unwrap();
+        let w = cfg.warnings;
+        assert!(w.iter().any(|s| s.contains("border")), "{:?}", w);
+        assert!(w.iter().any(|s| s.contains("bogus")), "{:?}", w);
+        // Bad hex must not clobber the default.
+        assert_eq!(cfg.theme.border, crate::theme::Theme::default().border);
     }
 }

@@ -107,6 +107,11 @@ fn print_config(cfg: &Config) {
     for (name, keys) in by_action {
         println!("{} = [{}]", name, keys.iter().map(|k| format!("\"{}\"", k)).collect::<Vec<_>>().join(", "));
     }
+    println!();
+    println!("[theme]");
+    for (name, hex) in cfg.theme.to_hex() {
+        println!("{} = \"{}\"", name, hex);
+    }
 }
 
 /// Render one frame into a fixed-size TestBackend and write it as PNG,
