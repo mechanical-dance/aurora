@@ -1468,8 +1468,22 @@ impl App {
             f.render_widget(block, art_area);
             if self.art_backend == ArtBackend::KittyClassic {
                 f.render_widget(ratatui::widgets::Clear, inner);
-                self.kitty_want = if self.art_image.is_some() && self.overlay == Overlay::None {
-                    Some(inner)
+                self.kitty_want = if let Some(img) = self.art_image.as_ref() {
+                    if self.overlay == Overlay::None && img.width() > 0 && img.height() > 0 {
+                        let (cw, ch) = self.picker.font_size();
+                        let iw = img.width() as f64;
+                        let ih = img.height() as f64;
+                        let scale = (inner.width as f64 * cw as f64 / iw).min(inner.height as f64 * ch as f64 / ih);
+                        let mut cols = (iw * scale / cw as f64).round().max(1.0) as u16;
+                        let mut rows = (ih * scale / ch as f64).round().max(1.0) as u16;
+                        cols = cols.min(inner.width);
+                        rows = rows.min(inner.height);
+                        let x = inner.x + (inner.width - cols) / 2;
+                        let y = inner.y + (inner.height - rows) / 2;
+                        Some(ratatui::layout::Rect::new(x, y, cols, rows))
+                    } else {
+                        None
+                    }
                 } else {
                     None
                 };
