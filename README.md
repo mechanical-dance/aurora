@@ -78,6 +78,7 @@ Reload with `r` if the file changes while aurora is running.
 ## Architecture
 
 Before committing: `scripts/check.sh` (build, clippy `-D warnings`, tests).
+Regenerate snapshot goldens after an intended UI change: `AURORA_BLESS=1 cargo test --release snap_`.
 
 - **Driver-Based Orchestrator** — `src/driver/`. `Driver` is the single
   abstraction. `apple.rs` drives Music.app via `osascript`; `local.rs` spawns
