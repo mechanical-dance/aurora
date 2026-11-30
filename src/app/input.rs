@@ -1,3 +1,4 @@
+//! Input: key handling, mouse, overlays, dispatch.
 use super::*;
 
 impl App {

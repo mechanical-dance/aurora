@@ -1,8 +1,7 @@
+//! Indexing: background scan, refresh of the visible list.
 use super::*;
 
 impl App {
-    // ---------- indexer ----------
-
     pub fn start_index(&mut self, dirs: Vec<PathBuf>, exclude_dirs: Vec<PathBuf>, apple: bool, cache_dir: PathBuf, force: bool) {
         if self.index_rx.is_some() {
             self.index_status = "indexing…".to_string();

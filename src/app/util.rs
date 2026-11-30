@@ -1,3 +1,4 @@
+//! Small formatting helpers.
 use super::*;
 
 pub(super) fn source_label(s: SourceType) -> &'static str {

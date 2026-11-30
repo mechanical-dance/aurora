@@ -1,8 +1,7 @@
+//! Queue ops: build queues, mirror windows, playlist management.
 use super::*;
 
 impl App {
-    // ---------- playback ----------
-
     /// Used by --shot to exercise the playing pipeline without playing sound.
     pub fn play_item_for_shot(&mut self, item: &MediaItem) {
         self.build_queue_for(&item.id);

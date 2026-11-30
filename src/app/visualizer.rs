@@ -1,3 +1,4 @@
+//! Visualizer: animated ribbons in the art pane.
 use super::*;
 
 impl App {

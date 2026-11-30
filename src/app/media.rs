@@ -1,8 +1,7 @@
+//! Media: art pipeline, lyrics, kitty graphics, resize.
 use super::*;
 
 impl App {
-    // ---------- art pipeline ----------
-
     pub fn ensure_art(&mut self) {
         let Some(current) = self.current.clone() else {
             self.art_rx = None;

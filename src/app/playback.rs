@@ -1,3 +1,4 @@
+//! Playback: play/pause/next/prev, session, selection sync.
 use super::*;
 
 impl App {

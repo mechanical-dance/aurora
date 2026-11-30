@@ -1,8 +1,7 @@
+//! Drawing: top bar, sidebar, list, right column, gauge, hints.
 use super::*;
 
 impl App {
-    // ---------- drawing ----------
-
     pub fn draw(&mut self, f: &mut Frame, _size_note: &str) {
         let area = f.area();
         if area.width == 0 || area.height == 0 { return; }

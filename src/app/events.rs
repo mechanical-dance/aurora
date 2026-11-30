@@ -1,8 +1,7 @@
+//! Events: Apple sync, message polling, auto-advance.
 use super::*;
 
 impl App {
-    // ---------- sync ----------
-
     /// First Apple watcher tick after a load confirms playback; later
     /// ticks update the clock like a hard sync.
     pub(super) fn handle_apple_state(&mut self, position: f64, duration: f64, state: String, paused: bool, persistent_id: String) {
