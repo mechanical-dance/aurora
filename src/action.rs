@@ -1,6 +1,9 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
     Quit,
+    VolumeUp,
+    VolumeDown,
+    ToggleMute,
     MoveUp,
     MoveDown,
     PageUp,
@@ -30,6 +33,9 @@ pub enum Action {
 /// All actions, in definition order.
 pub const ALL: &'static [Action] = &[
     Action::Quit,
+    Action::VolumeUp,
+    Action::VolumeDown,
+    Action::ToggleMute,
     Action::MoveUp,
     Action::MoveDown,
     Action::PageUp,
@@ -61,6 +67,9 @@ impl Action {
     pub const fn name(&self) -> &'static str {
         match self {
             Action::Quit => "quit",
+            Action::VolumeUp => "volume-up",
+            Action::VolumeDown => "volume-down",
+            Action::ToggleMute => "toggle-mute",
             Action::MoveUp => "move-up",
             Action::MoveDown => "move-down",
             Action::PageUp => "page-up",
@@ -91,6 +100,9 @@ impl Action {
     pub const fn describe(&self) -> &'static str {
         match self {
             Action::Quit => "Quit aurora",
+            Action::VolumeUp => "Increase volume",
+            Action::VolumeDown => "Decrease volume",
+            Action::ToggleMute => "Toggle mute",
             Action::MoveUp => "Move selection up",
             Action::MoveDown => "Move selection down",
             Action::PageUp => "Move selection up a page",
@@ -121,6 +133,7 @@ impl Action {
     pub const fn group(&self) -> &'static str {
         match self {
             Action::Quit | Action::Help | Action::Palette => "app",
+            Action::VolumeUp | Action::VolumeDown | Action::ToggleMute => "playback",
             Action::MoveUp | Action::MoveDown | Action::PageUp | Action::PageDown | Action::Top | Action::Bottom | Action::Left | Action::Right => "navigation",
             Action::Play | Action::TogglePause | Action::Next | Action::Prev | Action::SeekBack | Action::SeekForward | Action::ToggleShuffle | Action::CycleRepeat | Action::ToggleVisualizer => "playback",
             Action::CycleSort | Action::Search | Action::Index | Action::ForceIndex | Action::Refresh => "library",
@@ -232,6 +245,9 @@ pub fn default_keymap() -> Keymap {
     put(&["s"], Action::CycleSort);
     put(&["S"], Action::ToggleShuffle);
     put(&["R"], Action::CycleRepeat);
+    put(&["=", "+"], Action::VolumeUp);
+    put(&["-"], Action::VolumeDown);
+    put(&["m"], Action::ToggleMute);
     put(&["v"], Action::ToggleVisualizer);
     put(&["/"], Action::Search);
     put(&["i"], Action::Index);

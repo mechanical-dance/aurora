@@ -126,6 +126,10 @@ pub struct App {
     /// Visualizer toggle: false = show artwork; true = aurora waves.
     /// Defaults to on while playing.
     pub show_visualizer: bool,
+    /// Output volume 0–100. Loaded from meta at startup, saved on change.
+    pub volume: u8,
+    /// Muted state, saved alongside volume.
+    pub muted: bool,
     pub list_height: usize,
     pub overlay: Overlay,
     pub theme: crate::theme::Theme,
@@ -199,6 +203,8 @@ impl App {
             queue: None,
             show_visualizer: false,
             list_height: 0,
+            volume: 100,
+            muted: false,
             overlay: Overlay::None,
             theme: crate::theme::default_theme(),
             keymap: default_keymap(),
@@ -209,6 +215,13 @@ impl App {
             player_dead: false,
             pending_confirm_attempts: 0,
         };
+        // Load persisted volume/muted (defaults 100/false).
+        if let Some(v) = app.db.get_meta("volume") {
+            if let Ok(n) = v.parse::<u8>() { app.volume = n.min(100); }
+        }
+        if let Some(m) = app.db.get_meta("muted") {
+            app.muted = m == "true" || m == "1";
+        }
         app.rebuild_view();
         app
     }
@@ -469,6 +482,7 @@ impl App {
                     self.clock.on_load(position, dur);
                     self.current = Some(CurrentPlay { item: item.clone(), paused: false, resume_from: None });
                     self.status = format!("playing: {}", item.title);
+                    self.apply_volume_on_load();
                     if let Some(pos) = self.pending_seek.take() {
                         let _ = self.players.tx.send(crate::player::Command::Seek(pos));
                         self.clock.hard_sync(pos, dur);
@@ -716,8 +730,8 @@ impl App {
                     pos,
                     shuffle,
                     repeat,
-                    volume: 100,
-                    muted: false,
+                    volume: self.volume,
+                    muted: self.muted,
                 };
                 let _ = crate::session::save(&mut self.db, &state);
             }
@@ -901,6 +915,7 @@ impl App {
                 self.clock.on_load(position, duration);
                 self.current = Some(CurrentPlay { item: item.clone(), paused, resume_from: None });
                 self.status = format!("playing: {}", item.title);
+                self.apply_volume_on_load();
                 if let Some(pos) = self.pending_seek.take() {
                     let _ = self.players.tx.send(crate::player::Command::Seek(pos));
                     self.clock.hard_sync(pos, duration);
@@ -1201,6 +1216,7 @@ impl App {
         } else {
             Style::default().fg(crate::theme::color(self.theme.dim))
         };
+        let vol_bit = if self.muted { "muted".to_string() } else { format!("vol {}", self.volume) };
         let track_count = self.items.len();
         let artist_count = self.cached_artist_count;
         let album_count = self.cached_album_count;
@@ -1220,6 +1236,7 @@ impl App {
                 format!("   {}   ", if self.index_status.is_empty() { "—" } else { &self.index_status }),
                 Style::default().fg(crate::theme::color(self.theme.panel_fg)),
             ),
+            Span::styled(vol_bit, Style::default().fg(crate::theme::color(self.theme.label_dim))),
             Span::styled(section_bit.clone(), Style::default().fg(crate::theme::color(self.theme.section_header)).add_modifier(Modifier::BOLD)),
         ];
         let status_w = status.chars().count();
@@ -1987,6 +2004,9 @@ impl App {
             Action::ToggleShuffle => self.toggle_shuffle(),
             Action::CycleRepeat => self.cycle_repeat(),
             Action::ToggleVisualizer => { self.show_visualizer = !self.show_visualizer; }
+            Action::VolumeUp => self.adjust_volume(5),
+            Action::VolumeDown => self.adjust_volume(-5),
+            Action::ToggleMute => self.toggle_mute(),
             Action::Search => { self.search_mode = !self.search_mode; }
             Action::Index => {
                 if let Some((dirs, apple, cache)) = self.index_config.clone() {
@@ -2008,6 +2028,31 @@ impl App {
             }
             Action::Help => { self.overlay = Overlay::Help { scroll: 0 }; }
             Action::Palette => { self.overlay = Overlay::Palette { query: String::new(), selected: 0 }; }
+        }
+    }
+
+    /// Volume up/down ±5, clamp 0–100. Sends SetVolume to the driver,
+    /// persists to meta.
+    pub fn adjust_volume(&mut self, delta: i32) {
+        let cur = self.volume as i32;
+        self.volume = (cur + delta).clamp(0, 100) as u8;
+        let _ = self.db.set_meta("volume", &self.volume.to_string());
+        let _ = self.players.tx.send(crate::player::Command::SetVolume(self.volume));
+        self.needs_draw = true;
+    }
+
+    pub fn toggle_mute(&mut self) {
+        self.muted = !self.muted;
+        let _ = self.db.set_meta("muted", if self.muted { "true" } else { "false" });
+        let _ = self.players.tx.send(crate::player::Command::SetMute(self.muted));
+        self.needs_draw = true;
+    }
+
+    /// Send SetVolume (+ SetMute if muted) after a load is confirmed.
+    fn apply_volume_on_load(&self) {
+        let _ = self.players.tx.send(crate::player::Command::SetVolume(self.volume));
+        if self.muted {
+            let _ = self.players.tx.send(crate::player::Command::SetMute(true));
         }
     }
 
