@@ -115,6 +115,8 @@ pub struct App {
     pub lyrics_cache: std::collections::HashMap<String, Option<Lyrics>>,
     /// Line offset into the plain-text lyrics view (0 = top).
     pub lyrics_scroll: u16,
+    /// Max lyrics_scroll value: wrapped line count minus pane height.
+    pub lyrics_scroll_max: u16,
     /// Last item id seen by ensure_lyrics (resets lyrics_scroll on change).
     pub lyrics_last_id: Option<String>,
     /// In-flight lyrics load.
@@ -242,6 +244,7 @@ impl App {
             lyrics: None,
             lyrics_cache: std::collections::HashMap::new(),
             lyrics_scroll: 0,
+            lyrics_scroll_max: 0,
             lyrics_last_id: None,
             lyrics_rx: None,
             prefetch_rx: None,
@@ -2333,10 +2336,10 @@ impl App {
             Lyrics::Plain(text) => {
                 let lines: Vec<Line> = text.lines().map(|l| Line::from(Span::styled(l.to_string(), Style::default().fg(crate::theme::color(self.theme.dim))))).collect();
                 let total = inner.height as usize;
-                let avail = lines.len();
-                let max = avail.saturating_sub(total) as u16;
+                let wrapped = wrapped_line_count(text, inner.width);
+                self.lyrics_scroll_max = wrapped.saturating_sub(total) as u16;
                 let para = Paragraph::new(lines)
-                    .scroll((self.lyrics_scroll.min(max), 0))
+                    .scroll((self.lyrics_scroll.min(self.lyrics_scroll_max), 0))
                     .wrap(ratatui::widgets::Wrap { trim: false });
                 f.render_widget(para, inner);
             }
@@ -2572,6 +2575,7 @@ impl App {
         self.lyrics = None;
         self.lyrics_rx = None;
         self.lyrics_scroll = 0;
+        self.lyrics_scroll_max = 0;
         self.lyrics_last_id = None;
     }
 
@@ -2699,7 +2703,7 @@ impl App {
                 self.lyrics_scroll = self.lyrics_scroll.saturating_sub(3);
             }
             (crossterm::event::MouseEventKind::ScrollDown, Some(Pane::Right)) if self.show_lyrics => {
-                self.lyrics_scroll = self.lyrics_scroll.saturating_add(3);
+                self.lyrics_scroll = self.lyrics_scroll.saturating_add(3).min(self.lyrics_scroll_max);
             }
             _ => {}
         }
@@ -3005,6 +3009,19 @@ fn fmt_secs(s: f64) -> String {
     format!("{}:{:02}", m, sec)
 }
 
+/// Wrapped line count of `text` at `width` columns: per source line,
+/// max(1, ceil(unicode width / width)), summed.
+fn wrapped_line_count(text: &str, width: u16) -> usize {
+    let w = width as usize;
+    if w == 0 { return text.lines().count(); }
+    text.lines()
+        .map(|l| {
+            let line_w = unicode_width::UnicodeWidthStr::width(l);
+            line_w.max(1).div_ceil(w).max(1)
+        })
+        .sum()
+}
+
 fn truncate_to_width(s: &str, width: u16) -> String {
     let w = width as usize;
     if w == 0 { return String::new(); }
@@ -3045,6 +3062,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn wrapped_line_count_counts_wraps() {
+        // 10-col line wraps to 1 at width 10, 2 at width 5, 3 at width 4
+        assert_eq!(wrapped_line_count("0123456789", 10), 1);
+        assert_eq!(wrapped_line_count("0123456789", 5), 2);
+        assert_eq!(wrapped_line_count("0123456789", 4), 3);
+        // Empty line counts as 1; multiple lines sum
+        assert_eq!(wrapped_line_count("\n\n", 10), 2);
+        assert_eq!(wrapped_line_count("aaaa\nbbbb", 4), 2);
+        assert_eq!(wrapped_line_count("aaaa\nbbbb", 3), 4);
+        // Zero width: one per line
+        assert_eq!(wrapped_line_count("a\nb\nc", 0), 3);
+        // Wide chars: 2 cols each, width 5 → line of 3 chars = 6 cols → 2 lines
+        assert_eq!(wrapped_line_count("漢字漢", 5), 2);
+    }
+
     fn truncate_by_screen_columns_not_chars() {
         // '漢' at 2 columns each; width 5 → fit 2 chars (4 cols) + ellipsis
         let out = truncate_to_width("漢字漢字漢", 5);
