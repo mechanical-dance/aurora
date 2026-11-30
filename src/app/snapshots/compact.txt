@@ -1,4 +1,4 @@
- aurora vX.Y.Z   3 tracks · 2 artists · 2 albums · 0 art   —
+ aurora vX.Y.Z   3 tracks, 2 artists, 2 albums, 0 art   —
 ┌ library — 3 tracks ──────────────────────────────────────┐
 │  Alpha Song         Ada Artist   First Album       3:05  │
 │  Bravo Tune         Bo Band      Second Album      4:02  │

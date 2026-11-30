@@ -38,6 +38,19 @@
     }
 
     #[test]
+    fn compact_formats_counts() {
+        assert_eq!(compact(0), "0");
+        assert_eq!(compact(999), "999");
+        assert_eq!(compact(1000), "1.0k");
+        assert_eq!(compact(2149), "2.1k");
+        assert_eq!(compact(9999), "9.9k");
+        assert_eq!(compact(10000), "10k");
+        assert_eq!(compact(23271), "23k");
+        assert_eq!(compact(999999), "999k");
+        assert_eq!(compact(1200000), "1.2M");
+    }
+
+    #[test]
     fn table_cols_always_fits_screen() {
         for width in [30u16, 60, 80, 120, 200] {
             let cols = TableCols::from_width(width);

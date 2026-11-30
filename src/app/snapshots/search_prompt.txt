@@ -1,15 +1,15 @@
- aurora vX.Y.Z   3 tracks · 2 artists · 2 albums · 0 art   —   vol 100search                    idle
-  Sections           │┌ library — 3 tracks ──────────────────────────────┐┌ art ▸ no artwork ──────┐
-                     ││  songs (1)                                       ││ (artwork omitted · noth│
-· songs   3          ││  Bravo Tune      Bo Band    Second Album   4:02  ││                        │
-· artists   2        ││  artists (0)                                     ││                        │
-· albums   2         ││  albums (0)                                      ││                        │
-· playlists   0      ││                                                  ││                        │
-· queue   0          ││                                                  ││                        │
+ aurora vX.Y.Z   3 tracks, 2 artists, 2 albums, 0 art   —   vol 100search                       idle
+· songs   3          │┌ library — 3 tracks ──────────────────────────────┐┌ art ▸ no artwork ──────┐
+· artists   2        ││  songs (1)                                       ││ (artwork omitted · noth│
+· albums   2         ││  Bravo Tune      Bo Band    Second Album   4:02  ││                        │
+· playlists   0      ││  artists (0)                                     ││                        │
+· queue   0          ││  albums (0)                                      ││                        │
                      ││                                                  ││                        │
  sort: title         ││                                                  ││                        │
                      ││                                                  ││                        │
 /bra                 ││                                                  ││                        │
+                     ││                                                  ││                        │
+                     ││                                                  ││                        │
                      ││                                                  ││                        │
                      ││                                                  ││                        │
                      ││                                                  │└────────────────────────┘

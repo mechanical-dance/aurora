@@ -56,6 +56,18 @@ pub(super) fn fmt_secs(s: f64) -> String {
     format!("{}:{:02}", m, sec)
 }
 
+/// 23271 → "23k", 2149 → "2.1k" (rounded down, never "10.0k"),
+/// 1200000 → "1.2M"; under 1000 exact.
+pub(super) fn compact(n: usize) -> String {
+    match n {
+        0..=999 => n.to_string(),
+        1_000..=9_999 => format!("{}.{}k", n / 1_000, (n / 100) % 10),
+        10_000..=999_999 => format!("{}k", n / 1_000),
+        1_000_000..=9_999_999 => format!("{}.{}M", n / 1_000_000, (n / 100_000) % 10),
+        _ => format!("{}M", n / 1_000_000),
+    }
+}
+
 /// Wrapped line count of `text` at `width` columns: per source line,
 /// max(1, ceil(unicode width / width)), summed.
 pub(super) fn wrapped_line_count(text: &str, width: u16) -> usize {

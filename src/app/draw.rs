@@ -143,7 +143,7 @@ impl App {
         let mut spans = vec![
             Span::styled(format!(" aurora v{}", env!("CARGO_PKG_VERSION")), Style::default().fg(crate::theme::color(self.theme.title)).add_modifier(Modifier::BOLD)),
             Span::styled(
-                format!("   {} tracks · {} artists · {} albums · {} art", track_count, artist_count, album_count, art_count),
+                format!("   {} tracks, {} artists, {} albums, {} art", compact(track_count), compact(artist_count), compact(album_count), compact(art_count)),
                 Style::default().fg(crate::theme::color(self.theme.label_dim)),
             ),
             Span::styled(
@@ -204,11 +204,6 @@ impl App {
 
     pub(super) fn draw_sidebar(&mut self, f: &mut Frame, area: Rect) {
         let mut lines: Vec<Line> = Vec::new();
-        lines.push(Line::from(Span::styled(
-            truncate_to_width("  Sections", area.width.saturating_sub(2)),
-            Style::default().fg(crate::theme::color(self.theme.panel_fg)).add_modifier(Modifier::BOLD),
-        )));
-        lines.push(Line::from(""));
         for section in Section::ALL {
             let active = self.nav.search.is_empty() && self.nav.section == section;
             let (label, count) = match section {
@@ -219,7 +214,8 @@ impl App {
                 Section::Queue => (section.label(), self.queue.as_ref().map(|q| q.items.len()).unwrap_or(0)),
             };
             let marker = if active { "▶" } else { "·" };
-            let text = format!("{}   {}", label, count);
+            let count_str = if count < 100_000 { count.to_string() } else { compact(count) };
+            let text = format!("{}   {}", label, count_str);
             let style = if active {
                 Style::default().fg(crate::theme::color(self.theme.panel_fg)).add_modifier(Modifier::BOLD)
             } else {

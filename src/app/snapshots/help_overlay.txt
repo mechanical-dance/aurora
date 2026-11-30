@@ -1,13 +1,13 @@
- aurora vX.Y.Z   3 tracks · 2 artists · 2 albums · 0 art   —   vol 100songs [title]             idle
-  Sections           │┌ library — 3 tracks ──────────────────────────────┐┌ art ▸ no artwork ──────┐
-                     ││  Alpha Song      Ada Arti…  First Album    3:05  ││ (artwork omitted · noth│
-▶ songs   ┌ help ────────────────────────────────────────────────────────────────────────┐         │
-· artists │  app                                                                         │         │
-· albums  │  :                 command palette (all actions)                             │         │
-· playlist│  ctrl+l            lock / unlock the UI                                      │         │
-· queue   │  ?                 open help screen                                          │         │
+ aurora vX.Y.Z   3 tracks, 2 artists, 2 albums, 0 art   —   vol 100songs [title]                idle
+▶ songs   3          │┌ library — 3 tracks ──────────────────────────────┐┌ art ▸ no artwork ──────┐
+· artists   2        ││  Alpha Song      Ada Arti…  First Album    3:05  ││ (artwork omitted · noth│
+· albums  ┌ help ────────────────────────────────────────────────────────────────────────┐         │
+· playlist│  app                                                                         │         │
+· queue   │  :                 command palette (all actions)                             │         │
+          │  ctrl+l            lock / unlock the UI                                      │         │
+ sort: tit│  ?                 open help screen                                          │         │
           │  q                 quit aurora                                               │         │
- sort: tit│  : set-apple-token set apple lyrics token                                    │         │
+          │  : set-apple-token set apple lyrics token                                    │         │
           │  playback                                                                    │         │
           │  a                 add selected song to queue                                │         │
           │  R                 cycle repeat mode                                         │         │
