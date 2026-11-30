@@ -510,8 +510,55 @@ impl App {
     }
 
     fn open_prompt_save_queue(&mut self) {
-        // Q4 lands with Q3 — the overlay exists but the handler is not wired yet.
-        self.status = "queue save coming in Q3".to_string();
+        if self.queue.as_ref().map(|q| q.items.is_empty()).unwrap_or(true) {
+            self.status = "queue is empty".to_string();
+            return;
+        }
+        self.overlay = crate::overlay::Overlay::Prompt {
+            label: "save queue as".to_string(),
+            text: String::new(),
+            on_enter: crate::overlay::PromptAction::SaveQueue,
+        };
+    }
+
+    /// Save the current queue as a local playlist (Q4).
+    fn save_queue(&mut self, text: String) {
+        let name = text.trim().to_string();
+        if name.is_empty() {
+            self.status = "queue name required".to_string();
+            self.overlay = crate::overlay::Overlay::Prompt {
+                label: "save queue as".to_string(),
+                text: String::new(),
+                on_enter: crate::overlay::PromptAction::SaveQueue,
+            };
+            return;
+        }
+        let ids: Vec<String> = self.queue.as_ref().map(|q| q.items.iter().map(|i| i.id.clone()).collect()).unwrap_or_default();
+        if ids.is_empty() {
+            self.status = "queue is empty".to_string();
+            return;
+        }
+        let q_len = ids.len();
+        match self.db.create_playlist(&name, &ids) {
+            Ok(_) => {
+                self.status = format!("saved playlist {} ({} tracks)", name, q_len);
+                if let Ok(ps) = self.db.list_playlists() { self.playlists = ps; }
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                if msg.contains("playlist exists") {
+                    self.status = format!("playlist exists: {}", name);
+                    self.overlay = crate::overlay::Overlay::Prompt {
+                        label: "save queue as".to_string(),
+                        text: name.clone(),
+                        on_enter: crate::overlay::PromptAction::SaveQueue,
+                    };
+                } else {
+                    self.status = format!("save failed: {}", msg);
+                    self.overlay = crate::overlay::Overlay::None;
+                }
+            }
+        }
     }
 
     fn play_item(&mut self, item: &MediaItem) {
@@ -1270,7 +1317,11 @@ impl App {
                 .split(area);
             self.draw_top(f, layout[0]);
             self.draw_main(f, layout[1]);
-            self.draw_hints(f, layout[2]);
+            if matches!(self.overlay, Overlay::Prompt { .. }) {
+                overlay::draw_prompt(f, layout[2], self);
+            } else {
+                self.draw_hints(f, layout[2]);
+            }
             self.panes.hints = layout[2];
             self.kitty_want = None;
             match self.overlay {
@@ -1278,6 +1329,7 @@ impl App {
                 Overlay::Help { .. } => overlay::draw_help(f, area, self),
                 Overlay::Palette { .. } => overlay::draw_palette(f, area, self),
                 Overlay::Quit => overlay::draw_quit(f, area, self),
+                Overlay::Prompt { .. } => overlay::draw_prompt(f, area, self),
             }
             return;
         }
@@ -1302,16 +1354,21 @@ impl App {
         self.draw_top(f, layout[0]);
         self.draw_main(f, layout[1]);
         self.draw_bottom_gauge(f, layout[2]);
-        self.draw_hints(f, layout[3]);
+        if matches!(self.overlay, Overlay::Prompt { .. }) {
+            overlay::draw_prompt(f, layout[3], self);
+        } else {
+            self.draw_hints(f, layout[3]);
+        }
 
         self.panes.hints = layout[3];
 
-        // Overlay above everything (help/palette).
+        // Overlay above everything (help/palette/prompt/quit).
         match self.overlay {
             Overlay::None => {}
             Overlay::Help { .. } => overlay::draw_help(f, area, self),
             Overlay::Palette { .. } => overlay::draw_palette(f, area, self),
             Overlay::Quit => overlay::draw_quit(f, area, self),
+            Overlay::Prompt { .. } => {}
         }
     }
 
@@ -1986,6 +2043,22 @@ impl App {
                     _ => { self.overlay = Overlay::None; }
                 }
             }
+            Overlay::Prompt { label: _, text, on_enter } => {
+                match key.code {
+                    crossterm::event::KeyCode::Esc => { self.overlay = Overlay::None; }
+                    crossterm::event::KeyCode::Enter => {
+                        let on_enter = on_enter.clone();
+                        let text = text.clone();
+                        self.overlay = Overlay::None;
+                        match on_enter {
+                            crate::overlay::PromptAction::SaveQueue => { self.save_queue(text); }
+                        }
+                    }
+                    crossterm::event::KeyCode::Backspace => { text.pop(); }
+                    crossterm::event::KeyCode::Char(c) => { text.push(c); }
+                    _ => {}
+                }
+            }
         }
     }
 
@@ -2039,7 +2112,8 @@ impl App {
         };
         let is_quit = ctrl_c
             || matches!(self.keymap.get(&combo), Some(Action::Quit));
-        if is_quit {
+        let prompt_open = matches!(self.overlay, Overlay::Prompt { .. });
+        if is_quit && !prompt_open {
             if matches!(self.overlay, Overlay::Quit) {
                 // Dialog already open — the dialog handles the key.
                 self.handle_overlay_key(key);
@@ -2141,7 +2215,13 @@ impl App {
             Action::QueueRemove => { self.queue_remove(); }
             Action::QueueMoveUp => { self.queue_move(-1); }
             Action::QueueMoveDown => { self.queue_move(1); }
-            Action::SaveQueue => { self.open_prompt_save_queue(); }
+            Action::SaveQueue => {
+                if self.nav.section != crate::nav::Section::Queue {
+                    self.status = "queue view only".to_string();
+                } else {
+                    self.open_prompt_save_queue();
+                }
+            }
             Action::VolumeUp => self.adjust_volume(5),
             Action::VolumeDown => self.adjust_volume(-5),
             Action::ToggleMute => self.toggle_mute(),

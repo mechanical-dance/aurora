@@ -18,11 +18,27 @@ pub enum Overlay {
     Palette { query: String, selected: usize },
     /// Yes/no confirmation before tearing the app down.
     Quit,
+    /// One-line text prompt (e.g. "save queue as: <text>▍").
+    Prompt { label: String, text: String, on_enter: PromptAction },
+}
+
+/// Actions the prompt overlay can run on Enter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PromptAction {
+    SaveQueue,
 }
 
 impl Overlay {
     pub fn is_open(&self) -> bool {
         !matches!(self, Overlay::None)
+    }
+
+    /// Mutable access to the prompt text (callers must ensure Prompt is open).
+    pub fn prompt_text_mut(&mut self) -> &mut String {
+        match self {
+            Overlay::Prompt { text, .. } => text,
+            _ => unreachable!("prompt_text_mut on non-prompt"),
+        }
     }
 }
 
@@ -225,4 +241,52 @@ pub fn draw_quit(f: &mut Frame, area: Rect, app: &App) {
         Span::styled("no", Style::default().fg(crate::theme::color(app.theme.dim))),
     ]);
     f.render_widget(Paragraph::new(keys), Rect::new(inner.x, inner.y + 3, inner.width, 1));
+}
+
+/// Draw the one-line text prompt (e.g. "save queue as: <text>▍").
+/// Drawn in the hints row (replacing the hints line, like the search box).
+pub fn draw_prompt(f: &mut Frame, area: Rect, app: &App) {
+    let Some((label, text)) = (match &app.overlay {
+        Overlay::Prompt { label, text, .. } => Some((label, text)),
+        _ => None,
+    }) else {
+        return;
+    };
+    let label_part = format!(" {}: ", label);
+    let mut text_out = text.to_string();
+    text_out.push('▍');
+    let max_w = area.width as usize;
+    let mut kept = String::new();
+    let mut w = 0usize;
+    for c in label_part.chars().chain(text_out.chars()) {
+        let cw = unicode_width::UnicodeWidthStr::width(c.to_string().as_str());
+        if w + cw > max_w.saturating_sub(1) { break; }
+        w += cw;
+        kept.push(c);
+    }
+    let label_w = unicode_width::UnicodeWidthStr::width(label_part.as_str());
+    let label_part_cut = kept[..label_part.chars().count().min(kept.chars().count())].to_string();
+    let text_part = kept[label_part_cut.chars().count()..].to_string();
+    let spans = vec![
+        Span::styled(
+            label_part_cut,
+            Style::default()
+                .fg(crate::theme::color(app.theme.hover))
+                .bg(crate::theme::color(app.theme.search_bg))
+                .add_modifier(ratatui::style::Modifier::BOLD),
+        ),
+        Span::styled(
+            text_part,
+            Style::default()
+                .fg(crate::theme::color(app.theme.panel_fg))
+                .bg(crate::theme::color(app.theme.search_bg))
+                .add_modifier(ratatui::style::Modifier::BOLD),
+        ),
+    ];
+    let prompt = Line::from(spans);
+    let row = Rect::new(area.x, area.y, area.width, 1);
+    f.render_widget(
+        Paragraph::new(prompt).style(Style::default().bg(crate::theme::color(app.theme.search_bg))),
+        row,
+    );
 }
