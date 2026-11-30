@@ -84,6 +84,19 @@ fn snap_paused_local() {
 }
 
 #[test]
+fn snap_collapsed_sidebar() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    app.collapsed.sidebar = true;
+    let s = render(&mut app, 100, 30);
+    check("collapsed_sidebar", &s);
+}
+
+#[test]
 fn snap_queue_section() {
     let its = items();
     let mut app = snap_app(its.clone());

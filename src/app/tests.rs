@@ -490,3 +490,40 @@ fn album_done_lands_in_items_and_db() {
         assert!(app.lyrics_cache.contains_key("b"));
         assert_eq!(app.lyrics_status.get("b").map(String::as_str), Some("no lyrics for this song"));
     }
+
+    #[test]
+    fn collapsed_toggle_library_and_now_playing_are_mutually_exclusive() {
+        let item = local_item("t", 180);
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, item);
+        app.toggle_collapsed(Action::ToggleLibrary);
+        assert!(app.collapsed.library);
+        app.toggle_collapsed(Action::ToggleNowPlaying);
+        assert!(!app.collapsed.now_playing, "now_playing must not be set when library is already collapsed");
+        assert!(app.collapsed.library, "library stays collapsed");
+        assert_eq!(app.status, "library and now playing can't both be hidden");
+    }
+
+    #[test]
+    fn collapsed_sidebar_persists_across_restart() {
+        let item = local_item("t", 180);
+        let (db, dbf) = test_db();
+        {
+            let mut app = test_app(db, dbf.clone(), item.clone());
+            app.toggle_collapsed(Action::ToggleSidebar);
+            assert!(app.collapsed.sidebar);
+        }
+        // Same db file, reopened: the collapsed state persists.
+        let db3 = Db::open(&dbf).unwrap();
+        let app = App::new(db3, vec![item], dbf);
+        assert!(app.collapsed.sidebar, "collapsed sidebar should survive a restart");
+    }
+
+    #[test]
+    fn collapsed_from_meta_library_and_now_playing() {
+        let c = Collapsed::from_meta("library,now-playing");
+        assert!(!c.library, "library must be dropped when both are present");
+        assert!(c.now_playing);
+        let c2 = Collapsed::from_meta("sidebar,now-playing");
+        assert!(c2.sidebar && c2.now_playing && !c2.library);
+    }

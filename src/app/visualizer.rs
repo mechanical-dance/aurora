@@ -5,8 +5,8 @@ impl App {
     /// Animated aurora ribbons in the art pane: a living gradient sweep with
     /// faint twinkling stars. Frozen and dim while paused.
     pub(super) fn draw_visualizer(&self, f: &mut Frame, area: Rect, playing: bool) {
-        let cols = area.width.saturating_sub(2) as usize;
-        let rows = area.height.saturating_sub(2) as usize;
+        let cols = area.width as usize;
+        let rows = area.height as usize;
         if cols == 0 || rows == 0 { return; }
 
         let t = if playing {
@@ -16,18 +16,8 @@ impl App {
         };
         let dim: f64 = if playing { 1.0 } else { 0.45 };
 
-        let outer = Block::default()
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(crate::theme::color(self.theme.border)));
-        f.render_widget(outer, area);
-
         let bg = crate::theme::bg(self.theme.visualizer_bg);
-        let inner = Rect {
-            x: area.x + 1,
-            y: area.y + 1,
-            width: area.width.saturating_sub(2),
-            height: area.height.saturating_sub(2),
-        };
+        let inner = area;
         f.render_widget(ratatui::widgets::Clear, inner);
 
         let stars: Vec<(usize, usize, u64)> = {
@@ -98,21 +88,6 @@ impl App {
         }
         let inner_widget = Paragraph::new(lines);
         f.render_widget(inner_widget, inner);
-
-        // overlay a small mode chip in the top border
-        let mode = if playing { " aurora ▶ " } else { " aurora ❚❚ " };
-        let title_area = Rect {
-            x: area.x + 1,
-            y: area.y,
-            width: area.width.saturating_sub(2),
-            height: 1,
-        };
-        let title = Paragraph::new(Line::from(Span::styled(
-            mode,
-            Style::default().fg(crate::theme::color(self.theme.playing)).add_modifier(Modifier::BOLD),
-        )))
-        .style(Style::default().bg(bg));
-        f.render_widget(title, title_area);
     }
 
 }

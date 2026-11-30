@@ -263,6 +263,9 @@ impl App {
                 self.last_input = std::time::Instant::now();
                 self.status = if self.locked { "locked".to_string() } else { "unlocked".to_string() };
             }
+            Action::ToggleSidebar | Action::ToggleLibrary | Action::ToggleNowPlaying => {
+                self.toggle_collapsed(a);
+            }
             Action::AddToQueue => { self.add_to_queue(); }
             Action::PlayNext => { self.play_next(); }
             Action::QueueRemove => {
@@ -366,6 +369,24 @@ impl App {
             }
             if top { pos += 1; } else { if pos == 0 { return; } pos -= 1; }
         }
+    }
+
+
+    /// Library and now playing can't both be collapsed.
+    pub(super) fn toggle_collapsed(&mut self, a: Action) {
+        let mut c = self.collapsed;
+        match a {
+            Action::ToggleSidebar => c.sidebar = !c.sidebar,
+            Action::ToggleLibrary => c.library = !c.library,
+            Action::ToggleNowPlaying => c.now_playing = !c.now_playing,
+            _ => return,
+        }
+        if c.library && c.now_playing {
+            self.status = "library and now playing can't both be hidden".to_string();
+            return;
+        }
+        self.collapsed = c;
+        let _ = self.db.set_meta("collapsed", &c.to_meta());
     }
 
 }

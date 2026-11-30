@@ -38,6 +38,25 @@ use crate::action::{default_keymap, Action, KeyCombo, Keymap};
 use crate::overlay::{self, Overlay};
 use crate::nav::{self, Drill, Nav, RowKind, Section, ViewRow};
 
+/// Which panels are collapsed. Library and now playing are mutually exclusive.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Collapsed { pub sidebar: bool, pub library: bool, pub now_playing: bool }
+impl Collapsed {
+    /// meta value: comma list of collapsed names, e.g. "sidebar,library".
+    pub fn to_meta(self) -> String {
+        let mut v = Vec::new();
+        if self.sidebar { v.push("sidebar"); }
+        if self.library { v.push("library"); }
+        if self.now_playing { v.push("now-playing"); }
+        v.join(",")
+    }
+    pub fn from_meta(s: &str) -> Self {
+        let has = |n: &str| s.split(',').any(|p| p.trim() == n);
+        let c = Collapsed { sidebar: has("sidebar"), library: has("library"), now_playing: has("now-playing") };
+        if c.library && c.now_playing { Collapsed { library: false, ..c } } else { c }
+    }
+}
+
 pub enum IndexMsg {
     Status(String),
     Batch(Vec<MediaItem>),
@@ -96,6 +115,8 @@ pub struct App {
     pub apple_token_hint_shown: bool,
     pub items: Vec<MediaItem>,
     pub nav: Nav,
+    /// Which panels are collapsed (persisted in meta `collapsed`).
+    pub collapsed: Collapsed,
     pub search_mode: bool,
     pub view: Vec<ViewRow>,
     pub selected: usize,
@@ -270,6 +291,7 @@ impl App {
             apple_token_hint_shown: false,
             items,
             nav: Nav::default(),
+            collapsed: Collapsed::default(),
             search_mode: false,
             view: Vec::new(),
             selected: 0,
@@ -346,6 +368,9 @@ impl App {
         // it starts off each launch.
         if let Some(v) = app.db.get_meta("volume") {
             if let Ok(n) = v.parse::<u8>() { app.volume = n.min(100); }
+        }
+        if let Some(v) = app.db.get_meta("collapsed") {
+            app.collapsed = Collapsed::from_meta(&v);
         }
         app.reload_playlists();
         app.rebuild_view();

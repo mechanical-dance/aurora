@@ -1,29 +1,29 @@
  aurora vX.Y.Z   3 tracks, 2 artists, 2 albums, 0 art   —   vol 100songs [title]                idle
-▶ songs   3          │┌ library — 3 tracks ──────────────────────────────┐┌ art ▸ no artwork ──────┐
-· artists   2        ││  Alpha Song      Ada Arti…  First Album    3:05  ││ (artwork omitted · noth│
-· albums  ┌ help ────────────────────────────────────────────────────────────────────────┐         │
-· playlist│  app                                                                         │         │
-· queue   │  :                 command palette (all actions)                             │         │
-          │  ctrl+l            lock / unlock the UI                                      │         │
- sort: tit│  ?                 open help screen                                          │         │
-          │  q                 quit aurora                                               │         │
-          │  : set-apple-token set apple lyrics token                                    │         │
-          │  playback                                                                    │         │
-          │  a                 add selected song to queue                                │         │
-          │  R                 cycle repeat mode                                         │         │
-          │  -                 decrease volume                                           │         │
-          │  + =               increase volume                                           │─────────┘
-          │  J                 move selected queue row down                              │─────────┐
-          │  K                 move selected queue row up                                │         │
-          │  N n               next track                                                │         │
-          │  space             pause or resume playback                                  │         │
-          │  A                 play selected song next                                   │         │
-          │  enter             play selected track                                       │         │
-          │  b p               previous track                                            │         │
-          │  x                 remove selected queue row                                 │         │
-          │  w                 save queue as playlist                                    │         │
-          │  [                 seek back 10 seconds                                      │         │
-          │  ]                 seek forward 10 seconds                                   │─────────┘
+┌ sidebar ───────────┐┌ library — 3 tracks ──────────────────────────────┐┌ now playing ───────────┐
+│▶ songs   3         ││  Alpha Song      Ada Arti…  First Album    3:05  ││ (artwork omitted · noth│
+│· artists┌ help ────────────────────────────────────────────────────────────────────────┐         │
+│· albums │  app                                                                         │         │
+│· playlis│  :                 command palette (all actions)                             │         │
+│· queue  │  ctrl+l            lock / unlock the UI                                      │         │
+│         │  ?                 open help screen                                          │         │
+│ sort: ti│  q                 quit aurora                                               │         │
+│         │  : set-apple-token set apple lyrics token                                    │         │
+│         │  playback                                                                    │         │
+│         │  a                 add selected song to queue                                │         │
+│         │  R                 cycle repeat mode                                         │         │
+│         │  -                 decrease volume                                           │         │
+│         │  + =               increase volume                                           │         │
+│         │  J                 move selected queue row down                              │         │
+│         │  K                 move selected queue row up                                │         │
+│         │  N n               next track                                                │         │
+│         │  space             pause or resume playback                                  │         │
+│         │  A                 play selected song next                                   │         │
+│         │  enter             play selected track                                       │         │
+│         │  b p               previous track                                            │         │
+│         │  x                 remove selected queue row                                 │         │
+│         │  w                 save queue as playlist                                    │         │
+│         │  [                 seek back 10 seconds                                      │         │
+└─────────│  ]                 seek forward 10 seconds                                   │─────────┘
 ┌─────────└esc close · j/k scroll────────────────────────────────────────────────────────┘─────────┐
 │0:00  ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  0:00                          │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘

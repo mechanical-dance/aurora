@@ -2,10 +2,21 @@
 use super::*;
 
 impl App {
-    /// Block title in its own color (not the border's).
-    pub(super) fn block_title(&self, text: impl Into<String>) -> Line<'static> {
-        Line::from(Span::styled(text.into(),
-            Style::default().fg(crate::theme::color(self.theme.section_header))))
+    /// ` sidebar ` with the hotkey letter in accent bold, then `rest` dimmer.
+    pub(super) fn hot_title(&self, word: &str, hot: char, rest: &str) -> Line<'static> {
+        let head = Style::default().fg(crate::theme::color(self.theme.section_header));
+        let key = Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD);
+        let mut spans = vec![Span::styled(" ", head)];
+        let mut done = false;
+        for ch in word.chars() {
+            let st = if !done && ch == hot { done = true; key } else { head };
+            spans.push(Span::styled(ch.to_string(), st));
+        }
+        if !rest.is_empty() {
+            spans.push(Span::styled(rest.to_string(), Style::default().fg(crate::theme::color(self.theme.label_dim))));
+        }
+        spans.push(Span::styled(" ", head));
+        Line::from(spans)
     }
 
     pub fn draw(&mut self, f: &mut Frame, _size_note: &str) {
@@ -182,9 +193,11 @@ impl App {
         // Hand layout: compact mode shows list only; otherwise a sidebar
         // (sections) followed by the list, then the art/details column.
         let compact = area.width < 64;
-        let sidebar_w = if compact { 0 } else { 22u16.min(area.width.saturating_sub(40)) };
-        let right_w = if compact { 0 } else { area.width.saturating_sub(sidebar_w) / 3 };
-        let list_w = area.width.saturating_sub(sidebar_w + right_w).max(10);
+        let c = if compact { Collapsed::default() } else { self.collapsed };
+        let sidebar_w = if compact || c.sidebar { 0 } else { 22u16.min(area.width.saturating_sub(40)) };
+        let rest = area.width.saturating_sub(sidebar_w);
+        let right_w = if compact || c.now_playing { 0 } else if c.library { rest } else { rest / 3 };
+        let list_w = rest.saturating_sub(right_w);
 
         let cols = Layout::default()
             .direction(Direction::Horizontal)
@@ -195,8 +208,8 @@ impl App {
             ])
             .split(area);
         if sidebar_w > 0 { self.draw_sidebar(f, cols[0]); }
-        self.draw_list(f, cols[1]);
-        if right_w > 0 { self.draw_right(f, cols[2]); }
+        if list_w > 0 { self.draw_list(f, cols[1]); } else { self.panes.list = Rect::default(); }
+        if right_w > 0 { self.draw_right(f, cols[2]); } else { self.kitty_want = None; }
         self.panes.list = cols[1];
         self.panes.sidebar = cols[0];
         self.panes.right = cols[2];
@@ -204,6 +217,8 @@ impl App {
 
     pub(super) fn draw_sidebar(&mut self, f: &mut Frame, area: Rect) {
         let mut lines: Vec<Line> = Vec::new();
+        let inner_w = area.width.saturating_sub(2);
+        let inner_w4 = area.width.saturating_sub(4);
         for section in Section::ALL {
             let active = self.nav.search.is_empty() && self.nav.section == section;
             let (label, count) = match section {
@@ -221,7 +236,7 @@ impl App {
             } else {
                 Style::default().fg(crate::theme::color(self.theme.dim))
             };
-            let text_w = truncate_to_width(&text, area.width.saturating_sub(4));
+            let text_w = truncate_to_width(&text, inner_w4);
             let marker_style = if active {
                 Style::default().fg(crate::theme::color(self.theme.hover)).add_modifier(Modifier::BOLD)
             } else {
@@ -233,20 +248,20 @@ impl App {
         }
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
-            truncate_to_width(&format!(" sort: {}", self.sort_label()), area.width.saturating_sub(2)),
+            truncate_to_width(&format!(" sort: {}", self.sort_label()), inner_w),
             Style::default().fg(crate::theme::color(self.theme.panel_fg)),
         )));
         if let Some(q) = &self.queue {
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
-                truncate_to_width(&format!(" queue: {}", q.label()), area.width.saturating_sub(2)),
+                truncate_to_width(&format!(" queue: {}", q.label()), inner_w),
                 Style::default().fg(crate::theme::color(self.theme.hover)),
             )));
         }
         if let Some(drill) = &self.nav.drill {
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
-                truncate_to_width("drill:", area.width.saturating_sub(2)),
+                truncate_to_width("drill:", inner_w),
                 Style::default().fg(crate::theme::color(self.theme.dim)),
             )));
             let label = match drill {
@@ -254,17 +269,17 @@ impl App {
                 Drill::Album(a) => a.as_str(),
                 Drill::Playlist(id) => self.playlists.iter().find(|p| p.id == *id).map(|p| p.name.as_str()).unwrap_or(id.as_str()),
             };
-            lines.push(Line::from(Span::styled(truncate_to_width(label, area.width.saturating_sub(2)), Style::default().fg(crate::theme::color(self.theme.bright)))));
+            lines.push(Line::from(Span::styled(truncate_to_width(label, inner_w), Style::default().fg(crate::theme::color(self.theme.bright)))));
         }
         if !self.nav.search.is_empty() {
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
-                truncate_to_width(&format!("/{}", self.nav.search), area.width.saturating_sub(2)),
+                truncate_to_width(&format!("/{}", self.nav.search), inner_w),
                 Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD),
             )));
         }
         let widget = Paragraph::new(lines)
-            .block(Block::default().borders(Borders::RIGHT).border_style(Style::default().fg(crate::theme::color(self.theme.border))))
+            .block(Block::default().borders(Borders::ALL).title(self.hot_title("sidebar", 'b', "")).border_style(Style::default().fg(crate::theme::color(self.theme.border))))
             .style(Style::default().bg(crate::theme::bg(self.theme.panel_bg)));
         f.render_widget(widget, area);
     }
@@ -431,28 +446,28 @@ impl App {
             lines.push(Line::from(Span::styled(row_text, style)));
         }
         let total = self.items.len();
-        let title_text = match self.nav.section {
-            Section::Queue => format!(" queue — {} tracks ", self.queue.as_ref().map(|q| q.items.len()).unwrap_or(0)),
-            Section::Playlists => " playlists ".to_string(),
-            _ => format!(" library — {} tracks ", total),
+        let rest = match self.nav.section {
+            Section::Queue => format!(" — queue, {} tracks", self.queue.as_ref().map(|q| q.items.len()).unwrap_or(0)),
+            Section::Playlists => " — playlists".to_string(),
+            _ => format!(" — {} tracks", total),
         };
-        let title = truncate_to_width(&title_text, area.width.saturating_sub(2));
         let widget = Paragraph::new(lines)
-            .block(Block::default().borders(Borders::ALL).title(self.block_title(title)).border_style(Style::default().fg(crate::theme::color(self.theme.border))));
+            .block(Block::default().borders(Borders::ALL).title(self.hot_title("library", 'l', &rest)).border_style(Style::default().fg(crate::theme::color(self.theme.border))));
         f.render_widget(widget, area);
     }
 
     pub(super) fn draw_right(&mut self, f: &mut Frame, area: Rect) {
-        let rows = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([
-                Constraint::Percentage(55),
-                Constraint::Percentage(45),
-            ])
-            .split(area);
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .title(self.hot_title("now playing", 'p', ""))
+            .border_style(Style::default().fg(crate::theme::color(self.theme.border)));
+        f.render_widget(block.clone(), area);
+        let inner = block.inner(area);
+        let art_h = inner.height * 55 / 100;
+        let art_area = Rect { x: inner.x, y: inner.y, width: inner.width, height: art_h };
+        let info_area = Rect { x: inner.x, y: inner.y + art_h, width: inner.width, height: inner.height.saturating_sub(art_h) };
 
         // --- art / visualizer / lyrics ---
-        let art_area = rows[0];
         let is_playing = self.current.as_ref().map(|c| !c.paused).unwrap_or(false);
         let show_vis = self.show_visualizer
             && self.current.is_some();
@@ -465,33 +480,20 @@ impl App {
             self.kitty_want = None;
         } else {
             self.ensure_art();
-
-            let art_title = self.current.as_ref()
-                .map(|c| if !c.item.title.trim().is_empty() { c.item.title.clone() } else { "artwork".to_string() })
-                .unwrap_or_else(|| "no artwork".to_string());
-            let (art_title, scrolling) = self.marquee_title(&art_title, art_area.width.saturating_sub(10));
-            if scrolling { self.needs_draw = true; }
-            let art_title = truncate_to_width(&art_title, art_area.width.saturating_sub(10));
-            let block = Block::default()
-                .borders(Borders::ALL)
-                .title(self.block_title(format!(" art ▸ {} ", art_title)))
-                .border_style(Style::default().fg(crate::theme::color(self.theme.border)));
-            let inner = block.inner(art_area);
-            f.render_widget(block, art_area);
             if self.art_backend == ArtBackend::KittyClassic {
-                f.render_widget(ratatui::widgets::Clear, inner);
+                f.render_widget(ratatui::widgets::Clear, art_area);
                 self.kitty_want = if let Some(img) = self.art_image.as_ref() {
                     if self.overlay == Overlay::None && img.width() > 0 && img.height() > 0 {
                         let (cw, ch) = self.picker.font_size();
                         let iw = img.width() as f64;
                         let ih = img.height() as f64;
-                        let scale = (inner.width as f64 * cw as f64 / iw).min(inner.height as f64 * ch as f64 / ih);
+                        let scale = (art_area.width as f64 * cw as f64 / iw).min(art_area.height as f64 * ch as f64 / ih);
                         let mut cols = (iw * scale / cw as f64).round().max(1.0) as u16;
                         let mut rows = (ih * scale / ch as f64).round().max(1.0) as u16;
-                        cols = cols.min(inner.width);
-                        rows = rows.min(inner.height);
-                        let x = inner.x + (inner.width - cols) / 2;
-                        let y = inner.y + (inner.height - rows) / 2;
+                        cols = cols.min(art_area.width);
+                        rows = rows.min(art_area.height);
+                        let x = art_area.x + (art_area.width - cols) / 2;
+                        let y = art_area.y + (art_area.height - rows) / 2;
                         Some(ratatui::layout::Rect::new(x, y, cols, rows))
                     } else {
                         None
@@ -502,18 +504,18 @@ impl App {
             } else {
                 self.kitty_want = None;
                 if let Some(art) = &mut self.art {
-                    f.render_stateful_widget(ratatui_image::StatefulImage::default(), inner, art);
+                    f.render_stateful_widget(ratatui_image::StatefulImage::default(), art_area, art);
                 } else if self.art_rx.is_some() {
-                    f.render_widget(Paragraph::new(" (loading art…)").style(Style::default().fg(crate::theme::color(self.theme.dim))), inner);
+                    f.render_widget(Paragraph::new(" (loading art…)").style(Style::default().fg(crate::theme::color(self.theme.dim))), art_area);
                 } else {
-                    f.render_widget(Paragraph::new(" (artwork omitted · nothing playing)").style(Style::default().fg(crate::theme::color(self.theme.dim))), inner);
+                    f.render_widget(Paragraph::new(" (artwork omitted · nothing playing)").style(Style::default().fg(crate::theme::color(self.theme.dim))), art_area);
                 }
             }
         }
 
         // --- details ---
         let mut lines: Vec<Line> = Vec::new();
-        let details_w = rows[1].width.saturating_sub(2);
+        let details_w = info_area.width;
         let mut title_scrolling = false;
         if let Some(cur) = &self.current {
             let i = &cur.item;
@@ -551,9 +553,8 @@ impl App {
             }
         }
         if title_scrolling { self.needs_draw = true; }
-        let details_widget = Paragraph::new(lines)
-            .block(Block::default().borders(Borders::ALL).title(self.block_title(" details ")).border_style(Style::default().fg(crate::theme::color(self.theme.border))));
-        f.render_widget(details_widget, rows[1]);
+        let info_widget = Paragraph::new(lines);
+        f.render_widget(info_widget, info_area);
     }
 
 
@@ -590,12 +591,7 @@ impl App {
 
     /// Lyrics pane: synced lines follow the clock, plain text scrolls.
     pub(super) fn draw_lyrics(&mut self, f: &mut Frame, area: Rect) {
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .title(self.block_title(" lyrics "))
-            .border_style(Style::default().fg(crate::theme::color(self.theme.border)));
-        let inner = block.inner(area);
-        f.render_widget(block, area);
+        let inner = area;
         let Some(cur) = self.current.as_ref() else {
             let msg = if !self.has_apple_token {
                 "no apple lyrics token — : set-apple-token"

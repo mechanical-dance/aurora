@@ -38,6 +38,9 @@ pub enum Action {
     Palette,
     /// Set the media-user-token for Apple lyrics (palette-only).
     SetAppleToken,
+    ToggleSidebar,
+    ToggleLibrary,
+    ToggleNowPlaying,
 }
 
 /// All actions, in definition order.
@@ -79,6 +82,9 @@ pub const ALL: &[Action] = &[
     Action::Help,
     Action::Palette,
     Action::SetAppleToken,
+    Action::ToggleSidebar,
+    Action::ToggleLibrary,
+    Action::ToggleNowPlaying,
 ];
 
 impl Action {
@@ -122,6 +128,9 @@ impl Action {
             Action::Help => "help",
             Action::Palette => "palette",
             Action::SetAppleToken => "set-apple-token",
+            Action::ToggleSidebar => "toggle-sidebar",
+            Action::ToggleLibrary => "toggle-library",
+            Action::ToggleNowPlaying => "toggle-now-playing",
         }
     }
 
@@ -164,6 +173,9 @@ impl Action {
             Action::Help => "open help screen",
             Action::Palette => "open command palette",
             Action::SetAppleToken => "set apple lyrics token",
+            Action::ToggleSidebar => "collapse / expand the sidebar",
+            Action::ToggleLibrary => "collapse / expand the library",
+            Action::ToggleNowPlaying => "collapse / expand now playing",
         }
     }
 
@@ -174,6 +186,7 @@ impl Action {
             Action::MoveUp | Action::MoveDown | Action::PageUp | Action::PageDown | Action::Top | Action::Bottom | Action::Left | Action::Right => "navigation",
             Action::Play | Action::TogglePause | Action::Next | Action::Prev | Action::SeekBack | Action::SeekForward | Action::ToggleShuffle | Action::CycleRepeat | Action::ToggleVisualizer | Action::ToggleLyrics => "playback",
             Action::CycleSort | Action::Search | Action::Index | Action::ForceIndex | Action::Refresh => "library",
+            Action::ToggleSidebar | Action::ToggleLibrary | Action::ToggleNowPlaying => "view",
         }
     }
 }
@@ -304,5 +317,8 @@ pub fn default_keymap() -> Keymap {
     put(&["end", "G"], Action::Bottom);
     put(&["?"], Action::Help);
     put(&[":"], Action::Palette);
+    put(&["B"], Action::ToggleSidebar);
+    put(&["L"], Action::ToggleLibrary);
+    put(&["P"], Action::ToggleNowPlaying);
     m
 }
