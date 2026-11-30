@@ -1,4 +1,6 @@
 use anyhow::{Context, Result};
+use rayon::prelude::*;
+use lofty::prelude::*;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -38,27 +40,20 @@ pub fn find_local_files(dirs: &[PathBuf]) -> Vec<PathBuf> {
     out
 }
 
-/// Extract metadata with ffprobe.
+/// Extract metadata with lofty (in-process, no subprocess).
 fn probe_file(path: &Path) -> Result<(String, String, String, i64)> {
-    let out = std::process::Command::new("ffprobe")
-        .args([
-            "-v", "error", "-show_format", "-show_streams",
-            "-of", "json",
-            &path.to_string_lossy(),
-        ])
-        .output()?;
-    if !out.status.success() {
-        anyhow::bail!("ffprobe failed");
-    }
-    let v: serde_json::Value = serde_json::from_slice(&out.stdout)?;
-    let fmt = v.get("format").cloned().unwrap_or(serde_json::Value::Null);
-    let tags = fmt.get("tags").cloned().unwrap_or(serde_json::Value::Null);
-    let get = |k: &str| tags.get(k).map(|s| s.as_str().unwrap_or("").to_string()).unwrap_or_default();
-    let title = get("title");
-    let artist = get("artist");
-    let album = get("album");
-    let dur = fmt.get("duration").and_then(|d| d.as_str())
-        .and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0) as i64;
+    let tagged = lofty::read_from_path(path).context("lofty read failed")?;
+    let props = tagged.properties();
+    let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
+    let (title, artist, album) = match tag {
+        Some(t) => (
+            t.title().map(|s| s.to_string()).unwrap_or_default(),
+            t.artist().map(|s| s.to_string()).unwrap_or_default(),
+            t.album().map(|s| s.to_string()).unwrap_or_default(),
+        ),
+        None => (String::new(), String::new(), String::new()),
+    };
+    let dur = props.duration().as_secs() as i64;
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     Ok((
         if title.is_empty() { stem } else { title },
@@ -78,17 +73,14 @@ fn extract_art(path: &Path, cache_dir: &Path) -> Option<PathBuf> {
     let key = art_cache_key(path, &meta);
     let out_dir = cache_dir.to_path_buf();
     let _ = std::fs::create_dir_all(&out_dir);
-    let out = out_dir.join(format!("{}.jpg", key));
-    let status = std::process::Command::new("ffmpeg")
-        .args(["-y", "-i", &path.to_string_lossy(), "-an",
-               "-vcodec", "copy", "-f", "image2",
-               &out.to_string_lossy()])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-    match status {
-        Ok(s) if s.success() && out.exists() => Some(out),
-        _ => None,
+    let out = out_dir.join(format!("{}.img", key));
+    let tagged = lofty::read_from_path(path).ok()?;
+    let tag = tagged.primary_tag().or_else(|| tagged.first_tag())?;
+    let pic = tag.pictures().first()?;
+    if std::fs::write(&out, pic.data()).is_ok() && out.exists() {
+        Some(out)
+    } else {
+        None
     }
 }
 
@@ -319,8 +311,12 @@ pub fn run_index_incremental(
     }).collect();
     let skipped_files = files.len();
     let total = skipped_files;
-    for (i, f) in files.into_iter().enumerate() {
-        match index_local_file(&f, &cache_dir) {
+    let scanned: Vec<(PathBuf, Result<MediaItem>)> = files
+        .par_iter()
+        .map(|f| (f.clone(), index_local_file(f, &cache_dir)))
+        .collect();
+    for (i, (f, res)) in scanned.into_iter().enumerate() {
+        match res {
             Ok(item) => batch.push(item),
             Err(e) => {
                 skipped += 1;
