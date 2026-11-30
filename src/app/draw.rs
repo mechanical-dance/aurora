@@ -151,27 +151,48 @@ impl App {
         } else {
             "search".to_string()
         };
-        let mut spans = vec![
-            Span::styled(format!(" aurora v{}", env!("CARGO_PKG_VERSION")), Style::default().fg(crate::theme::color(self.theme.title)).add_modifier(Modifier::BOLD)),
-            Span::styled(
-                format!("   {} tracks, {} artists, {} albums, {} art", compact(track_count), compact(artist_count), compact(album_count), compact(art_count)),
-                Style::default().fg(crate::theme::color(self.theme.label_dim)),
-            ),
-            Span::styled(
-                format!("   {}   ", if self.index_status.is_empty() { "—" } else { &self.index_status }),
-                Style::default().fg(crate::theme::color(self.theme.panel_fg)),
-            ),
-            Span::styled(vol_bit, Style::default().fg(crate::theme::color(self.theme.label_dim))),
-            Span::styled(section_bit.clone(), Style::default().fg(crate::theme::color(self.theme.section_header)).add_modifier(Modifier::BOLD)),
+        let status_seg = if self.locked { format!("{} locked", status) } else { status.to_string() };
+        // Left segments, left to right, priorities (higher = kept longer).
+        let left: Vec<(String, u8, ratatui::style::Style)> = vec![
+            (format!(" aurora v{}", env!("CARGO_PKG_VERSION")), 4,
+                Style::default().fg(crate::theme::color(self.theme.title)).add_modifier(Modifier::BOLD)),
+            (format!("{} tracks, {} artists, {} albums, {} art", compact(track_count), compact(artist_count), compact(album_count), compact(art_count)), 3,
+                Style::default().fg(crate::theme::color(self.theme.label_dim))),
+            (self.index_status.to_string(), 1,
+                Style::default().fg(crate::theme::color(self.theme.panel_fg))),
+            (vol_bit, 2, Style::default().fg(crate::theme::color(self.theme.label_dim))),
+            (section_bit.clone(), 5,
+                Style::default().fg(crate::theme::color(self.theme.section_header)).add_modifier(Modifier::BOLD)),
         ];
-        if self.locked {
-            spans.push(Span::styled(" locked", Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)));
+        let mut segs: Vec<(usize, u8, &str)> = Vec::new();
+        for (text, prio, _) in &left {
+            if text.is_empty() { continue; }
+            segs.push((unicode_width::UnicodeWidthStr::width(text.as_str()), *prio, text.as_str()));
         }
-        let status_w = status.chars().count();
-        let used = spans.iter().map(|sp| sp.content.chars().count()).sum::<usize>() + status_w;
-        let pad = area.width.saturating_sub(used as u16) as usize;
-        spans.push(Span::raw(" ".repeat(pad)));
-        spans.push(Span::styled(status.to_string(), status_style));
+        let status_w = unicode_width::UnicodeWidthStr::width(status_seg.as_str()) as u16;
+        let left_limit = area.width.saturating_sub(status_w) as usize;
+        let keep = fit_segments(&segs.iter().map(|(w, p, _)| (*w, *p)).collect::<Vec<_>>(), 3, left_limit);
+        let mut kept: Vec<(String, ratatui::style::Style)> = Vec::new();
+        let mut j = 0;
+        for (text, _prio, style) in &left {
+            if text.is_empty() { continue; }
+            if keep[j] {
+                kept.push((text.clone(), *style));
+            }
+            j += 1;
+        }
+        let left_w = kept.iter().map(|(t, _)| unicode_width::UnicodeWidthStr::width(t.as_str()) as u16).sum::<u16>()
+            + (kept.len().saturating_sub(1) * 3) as u16;
+        let pad = area.width.saturating_sub(left_w + status_w) as usize;
+        let mut spans: Vec<Span> = Vec::new();
+        for (i, (t, style)) in kept.iter().enumerate() {
+            if i > 0 { spans.push(Span::raw("   ".to_string())); }
+            spans.push(Span::styled(t.to_string(), *style));
+        }
+        if !kept.is_empty() && pad + status_w as usize > 0 {
+            spans.push(Span::raw(" ".repeat(pad)));
+        }
+        spans.push(Span::styled(status_seg, status_style));
         let line = Line::from(spans);
         f.render_widget(
             Paragraph::new(line)
@@ -463,7 +484,11 @@ impl App {
             .border_style(Style::default().fg(crate::theme::color(self.theme.border)));
         f.render_widget(block.clone(), area);
         let inner = block.inner(area);
-        let art_h = inner.height * 55 / 100;
+        let (cw, ch) = self.picker.font_size();
+        let art_h = if self.current.is_none() { 0 } else {
+            let want = (inner.width as u32 * cw.max(1) as u32 / ch.max(1) as u32) as u16;
+            want.min(inner.height / 2)
+        };
         let art_area = Rect { x: inner.x, y: inner.y, width: inner.width, height: art_h };
         let info_area = Rect { x: inner.x, y: inner.y + art_h, width: inner.width, height: inner.height.saturating_sub(art_h) };
 
@@ -524,26 +549,34 @@ impl App {
             let title = truncate_to_width(&title, details_w);
             lines.push(Line::from(Span::styled(title, Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD))));
             lines.push(Line::from(Span::styled(truncate_to_width(&i.artist, details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
-            lines.push(Line::from(Span::styled(truncate_to_width(&format!("{} · {}", i.album, source_label(i.source_type.clone())), details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
-            lines.push(Line::default());
+            lines.push(Line::from(Span::styled(truncate_to_width(&format!("{} {}", i.album, source_label(i.source_type.clone())), details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
             let dur = self.clock.duration();
             if dur > 0.0 {
                 let pos = self.clock.estimated_position();
-                lines.push(Line::from(Span::styled(truncate_to_width(&format!("⏱  {} / {}", fmt_secs(pos), fmt_secs(dur)), details_w), Style::default().fg(crate::theme::color(self.theme.playing)))));
+                let icon = if cur.paused { "❚❚" } else { "▶" };
+                let fg = if cur.paused { crate::theme::color(self.theme.accent) } else { crate::theme::color(self.theme.playing) };
+                lines.push(Line::from(Span::styled(truncate_to_width(&format!("{} {} / {}", icon, fmt_secs(pos), fmt_secs(dur)), details_w), Style::default().fg(fg))));
             } else {
-                lines.push(Line::default());
+                let icon = if cur.paused { "❚❚" } else { "▶" };
+                let fg = if cur.paused { crate::theme::color(self.theme.accent) } else { crate::theme::color(self.theme.playing) };
+                lines.push(Line::from(Span::styled(icon, Style::default().fg(fg))));
             }
             if let Some(p) = &i.file_path {
                 lines.push(Line::from(Span::styled(truncate_to_width(&p.to_string_lossy(), details_w), Style::default().fg(crate::theme::color(self.theme.panel_fg)))));
             }
-            lines.push(Line::default());
-            lines.push(Line::from(Span::styled(
-                truncate_to_width(if cur.paused { "state: paused" } else { "state: playing" }, details_w),
-                Style::default().add_modifier(Modifier::BOLD).fg(crate::theme::color(self.theme.white)),
-            )));
+            // --- up next ---
+            if let Some(q) = &self.queue {
+                let up: Vec<&crate::models::MediaItem> = q.items.iter().skip(q.pos + 1).take(info_area.height as usize).collect();
+                if !up.is_empty() {
+                    lines.push(Line::default());
+                    lines.push(Line::from(Span::styled("up next", Style::default().fg(crate::theme::color(self.theme.section_header)))));
+                    for it in up {
+                        lines.push(Line::from(Span::styled(truncate_to_width(&format!("{} · {}", it.title, it.artist), details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
+                    }
+                }
+            }
         } else {
             lines.push(Line::from(Span::styled(truncate_to_width("nothing playing", details_w), Style::default().fg(crate::theme::color(self.theme.dim)).add_modifier(Modifier::BOLD))));
-            lines.push(Line::default());
             if !self.index_status.is_empty() {
                 lines.push(Line::from(Span::styled(truncate_to_width(&format!("indexing: {}", self.index_status), details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
             } else if let Some(err) = &self.error {
@@ -664,25 +697,19 @@ impl App {
         let inner = outer.inner(area);
         f.render_widget(outer, area);
 
-        // inner content: pos on the left, bar in the middle, duration on the right
-        let inner_w = inner.width as usize;
-        let pos_text = fmt_secs(pos);
-        let dur_text = fmt_secs(dur);
-        let spare = inner_w.saturating_sub(pos_text.len() + dur_text.len() + 4);
-        let too_narrow = spare < 8;
-        let bar_w2 = if too_narrow { 12usize } else { spare.min(60) };
-        let filled = ((bar_w2 as f64) * ratio).round() as usize;
+        // inner content: bar followed by the times; bar takes remaining width
+        let times = format!(" {} / {}", fmt_secs(pos), fmt_secs(dur));
+        let tw = unicode_width::UnicodeWidthStr::width(times.as_str());
+        let bar_w = (inner.width as usize).saturating_sub(tw);
+        let filled = ((bar_w as f64) * ratio).round() as usize;
 
         let mut spans: Vec<Span> = Vec::new();
-        spans.push(Span::styled(pos_text.clone(), Style::default().fg(crate::theme::color(self.theme.dim))));
-        spans.push(Span::raw("  "));
         let mut bar = String::new();
-        for i in 0..bar_w2 {
+        for i in 0..bar_w {
             bar.push(if i < filled { '█' } else { '░' });
         }
         spans.push(Span::styled(bar, Style::default().fg(crate::theme::color(self.theme.playing))));
-        spans.push(Span::raw("  "));
-        spans.push(Span::styled(dur_text.clone(), Style::default().fg(crate::theme::color(self.theme.dim))));
+        spans.push(Span::styled(times, Style::default().fg(crate::theme::color(self.theme.dim))));
         let line = Line::from(spans);
         let mut line_area = Rect { x: inner.x, y: inner.y, width: inner.width, height: 1 };
         // vertical center in the bordered box
@@ -724,10 +751,12 @@ impl App {
             Action::Quit,
         ];
         let mut parts: Vec<String> = Vec::new();
+        let mut help_idx: Option<usize> = None;
         for a in actions {
             let labels = crate::action::key_labels(&self.keymap, a);
             if let Some(label) = labels.first() {
                 let label = label.clone();
+                if a == Action::Help { help_idx = Some(parts.len()); }
                 let short: &str = match a {
                     Action::MoveDown => "move",
                     Action::Play => "play",
@@ -745,10 +774,11 @@ impl App {
                 parts.push(format!("{} {}", label, short));
             }
         }
+        let parts = fit_hints(parts, help_idx, " · ", area.width.saturating_sub(2) as usize);
         let hints = Line::from(vec![
             Span::styled("/ ", Style::default().fg(crate::theme::color(self.theme.search_hint))),
             Span::styled(
-                truncate_to_width(&parts.join(" · "), area.width.saturating_sub(2)),
+                parts.join(" · "),
                 Style::default().fg(crate::theme::color(self.theme.dim)),
             ),
         ]);

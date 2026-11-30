@@ -527,3 +527,27 @@ fn album_done_lands_in_items_and_db() {
         let c2 = Collapsed::from_meta("sidebar,now-playing");
         assert!(c2.sidebar && c2.now_playing && !c2.library);
     }
+
+    #[test]
+    fn fit_segments_drops_lowest_priority_first() {
+        let segs = [(10, 4), (20, 3), (5, 1), (7, 2), (12, 5), (9, 6)];
+        let keep = fit_segments(&segs, 3, 100);
+        assert!(keep.iter().all(|k| *k));
+        let keep = fit_segments(&segs, 3, 70);
+        assert!(!keep[2], "lowest priority dropped first");
+        assert!(keep.iter().filter(|k| **k).count() == 5);
+        let keep = fit_segments(&segs, 3, 50);
+        assert_eq!(keep, vec![true, false, false, false, true, true]);
+        let keep = fit_segments(&segs, 3, 20);
+        assert!(keep[5]);
+        assert!(keep.iter().filter(|k| **k).count() == 1);
+    }
+
+    #[test]
+    fn fit_hints_drops_from_the_end_never_the_kept_one() {
+        let parts = vec!["j move".to_string(), "enter play".to_string(), "? help".to_string(), "q quit".to_string()];
+        let out = fit_hints(parts.clone(), Some(2), " · ", 15);
+        assert_eq!(out, vec!["j move".to_string(), "? help".to_string()]);
+        let out = fit_hints(parts, Some(2), " · ", 100);
+        assert_eq!(out.len(), 4);
+    }

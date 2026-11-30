@@ -68,6 +68,34 @@ pub(super) fn compact(n: usize) -> String {
     }
 }
 
+/// Which segments to keep: drop the lowest-priority segment until the
+/// kept widths plus `sep` columns between them fit `width`. The
+/// highest-priority segment is always kept.
+pub(super) fn fit_segments(segs: &[(usize, u8)], sep: usize, width: usize) -> Vec<bool> {
+    let mut keep = vec![true; segs.len()];
+    loop {
+        let n = keep.iter().filter(|k| **k).count();
+        let used: usize = segs.iter().zip(&keep).filter(|(_, k)| **k).map(|(s, _)| s.0).sum::<usize>()
+            + sep * n.saturating_sub(1);
+        if used <= width || n <= 1 { return keep; }
+        let drop = (0..segs.len()).filter(|i| keep[*i]).min_by_key(|i| segs[*i].1).unwrap();
+        keep[drop] = false;
+    }
+}
+
+/// Drop hints from the end (never `keep`) until `parts` joined with
+/// `sep` fit `width` columns.
+pub(super) fn fit_hints(mut parts: Vec<String>, keep: Option<usize>, sep: &str, width: usize) -> Vec<String> {
+    let w = |p: &[String]| unicode_width::UnicodeWidthStr::width(p.join(sep).as_str());
+    let mut keep = keep;
+    while w(&parts) > width && parts.len() > 1 {
+        let Some(i) = (0..parts.len()).rev().find(|i| Some(*i) != keep) else { break };
+        parts.remove(i);
+        if let Some(k) = keep { if i < k { keep = Some(k - 1); } }
+    }
+    parts
+}
+
 /// Wrapped line count of `text` at `width` columns: per source line,
 /// max(1, ceil(unicode width / width)), summed.
 pub(super) fn wrapped_line_count(text: &str, width: u16) -> usize {

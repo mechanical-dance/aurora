@@ -1,4 +1,4 @@
- aurora vX.Y.Z   3 tracks, 2 artists, 2 albums, 0 art   —   vol 100queue [queue]           ❚❚ paused
+ aurora vX.Y.Z   3 tracks, 2 artists, 2 albums, 0 art   vol 100   queue [queue]            ❚❚ paused
 ┌ sidebar ───────────┐┌ library — queue, 3 tracks ───────────────────────┐┌ now playing ───────────┐
 │· songs   3         ││  Alpha Song      Ada Arti…  First Album    3:05  ││ (artwork omitted · noth│
 │· artists   2       ││▶ Bravo Tune      Bo Band    Second Album   4:02  ││                        │
@@ -11,20 +11,20 @@
 │ queue: 2/3         ││                                                  ││                        │
 │                    ││                                                  ││                        │
 │                    ││                                                  ││                        │
-│                    ││                                                  ││                        │
 │                    ││                                                  ││Bravo Tune              │
 │                    ││                                                  ││Bo Band                 │
-│                    ││                                                  ││Second Album · 󰆼        │
+│                    ││                                                  ││Second Album 󰆼          │
+│                    ││                                                  ││❚❚ 0:00 / 4:02          │
 │                    ││                                                  ││                        │
-│                    ││                                                  ││⏱  0:00 / 4:02          │
+│                    ││                                                  ││up next                 │
+│                    ││                                                  ││Charlie Track · Ada Art…│
 │                    ││                                                  ││                        │
-│                    ││                                                  ││state: paused           │
 │                    ││                                                  ││                        │
 │                    ││                                                  ││                        │
 │                    ││                                                  ││                        │
 │                    ││                                                  ││                        │
 └────────────────────┘└──────────────────────────────────────────────────┘└────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
-│0:00  ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  4:02                          │
+│░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ 0:00 / 4:02│
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
-/ j move · enter play · / search · space pause · N next · b prev · s sort · S shuffle · v visuals ·…
+/ j move · enter play · / search · space pause · N next · b prev · s sort · S shuffle · ? help
