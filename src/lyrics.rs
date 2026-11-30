@@ -92,15 +92,25 @@ fn load_apple(item: &MediaItem, db_path: &std::path::Path) -> (Option<Lyrics>, O
         return (None, Some(":set-apple-token to enable apple lyrics".to_string()));
     };
 
-    let headers = [
-        ("Authorization", format!("Bearer {}", token)),
-        ("Origin", "https://music.apple.com".to_string()),
-        ("media-user-token", token.clone()),
-        ("Cookie", format!("media-user-token={}", token)),
-        ("User-Agent", "Mozilla/5.0".to_string()),
-    ];
+    // Bearer is the web-player token (meta `amp_token`); the Keychain token
+    // rides in the `media-user-token` and `Cookie` headers.
+    let mut amp_token = crate::db::Db::open(db_path)
+        .ok()
+        .and_then(|db| db.get_meta("amp_token"));
+    if amp_token.is_none() {
+        match catalog::fetch_amp_token() {
+            Ok(fresh) => {
+                if let Ok(mut db) = crate::db::Db::open(db_path) {
+                    let _ = db.set_meta("amp_token", &fresh);
+                }
+                amp_token = Some(fresh);
+            }
+            Err(_) => {
+                return (None, Some("apple token expired — :set-apple-token".to_string()));
+            }
+        }
+    }
 
-    let headers_ref: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let urls = [
         (format!("https://amp-api.music.apple.com/v1/catalog/us/songs/{}/syllable-lyrics?l=en-US", cid), "syllable-lyrics"),
         (format!("https://amp-api.music.apple.com/v1/catalog/us/songs/{}/lyrics?l=en-US", cid), "lyrics"),
@@ -109,22 +119,49 @@ fn load_apple(item: &MediaItem, db_path: &std::path::Path) -> (Option<Lyrics>, O
     let mut source: &str = "";
     let mut ttml: String = String::new();
     let mut got = false;
+    let mut retried = false;
 
-    for (url, src) in urls {
-        let Ok(result) = catalog::curl_get_full(&url, &headers_ref) else { continue };
-        match result.status {
-            200 => {
-                source = src;
-                ttml = extract_ttml(&result.body);
-                got = true;
-                break;
+    'attempt: loop {
+        let headers: Vec<(&str, String)> = vec![
+            ("Authorization", format!("Bearer {}", amp_token.as_deref().unwrap_or(""))),
+            ("Origin", "https://music.apple.com".to_string()),
+            ("media-user-token", token.clone()),
+            ("Cookie", format!("media-user-token={}", token)),
+            ("User-Agent", "Mozilla/5.0".to_string()),
+        ];
+        let headers_ref: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        for (url, src) in &urls {
+            let Ok(result) = catalog::curl_get_full(url, &headers_ref) else { continue };
+            match result.status {
+                200 => {
+                    source = src;
+                    ttml = extract_ttml(&result.body);
+                    got = true;
+                    break;
+                }
+                404 => continue, // fall back to the other endpoint
+                401 | 403 => {
+                    if !retried {
+                        retried = true;
+                        match catalog::fetch_amp_token() {
+                            Ok(fresh) => {
+                                if let Ok(mut db) = crate::db::Db::open(db_path) {
+                                    let _ = db.set_meta("amp_token", &fresh);
+                                }
+                                amp_token = Some(fresh);
+                                continue 'attempt;
+                            }
+                            Err(_) => {
+                                return (None, Some("apple token expired — :set-apple-token".to_string()));
+                            }
+                        }
+                    }
+                    return (None, Some("apple token expired — :set-apple-token".to_string()));
+                }
+                _ => continue,
             }
-            404 => continue, // fall back to the other endpoint
-            401 | 403 => {
-                return (None, Some("apple token expired — :set-apple-token".to_string()));
-            }
-            _ => continue,
         }
+        break;
     }
 
     if !got {
