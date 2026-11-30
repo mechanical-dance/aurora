@@ -102,15 +102,15 @@ fn extract_jwt(body: &str) -> Result<String> {
     Ok(jwt.to_string())
 }
 
-struct HttpResult {
-    status: u16,
-    body: String,
+pub(crate) struct HttpResult {
+    pub status: u16,
+    pub body: String,
 }
 
 /// GETs `url` with curl, returning the status code and body. The status
 /// code is parsed from the trailing `%{http_code}` marker so body content
 /// is preserved verbatim.
-fn curl_get_full(url: &str, headers: &[(&str, &str)]) -> Result<HttpResult> {
+pub(crate) fn curl_get_full(url: &str, headers: &[(&str, &str)]) -> Result<HttpResult> {
     let mut args = vec!["-sS".to_string(), "-L".to_string()];
     for (k, v) in headers {
         args.push("-H".to_string());
@@ -430,4 +430,47 @@ mod tests {
         let body = r#"{"data":[{"id":"1","attributes":{"name":"Other","artistName":"Someone"}}]}"#;
         assert_eq!(parse_first_album_hit(body, "artist", "album"), None);
     }
+}
+
+/// Store the media-user-token in the macOS Keychain (`aurora` service,
+/// `media-user-token` account). Overwritten on save.
+pub fn set_apple_token(token: &str) -> Result<()> {
+    let out = Command::new("security")
+        .arg("add-generic-password")
+        .arg("-U")
+        .arg("-s")
+        .arg("aurora")
+        .arg("-a")
+        .arg("media-user-token")
+        .arg("-w")
+        .arg(token)
+        .output()
+        .context("running security add-generic-password")?;
+    if !out.status.success() {
+        anyhow::bail!(
+            "security add-generic-password exited with {}: {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    Ok(())
+}
+
+/// Read the stored media-user-token, if any. Never logs or returns it in
+/// plaintext to callers that don't need it.
+pub fn apple_token() -> Option<String> {
+    let out = Command::new("security")
+        .arg("find-generic-password")
+        .arg("-s")
+        .arg("aurora")
+        .arg("-a")
+        .arg("media-user-token")
+        .arg("-w")
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if s.is_empty() { None } else { Some(s) }
 }

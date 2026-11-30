@@ -26,6 +26,8 @@ pub enum Overlay {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PromptAction {
     SaveQueue,
+    /// Masked prompt — the token is never rendered.
+    SetAppleToken,
 }
 
 impl Overlay {
@@ -238,14 +240,23 @@ pub fn draw_quit(f: &mut Frame, area: Rect, app: &App) {
 /// Draw the one-line text prompt (e.g. "save queue as: <text>▍").
 /// Drawn in the hints row (replacing the hints line, like the search box).
 pub fn draw_prompt(f: &mut Frame, area: Rect, app: &App) {
-    let Some((label, text)) = (match &app.overlay {
-        Overlay::Prompt { label, text, .. } => Some((label, text)),
+    let Some((label, text, masked)) = (match &app.overlay {
+        Overlay::Prompt { label, text, on_enter } => {
+            let masked = matches!(on_enter, PromptAction::SetAppleToken);
+            Some((label, text, masked))
+        }
         _ => None,
     }) else {
         return;
     };
+    let text_display: String = if masked {
+        "•".repeat(text.chars().count())
+    } else {
+        text.to_string()
+    };
+    let text_ref = &text_display;
     let label_part = format!(" {}: ", label);
-    let mut text_out = text.to_string();
+    let mut text_out = text_ref.to_string();
     text_out.push('▍');
     let max_w = area.width as usize;
     let mut kept = String::new();

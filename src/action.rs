@@ -36,6 +36,8 @@ pub enum Action {
     Refresh,
     Help,
     Palette,
+    /// Set the media-user-token for Apple lyrics (palette-only).
+    SetAppleToken,
 }
 
 /// All actions, in definition order.
@@ -76,6 +78,7 @@ pub const ALL: &'static [Action] = &[
     Action::Refresh,
     Action::Help,
     Action::Palette,
+    Action::SetAppleToken,
 ];
 
 impl Action {
@@ -118,6 +121,7 @@ impl Action {
             Action::Refresh => "refresh",
             Action::Help => "help",
             Action::Palette => "palette",
+            Action::SetAppleToken => "set-apple-token",
         }
     }
 
@@ -159,12 +163,13 @@ impl Action {
             Action::Refresh => "Refresh library",
             Action::Help => "Open help screen",
             Action::Palette => "Open keybinding palette",
+            Action::SetAppleToken => "Set Apple lyrics token",
         }
     }
 
     pub const fn group(&self) -> &'static str {
         match self {
-            Action::Quit | Action::Help | Action::Palette | Action::ToggleLock => "app",
+            Action::Quit | Action::Help | Action::Palette | Action::ToggleLock | Action::SetAppleToken => "app",
             Action::VolumeUp | Action::VolumeDown | Action::ToggleMute | Action::AddToQueue | Action::PlayNext | Action::QueueRemove | Action::QueueMoveUp | Action::QueueMoveDown | Action::SaveQueue => "playback",
             Action::MoveUp | Action::MoveDown | Action::PageUp | Action::PageDown | Action::Top | Action::Bottom | Action::Left | Action::Right => "navigation",
             Action::Play | Action::TogglePause | Action::Next | Action::Prev | Action::SeekBack | Action::SeekForward | Action::ToggleShuffle | Action::CycleRepeat | Action::ToggleVisualizer | Action::ToggleLyrics => "playback",

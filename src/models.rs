@@ -30,4 +30,7 @@ pub struct MediaItem {
     pub art_path: Option<PathBuf>,
     /// Music.app track id (Apple Music only). Used to play precisely.
     pub music_id: Option<String>,
+    /// Apple Music catalog id (set by the F5 pass; NULL = not tried,
+    /// "" = no match). Used by Apple lyrics.
+    pub catalog_id: Option<String>,
 }

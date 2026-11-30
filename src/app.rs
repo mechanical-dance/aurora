@@ -74,6 +74,10 @@ pub enum Pane { List, Sidebar, Right, Hints }
 
 pub struct App {
     pub db: Db,
+    /// Path to the SQLite database (reopened by the lyrics thread for TTML cache).
+    pub db_path: std::path::PathBuf,
+    /// Set once per run when an apple-token status line is shown.
+    pub apple_token_hint_shown: bool,
     pub items: Vec<MediaItem>,
     pub nav: Nav,
     pub search_mode: bool,
@@ -110,7 +114,7 @@ pub struct App {
     /// Per-item-id lyrics cache (None = no lyrics).
     pub lyrics_cache: std::collections::HashMap<String, Option<Lyrics>>,
     /// In-flight lyrics load.
-    pub lyrics_rx: Option<Receiver<(String, Option<Lyrics>)>>,
+    pub lyrics_rx: Option<Receiver<(String, Option<Lyrics>, Option<String>)>>,
     pub prefetch_rx: Option<std::sync::mpsc::Receiver<String>>,
     pub prefetch_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub catalog_rx: Option<std::sync::mpsc::Receiver<CatalogMsg>>,
@@ -202,9 +206,12 @@ impl App {
     pub fn new(
         db: Db,
         items: Vec<MediaItem>,
+        db_path: std::path::PathBuf,
     ) -> App {
         let mut app = App {
             db,
+            db_path,
+            apple_token_hint_shown: false,
             items,
             nav: Nav::default(),
             search_mode: false,
@@ -664,6 +671,40 @@ impl App {
             text: String::new(),
             on_enter: crate::overlay::PromptAction::SaveQueue,
         };
+    }
+
+    /// Open the masked "apple token:" prompt (palette-only).
+    fn open_prompt_set_apple_token(&mut self) {
+        self.overlay = crate::overlay::Overlay::Prompt {
+            label: "apple token".to_string(),
+            text: String::new(),
+            on_enter: crate::overlay::PromptAction::SetAppleToken,
+        };
+    }
+
+    /// Save the media-user-token in the macOS Keychain, then re-check the
+    /// current track's lyrics.
+    fn save_apple_token(&mut self, text: String) {
+        let token = text.trim().to_string();
+        if token.is_empty() {
+            self.status = "token required".to_string();
+            return;
+        }
+        match crate::catalog::set_apple_token(&token) {
+            Ok(()) => {
+                self.status = "apple token saved".to_string();
+                // Refresh the current track's lyrics now that a token exists.
+                let id = self.current.as_ref().map(|c| c.item.id.clone());
+                if let Some(id) = id {
+                    self.lyrics_cache.remove(&id);
+                    self.lyrics = None;
+                }
+                self.ensure_lyrics();
+            }
+            Err(e) => {
+                self.status = format!("token save failed: {}", e);
+            }
+        }
     }
 
     /// Save the current queue as a local playlist (Q4).
@@ -1499,9 +1540,16 @@ impl App {
         self.poll_player_events();
         // lyrics: drain an in-flight load
         if let Some(rx) = self.lyrics_rx.as_ref() {
-            if let Ok((id, lyrics)) = rx.try_recv() {
+            if let Ok((id, lyrics, status)) = rx.try_recv() {
                 self.lyrics_rx = None;
                 self.lyrics_cache.insert(id.clone(), lyrics.clone());
+                if let Some(line) = status {
+                    if !self.apple_token_hint_shown {
+                        self.apple_token_hint_shown = true;
+                        self.status = line;
+                        self.needs_draw = true;
+                    }
+                }
                 if self.current.as_ref().map(|c| c.item.id.clone()).as_deref() == Some(id.as_str()) {
                     self.lyrics = lyrics;
                     self.needs_draw = true;
@@ -1646,7 +1694,7 @@ impl App {
             // In-flight load for this exact item.
             return;
         }
-        let rx = lyrics::spawn_load(current.item.clone());
+        let rx = lyrics::spawn_load(current.item.clone(), self.db_path.clone());
         self.lyrics_rx = Some(rx);
     }
 
@@ -2588,6 +2636,7 @@ impl App {
                         self.overlay = Overlay::None;
                         match on_enter {
                             crate::overlay::PromptAction::SaveQueue => { self.save_queue(text); }
+                            crate::overlay::PromptAction::SetAppleToken => { self.save_apple_token(text); }
                         }
                     }
                     crossterm::event::KeyCode::Backspace => { text.pop(); }
@@ -2788,6 +2837,7 @@ impl App {
                     self.open_prompt_save_queue();
                 }
             }
+            Action::SetAppleToken => { self.open_prompt_set_apple_token(); }
             Action::VolumeUp => self.adjust_volume(5),
             Action::VolumeDown => self.adjust_volume(-5),
             Action::ToggleMute => self.toggle_mute(),
@@ -3011,10 +3061,11 @@ mod tests {
         assert!(cols.artist > 0 && cols.album > 0, "{:?}", cols);
     }
 
-    fn test_db() -> Db {
+    fn test_db() -> (Db, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("aurora-app-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        Db::open(&dir.join("t.db")).unwrap()
+        let path = dir.join("t.db");
+        (Db::open(&path).unwrap(), path)
     }
 
     fn apple_item() -> MediaItem {
@@ -3026,14 +3077,15 @@ mod tests {
         it
     }
 
-    fn test_app(db: Db, item: MediaItem) -> App {
-        App::new(db, vec![item])
+    fn test_app(db: Db, db_path: std::path::PathBuf, item: MediaItem) -> App {
+        App::new(db, vec![item], db_path)
     }
 
     #[test]
     fn apple_first_tick_confirms_load_on_matching_id() {
         let item = apple_item();
-        let mut app = test_app(test_db(), item.clone());
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, item.clone());
         app.pending_load = Some(item.clone());
         // case-insensitive match
         app.handle_apple_state(2.0, 180.0, "playing".to_string(), false, "5818cd3f0e2640d4".to_string());
@@ -3047,7 +3099,8 @@ mod tests {
     #[test]
     fn apple_second_tick_updates_pause_state() {
         let item = apple_item();
-        let mut app = test_app(test_db(), item.clone());
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, item.clone());
         app.pending_load = Some(item.clone());
         app.handle_apple_state(2.0, 180.0, "playing".to_string(), false, "5818CD3F0E2640D4".to_string());
         app.handle_apple_state(3.0, 180.0, "paused".to_string(), true, "5818CD3F0E2640D4".to_string());
@@ -3057,7 +3110,8 @@ mod tests {
     #[test]
     fn apple_mismatched_id_does_not_confirm() {
         let item = apple_item();
-        let mut app = test_app(test_db(), item.clone());
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, item.clone());
         app.pending_load = Some(item.clone());
         app.handle_apple_state(2.0, 180.0, "playing".to_string(), false, "DEADBEEF1234".to_string());
         assert!(app.current.is_none());
@@ -3069,7 +3123,8 @@ mod tests {
     #[test]
     fn apple_no_match_after_3_ticks_shows_different_track_error() {
         let item = apple_item();
-        let mut app = test_app(test_db(), item.clone());
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, item.clone());
         app.pending_load = Some(item.clone());
         for _ in 0..3 {
             app.handle_apple_state(0.0, 0.0, "playing".to_string(), true, "DEADBEEF1234".to_string());
@@ -3082,7 +3137,8 @@ mod tests {
     #[test]
     fn apple_changed_track_after_confirm_clears_current() {
         let item = apple_item();
-        let mut app = test_app(test_db(), item.clone());
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, item.clone());
         app.pending_load = Some(item.clone());
         app.handle_apple_state(2.0, 180.0, "playing".to_string(), false, "5818CD3F0E2640D4".to_string());
         assert!(app.current.is_some());
@@ -3095,7 +3151,8 @@ mod tests {
     #[test]
     fn player_disconnect_sets_error_and_stops_sending() {
         let item = apple_item();
-        let mut app = test_app(test_db(), item.clone());
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, item.clone());
         app.current = Some(CurrentPlay { item: item.clone(), paused: false, resume_from: None });
         app.players.tx.send(crate::player::Command::Shutdown).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);

@@ -37,6 +37,12 @@ CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT
 );
+CREATE TABLE IF NOT EXISTS lyrics (
+    item_id TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    ttml TEXT NOT NULL,
+    fetched_at INTEGER NOT NULL DEFAULT 0
+);
 CREATE INDEX IF NOT EXISTS idx_media_source ON media_items(source_type);
 CREATE INDEX IF NOT EXISTS idx_media_title ON media_items(title);
 ";
@@ -333,7 +339,7 @@ impl Db {
     pub fn list(&self, filter: &str) -> Result<Vec<MediaItem>> {
         let needle = format!("%{}%", filter.to_lowercase());
         let mut stmt = self.conn.prepare(
-            "SELECT id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id
+            "SELECT id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,catalog_id
              FROM media_items
              WHERE lower(title||' '||artist||' '||album) LIKE ?1
              ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE, title COLLATE NOCASE",
@@ -501,6 +507,7 @@ fn row_to_item(r: &rusqlite::Row) -> rusqlite::Result<MediaItem> {
     let fp: Option<String> = r.get(6)?;
     let ap: Option<String> = r.get(7)?;
     let mid: Option<String> = r.get::<_, Option<String>>(8).ok().flatten().filter(|s| !s.is_empty());
+    let cid: Option<String> = r.get::<_, Option<String>>(9).ok().flatten().filter(|s| !s.is_empty());
     Ok(MediaItem {
         id: r.get(0)?,
         title: r.get(1)?,
@@ -511,6 +518,7 @@ fn row_to_item(r: &rusqlite::Row) -> rusqlite::Result<MediaItem> {
         file_path: fp.filter(|s| !s.is_empty()).map(std::path::PathBuf::from),
         art_path: ap.filter(|s| !s.is_empty()).map(std::path::PathBuf::from),
         music_id: mid,
+        catalog_id: cid,
     })
 }
 
@@ -533,6 +541,7 @@ impl MediaItem {
             id, title, artist, album, duration_secs, source_type, file_path,
             art_path: None,
             music_id: None,
+            catalog_id: None,
         }
     }
 
@@ -590,6 +599,7 @@ mod playlist_tests {
             file_path: None,
             art_path: None,
             music_id: None,
+            catalog_id: None,
         }
     }
 
@@ -627,6 +637,7 @@ mod playlist_tests {
             title: "t".to_string(), artist: "a".to_string(), album: "al".to_string(),
             duration_secs: 60, source_type: SourceType::AppleMusic,
             file_path: None, art_path: None, music_id: Some("sid".to_string()),
+            catalog_id: None,
         }).unwrap();
         let pid_import = ApplePlaylistImport {
             pid: "pl1".to_string(),
@@ -682,6 +693,23 @@ impl Db {
         self.conn.execute(
             "UPDATE media_items SET catalog_id=NULL WHERE catalog_id=''",
             [],
+        )?;
+        Ok(())
+    }
+
+    /// Fetch the raw TTML for an item, if ever stored (fetched once ever).
+    pub fn get_lyrics_ttml(&self, item_id: &str) -> Option<String> {
+        self.conn
+            .query_row("SELECT ttml FROM lyrics WHERE item_id=?1", params![item_id], |r| r.get(0))
+            .ok()
+            .filter(|s: &String| !s.is_empty())
+    }
+
+    /// Store the raw TTML permanently, replacing any previous row.
+    pub fn set_lyrics_ttml(&mut self, item_id: &str, source: &str, ttml: &str, fetched_at: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO lyrics (item_id, source, ttml, fetched_at) VALUES (?1, ?2, ?3, ?4)",
+            params![item_id, source, ttml, fetched_at],
         )?;
         Ok(())
     }

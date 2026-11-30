@@ -494,7 +494,7 @@ mod tests {
         MediaItem {
             id: title.to_string(), title: title.to_string(), artist: artist.to_string(),
             album: album.to_string(), duration_secs: dur, source_type: crate::models::SourceType::AppleMusic,
-            file_path: None, art_path: None, music_id: None,
+            file_path: None, art_path: None, music_id: None, catalog_id: None,
         }
     }
 
@@ -552,7 +552,7 @@ mod queue_view_tests {
         MediaItem {
             id: title.to_string(), title: title.to_string(), artist: artist.to_string(),
             album: album.to_string(), duration_secs: dur, source_type: crate::models::SourceType::Local,
-            file_path: None, art_path: None, music_id: None,
+            file_path: None, art_path: None, music_id: None, catalog_id: None,
         }
     }
 
