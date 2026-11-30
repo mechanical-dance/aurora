@@ -1818,11 +1818,11 @@ impl TableCols {
         let fixed = 9u16; // 1 marker + 4 gaps of 2
         let dur = 5u16;
         let rest = total.saturating_sub(fixed + dur);
-        let artist = (rest * 25 / 100).max(12);
-        let title = (rest * 40 / 100).max(20);
+        let artist = (rest * 25 / 100);
+        let title = (rest * 40 / 100);
         let album = rest.saturating_sub(artist + title);
         if album < 30 {
-            return TableCols { title: total.saturating_sub(fixed + dur), artist: 0, album: 0, dur };
+            return TableCols { title: rest, artist: 0, album: 0, dur };
         }
         TableCols { title, artist, album, dur }
     }
