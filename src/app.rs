@@ -1517,6 +1517,22 @@ impl App {
                         CatalogMsg::AlbumDone { catalog_id, assignments } => {
                             for (item_id, cid) in &assignments {
                                 let _ = self.db.set_catalog_id(item_id, cid);
+                                let cid_opt = Some(cid.clone());
+                                for it in self.items.iter_mut() {
+                                    if it.id == *item_id { it.catalog_id = cid_opt.clone(); }
+                                }
+                                if let Some(q) = self.queue.as_mut() {
+                                    for it in q.items.iter_mut() {
+                                        if it.id == *item_id { it.catalog_id = cid_opt.clone(); }
+                                    }
+                                }
+                                if let Some(c) = self.current.as_mut() {
+                                    if c.item.id == *item_id { c.item.catalog_id = cid_opt.clone(); }
+                                }
+                                self.lyrics_cache.remove(item_id);
+                                if self.current.as_ref().map(|c| c.item.id.as_str()) == Some(item_id.as_str()) {
+                                    self.lyrics = None;
+                                }
                             }
                             self.index_status = format!("catalog ids: album {}", catalog_id);
                         }
