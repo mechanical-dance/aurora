@@ -125,6 +125,8 @@ pub struct App {
     pub queue: Option<crate::queue::Queue>,
     /// Playlists from the local cache (name-sorted). Loaded on entry to the Playlists section.
     pub playlists: Vec<crate::db::PlaylistSummary>,
+    /// Channel for the in-flight Apple playlist import (spawned at index Done).
+    pub apple_import_rx: Option<Receiver<anyhow::Result<Vec<crate::db::ApplePlaylistImport>>>>,
     /// Visualizer toggle: false = show artwork; true = aurora waves.
     /// Defaults to on while playing.
     pub show_visualizer: bool,
@@ -206,6 +208,7 @@ impl App {
             quit: false,
             queue: None,
             playlists: Vec::new(),
+            apple_import_rx: None,
             show_visualizer: false,
             list_height: 0,
             volume: 100,
@@ -369,16 +372,11 @@ impl App {
             }
             IndexMsg::Done { live_paths, apple_ok, apple_ids } => {
                 if apple_ok {
-                    match indexer::fetch_apple_playlists() {
-                        Ok(plist) => {
-                            let n = plist.len();
-                            match self.db.replace_apple_playlists(&plist) {
-                                Ok(matched) => self.record("apple-playlists-indexed", &format!("{} playlists, {} tracks", n, matched)),
-                                Err(e) => self.record("apple-playlists-failed", &e.to_string()),
-                            }
-                        }
-                        Err(e) => self.record("apple-playlists-failed", &e.to_string()),
-                    }
+                    let (tx, rx) = channel();
+                    self.apple_import_rx = Some(rx);
+                    std::thread::spawn(move || {
+                        let _ = tx.send(indexer::fetch_apple_playlists());
+                    });
                 }
                 if let Err(e) = self.db.remove_stale_local(&live_paths) {
                     self.set_error("index", &format!("apply failed: {}", e));
@@ -1203,6 +1201,28 @@ impl App {
                     Err(std::sync::mpsc::TryRecvError::Empty) => break,
                     Err(_) => { self.index_rx = None; break; }
                 }
+            }
+        }
+        // Apple playlist import in flight (spawned at index Done)
+        if let Some(rx) = self.apple_import_rx.as_ref() {
+            match rx.try_recv() {
+                Ok(Ok(plist)) => {
+                    self.apple_import_rx = None;
+                    let n = plist.len();
+                    match self.db.replace_apple_playlists(&plist) {
+                        Ok(matched) => self.record("apple-playlists-indexed", &format!("{} playlists, {} tracks", n, matched)),
+                        Err(e) => self.record("apple-playlists-failed", &e.to_string()),
+                    }
+                    if let Ok(ps) = self.db.list_playlists() { self.playlists = ps; }
+                    self.rebuild_view();
+                    self.needs_draw = true;
+                }
+                Ok(Err(e)) => {
+                    self.apple_import_rx = None;
+                    self.record("apple-playlists-failed", &e.to_string());
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(_) => { self.apple_import_rx = None; }
             }
         }
         // art renderer
