@@ -106,6 +106,20 @@ impl Db {
                 [],
             )?;
         }
+        // One-time reset: search hits were read from the wrong key
+        // (C1), so every "" is a false "no match" — retry them.
+        let catalog_ids_v3 = {
+            let mut stmt = conn.prepare("SELECT value FROM meta WHERE key='catalog_ids_v3'")?;
+            let v = stmt.query_row([], |r| r.get::<_, String>(0)).ok();
+            v.as_deref() == Some("1")
+        };
+        if !catalog_ids_v3 {
+            conn.execute("UPDATE media_items SET catalog_id=NULL WHERE catalog_id=''", [])?;
+            conn.execute(
+                "INSERT INTO meta(key, value) VALUES('catalog_ids_v3','1') ON CONFLICT(key) DO UPDATE SET value='1'",
+                [],
+            )?;
+        }
         // migrate playlists that lack source_type/music_id
         let playlist_cols = {
             let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('playlists')")?;
@@ -703,6 +717,35 @@ mod tests {
         let remaining = db.list("").unwrap();
         let titles: Vec<&str> = remaining.iter().map(|i| i.title.as_str()).collect();
         assert_eq!(titles, vec!["keep"], "expected only the keep row, got {:?}", titles);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn catalog_ids_v3_resets_empty_ids_once() {
+        let (mut db, dir) = tmp_db();
+        let path = dir.join("t.db");
+        let item = MediaItem::new("t".into(), "a".into(), "al".into(), 1, SourceType::AppleMusic, None);
+        let id = item.id.clone();
+        db.upsert_media(&item).unwrap();
+        db.set_catalog_id(&id, "").unwrap();
+        db.delete_meta("catalog_ids_v3").unwrap();
+        drop(db);
+
+        let db = Db::open(&path).unwrap();
+        let untried = db.untried_catalog_rows().unwrap();
+        assert!(untried.iter().any(|(item_id, _, _, _)| item_id == &id), "expected the item in untried rows");
+        drop(db);
+
+        let db = Db::open(&path).unwrap();
+        db.set_catalog_id(&id, "").unwrap();
+        drop(db);
+
+        let db = Db::open(&path).unwrap();
+        let raw: Option<String> = db.conn
+            .query_row("SELECT catalog_id FROM media_items WHERE id=?1", params![id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(raw.as_deref(), Some(""), "expected \"\" to survive the second open");
+        drop(db);
         std::fs::remove_dir_all(&dir).ok();
     }
 
