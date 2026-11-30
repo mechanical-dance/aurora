@@ -91,6 +91,21 @@ impl Db {
         if !media_cols.contains(&"catalog_id".to_string()) {
             conn.execute("ALTER TABLE media_items ADD COLUMN catalog_id TEXT", [])?;
         }
+        // One-time reset: catalog ids used to be album ids; the format is
+        // now song ids, so clear stale ids and the cached TTML to refetch.
+        let catalog_ids_v2 = {
+            let mut stmt = conn.prepare("SELECT value FROM meta WHERE key='catalog_ids_v2'")?;
+            let v = stmt.query_row([], |r| r.get::<_, String>(0)).ok();
+            v.as_deref() == Some("1")
+        };
+        if !catalog_ids_v2 {
+            conn.execute("UPDATE media_items SET catalog_id=NULL WHERE catalog_id IS NOT NULL", [])?;
+            conn.execute("DELETE FROM lyrics", [])?;
+            conn.execute(
+                "INSERT INTO meta(key, value) VALUES('catalog_ids_v2', '1') ON CONFLICT(key) DO UPDATE SET value='1'",
+                [],
+            )?;
+        }
         // migrate playlists that lack source_type/music_id
         let playlist_cols = {
             let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('playlists')")?;

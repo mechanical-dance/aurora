@@ -236,8 +236,8 @@ fn parse_first_album_hit(body: &str, artist: &str, album: &str) -> Option<String
     None
 }
 
-/// Parses one albums/<id>?include=tracks response → [track names].
-fn parse_album_tracks(body: &str) -> Vec<String> {
+/// Parses one albums/<id>?include=tracks response → [(song id, track name)].
+fn parse_album_tracks(body: &str) -> Vec<(String, String)> {
     let v: serde_json::Value = match serde_json::from_str(body) {
         Ok(v) => v,
         Err(_) => return Vec::new(),
@@ -253,10 +253,12 @@ fn parse_album_tracks(body: &str) -> Vec<String> {
     tracks
         .iter()
         .filter_map(|t| {
-            t.get("attributes")
+            let id = t.get("id").and_then(|i| i.as_str())?;
+            let name = t
+                .get("attributes")
                 .and_then(|a| a.get("name"))
-                .and_then(|n| n.as_str())
-                .map(String::from)
+                .and_then(|n| n.as_str())?;
+            Some((id.to_string(), name.to_string()))
         })
         .collect()
 }
@@ -358,7 +360,7 @@ fn run(items: Vec<CatalogItem>, mut token: Option<String>, tx: Sender<CatalogMsg
             .unwrap_or_default();
 
         // Fetch the album's tracks (one request at most per 0.6s).
-        let mut matched_tracks: Vec<String> = Vec::new();
+        let mut matched_tracks: Vec<(String, String)> = Vec::new();
         if !album_id.is_empty() {
             let elapsed = last_request.elapsed();
             if elapsed < Duration::from_millis(600) {
@@ -375,13 +377,19 @@ fn run(items: Vec<CatalogItem>, mut token: Option<String>, tx: Sender<CatalogMsg
             }
         }
 
-        // Write assignments: matched tracks get the catalog id, the rest "".
+        // Write assignments: matched tracks get the song id, the rest "".
         let assignments = tracks
             .iter()
             .map(|(item_id, title)| {
-                let matched = !album_id.is_empty()
-                    && matched_tracks.iter().any(|name| norm(name) == norm(title));
-                (item_id.clone(), if matched { album_id.clone() } else { String::new() })
+                let song_id = if album_id.is_empty() {
+                    None
+                } else {
+                    matched_tracks
+                        .iter()
+                        .find(|(_, name)| norm(name) == norm(title))
+                        .map(|(id, _)| id.clone())
+                };
+                (item_id.clone(), song_id.unwrap_or_default())
             })
             .collect();
         let _ = tx.send(CatalogMsg::AlbumDone {
@@ -415,8 +423,14 @@ mod tests {
 
     #[test]
     fn parse_album_tracks_reads_relationship() {
-        let body = r#"{"data":[{"attributes":{"name":"T"},"relationships":{"tracks":{"data":[{"attributes":{"name":"One"}},{"attributes":{"name":"Two"}}]}}}]}"#;
-        assert_eq!(parse_album_tracks(body), vec!["One".to_string(), "Two".to_string()]);
+        let body = r#"{"data":[{"attributes":{"name":"T"},"relationships":{"tracks":{"data":[{"id":"song1","attributes":{"name":"One"}},{"id":"song2","attributes":{"name":"Two"}}]}}}]}"#;
+        assert_eq!(
+            parse_album_tracks(body),
+            vec![
+                ("song1".to_string(), "One".to_string()),
+                ("song2".to_string(), "Two".to_string()),
+            ]
+        );
     }
 
     #[test]
