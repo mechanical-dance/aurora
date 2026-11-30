@@ -1180,7 +1180,7 @@ impl App {
         let end = (start + h).min(rows.len());
 
         let playing_id = self.current.as_ref().map(|c| c.item.id.clone());
-        let table_cols = TableCols::from_width(area.width);
+        let table_cols = TableCols::from_width(area.width.saturating_sub(2));
         let mut lines: Vec<Line> = Vec::new();
         for (offset, row) in rows[start..end].iter().enumerate() {
             let idx_in_view = start + offset;
@@ -1821,7 +1821,7 @@ impl TableCols {
     /// `total` is the full inner width available to the table (minus borders).
     /// Layout: 1 col marker + 4 gaps of 2 + 5 col duration. Title gets 40% of
     /// the remainder, artist gets 25%, album gets the rest. If the remainder
-    /// after artist+album is smaller than 30 columns, the table falls back to
+    /// when the remainder is smaller than 30 columns, the table falls back to
     /// a title-only layout (artist and album are hidden).
     pub fn from_width(total: u16) -> Self {
         let fixed = 9u16; // 1 marker + 4 gaps of 2
@@ -1830,7 +1830,7 @@ impl TableCols {
         let artist = rest * 25 / 100;
         let title = rest * 40 / 100;
         let album = rest.saturating_sub(artist + title);
-        if album < 30 {
+        if rest < 30 {
             return TableCols { title: rest, artist: 0, album: 0 };
         }
         TableCols { title, artist, album }
@@ -1917,6 +1917,9 @@ mod tests {
         // Wider than the fixed-only minimum must produce full columns.
         let cols = TableCols::from_width(120);
         assert!(cols.artist > 0 && cols.album > 0 && cols.artist >= 12 && cols.album >= 30, "{:?}", cols);
+        // Width 80 must also produce full columns.
+        let cols = TableCols::from_width(80);
+        assert!(cols.artist > 0 && cols.album > 0, "{:?}", cols);
     }
 
     fn test_db() -> Db {
