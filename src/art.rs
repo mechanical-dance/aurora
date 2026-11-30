@@ -39,6 +39,17 @@ const APPLE_ART: &str = r#"on run argv
     close access f
   end run"#;
 
+/// Cache key for a whole album's artwork: fnv over lowercased artist|album.
+/// Kept for `apple-album-<key>.img` in the cache dir.
+pub fn album_art_key(artist: &str, album: &str) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    let mut mix = |b: u8| { h = (h ^ b as u64).wrapping_mul(0x100000001b3); };
+    for b in artist.to_lowercase().bytes() { mix(b); }
+    mix(b'|');
+    for b in album.to_lowercase().bytes() { mix(b); }
+    format!("{:016x}", h)
+}
+
 /// Is Music.app actually running? Used to avoid spawning osascript when it
 /// is not (the osascript call would fail and produce no file).
 /// One-shot fetch of the current Music.app track's persistent ID, or
@@ -80,7 +91,7 @@ pub fn spawn_apple_art(
     rx
 }
 
-fn fetch_apple_art(cache_file: &std::path::Path, pid: &str) -> Result<DynamicImage> {
+pub fn fetch_apple_art(cache_file: &std::path::Path, pid: &str) -> Result<DynamicImage> {
     if let Some(parent) = cache_file.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("creating {}", parent.display()))?;

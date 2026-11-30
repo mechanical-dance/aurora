@@ -10,7 +10,7 @@ use ratatui::{
     Frame,
 };
 
-use crate::art::{spawn_load, spawn_apple_art, music_is_running};
+use crate::art::{spawn_load, spawn_apple_art, music_is_running, album_art_key, fetch_apple_art};
 use crate::lyrics::{self, Lyrics};
 use ratatui_image::protocol::StatefulProtocol;
 use crate::db::Db;
@@ -110,6 +110,8 @@ pub struct App {
     pub lyrics_cache: std::collections::HashMap<String, Option<Lyrics>>,
     /// In-flight lyrics load.
     pub lyrics_rx: Option<Receiver<(String, Option<Lyrics>)>>,
+    pub prefetch_rx: Option<std::sync::mpsc::Receiver<String>>,
+    pub prefetch_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub art_backend: ArtBackend,
     /// Deferred play-confirmation channel: after load_and_play we wait
     /// ~1.5s and only then trust the state Music.app reports.
@@ -227,6 +229,8 @@ impl App {
             lyrics: None,
             lyrics_cache: std::collections::HashMap::new(),
             lyrics_rx: None,
+            prefetch_rx: None,
+            prefetch_cancel: None,
             art_backend: ArtBackend::Ratatui,
             index_rx: None,
             index_status: String::new(),
@@ -418,6 +422,7 @@ impl App {
                     std::thread::spawn(move || {
                         let _ = tx.send(indexer::fetch_apple_playlists());
                     });
+                    self.spawn_art_prefetch();
                 }
                 if let Err(e) = self.db.remove_stale_local(&live_paths) {
                     self.set_error("index", &format!("apply failed: {}", e));
@@ -1434,7 +1439,10 @@ impl App {
                         // art_key at the real cache file so ensure_art
                         // doesn't re-fetch every frame.
                         if let Some(ref key) = self.art_key {
-                            if let Some(pid) = key.strip_prefix("apple-pending:") {
+                            if let Some(album_key) = key.strip_prefix("apple-album-pending:") {
+                                let cache_file = self.art_cache_dir.join(format!("apple-album-{album_key}.img"));
+                                self.art_key = Some(cache_file.to_string_lossy().into_owned());
+                            } else if let Some(pid) = key.strip_prefix("apple-pending:") {
                                 let cache_file = self.art_cache_dir.join(format!("apple-{pid}.img"));
                                 self.art_key = Some(cache_file.to_string_lossy().into_owned());
                             }
@@ -1444,13 +1452,25 @@ impl App {
                     Err(_) => {
                         // A failed Apple fetch marks this track as art-less so ensure_art doesn't respawn osascript every frame.
                         if let Some(ref key) = self.art_key {
-                            if let Some(pid) = key.strip_prefix("apple-pending:") {
+                            if let Some(album_key) = key.strip_prefix("apple-album-pending:") {
+                                self.art_key = Some(format!("apple-album-none:{album_key}"));
+                            } else if let Some(pid) = key.strip_prefix("apple-pending:") {
                                 self.art_key = Some(format!("apple-none:{pid}"));
                             }
                         }
                         /* keep previous art */
                     }
                 }
+            }
+        }
+        // F4: a long-running art prefetch dies with the app.
+        if self.quit {
+            if let Some(c) = &self.prefetch_cancel { c.store(true, std::sync::atomic::Ordering::Relaxed); }
+        }
+        if let Some(rx) = self.prefetch_rx.as_ref() {
+            while let Ok(s) = rx.try_recv() {
+                self.index_status = s;
+                self.needs_draw = true;
             }
         }
         self.poll_player_events();
@@ -1502,18 +1522,26 @@ impl App {
         let pid = if item.source_type == SourceType::AppleMusic { item.music_id.clone() } else { None };
         if art_path.is_none() && pid.is_some() {
             let pid = pid.unwrap();
-            let cache_file = self.art_cache_dir.join(format!("apple-{pid}.img"));
-            if cache_file.exists() {
-                art_path = Some(cache_file);
-            } else if matches!(self.art_key.as_deref(), Some(k) if k == format!("apple-pending:{pid}") || k == format!("apple-none:{pid}")) {
-                return;
-            } else if music_is_running() {
-                let pid2 = pid.clone();
-                let cache_file2 = cache_file.clone();
-                self.art_rx = Some(spawn_apple_art(cache_file2.clone(), pid2));
-                self.art = None;
-                self.art_key = Some(format!("apple-pending:{pid}"));
-                return;
+            let album_key = album_art_key(&item.artist, &item.album);
+            let album_file = self.art_cache_dir.join(format!("apple-album-{album_key}.img"));
+            let old_file = self.art_cache_dir.join(format!("apple-{pid}.img"));
+            if album_file.exists() {
+                art_path = Some(album_file);
+            } else if old_file.exists() {
+                art_path = Some(old_file);
+            } else {
+                let pending = format!("apple-album-pending:{album_key}");
+                let none = format!("apple-album-none:{album_key}");
+                if matches!(self.art_key.as_deref(), Some(k) if k == pending || k == none) {
+                    return;
+                } else if music_is_running() {
+                    let pid2 = pid.clone();
+                    let album_file2 = album_file.clone();
+                    self.art_rx = Some(spawn_apple_art(album_file2.clone(), pid2));
+                    self.art = None;
+                    self.art_key = Some(pending);
+                    return;
+                }
             }
         }
         let key = art_path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "_none_".into());
@@ -1526,6 +1554,40 @@ impl App {
                 self.art = None;
             }
         }
+    }
+
+    /// One image per album that has no file yet; one at a time, using the
+    /// first track's pid. Progress lines go to index_status; the thread is
+    /// stopped by `prefetch_cancel` when the app quits.
+    fn spawn_art_prefetch(&mut self) {
+        use std::collections::HashMap;
+        let mut albums: HashMap<String, String> = HashMap::new();
+        for item in &self.items {
+            if item.source_type != SourceType::AppleMusic { continue; }
+            let Some(pid) = item.music_id.clone() else { continue; };
+            let key = album_art_key(&item.artist, &item.album);
+            let album_file = self.art_cache_dir.join(format!("apple-album-{key}.img"));
+            if album_file.exists() { continue; }
+            albums.entry(key).or_insert(pid);
+        }
+        if albums.is_empty() { return; }
+        let albums: Vec<(String, String)> = albums.into_iter().collect();
+        let total = albums.len();
+        let cache_dir = self.art_cache_dir.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.prefetch_rx = Some(rx);
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.prefetch_cancel = Some(cancel.clone());
+        std::thread::spawn(move || {
+            for (i, (key, pid)) in albums.iter().enumerate() {
+                if cancel.load(std::sync::atomic::Ordering::Relaxed) { return; }
+                if !music_is_running() { return; }
+                let file = cache_dir.join(format!("apple-album-{key}.img"));
+                let _ = fetch_apple_art(&file, pid);
+                let _ = tx.send(format!("prefetching album art: {}/{} albums", i + 1, total));
+            }
+            let _ = tx.send(format!("album art prefetch complete ({}/{} albums)", total, total));
+        });
     }
 
     /// Kick a background lyrics load for the current track (cached per
