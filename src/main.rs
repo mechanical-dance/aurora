@@ -42,7 +42,13 @@ fn print_usage() {
     );
 }
 
-fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool, bool, bool, bool, bool, bool)> {
+struct CliArgs {
+    cfg: Config, selftest: bool, no_local: bool, draw_once: bool, shot: bool,
+    mpv_smoke: bool, mpv_events: bool, mpv_respawn: bool, apple_cmd_bench: bool,
+    headless_index: bool, print_config: bool,
+}
+
+fn parse_args() -> Result<CliArgs> {
     let mut selftest = false;
     let mut no_apple = false;
     let mut no_local = false;
@@ -90,7 +96,10 @@ fn parse_args() -> Result<(Config, bool, bool, bool, bool, bool, bool, bool, boo
     let mut cfg = Config::load()?;
     if no_apple { cfg.index_apple_music = false; }
     if let Some(d) = dirs { cfg.local_dirs = d; }
-    Ok((cfg, selftest, no_apple, no_local, draw_once, shot, mpv_smoke, mpv_events, mpv_respawn, apple_cmd_bench, headless_index, print_config))
+    Ok(CliArgs {
+        cfg, selftest, no_local, draw_once, shot, mpv_smoke, mpv_events,
+        mpv_respawn, apple_cmd_bench, headless_index, print_config,
+    })
 }
 
 fn print_config(cfg: &Config) {
@@ -119,10 +128,6 @@ fn print_config(cfg: &Config) {
         println!("{} = \"{}\"", name, hex);
     }
 }
-
-/// Render one frame into a fixed-size TestBackend and write it as PNG,
-/// leaving the UI unchanged otherwise. Each cell is drawn as a small block,
-/// colored from the cell's fg/bg, so layout and contrast are visible.
 
 /// A terminal palette for the screenshot renderer: the colours the app
 /// would see in a given environment.
@@ -178,6 +183,9 @@ impl ShotPalette {
     }
 }
 
+/// Render one frame into a fixed-size TestBackend and write it as PNG,
+/// leaving the UI unchanged otherwise. Each cell is drawn as a small block,
+/// colored from the cell's fg/bg, so layout and contrast are visible.
 fn render_frame_png(
     buf: &ratatui::buffer::Buffer,
     cols: u32,
@@ -532,37 +540,38 @@ fn run_mpv_smoke(cfg: &Config) -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    let (cfg, selftest, _no_apple, _no_local, draw_once, shot, mpv_smoke, mpv_events, mpv_respawn, apple_cmd_bench, headless_index, print_config_flag) = parse_args()?;
-    if print_config_flag {
+    let args = parse_args()?;
+    let cfg = args.cfg;
+    if args.print_config {
         print_config(&cfg);
         return Ok(());
     }
     install_panic_hook(&cfg.log_path);
     cleanup_stale_mpv_sockets(&cfg);
-    if selftest {
+    if args.selftest {
         return headless_selftest(&cfg);
     }
-    if headless_index {
-        return run_headless_index(&cfg, _no_local);
+    if args.headless_index {
+        return run_headless_index(&cfg, args.no_local);
     }
-    if mpv_smoke {
+    if args.mpv_smoke {
         return run_mpv_smoke(&cfg);
     }
-    if mpv_events {
+    if args.mpv_events {
         return run_mpv_events(&cfg);
     }
-    if mpv_respawn {
+    if args.mpv_respawn {
         return run_mpv_respawn(&cfg);
     }
-    if apple_cmd_bench {
+    if args.apple_cmd_bench {
         return run_apple_cmd_bench(&cfg);
     }
 
-    if shot {
+    if args.shot {
         return run_shot(&cfg);
     }
 
-    if draw_once {
+    if args.draw_once {
         // Draw one frame into a non-interactive terminal to verify the UI
         let picker = ratatui_image::picker::Picker::from_fontsize((8, 16));
         let db = Db::open(&cfg.db_path)?;

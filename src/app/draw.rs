@@ -78,17 +78,12 @@ impl App {
     }
 
     pub(super) fn draw_top(&mut self, f: &mut Frame, area: Rect) {
-        let status = if self.current.is_some() {
-            if self.current.as_ref().unwrap().paused { " ❚❚ PAUSED" } else { " ▶ PLAYING" }
-        } else {
-            " IDLE"
-        };
-        let status_style = if self.current.is_some() && !self.current.as_ref().unwrap().paused {
-            Style::default().fg(crate::theme::color(self.theme.playing)).add_modifier(Modifier::BOLD)
-        } else if self.current.is_some() {
-            Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(crate::theme::color(self.theme.dim))
+        let (status, status_style) = match self.current.as_ref() {
+            Some(c) if c.paused => (" ❚❚ PAUSED",
+                Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)),
+            Some(_) => (" ▶ PLAYING",
+                Style::default().fg(crate::theme::color(self.theme.playing)).add_modifier(Modifier::BOLD)),
+            None => (" IDLE", Style::default().fg(crate::theme::color(self.theme.dim))),
         };
         let vol_bit = if self.muted { "muted".to_string() } else { format!("vol {}", self.volume) };
         let track_count = self.items.len();

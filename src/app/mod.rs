@@ -26,7 +26,7 @@ use ratatui::{
 
 use crate::art::{spawn_load, spawn_apple_art, music_is_running, album_art_key, fetch_apple_art};
 use crate::catalog::{self, CatalogMsg};
-use crate::lyrics::{self, Lyrics};
+use crate::lyrics::{self, Lyrics, LyricsMsg};
 use ratatui_image::protocol::StatefulProtocol;
 use crate::db::Db;
 use crate::indexer;
@@ -137,7 +137,7 @@ pub struct App {
     /// Last item id seen by ensure_lyrics (resets lyrics_scroll on change).
     pub lyrics_last_id: Option<String>,
     /// In-flight lyrics load.
-    pub lyrics_rx: Option<Receiver<(String, Option<Lyrics>, Option<String>)>>,
+    pub lyrics_rx: Option<Receiver<LyricsMsg>>,
     pub prefetch_rx: Option<std::sync::mpsc::Receiver<String>>,
     pub prefetch_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub catalog_rx: Option<std::sync::mpsc::Receiver<CatalogMsg>>,

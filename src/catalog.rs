@@ -11,6 +11,9 @@ use std::time::{Duration, Instant};
 /// One untried Apple track to match: (item_id, title, artist, album).
 pub type CatalogItem = (String, String, String, String);
 
+/// One album: (artist, album, per-track (item_id, title)).
+type AlbumGroup = (String, String, Vec<(String, String)>);
+
 /// Messages sent from the background catalog pass to the app thread.
 pub enum CatalogMsg {
     /// Progress/debug status line.
@@ -280,7 +283,7 @@ fn run(items: Vec<CatalogItem>, mut token: Option<String>, tx: Sender<CatalogMsg
     }
 
     // Group by album key, first-seen order.
-    let mut groups: HashMap<String, (String, String, Vec<(String, String)>)> = HashMap::new();
+    let mut groups: HashMap<String, AlbumGroup> = HashMap::new();
     let mut order: Vec<String> = Vec::new();
     for (item_id, title, artist, album) in &items {
         let key = album_key(artist, album);

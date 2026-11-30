@@ -19,13 +19,16 @@ pub enum Lyrics {
     Plain(String),
 }
 
+/// Result of loading lyrics for an item: (item_id, lyrics, status_line).
+pub type LyricsMsg = (String, Option<Lyrics>, Option<String>);
+
 /// Spawn a background thread; the receiver yields
 /// `(item_id, Option<Lyrics>, Option<status_line>)`. `status_line` is a
 /// one-line message to show once (e.g. "apple token expired"), or None.
 pub fn spawn_load(
     item: MediaItem,
     db_path: PathBuf,
-) -> std::sync::mpsc::Receiver<(String, Option<Lyrics>, Option<String>)> {
+) -> std::sync::mpsc::Receiver<LyricsMsg> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let id = item.id.clone();

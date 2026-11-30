@@ -15,8 +15,7 @@ impl App {
         let mut art_path = item.art_path.clone();
         // No local artwork? Fall back to Apple Music's cached artwork.
         let pid = if item.source_type == SourceType::AppleMusic { item.music_id.clone() } else { None };
-        if art_path.is_none() && pid.is_some() {
-            let pid = pid.unwrap();
+        if let (true, Some(pid)) = (art_path.is_none(), pid) {
             let album_key = album_art_key(&item.artist, &item.album);
             let album_file = self.art_cache_dir.join(format!("apple-album-{album_key}.img"));
             let old_file = self.art_cache_dir.join(format!("apple-{pid}.img"));
@@ -51,10 +50,6 @@ impl App {
         }
     }
 
-    /// One image per album that has no file yet; one at a time, using the
-    /// first track's pid. Progress lines go to index_status; the thread is
-    /// stopped by `prefetch_cancel` when the app quits.
-
     /// F5: one album-level lookup per album that still has a track with
     /// `catalog_id` NULL, then a per-track match against the album's track
     /// list. Resumable (only NULL rows); force resets "" to NULL first.
@@ -69,7 +64,9 @@ impl App {
         self.catalog_rx = Some(rx);
     }
 
-    /// ended by `prefetch_cancel` when the app quits.
+    /// One image per album that has no file yet; one at a time, using the
+    /// first track's pid. Progress lines go to index_status; the thread is
+    /// stopped by `prefetch_cancel` when the app quits.
     pub(super) fn spawn_art_prefetch(&mut self) {
         use std::collections::HashMap;
         let mut albums: HashMap<String, String> = HashMap::new();

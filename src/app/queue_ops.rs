@@ -54,12 +54,9 @@ impl App {
             out.push((i, it.clone()));
             before += 1;
         }
-        let mut after = 0usize;
-        for (i, it) in q.items.iter().enumerate().skip(pos) {
-            if after >= 50 { break; }
+        for (i, it) in q.items.iter().enumerate().skip(pos).take(50) {
             if it.source_type != SourceType::AppleMusic { break; }
             out.push((i, it.clone()));
-            after += 1;
         }
         out.sort_by_key(|(i, _)| *i);
         out
@@ -77,12 +74,9 @@ impl App {
     pub(super) fn mirrored_window_from(&self, start_idx: usize) -> Vec<String> {
         let Some(q) = self.queue.as_ref() else { return Vec::new() };
         let mut out = Vec::new();
-        let mut after = 0usize;
-        for (_, it) in q.items.iter().enumerate().skip(start_idx) {
-            if after >= 50 { break; }
+        for it in q.items.iter().skip(start_idx).take(50) {
             if it.source_type != SourceType::AppleMusic { break; }
             if let Some(pid) = it.music_id.clone() { out.push(pid); }
-            after += 1;
         }
         out
     }
