@@ -1,5 +1,8 @@
 //! Unit tests for App helpers.
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static SEQ: AtomicUsize = AtomicUsize::new(0);
 
     #[test]
     fn wrapped_line_count_counts_wraps() {
@@ -57,9 +60,11 @@
     }
 
     fn test_db() -> (Db, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("aurora-app-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "aurora-app-test-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::SeqCst)));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("t.db");
+        let _ = std::fs::remove_file(&path);
         (Db::open(&path).unwrap(), path)
     }
 
