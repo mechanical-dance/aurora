@@ -526,12 +526,24 @@ impl App {
         let inner = block.inner(area);
         f.render_widget(block, area);
         let Some(cur) = self.current.as_ref() else {
-            let msg = Paragraph::new("no lyrics").style(Style::default().fg(crate::theme::color(self.theme.dim)));
+            let msg = if !self.has_apple_token {
+                "no apple lyrics token — : set-apple-token"
+            } else {
+                "no lyrics"
+            };
+            let msg = Paragraph::new(msg).style(Style::default().fg(crate::theme::color(self.theme.dim)));
             f.render_widget(msg, inner);
             return;
         };
         let Some(lyrics) = self.lyrics.as_ref() else {
-            let msg = Paragraph::new("no lyrics").style(Style::default().fg(crate::theme::color(self.theme.dim)));
+            let msg = if !self.has_apple_token
+                && cur.item.source_type == SourceType::AppleMusic
+            {
+                "no apple lyrics token — : set-apple-token"
+            } else {
+                "no lyrics"
+            };
+            let msg = Paragraph::new(msg).style(Style::default().fg(crate::theme::color(self.theme.dim)));
             f.render_widget(msg, inner);
             return;
         };
@@ -539,7 +551,14 @@ impl App {
         match lyrics {
             Lyrics::Synced(lines) => {
                 if lines.is_empty() {
-                    let msg = Paragraph::new("no lyrics").style(Style::default().fg(crate::theme::color(self.theme.dim)));
+                    let msg = if !self.has_apple_token
+                        && cur.item.source_type == SourceType::AppleMusic
+                    {
+                        "no apple lyrics token — : set-apple-token"
+                    } else {
+                        "no lyrics"
+                    };
+                    let msg = Paragraph::new(msg).style(Style::default().fg(crate::theme::color(self.theme.dim)));
                     f.render_widget(msg, inner);
                     return;
                 }

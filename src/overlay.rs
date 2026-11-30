@@ -45,7 +45,17 @@ pub fn help_lines(app: &App) -> Vec<(String, String)> {
             groups.push((g, Vec::new()));
         }
         let keys: String = crate::action::key_labels(&app.keymap, *a).join(" ");
-        groups.iter_mut().find(|(name, _)| *name == g).unwrap().1.push((keys, a.describe().to_string()));
+        // Palette-only actions have no key binding: show them as `: <name>`
+        // so the help doesn't render a keyless row. `:` itself is listed
+        // first as the command palette.
+        let (keys, desc) = if keys.is_empty() {
+            (format!(": {}", a.name()), a.describe().to_string())
+        } else if *a == crate::action::Action::Palette {
+            (keys, "command palette (all actions)".to_string())
+        } else {
+            (keys, a.describe().to_string())
+        };
+        groups.iter_mut().find(|(name, _)| *name == g).unwrap().1.push((keys, desc));
     }
     let mut out: Vec<(String, String)> = Vec::new();
     for (g, mut actions) in groups {
@@ -97,7 +107,7 @@ pub fn draw_help(f: &mut Frame, area: Rect, app: &App) {
             ))
         } else {
             Line::from(vec![
-                Span::styled(format!("  {:<12}", keys), Style::default().fg(crate::theme::color(app.theme.overlay_key))),
+                Span::styled(format!("  {:<18}", keys), Style::default().fg(crate::theme::color(app.theme.overlay_key))),
                 Span::styled(desc.clone(), Style::default().fg(crate::theme::color(app.theme.dim))),
             ])
         };

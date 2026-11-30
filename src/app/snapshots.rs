@@ -151,3 +151,28 @@ fn now_playing_title_marquee_scrolls() {
     let second = render(&mut app, 100, 30);
     assert_ne!(first, second, "details title should differ after the hold time");
 }
+
+#[test]
+fn help_lists_palette_only_actions_with_their_palette_name() {
+    let mut app = snap_app(items());
+    app.overlay = Overlay::Help { scroll: 0 };
+    let s = render(&mut app, 100, 30);
+    assert!(s.contains(": set-apple-token"), "help should list a palette-only action with its palette name:\n{s}");
+    assert!(s.contains("command palette (all actions)"), "help should list the palette itself:\n{s}");
+}
+
+#[test]
+fn lyrics_pane_shows_no_token_hint() {
+    let mut item = MediaItem::new(
+        "Song 1".to_string(), "Artist".to_string(), "Album".to_string(), 180, SourceType::AppleMusic, None);
+    item.music_id = Some("pid1".to_string());
+    let mut app = snap_app(vec![item.clone()]);
+    app.show_lyrics = true;
+    app.current = Some(CurrentPlay { item: item.clone(), paused: false, resume_from: None });
+    app.has_apple_token = false;
+    let s = render(&mut app, 100, 30);
+    assert!(s.contains("no apple lyrics token"), "pane should show the no-token hint:\n{s}");
+    app.has_apple_token = true;
+    let s = render(&mut app, 100, 30);
+    assert!(!s.contains("no apple lyrics token"), "pane should not show the hint with a token stored:\n{s}");
+}

@@ -46,7 +46,8 @@ Helper flags:
 | i / I | incremental / full re-index |
 | r | refresh library view |
 | ? | help overlay |
-| : | command palette |
+| : | command palette (all actions) |
+| : set-apple-token | store the Apple lyrics token (palette only) |
 | w | save queue as a playlist |
 | Q or Ctrl-C | quit |
 

@@ -219,6 +219,11 @@ pub struct App {
     marquee_since: std::time::Instant,
     /// (selected row, current track id) the marquee was started for.
     marquee_key: Option<(usize, Option<String>)>,
+    /// True while the Apple lyrics token is stored in the Keychain. Set at
+    /// startup and after a successful `set-apple-token` save; the lyrics
+    /// pane shows the no-token hint instead of an empty pane when it's
+    /// false.
+    pub has_apple_token: bool,
 }
 
 /// Live Apple-track marker so the panic hook can stop Music.app only when
@@ -312,6 +317,7 @@ impl App {
             auto_lock_secs: 0,
             marquee_since: std::time::Instant::now(),
             marquee_key: None,
+            has_apple_token: false,
         };
         // Load persisted volume (default 100). Mute is not persisted —
         // it starts off each launch.

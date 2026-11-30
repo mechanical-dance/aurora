@@ -616,6 +616,7 @@ fn main() -> Result<()> {
     if !cfg.warnings.is_empty() {
         app.status = format!("config warnings: {}", cfg.warnings.join("; "));
     }
+    app.has_apple_token = catalog::apple_token().is_some();
     app.ensure_apple_ids_fresh();
     app.record("session", "start");
     app.index_config = Some((
