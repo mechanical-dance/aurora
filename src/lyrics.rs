@@ -65,7 +65,7 @@ fn load_local(item: &MediaItem) -> Option<Lyrics> {
 
 /// Embedded lyrics tag, via lofty (for local files).
 fn embedded_lyrics(path: &std::path::Path) -> Option<String> {
-    use lofty::prelude::{Accessor, ItemKey, TaggedFileExt};
+    use lofty::prelude::{ItemKey, TaggedFileExt};
     use lofty::probe::Probe;
     let tag = Probe::open(path).ok()?.read().ok()?;
     let tag = tag.primary_tag().or_else(|| tag.first_tag())?;

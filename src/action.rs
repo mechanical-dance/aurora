@@ -28,6 +28,7 @@ pub enum Action {
     ToggleShuffle,
     CycleRepeat,
     ToggleVisualizer,
+    ToggleLyrics,
     Search,
     Index,
     ForceIndex,
@@ -66,6 +67,7 @@ pub const ALL: &'static [Action] = &[
     Action::ToggleShuffle,
     Action::CycleRepeat,
     Action::ToggleVisualizer,
+    Action::ToggleLyrics,
     Action::Search,
     Action::Index,
     Action::ForceIndex,
@@ -106,6 +108,7 @@ impl Action {
             Action::ToggleShuffle => "toggle-shuffle",
             Action::CycleRepeat => "cycle-repeat",
             Action::ToggleVisualizer => "toggle-visualizer",
+            Action::ToggleLyrics => "toggle-lyrics",
             Action::Search => "search",
             Action::Index => "index",
             Action::ForceIndex => "force-index",
@@ -145,6 +148,7 @@ impl Action {
             Action::ToggleShuffle => "Toggle shuffle",
             Action::CycleRepeat => "Cycle repeat mode",
             Action::ToggleVisualizer => "Toggle visualizer",
+            Action::ToggleLyrics => "Toggle lyrics",
             Action::Search => "Toggle search",
             Action::Index => "Incremental re-index",
             Action::ForceIndex => "Full re-index",
@@ -159,7 +163,7 @@ impl Action {
             Action::Quit | Action::Help | Action::Palette => "app",
             Action::VolumeUp | Action::VolumeDown | Action::ToggleMute | Action::AddToQueue | Action::PlayNext | Action::QueueRemove | Action::QueueMoveUp | Action::QueueMoveDown | Action::SaveQueue => "playback",
             Action::MoveUp | Action::MoveDown | Action::PageUp | Action::PageDown | Action::Top | Action::Bottom | Action::Left | Action::Right => "navigation",
-            Action::Play | Action::TogglePause | Action::Next | Action::Prev | Action::SeekBack | Action::SeekForward | Action::ToggleShuffle | Action::CycleRepeat | Action::ToggleVisualizer => "playback",
+            Action::Play | Action::TogglePause | Action::Next | Action::Prev | Action::SeekBack | Action::SeekForward | Action::ToggleShuffle | Action::CycleRepeat | Action::ToggleVisualizer | Action::ToggleLyrics => "playback",
             Action::CycleSort | Action::Search | Action::Index | Action::ForceIndex | Action::Refresh => "library",
         }
     }
@@ -279,6 +283,7 @@ pub fn default_keymap() -> Keymap {
     put(&["-"], Action::VolumeDown);
     put(&["m"], Action::ToggleMute);
     put(&["v"], Action::ToggleVisualizer);
+    put(&["y"], Action::ToggleLyrics);
     put(&["/"], Action::Search);
     put(&["i"], Action::Index);
     put(&["I"], Action::ForceIndex);

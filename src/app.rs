@@ -140,6 +140,8 @@ pub struct App {
     /// Visualizer toggle: false = show artwork; true = aurora waves.
     /// Defaults to on while playing.
     pub show_visualizer: bool,
+    /// Show lyrics instead of art/visualizer.
+    pub show_lyrics: bool,
     /// Output volume 0–100. Loaded from meta at startup, saved on change.
     pub volume: u8,
     /// Muted state, saved alongside volume.
@@ -233,6 +235,7 @@ impl App {
             playlist_items: std::collections::HashMap::new(),
             apple_import_rx: None,
             show_visualizer: false,
+            show_lyrics: false,
             list_height: 0,
             volume: 100,
             muted: false,
@@ -1994,13 +1997,16 @@ impl App {
             ])
             .split(area);
 
-        // --- art / visualizer ---
+        // --- art / visualizer / lyrics ---
         let art_area = rows[0];
         let is_playing = self.current.as_ref().map(|c| !c.paused).unwrap_or(false);
         let show_vis = self.show_visualizer
             && self.current.is_some();
 
-        if show_vis {
+        if self.show_lyrics {
+            self.draw_lyrics(f, art_area);
+            self.kitty_want = None;
+        } else if show_vis {
             self.draw_visualizer(f, art_area, is_playing);
             self.kitty_want = None;
         } else {
@@ -2094,6 +2100,63 @@ impl App {
 
     /// Animated aurora ribbons in the art pane: a living gradient sweep with
     /// faint twinkling stars. Frozen and dim while paused.
+    fn draw_lyrics(&mut self, f: &mut Frame, area: Rect) {
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .title(" lyrics ")
+            .border_style(Style::default().fg(crate::theme::color(self.theme.border)));
+        let inner = block.inner(area);
+        f.render_widget(block, area);
+        let Some(cur) = self.current.as_ref() else {
+            let msg = Paragraph::new("no lyrics").style(Style::default().fg(crate::theme::color(self.theme.dim)));
+            f.render_widget(msg, inner);
+            return;
+        };
+        let Some(lyrics) = self.lyrics.as_ref() else {
+            let msg = Paragraph::new("no lyrics").style(Style::default().fg(crate::theme::color(self.theme.dim)));
+            f.render_widget(msg, inner);
+            return;
+        };
+        let _ = cur;
+        match lyrics {
+            Lyrics::Synced(lines) => {
+                if lines.is_empty() {
+                    let msg = Paragraph::new("no lyrics").style(Style::default().fg(crate::theme::color(self.theme.dim)));
+                    f.render_widget(msg, inner);
+                    return;
+                }
+                let pos = self.clock.estimated_position();
+                let mut line_idx = 0usize;
+                for (i, (t, _)) in lines.iter().enumerate() {
+                    if *t <= pos { line_idx = i; } else { break; }
+                }
+                let (_, text) = &lines[line_idx];
+                let style = Style::default()
+                    .fg(crate::theme::color(self.theme.accent))
+                    .add_modifier(Modifier::BOLD);
+                let lines_vec = vec![Line::from(Span::styled(text.clone(), style))];
+                // Vertically centered single-line display.
+                let total = inner.height as usize;
+                let avail = lines_vec.len();
+                let y_offset = if total > avail { ((total - avail) / 2) as u16 } else { 0 };
+                let para = Paragraph::new(lines_vec)
+                    .scroll((y_offset, 0))
+                    .wrap(ratatui::widgets::Wrap { trim: false });
+                f.render_widget(para, inner);
+            }
+            Lyrics::Plain(text) => {
+                let lines: Vec<Line> = text.lines().map(|l| Line::from(Span::styled(l.to_string(), Style::default().fg(crate::theme::color(self.theme.dim))))).collect();
+                let total = inner.height as usize;
+                let avail = lines.len();
+                let scroll = if avail > total { (avail - total) as u16 } else { 0 };
+                let para = Paragraph::new(lines)
+                    .scroll((scroll, 0))
+                    .wrap(ratatui::widgets::Wrap { trim: false });
+                f.render_widget(para, inner);
+            }
+        }
+    }
+
     fn draw_visualizer(&self, f: &mut Frame, area: Rect, playing: bool) {
         let cols = area.width.saturating_sub(2) as usize;
         let rows = area.height.saturating_sub(2) as usize;
@@ -2563,6 +2626,7 @@ impl App {
             Action::ToggleShuffle => self.toggle_shuffle(),
             Action::CycleRepeat => self.cycle_repeat(),
             Action::ToggleVisualizer => { self.show_visualizer = !self.show_visualizer; }
+            Action::ToggleLyrics => { self.show_lyrics = !self.show_lyrics; }
             Action::AddToQueue => { self.add_to_queue(); }
             Action::PlayNext => { self.play_next(); }
             Action::QueueRemove => {
