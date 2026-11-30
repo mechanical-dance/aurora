@@ -38,6 +38,15 @@ pub(crate) struct CurrentPlay {
     pub resume_from: Option<f64>,
 }
 
+/// How the art pane renders. KittyClassic sends kitty graphics escapes
+/// out-of-band and the pane interior stays blank; Ratatui renders in-buffer
+/// via ratatui-image (optionally forced to half-blocks).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArtBackend {
+    Ratatui,
+    KittyClassic,
+}
+
 /// Rectangles captured in the last `draw` call — hit-tested on mouse scroll.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Panes {
@@ -88,6 +97,13 @@ pub struct App {
     pub art_key: Option<String>,
     pub art_cache_dir: std::path::PathBuf,
     pub picker: ratatui_image::picker::Picker,
+    /// Kitty-classic state: the decoded image, its cache-file key, the
+    /// last-placed rect, and what we last attempted to place.
+    pub art_image: Option<image::DynamicImage>,
+    pub kitty_sent_key: Option<String>,
+    pub kitty_placed: Option<ratatui::layout::Rect>,
+    pub kitty_want: Option<ratatui::layout::Rect>,
+    pub art_backend: ArtBackend,
     /// Deferred play-confirmation channel: after load_and_play we wait
     /// ~1.5s and only then trust the state Music.app reports.
     pub index_rx: Option<Receiver<IndexMsg>>,
@@ -167,6 +183,11 @@ impl App {
             art_key: None,
             art_cache_dir: std::path::PathBuf::new(),
             picker: ratatui_image::picker::Picker::from_fontsize((8, 16)),
+            art_image: None,
+            kitty_sent_key: None,
+            kitty_placed: None,
+            kitty_want: None,
+            art_backend: ArtBackend::Ratatui,
             index_rx: None,
             index_status: String::new(),
             status: String::new(),
@@ -866,7 +887,13 @@ impl App {
                 self.art_rx = None;
                 match res {
                     Ok(img) => {
-                        self.art = Some(self.picker.new_resize_protocol(img));
+                        if self.art_backend == ArtBackend::KittyClassic {
+                            self.art_image = Some(img);
+                            self.art = None;
+                        } else {
+                            self.art = Some(self.picker.new_resize_protocol(img));
+                            self.art_image = None;
+                        }
                         // If this was a pending Apple-Music fetch, point
                         // art_key at the real cache file so ensure_art
                         // doesn't re-fetch every frame.
@@ -941,7 +968,7 @@ impl App {
             }
         }
         let key = art_path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "_none_".into());
-        if self.art_key.as_deref() == Some(key.as_str()) && self.art.is_some() { return; }
+        if self.art_key.as_deref() == Some(key.as_str()) && (self.art.is_some() || self.art_image.is_some()) { return; }
         self.art_key = Some(key);
         match art_path {
             Some(p) => { self.art_rx = Some(spawn_load(p)); self.art = None; }
@@ -950,6 +977,59 @@ impl App {
                 self.art = None;
             }
         }
+    }
+
+    // ---------- kitty-classic graphics ----------
+
+    /// Write any pending kitty escape sequences and flush. Called after every
+    /// `terminal.draw` in the interactive loop. No-op for Ratatui backend.
+    pub fn flush_kitty(&mut self, out: &mut dyn std::io::Write) -> std::io::Result<()> {
+        if self.art_backend != ArtBackend::KittyClassic { return Ok(()); }
+        // Image gone (track cleared / art dropped)? Release the transmission.
+        if self.art_image.is_none() && self.kitty_sent_key.is_some() {
+            write!(out, "{}", crate::kitty::free())?;
+            self.kitty_sent_key = None;
+            self.kitty_placed = None;
+        }
+        if let Some(img) = self.art_image.as_ref() {
+            if self.kitty_sent_key.as_deref() != self.art_key.as_deref() {
+                write!(out, "{}", crate::kitty::free())?;
+                write!(out, "{}", crate::kitty::transmit(img))?;
+                self.kitty_sent_key = self.art_key.clone();
+                self.kitty_placed = None; // force re-place
+            }
+        }
+        if self.kitty_want != self.kitty_placed {
+            match self.kitty_want {
+                Some(r) => write!(out, "{}", crate::kitty::place(r))?,
+                None => {
+                    if self.kitty_placed.is_some() {
+                        write!(out, "{}", crate::kitty::hide())?;
+                    }
+                }
+            }
+            self.kitty_placed = self.kitty_want;
+        }
+        out.flush()?;
+        Ok(())
+    }
+
+    /// Free the kitty image transmission (used on quit/panic paths).
+    pub fn kitty_cleanup(&mut self, out: &mut dyn std::io::Write) -> std::io::Result<()> {
+        if self.art_backend != ArtBackend::KittyClassic { return Ok(()); }
+        if self.kitty_sent_key.is_some() {
+            write!(out, "{}", crate::kitty::free())?;
+            out.flush()?;
+            self.kitty_sent_key = None;
+            self.kitty_placed = None;
+        }
+        Ok(())
+    }
+
+    /// Force the next flush to re-place the image (terminal resized).
+    pub fn note_resize(&mut self) {
+        self.kitty_placed = None;
+        self.needs_draw = true;
     }
 
     // ---------- drawing ----------
@@ -974,6 +1054,7 @@ impl App {
             self.draw_main(f, layout[1]);
             self.draw_hints(f, layout[2]);
             self.panes.hints = layout[2];
+            self.kitty_want = None;
             match self.overlay {
                 Overlay::None => {}
                 Overlay::Help { .. } => overlay::draw_help(f, area, self),
@@ -1275,6 +1356,7 @@ impl App {
 
         if show_vis {
             self.draw_visualizer(f, art_area, is_playing);
+            self.kitty_want = None;
         } else {
             self.ensure_art();
 
@@ -1291,12 +1373,22 @@ impl App {
                 .border_style(Style::default().fg(crate::theme::color(self.theme.border)));
             let inner = block.inner(art_area);
             f.render_widget(block, art_area);
-            if let Some(art) = &mut self.art {
-                f.render_stateful_widget(ratatui_image::StatefulImage::default(), inner, art);
-            } else if self.art_rx.is_some() {
-                f.render_widget(Paragraph::new(" (loading art…)").style(Style::default().fg(crate::theme::color(self.theme.dim))), inner);
+            if self.art_backend == ArtBackend::KittyClassic {
+                f.render_widget(ratatui::widgets::Clear, inner);
+                self.kitty_want = if self.art_image.is_some() && self.overlay == Overlay::None {
+                    Some(inner)
+                } else {
+                    None
+                };
             } else {
-                f.render_widget(Paragraph::new(" (artwork omitted · nothing playing)").style(Style::default().fg(crate::theme::color(self.theme.dim))), inner);
+                self.kitty_want = None;
+                if let Some(art) = &mut self.art {
+                    f.render_stateful_widget(ratatui_image::StatefulImage::default(), inner, art);
+                } else if self.art_rx.is_some() {
+                    f.render_widget(Paragraph::new(" (loading art…)").style(Style::default().fg(crate::theme::color(self.theme.dim))), inner);
+                } else {
+                    f.render_widget(Paragraph::new(" (artwork omitted · nothing playing)").style(Style::default().fg(crate::theme::color(self.theme.dim))), inner);
+                }
             }
         }
 

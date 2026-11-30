@@ -1,4 +1,5 @@
 mod action;
+mod kitty;
 mod theme;
 mod overlay;
 mod app;
@@ -102,6 +103,7 @@ fn print_config(cfg: &Config) {
     println!("art_cache_dir = \"{}\"", cfg.art_cache_dir.display());
     println!("log_path = \"{}\"", cfg.log_path.display());
     println!("telemetry_path = \"{}\"", cfg.telemetry_path.display());
+    println!("art_protocol = \"{}\"", cfg.art_protocol);
     println!();
     println!("[keys]");
     for (name, keys) in by_action {
@@ -621,7 +623,30 @@ fn main() -> Result<()> {
     let mut terminal = init_terminal()?;
     app.picker = ratatui_image::picker::Picker::from_query_stdio()
         .unwrap_or_else(|_| ratatui_image::picker::Picker::from_fontsize((8, 16)));
+    let zellij_set = std::env::var_os("ZELLIJ").is_some();
+    let tmux_set = std::env::var_os("TMUX").is_some();
+    app.art_backend = match cfg.art_protocol.as_str() {
+        "kitty-classic" => app::ArtBackend::KittyClassic,
+        "halfblocks" | "ratatui" => {
+            if cfg.art_protocol == "halfblocks" {
+                app.picker.set_protocol_type(ratatui_image::picker::ProtocolType::Halfblocks);
+            }
+            app::ArtBackend::Ratatui
+        }
+        _ => {
+            if tmux_set {
+                app.picker.set_protocol_type(ratatui_image::picker::ProtocolType::Halfblocks);
+                app::ArtBackend::Ratatui
+            } else if zellij_set {
+                app::ArtBackend::KittyClassic
+            } else {
+                app::ArtBackend::Ratatui
+            }
+        }
+    };
     let result = run(&mut terminal, &mut app);
+    let mut out = std::io::stdout();
+    let _ = app.kitty_cleanup(&mut out);
     restore_terminal(&mut terminal)?;
     result
 }
@@ -671,6 +696,7 @@ fn install_panic_hook(log_path: &std::path::Path) {
             }
             let _ = disable_raw_mode();
             let mut out = std::io::stdout();
+            let _ = write!(out, "{}", crate::kitty::free());
             let _ = execute!(out, crossterm::terminal::LeaveAlternateScreen, crossterm::event::DisableMouseCapture);
             let _ = execute!(out, crossterm::cursor::Show);
             MAIN_CLEANUP_RAN.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -778,12 +804,15 @@ fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App
             terminal.draw(|f| app.draw(f, ""))?;
             app.needs_draw = false;
             last_draw = std::time::Instant::now();
+            let mut out = std::io::stdout();
+            let _ = app.flush_kitty(&mut out);
         }
         let tick = heartbeat;
         if event::poll(tick)? {
             match event::read()? {
                 Event::Key(k) if k.kind == KeyEventKind::Press => app.handle_key(k),
                 Event::Mouse(m) => app.handle_mouse(m),
+                Event::Resize(_, _) => app.note_resize(),
                 _ => {}
             }
             // Drain any pending events (burst of keys/scroll) before drawing.

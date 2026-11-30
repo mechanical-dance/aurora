@@ -10,6 +10,7 @@ use ratatui::{
 use crate::action::Action;
 use crate::app::App;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Overlay {
     None,
     Help { scroll: usize },

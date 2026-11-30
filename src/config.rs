@@ -20,6 +20,9 @@ pub struct Config {
     /// Timestamped error log path (default ~/.local/share/aurora/error.log)
     pub log_path: PathBuf,
     pub telemetry_path: PathBuf,
+    /// Art protocol: "auto" | "kitty-classic" | "halfblocks" | "ratatui".
+    /// Unknown values warn and fall back to "auto".
+    pub art_protocol: String,
 }
 
 fn home() -> PathBuf {
@@ -36,6 +39,7 @@ impl Default for Config {
             art_cache_dir: h.join(".cache/aurora/art"),
             log_path: h.join(".local/share/aurora/error.log"),
             telemetry_path: h.join(".local/share/aurora/telemetry.log"),
+            art_protocol: "auto".to_string(),
             keymap: action::default_keymap(),
             theme: crate::theme::Theme::default(),
             warnings: Vec::new(),
@@ -91,6 +95,7 @@ struct Partial {
     #[serde(default)] art_cache_dir: Option<PathBuf>,
     #[serde(default)] log_path: Option<PathBuf>,
     #[serde(default)] telemetry_path: Option<PathBuf>,
+    #[serde(default)] art_protocol: Option<String>,
 }
 
 impl Partial {
@@ -101,6 +106,13 @@ impl Partial {
         if let Some(v) = self.art_cache_dir { cfg.art_cache_dir = v; }
         if let Some(v) = self.log_path { cfg.log_path = v; }
         if let Some(v) = self.telemetry_path { cfg.telemetry_path = v; }
+        if let Some(v) = self.art_protocol {
+            if matches!(v.as_str(), "auto" | "kitty-classic" | "halfblocks" | "ratatui") {
+                cfg.art_protocol = v;
+            } else {
+                cfg.warnings.push(format!("unknown art_protocol '{}' — using 'auto'", v));
+            }
+        }
     }
 }
 
@@ -113,6 +125,7 @@ struct PartialToml {
     #[serde(default)] art_cache_dir: Option<PathBuf>,
     #[serde(default)] log_path: Option<PathBuf>,
     #[serde(default)] telemetry_path: Option<PathBuf>,
+    #[serde(default)] art_protocol: Option<String>,
     #[serde(default)] keys: Option<HashMap<String, Vec<String>>>,
     #[serde(default)] theme: Option<PartialTheme>,
 }
@@ -168,6 +181,13 @@ impl PartialToml {
         if let Some(v) = self.art_cache_dir { cfg.art_cache_dir = v; }
         if let Some(v) = self.log_path { cfg.log_path = v; }
         if let Some(v) = self.telemetry_path { cfg.telemetry_path = v; }
+        if let Some(v) = self.art_protocol {
+            if matches!(v.as_str(), "auto" | "kitty-classic" | "halfblocks" | "ratatui") {
+                cfg.art_protocol = v;
+            } else {
+                cfg.warnings.push(format!("unknown art_protocol '{}' — using 'auto'", v));
+            }
+        }
 
         if let Some(t) = self.theme {
             apply_theme(cfg, &t);
@@ -265,5 +285,29 @@ mod tests {
         assert!(w.iter().any(|s| s.contains("bogus")), "{:?}", w);
         // Bad hex must not clobber the default.
         assert_eq!(cfg.theme.border, crate::theme::Theme::default().border);
+    }
+}
+
+#[cfg(test)]
+mod art_protocol_tests {
+    use super::*;
+
+    #[test]
+    fn art_protocol_known_values_accepted() {
+        let toml_str = "art_protocol = \"kitty-classic\"\n";
+        let over: PartialToml = toml::from_str(toml_str).unwrap();
+        let mut cfg = Config::default();
+        over.apply(&mut cfg).unwrap();
+        assert_eq!(cfg.art_protocol, "kitty-classic");
+    }
+
+    #[test]
+    fn art_protocol_unknown_warns_and_falls_back() {
+        let toml_str = "art_protocol = \"bogus\"\n";
+        let over: PartialToml = toml::from_str(toml_str).unwrap();
+        let mut cfg = Config::default();
+        over.apply(&mut cfg).unwrap();
+        assert_eq!(cfg.art_protocol, "auto");
+        assert!(cfg.warnings.iter().any(|w| w.contains("unknown art_protocol")));
     }
 }
