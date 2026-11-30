@@ -176,7 +176,7 @@ fn group_by_artist(items: &[MediaItem], needle: &str) -> Vec<Grouped> {
         .map(|(canon, (display, count))| Grouped { label: display, count, canonical: canon })
         .collect();
     if needle.is_empty() {
-        out.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+        out.sort_by_key(|a| a.label.to_lowercase());
     } else {
         out.sort_by(|a, b| {
             let sa = display_score(needle, a.label.as_str(), a.canonical.as_str());
@@ -200,7 +200,7 @@ fn group_by_album(items: &[MediaItem], needle: &str) -> Vec<Grouped> {
         .map(|(canon, (display, count))| Grouped { label: display, count, canonical: canon })
         .collect();
     if needle.is_empty() {
-        out.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+        out.sort_by_key(|a| a.label.to_lowercase());
     } else {
         out.sort_by(|a, b| {
             let sa = display_score(needle, a.label.as_str(), a.canonical.as_str());
@@ -464,7 +464,7 @@ fn playlist_view(
             drill: Some(Drill::Playlist(p.id.clone())),
         })
         .collect();
-    rows.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+    rows.sort_by_key(|a| a.label.to_lowercase());
     if rows.is_empty() && needle.is_empty() {
         return vec![ViewRow {
             kind: RowKind::Header,

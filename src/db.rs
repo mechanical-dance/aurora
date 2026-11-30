@@ -721,7 +721,7 @@ mod playlist_tests {
         let m2 = mk("local:m2", "two");
         db.upsert_media(&m1).unwrap();
         db.upsert_media(&m2).unwrap();
-        let id = db.create_playlist("mine", &vec!["local:m1".to_string(), "local:m2".to_string()]).unwrap();
+        let id = db.create_playlist("mine", &["local:m1".to_string(), "local:m2".to_string()]).unwrap();
         let playlists = db.list_playlists().unwrap();
         assert_eq!(playlists.len(), 1);
         assert_eq!(playlists[0].name, "mine");
@@ -729,7 +729,7 @@ mod playlist_tests {
         assert_eq!(playlists[0].count, 2);
         assert_eq!(db.playlist_items(&id).unwrap(), vec!["local:m1".to_string(), "local:m2".to_string()]);
         // duplicate name fails
-        assert!(db.create_playlist("mine", &vec!["local:m1".to_string()]).is_err());
+        assert!(db.create_playlist("mine", &["local:m1".to_string()]).is_err());
         assert!(db.delete_playlist(&id).unwrap() > 0);
         assert!(db.list_playlists().unwrap().is_empty());
         let _ = std::fs::remove_file(&tmp);

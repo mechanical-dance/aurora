@@ -89,8 +89,8 @@ impl Config {
                 Err(e) => cfg.warnings.push(format!("config: {e}")),
             }
         }
-        cfg.local_dirs = cfg.local_dirs.into_iter().map(|p| expand_home(p)).collect();
-        cfg.exclude_dirs = cfg.exclude_dirs.into_iter().map(|p| expand_home(p)).collect();
+        cfg.local_dirs = cfg.local_dirs.into_iter().map(expand_home).collect();
+        cfg.exclude_dirs = cfg.exclude_dirs.into_iter().map(expand_home).collect();
         Ok(cfg)
     }
 }

@@ -41,7 +41,7 @@ pub enum Action {
 }
 
 /// All actions, in definition order.
-pub const ALL: &'static [Action] = &[
+pub const ALL: &[Action] = &[
     Action::Quit,
     Action::VolumeUp,
     Action::VolumeDown,

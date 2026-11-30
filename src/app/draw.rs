@@ -492,7 +492,7 @@ impl App {
                 lines.push(Line::default());
             }
             if let Some(p) = &i.file_path {
-                lines.push(Line::from(Span::styled(truncate_to_width(&p.to_string_lossy().into_owned(), details_w), Style::default().fg(crate::theme::color(self.theme.panel_fg)))));
+                lines.push(Line::from(Span::styled(truncate_to_width(&p.to_string_lossy(), details_w), Style::default().fg(crate::theme::color(self.theme.panel_fg)))));
             }
             lines.push(Line::default());
             lines.push(Line::from(Span::styled(

@@ -50,7 +50,7 @@ impl App {
                 for &(sx, sy, _seed) in stars.iter() {
                     if sx == x && sy == y {
                         let tw = (t * 0.7 + x as f64 * 0.3 + y as f64 * 0.15).sin().abs();
-                        let bright = (35.0 + tw * 75.0) as f64 * dim;
+                        let bright = (35.0 + tw * 75.0) * dim;
                         r = bright.min(255.0) as u8;
                         g = (bright * 1.1).min(255.0) as u8;
                         b = (bright * 1.4).min(255.0) as u8;

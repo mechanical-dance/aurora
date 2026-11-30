@@ -332,7 +332,7 @@ impl App {
         let apple_pid = item.music_id.clone();
         let reattach = item.source_type == crate::models::SourceType::AppleMusic
             && crate::art::music_is_running()
-            && apple_pid.as_deref().and_then(|p| crate::art::apple_current_track_pid().map(|cur| cur == p.to_string())).unwrap_or(false);
+            && apple_pid.as_deref().and_then(|p| crate::art::apple_current_track_pid().map(|cur| cur == p)).unwrap_or(false);
 
         if reattach {
             // Paused at the saved position; the watcher corrects if Music is

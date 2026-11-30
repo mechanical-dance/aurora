@@ -402,6 +402,49 @@ fn run(items: Vec<CatalogItem>, mut token: Option<String>, tx: Sender<CatalogMsg
     }
 }
 
+/// Store the media-user-token in the macOS Keychain (`aurora` service,
+/// `media-user-token` account). Overwritten on save.
+pub fn set_apple_token(token: &str) -> Result<()> {
+    let out = Command::new("security")
+        .arg("add-generic-password")
+        .arg("-U")
+        .arg("-s")
+        .arg("aurora")
+        .arg("-a")
+        .arg("media-user-token")
+        .arg("-w")
+        .arg(token)
+        .output()
+        .context("running security add-generic-password")?;
+    if !out.status.success() {
+        anyhow::bail!(
+            "security add-generic-password exited with {}: {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    Ok(())
+}
+
+/// Read the stored media-user-token, if any. Never logs or returns it in
+/// plaintext to callers that don't need it.
+pub fn apple_token() -> Option<String> {
+    let out = Command::new("security")
+        .arg("find-generic-password")
+        .arg("-s")
+        .arg("aurora")
+        .arg("-a")
+        .arg("media-user-token")
+        .arg("-w")
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if s.is_empty() { None } else { Some(s) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -447,47 +490,4 @@ mod tests {
         let body = r#"{"data":[{"id":"1","attributes":{"name":"Other","artistName":"Someone"}}]}"#;
         assert_eq!(parse_first_album_hit(body, "artist", "album"), None);
     }
-}
-
-/// Store the media-user-token in the macOS Keychain (`aurora` service,
-/// `media-user-token` account). Overwritten on save.
-pub fn set_apple_token(token: &str) -> Result<()> {
-    let out = Command::new("security")
-        .arg("add-generic-password")
-        .arg("-U")
-        .arg("-s")
-        .arg("aurora")
-        .arg("-a")
-        .arg("media-user-token")
-        .arg("-w")
-        .arg(token)
-        .output()
-        .context("running security add-generic-password")?;
-    if !out.status.success() {
-        anyhow::bail!(
-            "security add-generic-password exited with {}: {}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
-    Ok(())
-}
-
-/// Read the stored media-user-token, if any. Never logs or returns it in
-/// plaintext to callers that don't need it.
-pub fn apple_token() -> Option<String> {
-    let out = Command::new("security")
-        .arg("find-generic-password")
-        .arg("-s")
-        .arg("aurora")
-        .arg("-a")
-        .arg("media-user-token")
-        .arg("-w")
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if s.is_empty() { None } else { Some(s) }
 }

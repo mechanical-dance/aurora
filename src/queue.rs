@@ -70,12 +70,12 @@ impl Queue {
         }
         if self.pos + 1 >= self.items.len() {
             if self.repeat == RepeatMode::All {
-                return self.items.first();
+                self.items.first()
             } else {
-                return None;
+                None
             }
         } else {
-            return self.items.get(self.pos + 1);
+            self.items.get(self.pos + 1)
         }
     }
 

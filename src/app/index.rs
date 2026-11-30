@@ -30,10 +30,7 @@ impl App {
                     if tx2.send(msg).is_err() { return; }
                 }
             });
-            let msg = match indexer::run_index_incremental(dirs, apple, cache_dir, exclude_dirs, skip_existing, Some(events_tx)) {
-                Ok(()) => None,
-                Err(e) => Some(e),
-            };
+            let msg = indexer::run_index_incremental(dirs, apple, cache_dir, exclude_dirs, skip_existing, Some(events_tx)).err();
             fwd.join().ok();
             if let Some(e) = msg {
                 let _ = tx.send(IndexMsg::Failed(e.to_string()));
@@ -64,7 +61,7 @@ impl App {
     pub(super) fn handle_index_msg(&mut self, msg: IndexMsg) {
         self.needs_draw = true;
         match msg {
-            IndexMsg::Status(s) => { self.index_status = s; return; }
+            IndexMsg::Status(s) => { self.index_status = s;}
             IndexMsg::Batch(items) => {
                 self.apply_index_batch(items);
             }

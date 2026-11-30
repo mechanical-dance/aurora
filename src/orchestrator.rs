@@ -65,7 +65,7 @@ mod tests {
         c.on_load(5.0, 100.0);
         std::thread::sleep(Duration::from_millis(50));
         let est = c.estimated_position();
-        assert!(est >= 5.0 && est < 10.0, "est={}", est);
+        assert!((5.0..10.0).contains(&est), "est={}", est);
     }
 
     #[test]
@@ -84,6 +84,6 @@ mod tests {
         c.hard_sync(12.3, 100.0);
         std::thread::sleep(Duration::from_millis(30));
         let est = c.estimated_position();
-        assert!(est >= 12.3 && est < 14.0, "est={}", est);
+        assert!((12.3..14.0).contains(&est), "est={}", est);
     }
 }

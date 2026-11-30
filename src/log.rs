@@ -58,7 +58,7 @@ fn civil_from_unix(secs: u64) -> (i32, u32, u32, u32, u32, u32) {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
-    (y, m as u32, d as u32, h as u32, mi as u32, s as u32)
+    (y, m, d, h as u32, mi as u32, s as u32)
 }
 
 #[cfg(test)]

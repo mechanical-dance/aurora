@@ -98,7 +98,7 @@ fn print_config(cfg: &Config) {
     for (combo, action) in cfg.keymap.iter() {
         by_action.entry(action.name()).or_default().push(crate::action::key_label(combo));
     }
-    for (_, keys) in by_action.iter_mut() { keys.sort_by(|a, b| (a.len(), a).cmp(&(b.len(), b))); }
+    for keys in by_action.values_mut() { keys.sort_by(|a, b| (a.len(), a).cmp(&(b.len(), b))); }
 
     println!("# aurora — effective config (printed by `aurora --print-config`)");
     println!("local_dirs = [{}]", cfg.local_dirs.iter().map(|p| format!("\"{}\"", p.display())).collect::<Vec<_>>().join(", "));
@@ -381,7 +381,7 @@ fn run_headless_index(cfg: &Config, no_local: bool) -> Result<()> {
                     apple_items += items.iter().filter(|i| matches!(i.source_type, models::SourceType::AppleMusic)).count();
                 }
                 indexer::IndexEvent::Status(s) => println!("  {}", s),
-                indexer::IndexEvent::Done { live_paths: lp, apple_ids: _, .. } => {
+                indexer::IndexEvent::Done { live_paths: lp, .. } => {
                     live_paths = lp;
                     break;
                 }
@@ -798,7 +798,7 @@ fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App
     // 66 ms heartbeat while the visualizer is on screen and playing;
     // 250 ms otherwise.
     let heartbeat = |app: &App| {
-        if app.show_visualizer && app.current.as_ref().map_or(false, |c| !c.paused) {
+        if app.show_visualizer && app.current.as_ref().is_some_and(|c| !c.paused) {
             Duration::from_millis(66)
         } else {
             Duration::from_millis(250)
@@ -847,44 +847,6 @@ fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App
         }
     }
     Ok(())
-}
-
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The acceptance check: a panic on a named background thread must not
-    /// run the main-thread cleanup path. A test with the hook installed
-    /// spawns a thread that panics, then asserts the cleanup flag is unset
-    /// and the error log received the line.
-    #[test]
-    fn background_panic_does_not_run_cleanup() {
-        let original = std::panic::take_hook();
-        let dir = std::env::temp_dir().join(format!("aurora-panic-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let log = dir.join("errors.log");
-        let _ = std::fs::remove_file(&log);
-        install_panic_hook(&log);
-        let handle = std::thread::Builder::new()
-            .name("background-test".into())
-            .spawn(|| panic!("boom"))
-            .unwrap();
-        let _ = handle.join();
-        // The panic hook runs synchronously inside the panicking thread,
-        // so join() is sufficient to observe its effect.
-        assert!(
-            !MAIN_CLEANUP_RAN.load(std::sync::atomic::Ordering::SeqCst),
-            "background panic must not run the main-thread cleanup"
-        );
-        let contents = std::fs::read_to_string(&log).unwrap_or_default();
-        assert!(
-            contents.contains("panic in thread background-test"),
-            "expected an error-log line with the thread name, got: {}",
-            contents
-        );
-        std::panic::set_hook(original);
-    }
 }
 
 /// --mpv-respawn: headless acceptance probe for the mpv respawn path.
@@ -957,5 +919,43 @@ fn run_mpv_respawn(cfg: &Config) -> Result<()> {
     } else {
         println!("mpv-respawn: respawn FAIL");
         std::process::exit(1);
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The acceptance check: a panic on a named background thread must not
+    /// run the main-thread cleanup path. A test with the hook installed
+    /// spawns a thread that panics, then asserts the cleanup flag is unset
+    /// and the error log received the line.
+    #[test]
+    fn background_panic_does_not_run_cleanup() {
+        let original = std::panic::take_hook();
+        let dir = std::env::temp_dir().join(format!("aurora-panic-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("errors.log");
+        let _ = std::fs::remove_file(&log);
+        install_panic_hook(&log);
+        let handle = std::thread::Builder::new()
+            .name("background-test".into())
+            .spawn(|| panic!("boom"))
+            .unwrap();
+        let _ = handle.join();
+        // The panic hook runs synchronously inside the panicking thread,
+        // so join() is sufficient to observe its effect.
+        assert!(
+            !MAIN_CLEANUP_RAN.load(std::sync::atomic::Ordering::SeqCst),
+            "background panic must not run the main-thread cleanup"
+        );
+        let contents = std::fs::read_to_string(&log).unwrap_or_default();
+        assert!(
+            contents.contains("panic in thread background-test"),
+            "expected an error-log line with the thread name, got: {}",
+            contents
+        );
+        std::panic::set_hook(original);
     }
 }
