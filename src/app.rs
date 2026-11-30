@@ -1170,6 +1170,7 @@ impl App {
         let end = (start + h).min(rows.len());
 
         let playing_id = self.current.as_ref().map(|c| c.item.id.clone());
+        let table_cols = TableCols::from_width(area.width);
         let mut lines: Vec<Line> = Vec::new();
         for (offset, row) in rows[start..end].iter().enumerate() {
             let idx_in_view = start + offset;
@@ -1190,7 +1191,7 @@ impl App {
                 ),
                 RowKind::Song => {
                     let marker = if playing { "▶" } else { " " };
-                    let cols = TableCols::from_width(area.width);
+                    let cols = &table_cols;
                     let item = row.item_idx.and_then(|i| self.items.get(i));
                     let (title, artist, album, dur) = match item {
                         Some(it) => (
@@ -1207,8 +1208,19 @@ impl App {
                         if cur < w as usize { t.push_str(&" ".repeat(w as usize - cur)); }
                         t
                     };
+                    let (text, _) = if cols.artist > 0 {
+                        (
+                            format!("{} {}  {}  {}  {}", marker, pad(&title, cols.title), pad(&artist, cols.artist), pad(&album, cols.album), dur),
+                            (),
+                        )
+                    } else {
+                        (
+                            format!("{} {}", marker, pad(&title, cols.title)),
+                            (),
+                        )
+                    };
                     (
-                        format!("{}  {}  {}  {}  {}", marker, pad(&title, cols.title), pad(&artist, cols.artist), pad(&album, cols.album), dur),
+                        text,
                         if playing {
                             Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)
                         } else {
@@ -1788,6 +1800,7 @@ fn source_label(s: SourceType) -> &'static str {
 /// Column widths for the song table. Computed from the list area so columns
 /// always fit the screen. Title gets the most room; artist and album share the
 /// remainder; the duration column is fixed.
+#[derive(Debug)]
 pub struct TableCols {
     pub title: u16,
     pub artist: u16,
@@ -1797,14 +1810,20 @@ pub struct TableCols {
 
 impl TableCols {
     /// `total` is the full inner width available to the table (minus borders).
+    /// Layout: 1 col marker + 4 gaps of 2 + 5 col duration. Title gets 40% of
+    /// the remainder, artist gets 25%, album gets the rest. If the remainder
+    /// after artist+album is smaller than 30 columns, the table falls back to
+    /// a title-only layout (artist and album are hidden).
     pub fn from_width(total: u16) -> Self {
-        let avail = total.saturating_sub(2);
-        let dur = 6u16; // "mm:ss" fixed
-        let separators = 6u16; // 3 gaps of 2
-        let remaining = avail.saturating_sub(dur + separators);
-        let title = (remaining * 40 / 100).max(14);
-        let artist = (remaining * 25 / 100).max(10);
-        let album = (remaining * 35 / 100).max(10);
+        let fixed = 9u16; // 1 marker + 4 gaps of 2
+        let dur = 5u16;
+        let rest = total.saturating_sub(fixed + dur);
+        let artist = (rest * 25 / 100).max(12);
+        let title = (rest * 40 / 100).max(20);
+        let album = rest.saturating_sub(artist + title);
+        if album < 30 {
+            return TableCols { title: total.saturating_sub(fixed + dur), artist: 0, album: 0, dur };
+        }
         TableCols { title, artist, album, dur }
     }
 }
@@ -1874,14 +1893,21 @@ mod tests {
 
     #[test]
     fn table_cols_always_fits_screen() {
-        // Title gets the most room; total columns + dur fixed + 3 gaps stay within total width.
+        for width in [30u16, 60, 80, 120, 200] {
+            let cols = TableCols::from_width(width);
+            if cols.artist > 0 {
+                // Normal layout: total after truncation + gaps is within the frame.
+                let total = cols.title as u32 + cols.artist as u32 + cols.album as u32 + cols.dur as u32 + 9;
+                assert!(total <= width as u32, "width {width} too wide");
+            } else {
+                // Title-only mode: marker + title fits the screen.
+                let total = cols.title as u32 + 9;
+                assert!(total <= width as u32, "title-only too wide at width {width}");
+            }
+        }
+        // Wider than the fixed-only minimum must produce full columns.
         let cols = TableCols::from_width(120);
-        assert!(cols.title >= 14);
-        assert!(cols.artist >= 10);
-        assert!(cols.album >= 10);
-        assert_eq!(cols.dur, 6);
-        let total = cols.title as u32 + cols.artist as u32 + cols.album as u32 + cols.dur as u32 + 6;
-        assert!(total <= 118); // 120 minus minus borders
+        assert!(cols.artist > 0 && cols.album > 0 && cols.artist >= 12 && cols.album >= 30, "{:?}", cols);
     }
 
     fn test_db() -> Db {
