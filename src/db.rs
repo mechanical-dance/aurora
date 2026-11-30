@@ -335,6 +335,7 @@ impl Db {
     /// `Samples` segment (and their playlist_items). Returns rows deleted.
     pub fn remove_excluded_local(&mut self, exclude_dirs: &[PathBuf]) -> Result<usize> {
         self.in_tx(|db| -> Result<usize> {
+        let excludes = crate::indexer::Excludes::new(exclude_dirs);
         let mut stmt = db.conn.prepare("SELECT id, file_path FROM media_items WHERE source_type='local'")?;
         let rows = stmt
             .query_map([], |r| {
@@ -344,7 +345,7 @@ impl Db {
         let mut deleted = 0usize;
         for (id, path) in rows {
             let Some(p) = path.as_ref().map(std::path::PathBuf::from) else { continue; };
-            if !crate::indexer::is_excluded_path(&p, exclude_dirs) { continue; }
+            if !crate::indexer::is_excluded_path(&p, &excludes) { continue; }
             db.conn.execute("DELETE FROM playlist_items WHERE media_id = ?1", params![id])?;
             db.conn.execute("DELETE FROM media_items WHERE id=?1", params![id])?;
             deleted += 1;
@@ -608,6 +609,39 @@ mod tests {
         let b = MediaItem::new("t".into(), "a".into(), "al".into(), 1, SourceType::Local, Some(path));
         db.upsert_media(&b).unwrap();
         assert_eq!(db.count().unwrap(), 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn remove_excluded_local_deletes_excluded_and_samples_rows() {
+        let (mut db, dir) = tmp_db();
+        let root = dir.join("root");
+        let excluded = root.join("excluded");
+        let samples = root.join("keep").join("Samples");
+        let keep = root.join("keep").join("keep");
+        std::fs::create_dir_all(&excluded).unwrap();
+        std::fs::create_dir_all(&samples).unwrap();
+        std::fs::create_dir_all(&keep).unwrap();
+        let excluded_file = excluded.join("a.mp3");
+        let samples_file = samples.join("b.mp3");
+        let keep_file = keep.join("c.mp3");
+        std::fs::write(&excluded_file, b"x").unwrap();
+        std::fs::write(&samples_file, b"x").unwrap();
+        std::fs::write(&keep_file, b"x").unwrap();
+        for (title, path) in [
+            ("excluded", excluded_file),
+            ("samples", samples_file),
+            ("keep", keep_file),
+        ] {
+            db.upsert_media(&MediaItem::new(
+                title.into(), "a".into(), "al".into(), 1, SourceType::Local, Some(path),
+            )).unwrap();
+        }
+        let deleted = db.remove_excluded_local(std::slice::from_ref(&excluded)).unwrap();
+        assert_eq!(deleted, 2, "expected 2 rows deleted");
+        let remaining = db.list("").unwrap();
+        let titles: Vec<&str> = remaining.iter().map(|i| i.title.as_str()).collect();
+        assert_eq!(titles, vec!["keep"], "expected only the keep row, got {:?}", titles);
         std::fs::remove_dir_all(&dir).ok();
     }
 

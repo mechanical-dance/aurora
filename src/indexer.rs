@@ -8,30 +8,49 @@ use crate::models::{MediaItem, SourceType};
 
 const AUDIO_EXTS: &[&str] = &["mp3", "m4a", "flac", "ogg", "wav", "opus", "aac", "wma", "aiff", "aif"];
 
-/// True if `path` is excluded by `exclude_dirs` (it's under one of them)
-/// or if any of its path segments is exactly `Samples`.
-pub fn is_excluded_path(path: &Path, exclude_dirs: &[PathBuf]) -> bool {
+/// Syscall-free exclude filter: canonicalizes each exclude dir once at
+/// construction, then tests paths lexically against both the raw and the
+/// canonical forms (paths stored in the DB come from walking the configured
+/// dirs without resolving symlinks, so raw must stay).
+pub struct Excludes {
+    raw: Vec<PathBuf>,
+    canon: Vec<PathBuf>,
+}
+
+impl Excludes {
+    pub fn new(dirs: &[PathBuf]) -> Self {
+        let raw = dirs.to_vec();
+        let canon = dirs.iter().map(|d| std::fs::canonicalize(d).unwrap_or_else(|_| d.clone())).collect();
+        Excludes { raw, canon }
+    }
+
+    fn contains(&self, path: &Path) -> bool {
+        self.raw.iter().any(|e| path.starts_with(e))
+            || self.canon.iter().any(|e| path.starts_with(e))
+    }
+}
+
+/// True if `path` is excluded by the given `Excludes` (it's under one of
+/// them — in either raw or canonical form) or if any of its path segments is
+/// exactly `Samples`. Syscall-free: lexical prefix tests only.
+pub fn is_excluded_path(path: &Path, excludes: &Excludes) -> bool {
     if path.components().any(|c| c.as_os_str() == "Samples") {
         return true;
     }
-    let p = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    for ex in exclude_dirs {
-        let ex = std::fs::canonicalize(ex).unwrap_or_else(|_| ex.clone());
-        if p.starts_with(&ex) { return true; }
-    }
-    false
+    excludes.contains(path)
 }
 
 /// Walk a directory tree for audio files (non-recursive-symlink safe).
 /// Skips any dir under an excluded path and any path with a `Samples` segment.
 pub fn find_local_files(dirs: &[PathBuf], exclude_dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let excludes = Excludes::new(exclude_dirs);
     let mut out = Vec::new();
     let mut stack: Vec<PathBuf> = dirs.to_vec();
     let mut seen: HashSet<PathBuf> = HashSet::new();
     while let Some(dir) = stack.pop() {
         if !dir.exists() { continue; }
-        if is_excluded_path(&dir, exclude_dirs) { continue; }
         let canonical = std::fs::canonicalize(&dir).unwrap_or(dir.clone());
+        if is_excluded_path(&dir, &excludes) || is_excluded_path(&canonical, &excludes) { continue; }
         if !seen.insert(canonical) { continue; }
         let read = match std::fs::read_dir(&dir) {
             Ok(r) => r,
@@ -41,8 +60,10 @@ pub fn find_local_files(dirs: &[PathBuf], exclude_dirs: &[PathBuf]) -> Vec<PathB
             let p = ent.path();
             let ft = match ent.file_type() { Ok(t) => t, Err(_) => continue };
             if ft.is_symlink() { continue; }
-            if is_excluded_path(&p, exclude_dirs) { continue; }
             if ft.is_dir() {
+                // File entries are covered by their parent dir; dirs must be
+                // checked explicitly against both raw and canonical forms.
+                if is_excluded_path(&p, &excludes) { continue; }
                 stack.push(p);
             } else if ft.is_file() {
                 if let Some(ext) = p.extension().map(|e| e.to_string_lossy().to_lowercase()) {
@@ -463,6 +484,33 @@ mod tests {
 
         std::fs::remove_dir_all(&root).ok();
     }
+
+    #[test]
+    fn find_local_files_excludes_dir_via_symlink_entry() {
+        // A symlink under /tmp pointing at the exclude dir, used as the
+        // exclude entry itself, must still exclude via the canonical form.
+        let root = std::env::temp_dir().join(format!("aurora-exclude-link-{}", std::process::id()));
+        let keep = root.join("keep");
+        let drop_sub = root.join("drop");
+        std::fs::create_dir_all(&keep).unwrap();
+        std::fs::create_dir_all(&drop_sub).unwrap();
+        let audio = keep.join("a.mp3");
+        let audio_drop = drop_sub.join("b.mp3");
+        std::fs::write(&audio, b"x").unwrap();
+        std::fs::write(&audio_drop, b"x").unwrap();
+        let link_dir = root.join("link");
+        std::os::unix::fs::symlink(&drop_sub, &link_dir).unwrap();
+
+        let found = find_local_files(
+            std::slice::from_ref(&root),
+            std::slice::from_ref(&link_dir),
+        );
+        assert!(found.contains(&audio), "kept file missing: {:?}", found);
+        assert!(!found.contains(&audio_drop), "excluded dir file found: {:?}", found);
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
 }
 
 #[cfg(test)]

@@ -461,7 +461,9 @@ impl App {
                     return;
                 }
                 if let Some(ref cfg) = self.index_config {
-                    let _ = self.db.remove_excluded_local(&cfg.1);
+                    if let Err(e) = self.db.remove_excluded_local(&cfg.1) {
+                        self.record("index", &format!("remove_excluded_local: {}", e));
+                    }
                 }
                 if let Some(ids) = &apple_ids {
                     let _ = self.db.remove_stale_apple(ids);
