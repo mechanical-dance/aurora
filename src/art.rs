@@ -22,3 +22,77 @@ pub fn spawn_load(
     });
     rx
 }
+
+/// AppleScript: fetch the artwork for a Music.app track by persistent ID
+/// and write it to a file. Only runs when Music.app is running.
+const APPLE_ART: &str = r#"on run argv
+    set pid to item 1 of argv
+    set outPath to item 2 of argv
+    tell application "Music"
+        set t to first track of library playlist 1 whose persistent ID is pid
+        if (count of artworks of t) is 0 then error "no artwork"
+        set d to raw data of artwork 1 of t
+    end tell
+    set f to open for access POSIX file outPath with write permission
+    set eof f to 0
+    write d to f
+    close access f
+  end run"#;
+
+/// Is Music.app actually running? Used to avoid spawning osascript when it
+/// is not (the osascript call would fail and produce no file).
+pub fn music_is_running() -> bool {
+    std::process::Command::new("pgrep")
+        .arg("-x")
+        .arg("Music")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+/// Spawn a background thread that fetches Apple Music artwork for `pid`
+/// into `cache_file`, then loads the decoded image on return.
+pub fn spawn_apple_art(
+    cache_file: std::path::PathBuf,
+    pid: String,
+) -> std::sync::mpsc::Receiver<Result<DynamicImage>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let result = fetch_apple_art(&cache_file, &pid);
+        let _ = tx.send(result);
+    });
+    rx
+}
+
+fn fetch_apple_art(cache_file: &std::path::Path, pid: &str) -> Result<DynamicImage> {
+    if let Some(parent) = cache_file.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("creating {}", parent.display()))?;
+    }
+    let out_str = cache_file.to_string_lossy().into_owned();
+    let mut child = std::process::Command::new("osascript")
+        .arg("-")
+        .arg(pid)
+        .arg(&out_str)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    {
+        use std::io::Write;
+        let mut stdin = child.stdin.take().expect("stdin piped");
+        stdin.write_all(APPLE_ART.as_bytes())
+            .with_context(|| "writing AppleScript to osascript stdin")?;
+    }
+    let status = child.wait()?;
+    if !status.success() {
+        anyhow::bail!("osascript exited with {status}");
+    }
+    let img = image::ImageReader::open(cache_file)
+        .with_context(|| format!("opening {}", cache_file.display()))?
+        .with_guessed_format()
+        .with_context(|| format!("guessing format of {}", cache_file.display()))?
+        .decode()
+        .with_context(|| format!("decoding {}", cache_file.display()))?;
+    Ok(img)
+}
