@@ -220,11 +220,19 @@ fn request_with_backoff(
     }
 }
 
+/// Album hits of a search response: `results.albums.data` (catalog
+/// search), or top-level `data` (older shape, kept for safety).
+fn album_hits(v: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
+    v.pointer("/results/albums/data")
+        .or_else(|| v.get("data"))
+        .and_then(|d| d.as_array())
+}
+
 /// Parses one albums-search response and returns the first hit whose
 /// attributes match the album (case-insensitive, trimmed).
 fn parse_first_album_hit(body: &str, artist: &str, album: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(body).ok()?;
-    let items = v.get("data")?.as_array()?;
+    let items = album_hits(&v)?;
     let artist = artist.trim().to_lowercase();
     let album = album.trim().to_lowercase();
     for hit in items {
@@ -346,11 +354,7 @@ fn run(items: Vec<CatalogItem>, mut token: Option<String>, tx: Sender<CatalogMsg
                         .as_object()
                         .map(|m| m.keys().map(|s| s.as_str()).collect())
                         .unwrap_or_default();
-                    let hit_count = v
-                        .get("data")
-                        .and_then(|d| d.as_array())
-                        .map(|a| a.len())
-                        .unwrap_or(0);
+                    let hit_count = album_hits(&v).map(|a| a.len()).unwrap_or(0);
                     let _ = tx.send(CatalogMsg::Status(format!(
                         "catalog ids: albums search response top-level keys: {}; {} hits",
                         top_keys.join(","),
@@ -486,6 +490,12 @@ mod tests {
     fn parse_first_album_hit_matches_case_insensitively() {
         let body = r#"{"data":[{"id":"1","attributes":{"name":"Other","artistName":"Someone"}},{"id":"2","attributes":{"name":"Album","artistName":"Artist"}}]}"#;
         assert_eq!(parse_first_album_hit(body, "artist", "album"), Some("2".to_string()));
+    }
+
+    #[test]
+    fn parse_first_album_hit_reads_results_albums_data() {
+        let body = r#"{"results":{"albums":{"data":[{"id":"7","attributes":{"name":"Album","artistName":"Artist"}}]}},"meta":{}}"#;
+        assert_eq!(parse_first_album_hit(body, "artist", "album"), Some("7".to_string()));
     }
 
     #[test]
