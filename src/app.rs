@@ -160,6 +160,11 @@ pub struct App {
     /// `aurora queue` playlist (pos, ahead count, before count). Re-sync
     /// when the signature changes.
     pub mirror_sync_key: Option<(usize, usize, usize)>,
+    /// Clock for the long-title marquee (reset when the selected row or the
+    /// current track changes).
+    marquee_since: std::time::Instant,
+    /// (selected row, current track id) the marquee was started for.
+    marquee_key: Option<(usize, Option<String>)>,
 }
 
 /// Live Apple-track marker so the panic hook can stop Music.app only when
@@ -232,6 +237,8 @@ impl App {
             player_dead: false,
             pending_confirm_attempts: 0,
             mirror_sync_key: None,
+            marquee_since: std::time::Instant::now(),
+            marquee_key: None,
         };
         // Load persisted volume/muted (defaults 100/false).
         if let Some(v) = app.db.get_meta("volume") {
@@ -1538,6 +1545,8 @@ impl App {
         let area = f.area();
         if area.width == 0 || area.height == 0 { return; }
 
+        self.ensure_marquee();
+
         let compact = area.width < 64 || area.height < 14;
 
         if compact {
@@ -1772,6 +1781,56 @@ impl App {
         s.len()
     }
 
+    /// Reset the marquee clock when the selected row or the current track
+    /// changes. Called at the top of `draw`.
+    fn ensure_marquee(&mut self) {
+        let track = self.current.as_ref().map(|c| c.item.id.clone());
+        let key = (self.selected, track);
+        if self.marquee_key.as_ref() != Some(&key) {
+            self.marquee_key = Some(key);
+            self.marquee_since = std::time::Instant::now();
+        }
+    }
+
+    /// Long song title: hold 2s at the start, shift left one column per 250
+    /// ms until the end is visible, hold 1s, jump back, repeat. Returns the
+    /// visible window and whether it is currently scrolling (so the caller
+    /// can request another frame).
+    fn marquee_title(&self, text: &str, width: u16) -> (String, bool) {
+        let w = width as usize;
+        if w == 0 || text.is_empty() { return (String::new(), false); }
+        let tw = unicode_width::UnicodeWidthStr::width(text);
+        if tw <= w { return (text.to_string(), false); }
+        const HOLD_START: f64 = 2.0;
+        const HOLD_END: f64 = 1.0;
+        const STEP: f64 = 0.25;
+        let total = tw - w;
+        let scroll_secs = total as f64 * STEP;
+        let period = HOLD_START + scroll_secs + HOLD_END;
+        let t = self.marquee_since.elapsed().as_secs_f64() % period;
+        let (col, scrolling) = if t < HOLD_START {
+            (0usize, false)
+        } else if t < HOLD_START + scroll_secs {
+            (((t - HOLD_START) / STEP).floor() as usize, true)
+        } else {
+            (total, false)
+        };
+        // Walk columns to extract [col, col + w). Chars clipped at the
+        // left edge are dropped whole (keeps the window simple).
+        let mut out = String::new();
+        let mut used = 0usize;
+        let mut skip = col;
+        for ch in text.chars() {
+            let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(1);
+            if skip >= cw { skip -= cw; continue; }
+            if skip > 0 { skip = 0; continue; }
+            if used + cw > w { break; }
+            out.push(ch);
+            used += cw;
+        }
+        (out, scrolling)
+    }
+
     fn draw_list(&mut self, f: &mut Frame, area: Rect) {
         let rows = &self.view;
         let h = area.height.saturating_sub(2) as usize; // borders
@@ -1819,12 +1878,19 @@ impl App {
                     let item = row.item_idx.and_then(|i| self.items.get(i))
                         .or_else(|| row.queue_idx.and_then(|qi| queue_items.and_then(|qs| qs.get(qi))));
                     let (title, artist, album, dur) = match item {
-                        Some(it) => (
-                            truncate_to_width(&it.title, cols.title),
-                            truncate_to_width(&it.artist, cols.artist),
-                            truncate_to_width(&it.album, cols.album),
-                            fmt_secs(it.duration_secs as f64),
-                        ),
+                        Some(it) => {
+                            let title = if is_selected {
+                                let (t, scrolling) = self.marquee_title(&it.title, cols.title);
+                                if scrolling { self.needs_draw = true; }
+                                t
+                            } else {
+                                truncate_to_width(&it.title, cols.title)
+                            };
+                            (title,
+                             truncate_to_width(&it.artist, cols.artist),
+                             truncate_to_width(&it.album, cols.album),
+                             fmt_secs(it.duration_secs as f64))
+                        }
                         None => (truncate_chars(&row.label, cols.title as usize), String::new(), String::new(), String::new()),
                     };
                     let pad = |s: &str, w: u16| -> String {
@@ -1898,11 +1964,10 @@ impl App {
             self.ensure_art();
 
             let art_title = self.current.as_ref()
-                .map(|c| {
-                    let t = if !c.item.title.trim().is_empty() { c.item.title.clone() } else { "artwork".to_string() };
-                    truncate_to_width(&t, art_area.width.saturating_sub(10))
-                })
+                .map(|c| if !c.item.title.trim().is_empty() { c.item.title.clone() } else { "artwork".to_string() })
                 .unwrap_or_else(|| "no artwork".to_string());
+            let (art_title, scrolling) = self.marquee_title(&art_title, art_area.width.saturating_sub(10));
+            if scrolling { self.needs_draw = true; }
             let art_title = truncate_to_width(&art_title, art_area.width.saturating_sub(10));
             let block = Block::default()
                 .borders(Borders::ALL)
