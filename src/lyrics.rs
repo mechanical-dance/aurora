@@ -184,49 +184,18 @@ fn load_apple(item: &MediaItem, db_path: &std::path::Path) -> (Option<Lyrics>, O
 ///
 /// Response shape: `{ "data": [ { "attributes": { "ttml": "..." } } ] }`.
 fn extract_ttml(body: &str) -> String {
-    // Cheap string scan: locate the "ttml": "..." value.
-    let key = "\"ttml\":";
-    let Some(pos) = body.find(key) else {
-        return String::new();
+    let v: serde_json::Value = match serde_json::from_str(body) {
+        Ok(v) => v,
+        Err(_) => return String::new(),
     };
-    let rest = &body[pos + key.len()..];
-    let start = rest.find('"').map(|i| i + 1).unwrap_or(0);
-    let after = &rest[start..];
-    // Find the closing quote, honoring escapes.
-    let mut i = 0usize;
-    let mut out = String::new();
-    while i < after.len() {
-        let c = after.as_bytes()[i];
-        match c {
-            b'\\' => {
-                if i + 1 < after.len() {
-                    let esc = after.as_bytes()[i + 1];
-                    // Escapes we care about: \" \\ \n \t \r
-                    match esc {
-                        b'"' => out.push('"'),
-                        b'\\' => out.push('\\'),
-                        b'n' => out.push('\n'),
-                        b't' => out.push('\t'),
-                        b'r' => out.push('\r'),
-                        _ => {
-                            out.push('\\');
-                            out.push(esc as char);
-                        }
-                    }
-                    i += 2;
-                    continue;
-                }
-                out.push('\\');
-                i += 1;
-            }
-            b'"' => break,
-            _ => {
-                out.push(c as char);
-                i += 1;
-            }
-        }
-    }
-    out
+    v.get("data")
+        .and_then(|d| d.as_array())
+        .and_then(|a| a.first())
+        .and_then(|first| first.get("attributes"))
+        .and_then(|a| a.get("ttml"))
+        .and_then(|t| t.as_str())
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// Parse TTML `<p begin="..." end="...">line</p>` elements (inner tags are
@@ -480,6 +449,12 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert!((lines[0].0 - (60.0 + 23.45)).abs() < 1e-9);
         assert!((lines[1].0 - (3600.0 + 120.0 + 3.10)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn extract_ttml_reads_unicode_and_escapes() {
+        let body = r#"{"data":[{"attributes":{"ttml":"é日本\u00e9"}}]}"#;
+        assert_eq!(extract_ttml(body), "é日本é");
     }
 
     #[test]
