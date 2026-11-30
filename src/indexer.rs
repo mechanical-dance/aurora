@@ -144,37 +144,57 @@ pub fn index_apple_music_item_with_id(title: &str, artist: &str, album: &str, du
     it
 }
 
-/// Apple Music library size via a single cheap query.
-pub fn apple_track_count() -> Result<i64> {
+/// Index all Apple Music tracks with a single JXA call. A one-shot
+/// `repeat` over the whole library in one AppleScript is far too slow
+/// (~19k tracks; minutes and never returns), but JXA JSON.stringify is
+/// fast (~0.4s for 20k tracks) — one call, then we slice the result.
+pub fn apple_bulk() -> Result<Vec<MediaItem>> {
+    let script = r#"const Music = Application('Music');
+const T = Music.libraryPlaylists[0].tracks;
+JSON.stringify({ name: T.name(), artist: T.artist(), album: T.album(),
+  duration: T.duration(), pid: T.persistentID() });"#;
     let out = std::process::Command::new("osascript")
-        .args(["-e", "tell application \"Music\" to count of tracks"])
+        .args(["-l", "JavaScript", "-e", script])
         .output()?;
     if !out.status.success() {
-        anyhow::bail!("apple music count failed: {}", String::from_utf8_lossy(&out.stderr));
+        anyhow::bail!("apple music bulk failed: {}", String::from_utf8_lossy(&out.stderr));
     }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    s.parse::<i64>().with_context(|| format!("parsing track count {:?}", s))
+    Ok(parse_apple_bulk_output(&out.stdout))
 }
 
-/// Index a single chunk of Apple Music tracks (1-indexed [start, end]).
-/// Chunks exist because a single `repeat` over the whole library in one
-/// AppleScript is far too slow (~19k tracks; takes minutes) and never
-/// returns, making the indexer look hung.
-fn apple_chunk(start: i64, end: i64) -> Result<Vec<MediaItem>> {
-    // Wrap each track in try/on-error: some library entries (e.g. "URL
-    // tracks" / internet streams) don't expose a usable name/id and must be
-    // skipped rather than abort the whole chunk.
-    let script = format!(
-        "tell application \"Music\"\n  set out to \"\"\n  repeat with i from {} to {}\n    set t to item i of tracks\n    try\n      set n to name of t\n      set a to artist of t\n      set al to album of t\n      set d to duration of t\n      set idStr to persistent ID of t as text\n      set out to out & n & \"|||\" & a & \"|||\" & al & \"|||\" & d & \"|||\" & idStr & linefeed\n    on error\n      -- skip unsupported tracks\n    end try\n  end repeat\n  return out\nend tell",
-        start, end
-    );
-    let out = std::process::Command::new("osascript")
-        .args(["-e", &script])
-        .output()?;
-    if !out.status.success() {
-        anyhow::bail!("apple music chunk {start}-{end} failed: {}", String::from_utf8_lossy(&out.stderr));
+/// Parse the JSON output of the bulk JXA call. `name`/`artist`/`album`/
+/// `duration`/`pid` come back as parallel arrays of equal length.
+fn parse_apple_bulk_output(stdout: &[u8]) -> Vec<MediaItem> {
+    #[derive(serde::Deserialize)]
+    struct Raw {
+        name: Vec<String>,
+        artist: Vec<String>,
+        album: Vec<String>,
+        duration: Vec<f64>,
+        pid: Vec<String>,
     }
-    Ok(parse_apple_output(&out.stdout))
+    let raw: Raw = match serde_json::from_slice(stdout) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("apple bulk failed to parse: {} ({:?})", e, String::from_utf8_lossy(stdout));
+            return Vec::new();
+        }
+    };
+    let n = raw.name.len().min(raw.artist.len()).min(raw.album.len())
+        .min(raw.duration.len()).min(raw.pid.len());
+    let mut items = Vec::new();
+    for i in 0..n {
+        let dur = raw.duration[i] as i64;
+        let music_id = if !raw.pid[i].trim().is_empty() {
+            Some(raw.pid[i].trim().to_string())
+        } else {
+            None
+        };
+        items.push(index_apple_music_item_with_id(
+            &raw.name[i], &raw.artist[i], &raw.album[i], dur, music_id,
+        ));
+    }
+    items
 }
 
 /// Enumerate user playlists (skip special/smart ones) with persistent IDs.
@@ -212,30 +232,6 @@ JSON.stringify(out);"#;
         .collect())
 }
 
-/// Parse osascript output of the chunk script. Duration is a float string;
-/// truncating to an int is fine for display.
-fn parse_apple_output(stdout: &[u8]) -> Vec<MediaItem> {
-    let mut items = Vec::new();
-    for line in String::from_utf8_lossy(stdout).lines() {
-        let parts: Vec<&str> = line.splitn(5, "|||").collect();
-        if parts.len() < 4 { continue; }
-        let dur: i64 = parts[3].trim().parse::<f64>().unwrap_or(0.0) as i64;
-        let music_id = if parts.len() >= 5 && !parts[4].trim().is_empty() {
-            Some(parts[4].trim().to_string())
-        } else {
-            None
-        };
-        items.push(index_apple_music_item_with_id(
-            parts[0],
-            parts[1],
-            parts[2],
-            dur,
-            music_id,
-        ));
-    }
-    items
-}
-
 /// Index all apple music tracks, sending a Batch per chunk so the app sees
 /// progress. Returns the number of items indexed and the set of persistent
 /// IDs seen (Some only on a complete, successful scan — used to remove
@@ -243,22 +239,19 @@ fn parse_apple_output(stdout: &[u8]) -> Vec<MediaItem> {
 pub fn index_apple_music(
     events: Option<std::sync::mpsc::Sender<IndexEvent>>,
 ) -> Result<(usize, std::collections::HashSet<String>)> {
-    let total = apple_track_count()?;
-    const CHUNK: i64 = 200;
-    let mut indexed = 0usize;
-    let mut start = 1i64;
+    let items = apple_bulk().context("apple music scan")?;
+    let total = items.len();
     let mut ids: std::collections::HashSet<String> = std::collections::HashSet::new();
-    while start <= total {
-        let end = (start + CHUNK - 1).min(total);
-        let chunk = apple_chunk(start, end).context("apple music chunk")?;
-        for item in &chunk {
-            if let Some(mid) = &item.music_id {
-                let mid = mid.trim();
-                if !mid.is_empty() { ids.insert(mid.to_string()); }
-            }
+    for item in &items {
+        if let Some(mid) = &item.music_id {
+            let mid = mid.trim();
+            if !mid.is_empty() { ids.insert(mid.to_string()); }
         }
+    }
+    let mut indexed = 0usize;
+    for chunk in items.chunks(500) {
         if let Some(tx) = &events {
-            let _ = tx.send(IndexEvent::Batch(chunk.clone()));
+            let _ = tx.send(IndexEvent::Batch(chunk.to_vec()));
             let _ = tx.send(IndexEvent::Status(format!(
                 "apple music: {}/{} tracks",
                 indexed + chunk.len(),
@@ -266,7 +259,6 @@ pub fn index_apple_music(
             )));
         }
         indexed += chunk.len();
-        start = end + 1;
     }
     Ok((indexed, ids))
 }
@@ -418,17 +410,17 @@ mod tests {
 }
 
 #[cfg(test)]
-mod apple_chunk_tests {
+mod apple_bulk_tests {
     use super::*;
 
     /// Disabled by default: needs Music.app running. Set APPLE_TESTS=1.
     #[test]
-    fn apple_chunk_parses_real_library_head() {
+    fn apple_bulk_parses_real_library() {
         if std::env::var("APPLE_TESTS").is_err() {
             eprintln!("APPLE_TESTS unset; skipping");
             return;
         }
-        let items = apple_chunk(1, 3).expect("chunk failed");
+        let items = apple_bulk().expect("bulk failed");
         assert!(!items.is_empty(), "expected at least one track");
         assert!(items.iter().all(|i| !i.title.is_empty()));
     }
