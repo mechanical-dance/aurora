@@ -453,25 +453,9 @@ impl App {
         None
     }
 
-    fn ensure_queue_for_current(&mut self) -> bool {
-        if self.queue.as_ref().map(|q| !q.items.is_empty()).unwrap_or(false) { return true; }
-        // Build a queue from the visible song rows (same as play_item).
-        let cur_id = self.view.get(self.selected).cloned()
-            .and_then(|r| self.row_item(&r))
-            .map(|i| i.id)
-            .unwrap_or_default();
-        if cur_id.is_empty() { return false; }
-        self.build_queue_for(&cur_id);
-        self.queue.as_ref().map(|q| !q.items.is_empty()).unwrap_or(false)
-    }
-
     fn add_to_queue(&mut self) {
         let Some(row) = self.view.get(self.selected).cloned() else { return };
         let Some(item) = self.row_item(&row) else { return };
-        if !self.ensure_queue_for_current() {
-            self.status = "nothing to add — select a song".to_string();
-            return;
-        }
         if self.queue.as_ref().map(|q| q.items.is_empty()).unwrap_or(true) {
             self.play_item(&item);
             return;
@@ -486,10 +470,6 @@ impl App {
     fn play_next(&mut self) {
         let Some(row) = self.view.get(self.selected).cloned() else { return };
         let Some(item) = self.row_item(&row) else { return };
-        if !self.ensure_queue_for_current() {
-            self.status = "nothing to add — select a song".to_string();
-            return;
-        }
         if self.queue.as_ref().map(|q| q.items.is_empty()).unwrap_or(true) {
             self.play_item(&item);
             return;
