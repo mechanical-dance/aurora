@@ -2559,8 +2559,8 @@ impl App {
 
 fn source_label(s: SourceType) -> &'static str {
     match s {
-        SourceType::AppleMusic => "apple_music",
-        SourceType::Local => "local",
+        SourceType::AppleMusic => "\u{F8FF}",
+        SourceType::Local => "\u{F01BC}",
     }
 }
 
