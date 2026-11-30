@@ -676,7 +676,7 @@ fn main() -> Result<()> {
 fn init_terminal() -> Result<Terminal<CrosstermBackend<std::io::Stdout>>> {
     enable_raw_mode()?;
     let mut out = std::io::stdout();
-    execute!(out, crossterm::terminal::EnterAlternateScreen, crossterm::event::EnableMouseCapture)?;
+    execute!(out, crossterm::terminal::EnterAlternateScreen, crossterm::event::EnableMouseCapture, crossterm::event::PushKeyboardEnhancementFlags(crossterm::event::KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))?;
     Ok(Terminal::new(CrosstermBackend::new(out))?)
 }
 
@@ -719,7 +719,7 @@ fn install_panic_hook(log_path: &std::path::Path) {
             let _ = disable_raw_mode();
             let mut out = std::io::stdout();
             let _ = write!(out, "{}", crate::kitty::free());
-            let _ = execute!(out, crossterm::terminal::LeaveAlternateScreen, crossterm::event::DisableMouseCapture);
+            let _ = execute!(out, crossterm::event::PopKeyboardEnhancementFlags, crossterm::terminal::LeaveAlternateScreen, crossterm::event::DisableMouseCapture);
             let _ = execute!(out, crossterm::cursor::Show);
             MAIN_CLEANUP_RAN.store(true, std::sync::atomic::Ordering::SeqCst);
             prev(info);
@@ -801,7 +801,7 @@ fn pid_alive(pid: u32) -> bool {
 
 fn restore_terminal(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>) -> Result<()> {
     disable_raw_mode()?;
-    execute!(terminal.backend_mut(), crossterm::terminal::LeaveAlternateScreen, crossterm::event::DisableMouseCapture)?;
+    execute!(terminal.backend_mut(), crossterm::event::PopKeyboardEnhancementFlags, crossterm::terminal::LeaveAlternateScreen, crossterm::event::DisableMouseCapture)?;
     terminal.show_cursor()?;
     Ok(())
 }

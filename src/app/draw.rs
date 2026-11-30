@@ -23,6 +23,8 @@ impl App {
         let area = f.area();
         if area.width == 0 || area.height == 0 { return; }
 
+        self.frame_h = area.height;
+
         self.ensure_marquee();
 
         let compact = area.width < 64 || area.height < 14;
@@ -52,6 +54,8 @@ impl App {
                 Overlay::Palette { .. } => overlay::draw_palette(f, area, self),
                 Overlay::Quit => overlay::draw_quit(f, area, self),
                 Overlay::Prompt { .. } => {}
+                Overlay::Menu { .. } => overlay::draw_menu(f, area, self),
+                Overlay::TrackInfo { .. } => {}
             }
             self.draw_fade_overlay(f, area);
             return;
@@ -92,6 +96,8 @@ impl App {
             Overlay::Palette { .. } => overlay::draw_palette(f, area, self),
             Overlay::Quit => overlay::draw_quit(f, area, self),
             Overlay::Prompt { .. } => {}
+            Overlay::Menu { .. } => overlay::draw_menu(f, area, self),
+            Overlay::TrackInfo { .. } => {}
         }
         self.draw_fade_overlay(f, area);
     }
@@ -379,6 +385,7 @@ impl App {
         }
         start = start.min(rows.len().saturating_sub(h));
         let end = (start + h).min(rows.len());
+        self.list_start = start;
 
         let playing_id = self.current.as_ref().map(|c| c.item.id.clone());
         let queue_pos = self.queue.as_ref().map(|q| q.pos).unwrap_or(0);

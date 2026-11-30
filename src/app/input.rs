@@ -60,6 +60,8 @@ impl App {
                     _ => { self.overlay = Overlay::None; }
                 }
             }
+            Overlay::Menu { .. } => self.handle_menu_key(key),
+            Overlay::TrackInfo { .. } => {}
             Overlay::Prompt { label: _, text, on_enter } => {
                 match key.code {
                     crossterm::event::KeyCode::Esc => { self.overlay = Overlay::None; }
@@ -70,6 +72,7 @@ impl App {
                         match on_enter {
                             crate::overlay::PromptAction::SaveQueue => { self.save_queue(text); }
                             crate::overlay::PromptAction::SetAppleToken => { self.save_apple_token(text); }
+                            crate::overlay::PromptAction::NewPlaylist(id) => { self.new_playlist_with(text, id); }
                         }
                     }
                     crossterm::event::KeyCode::Backspace => { text.pop(); }
@@ -191,6 +194,16 @@ impl App {
             return;
         }
 
+        // Shift+Enter (kitty keyboard protocol) opens the song menu; plain
+        // Enter stays `play`. KeyCombo has no shift flag, so check it here.
+        if key.code == crossterm::event::KeyCode::Enter
+            && key.modifiers.contains(crossterm::event::KeyModifiers::SHIFT)
+        {
+            self.armed_delete = None;
+            self.dispatch(Action::ContextMenu);
+            return;
+        }
+
         if let Some(a) = self.keymap.get(&combo) {
             // Any key other than the confirming x clears the two-step delete arm.
             if !(matches!(*a, Action::QueueRemove) && self.nav.section == Section::Playlists) {
@@ -307,12 +320,14 @@ impl App {
             }
             Action::Help => { self.overlay = Overlay::Help { scroll: 0 }; }
             Action::Palette => { self.overlay = Overlay::Palette { query: String::new(), selected: 0 }; }
+            Action::ContextMenu => self.open_context_menu(),
         }
     }
 
     /// Volume up/down ±5, clamp 0–100. Sends SetVolume to the driver,
     /// persists to meta.
     pub fn adjust_volume(&mut self, delta: i32) {
+
         let cur = self.volume as i32;
         self.volume = (cur + delta).clamp(0, 100) as u8;
         let _ = self.db.set_meta("volume", &self.volume.to_string());

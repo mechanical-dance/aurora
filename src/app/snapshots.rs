@@ -235,3 +235,175 @@ fn help_shows_everything_at_200x60() {
     assert!(s.contains(": set-apple-token"), "large help should show the palette-only action:\n{s}");
     assert!(!s.contains("↓ more"), "large help should not show the more indicator:\n{s}");
 }
+
+fn key_event(code: crossterm::event::KeyCode, modifiers: crossterm::event::KeyModifiers) -> crossterm::event::KeyEvent {
+    crossterm::event::KeyEvent::new(code, modifiers)
+}
+
+fn shift_enter() -> crossterm::event::KeyEvent {
+    key_event(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::SHIFT)
+}
+
+fn plain_key(code: crossterm::event::KeyCode) -> crossterm::event::KeyEvent {
+    key_event(code, crossterm::event::KeyModifiers::NONE)
+}
+
+#[test]
+fn context_menu_shift_enter_opens_on_song_row() {
+    let mut app = snap_app(items());
+    app.selected = 1; // Bravo Tune
+    app.handle_key(shift_enter());
+    match &app.overlay {
+        Overlay::Menu { item_id, level, selected, .. } => {
+            assert_eq!(*level, crate::overlay::MenuLevel::Root);
+            assert_eq!(*selected, 0);
+            assert_eq!(item_id, &items()[1].id);
+        }
+        other => panic!("expected menu, got {other:?}"),
+    }
+}
+
+#[test]
+fn context_menu_plain_enter_does_not_open() {
+    let mut app = snap_app(items());
+    app.selected = 1;
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    assert!(!matches!(app.overlay, Overlay::Menu { .. }), "plain Enter should not open the menu");
+}
+
+#[test]
+fn context_menu_o_key_opens() {
+    let mut app = snap_app(items());
+    app.selected = 1;
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('o')));
+    assert!(matches!(app.overlay, Overlay::Menu { .. }), "o should open the menu");
+}
+
+#[test]
+fn context_menu_j_then_enter_runs_play_next() {
+    let mut app = snap_app(items());
+    let its = items();
+    app.queue = Some(crate::queue::Queue::new(vec![its[0].clone(), its[1].clone()], 0));
+    app.selected = 1;
+    app.handle_key(shift_enter());
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('j')));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    assert!(!matches!(app.overlay, Overlay::Menu { .. }), "menu should close after the run");
+    assert_eq!(app.status, "playing next: Bravo Tune");
+}
+
+#[test]
+fn context_menu_go_to_and_esc_restore() {
+    let mut app = snap_app(items());
+    app.selected = 1;
+    app.handle_key(shift_enter());
+    // Enter on "go to ▸" → GoTo level
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    assert!(matches!(app.overlay, Overlay::Menu { level: crate::overlay::MenuLevel::GoTo, .. }));
+    // Esc → back to Root, selection restored
+    app.handle_key(plain_key(crossterm::event::KeyCode::Esc));
+    match &app.overlay {
+        Overlay::Menu { level, selected, parent_selected, .. } => {
+            assert_eq!(*level, crate::overlay::MenuLevel::Root);
+            assert_eq!(*selected, 0);
+            assert_eq!(*parent_selected, 0);
+        }
+        other => panic!("expected root menu, got {other:?}"),
+    }
+    // Esc → closed
+    app.handle_key(plain_key(crossterm::event::KeyCode::Esc));
+    assert!(matches!(app.overlay, Overlay::None), "Esc on the root menu should close it");
+}
+
+#[test]
+fn context_menu_go_to_artist_drills_and_selects() {
+    let mut app = snap_app(items());
+    app.selected = 2; // Charlie Track (Ada Artist, First Album)
+    app.handle_key(shift_enter());
+    // root → go to ▸ (row 0) → Enter
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    // GoTo level: song(0), artist(1), album(2) — j then Enter = artist
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('j')));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    assert!(matches!(app.overlay, Overlay::None), "menu should close after the drill: {:?}", app.overlay);
+    assert_eq!(app.nav.section, Section::Artists);
+    assert_eq!(app.nav.drill, Some(Drill::Artist("ada artist".to_string())));
+    let labels: Vec<&str> = app.view.iter().map(|r| r.label.as_str()).collect();
+    assert_eq!(labels[0], "◂ back", "view should lead with the back header: {labels:?}");
+    assert_eq!(labels.len(), 3, "back header plus two Ada Artist songs: {labels:?}");
+    assert_eq!(app.view[app.selected].label, "Charlie Track");
+}
+
+#[test]
+fn context_menu_esc_restores_parent_selection() {
+    let mut app = snap_app(items());
+    app.selected = 1;
+    app.handle_key(shift_enter());
+    // j x3 → add to playlist ▸ (row 3, non-lyrics row)
+    for _ in 0..3 { app.handle_key(plain_key(crossterm::event::KeyCode::Char('j'))); }
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    assert!(matches!(app.overlay, Overlay::Menu { level: crate::overlay::MenuLevel::AddToPlaylist, .. }));
+    // Esc → Root with the parent selection (3) restored
+    app.handle_key(plain_key(crossterm::event::KeyCode::Esc));
+    match &app.overlay {
+        Overlay::Menu { level, selected, .. } => {
+            assert_eq!(*level, crate::overlay::MenuLevel::Root);
+            assert_eq!(*selected, 3);
+        }
+        other => panic!("expected root menu, got {other:?}"),
+    }
+}
+
+#[test]
+fn context_menu_new_playlist_then_add_to_playlist() {
+    let mut app = snap_app(items());
+    for it in items() { app.db.upsert_media(&it).unwrap(); }
+    app.selected = 0; // Alpha Song
+    app.handle_key(shift_enter());
+    // j x3 → "add to playlist ▸" (row 3)
+    for _ in 0..3 { app.handle_key(plain_key(crossterm::event::KeyCode::Char('j'))); }
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    // first entry is "new playlist…" (row 0)
+    assert!(matches!(app.overlay, Overlay::Menu { level: crate::overlay::MenuLevel::AddToPlaylist, .. }));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    assert!(
+        matches!(app.overlay, Overlay::Prompt { on_enter: crate::overlay::PromptAction::NewPlaylist(_), .. }),
+        "expected new-playlist prompt, got {:?}", app.overlay
+    );
+    for ch in "mix".chars() {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Char(ch)));
+    }
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    let playlists = app.db.list_playlists().unwrap();
+    let mix = playlists.iter().find(|p| p.name == "mix").expect("mix playlist should exist");
+    assert_eq!(mix.count, 1, "new playlist should hold the track");
+    // menu again → add to playlist → first entry is mix → Enter → 2 tracks
+    app.handle_key(shift_enter());
+    for _ in 0..3 { app.handle_key(plain_key(crossterm::event::KeyCode::Char('j'))); }
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter)); // first entry = mix
+    let mix = &app.db.list_playlists().unwrap();
+    let mix = mix.iter().find(|p| p.name == "mix").expect("mix playlist should exist");
+    assert_eq!(mix.count, 2, "adding the second track should grow the playlist");
+}
+
+#[test]
+fn menu_draws_next_to_row() {
+    let mut app = snap_app(items());
+    app.handle_key(shift_enter());
+    let s = render(&mut app, 100, 30);
+    assert!(s.contains("go to ▸"), "menu should list go to ▸:\n{s}");
+    assert!(s.contains("track info"), "menu should list track info:\n{s}");
+    let a = s.lines().position(|l| l.contains("Alpha Song")).expect("song row visible");
+    let b = s.lines().position(|l| l.contains("go to ▸")).expect("menu visible");
+    assert!(b > a, "menu (row {b}) should render below the song row (row {a}):\n{s}");
+}
+
+#[test]
+fn help_lists_song_menu_and_track_info_groups() {
+    let mut app = snap_app(items());
+    app.overlay = Overlay::Help { scroll: 0 };
+    let s = render(&mut app, 200, 60);
+    assert!(s.contains("song menu"), "help should list the song menu group:\n{s}");
+    assert!(s.contains("track info"), "help should list the track info group:\n{s}");
+}

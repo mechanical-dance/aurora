@@ -21,6 +21,63 @@ pub enum Overlay {
     Quit,
     /// One-line text prompt (e.g. "save queue as: <text>▍").
     Prompt { label: String, text: String, on_enter: PromptAction },
+    /// Song context menu (M2). `parent_selected` restores the root
+    /// selection when a submenu is closed.
+    Menu { item_id: String, level: MenuLevel, selected: usize, parent_selected: usize },
+    /// Track info for one song (M3).
+    #[allow(dead_code)] // constructed by M3c
+    TrackInfo { scroll: usize },
+}
+
+/// Levels of the song context menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuLevel { Root, GoTo, AddToPlaylist }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuEntry {
+    GoTo, GoSong, GoArtist, GoAlbum,
+    PlayNext, AddToQueue,
+    AddToPlaylist, Playlist { id: String, name: String }, NewPlaylist,
+    Lyrics, TrackInfo,
+}
+
+/// Entries (with their lowercase labels) for one menu level.
+pub fn menu_entries(app: &App, item_id: &str, level: MenuLevel) -> Vec<(MenuEntry, String)> {
+    let s = |e: MenuEntry, l: &str| (e, l.to_string());
+    match level {
+        MenuLevel::Root => {
+            let mut v = vec![
+                s(MenuEntry::GoTo, "go to ▸"),
+                s(MenuEntry::PlayNext, "play next"),
+                s(MenuEntry::AddToQueue, "add to queue"),
+                s(MenuEntry::AddToPlaylist, "add to playlist ▸"),
+            ];
+            // Lyrics follow the playing song, so offer them only for it.
+            if app.current.as_ref().is_some_and(|c| c.item.id == item_id) {
+                v.push(s(MenuEntry::Lyrics, "lyrics"));
+            }
+            v.push(s(MenuEntry::TrackInfo, "track info"));
+            v
+        }
+        MenuLevel::GoTo => vec![
+            s(MenuEntry::GoSong, "song"),
+            s(MenuEntry::GoArtist, "artist"),
+            s(MenuEntry::GoAlbum, "album"),
+        ],
+        MenuLevel::AddToPlaylist => {
+            // As many recent playlists as fit: frame minus box borders,
+            // margins and the "new playlist…" row.
+            let fit = (app.frame_h as usize).saturating_sub(5).max(1);
+            let mut v: Vec<(MenuEntry, String)> = app.db
+                .recent_local_playlists(fit)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(id, name)| (MenuEntry::Playlist { id, name: name.clone() }, name))
+                .collect();
+            v.push(s(MenuEntry::NewPlaylist, "new playlist…"));
+            v
+        }
+    }
 }
 
 /// Actions the prompt overlay can run on Enter.
@@ -29,6 +86,8 @@ pub enum PromptAction {
     SaveQueue,
     /// Masked prompt — the token is never rendered.
     SetAppleToken,
+    /// Create a new playlist and add the given item to it.
+    NewPlaylist(String),
 }
 
 impl Overlay {
@@ -41,6 +100,8 @@ impl Overlay {
 const MODE_KEYS: &[(&str, &[(&str, &str)])] = &[
     ("search box", &[("enter /", "keep the search"), ("esc", "clear the search"), ("backspace", "delete a character")]),
     ("palette", &[("type", "filter actions"), ("up down", "select"), ("enter", "run"), ("esc", "close")]),
+    ("song menu", &[("shift+enter o", "open"), ("j k", "move"), ("enter l", "open / run"), ("h esc", "back / close")]),
+    ("track info", &[("j k", "scroll"), ("esc h", "close")]),
     ("text prompt", &[("enter", "save"), ("esc", "cancel"), ("backspace", "delete a character")]),
     ("quit dialog", &[("y enter", "quit"), ("other keys", "stay")]),
     ("help", &[("j k up down", "scroll"), ("pageup pagedown", "scroll a page"), ("esc ?", "close")]),
@@ -343,4 +404,60 @@ pub fn draw_prompt(f: &mut Frame, area: Rect, app: &App) {
         Paragraph::new(prompt).style(Style::default().bg(crate::theme::bg(app.theme.search_bg))),
         row,
     );
+}
+
+/// Draw the song context menu next to the selected row.
+pub fn draw_menu(f: &mut Frame, area: Rect, app: &App) {
+    let Overlay::Menu { item_id, level, selected, .. } = &app.overlay else { return; };
+    let item_id = item_id.clone();
+    let level = *level;
+    let entries = menu_entries(app, &item_id, level);
+    if entries.is_empty() { return; }
+    let title = match level {
+        MenuLevel::Root => app.menu_item(&item_id).map(|it| it.title).unwrap_or_else(|| "menu".to_string()),
+        MenuLevel::GoTo => " go to ".to_string(),
+        MenuLevel::AddToPlaylist => " add to playlist ".to_string(),
+    };
+    let w = entries.iter().map(|(_, l)| UnicodeWidthStr::width(l.as_str())).max().unwrap_or(0) as u16 + 4;
+    let w = w.clamp(18, area.width.max(1));
+    let h = entries.len() as u16 + 2;
+    let list = app.panes.list;
+    let row_y = list.y + 1 + (app.selected.saturating_sub(app.list_start)) as u16;
+    let y = if row_y + 1 + h <= area.bottom() {
+        row_y + 1
+    } else {
+        row_y.saturating_sub(h)
+    };
+    let x = (list.x + 3).min(area.x + area.width.saturating_sub(w));
+
+    let box_area = Rect::new(x, y, w, h);
+    f.render_widget(Clear, box_area);
+    let block = Block::default()
+        .title(Line::styled(
+            if level == MenuLevel::Root {
+                truncate_to_width(&title, w.saturating_sub(4) as usize)
+            } else {
+                title
+            },
+            Style::default().fg(crate::theme::color(app.theme.section_header)),
+        ))
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(crate::theme::color(app.theme.overlay_border)));
+    f.render_widget(block, box_area);
+
+    let inner = Rect::new(box_area.x + 1, box_area.y + 1, w.saturating_sub(2), h.saturating_sub(2));
+    let mut lines = Vec::new();
+    for (i, (_, label)) in entries.iter().enumerate() {
+        let style = if i == *selected {
+            Style::default().fg(crate::theme::color(app.theme.overlay_selected)).add_modifier(ratatui::style::Modifier::BOLD)
+        } else {
+            Style::default().fg(crate::theme::color(app.theme.overlay_unselected))
+        };
+        let text = if i == *selected { format!("▸ {}", label) } else { format!("  {}", label) };
+        lines.push(Line::from(Span::styled(
+            truncate_to_width(&text, w.saturating_sub(2) as usize),
+            style,
+        )));
+    }
+    f.render_widget(Paragraph::new(lines), inner);
 }

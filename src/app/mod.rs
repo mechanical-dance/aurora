@@ -1,4 +1,5 @@
 mod draw;
+mod menu;
 mod events;
 mod index;
 mod input;
@@ -119,6 +120,10 @@ pub struct App {
     pub collapsed: Collapsed,
     /// Current help page size (lines per page); input clamps scroll against it.
     pub help_page: usize,
+    /// Height of the terminal area (set each draw); the menu sizes itself off it.
+    pub frame_h: u16,
+    /// Index of the first row rendered by the list (set each draw).
+    pub list_start: usize,
     pub search_mode: bool,
     pub view: Vec<ViewRow>,
     pub selected: usize,
@@ -295,6 +300,8 @@ impl App {
             nav: Nav::default(),
             collapsed: Collapsed::default(),
             help_page: 0,
+            frame_h: 0,
+            list_start: 0,
             search_mode: false,
             view: Vec::new(),
             selected: 0,

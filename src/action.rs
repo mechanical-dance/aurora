@@ -41,6 +41,7 @@ pub enum Action {
     ToggleSidebar,
     ToggleLibrary,
     ToggleNowPlaying,
+    ContextMenu,
 }
 
 /// All actions, in definition order.
@@ -85,6 +86,7 @@ pub const ALL: &[Action] = &[
     Action::ToggleSidebar,
     Action::ToggleLibrary,
     Action::ToggleNowPlaying,
+    Action::ContextMenu,
 ];
 
 impl Action {
@@ -131,6 +133,7 @@ impl Action {
             Action::ToggleSidebar => "toggle-sidebar",
             Action::ToggleLibrary => "toggle-library",
             Action::ToggleNowPlaying => "toggle-now-playing",
+            Action::ContextMenu => "context-menu",
         }
     }
 
@@ -176,6 +179,7 @@ impl Action {
             Action::ToggleSidebar => "collapse / expand the sidebar",
             Action::ToggleLibrary => "collapse / expand the library",
             Action::ToggleNowPlaying => "collapse / expand now playing",
+            Action::ContextMenu => "song menu (go to, queue, playlists, info)",
         }
     }
 
@@ -185,7 +189,7 @@ impl Action {
             Action::VolumeUp | Action::VolumeDown | Action::ToggleMute | Action::AddToQueue | Action::PlayNext | Action::QueueRemove | Action::QueueMoveUp | Action::QueueMoveDown | Action::SaveQueue => "playback",
             Action::MoveUp | Action::MoveDown | Action::PageUp | Action::PageDown | Action::Top | Action::Bottom | Action::Left | Action::Right => "navigation",
             Action::Play | Action::TogglePause | Action::Next | Action::Prev | Action::SeekBack | Action::SeekForward | Action::ToggleShuffle | Action::CycleRepeat | Action::ToggleVisualizer | Action::ToggleLyrics => "playback",
-            Action::CycleSort | Action::Search | Action::Index | Action::ForceIndex | Action::Refresh => "library",
+            Action::CycleSort | Action::Search | Action::Index | Action::ForceIndex | Action::Refresh | Action::ContextMenu => "library",
             Action::ToggleSidebar | Action::ToggleLibrary | Action::ToggleNowPlaying => "view",
         }
     }
@@ -320,5 +324,6 @@ pub fn default_keymap() -> Keymap {
     put(&["B"], Action::ToggleSidebar);
     put(&["L"], Action::ToggleLibrary);
     put(&["P"], Action::ToggleNowPlaying);
+    put(&["o"], Action::ContextMenu);
     m
 }
