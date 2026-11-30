@@ -268,6 +268,9 @@ pub fn view(
     if !needle.is_empty() {
         return search_view(items, &needle);
     }
+    if matches!(nav.drill, Some(Drill::Artist(_)) | Some(Drill::Album(_))) {
+        return song_view(items, nav);
+    }
     match nav.section {
         Section::Songs => song_view(items, nav),
         Section::Queue => unreachable!("handled above"),
@@ -527,6 +530,26 @@ mod tests {
         assert_eq!(drilled[0].kind, RowKind::Header);
         assert_eq!(drilled[1].label, "b");
         assert_eq!(drilled[2].label, "c");
+    }
+
+    #[test]
+    fn artist_album_section_drill_shows_songs() {
+        let items = vec![
+            item("a", "Zeta", "A", 10),
+            item("b", "Alpha", "B", 20),
+            item("c", "Alpha", "C", 30),
+        ];
+        let nav = Nav { section: Section::Artists, drill: Some(Drill::Artist("alpha".into())), ..Nav::default() };
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new());
+        assert_eq!(rows[0].kind, RowKind::Header);
+        assert_eq!(rows[1].label, "b");
+        assert_eq!(rows[2].label, "c");
+
+        let nav = Nav { section: Section::Albums, drill: Some(Drill::Album("b".into())), ..Nav::default() };
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new());
+        assert_eq!(rows[0].kind, RowKind::Header);
+        assert_eq!(rows[1].label, "b");
+        assert_eq!(rows.len(), 2);
     }
 
     #[test]
