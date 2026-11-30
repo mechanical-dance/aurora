@@ -10,9 +10,9 @@ use ratatui::style::Color;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Theme {
     // Core surfaces + borders
-    pub panel_bg: (u8, u8, u8),   // 22, 22, 28
-    pub top_bg: (u8, u8, u8),     // 14, 14, 20
-    pub search_bg: (u8, u8, u8),  // 14, 22, 18
+    pub panel_bg: Option<(u8, u8, u8)>,   // None = terminal default
+    pub top_bg: Option<(u8, u8, u8)>,   // None = terminal default
+    pub search_bg: Option<(u8, u8, u8)>,  // None = terminal default
     pub border: (u8, u8, u8),     // 60, 60, 70
 
     // Text
@@ -35,9 +35,9 @@ pub struct Theme {
     pub selected_row_bg: (u8, u8, u8), // 80, 170, 255
     pub white: (u8, u8, u8),           // 255, 255, 255
     pub paused: (u8, u8, u8),          // 255, 200, 100
-    pub visualizer_bg: (u8, u8, u8),   // 11, 14, 24
+    pub visualizer_bg: Option<(u8, u8, u8)>,   // None = terminal default
     pub search_hint: (u8, u8, u8),     // 90, 110, 100
-    pub art_bg: (u8, u8, u8),          // 11, 14, 24 (same as visualizer)
+    pub art_bg: Option<(u8, u8, u8)>,          // None = terminal default
 
     // Overlay (help/palette) extras
     pub overlay_border: (u8, u8, u8),  // 90, 120, 110
@@ -52,10 +52,10 @@ pub struct Theme {
 impl Default for Theme {
     fn default() -> Self {
         Self {
-            panel_bg: (22, 22, 28),
-            top_bg: (14, 14, 20),
-            search_bg: (14, 22, 18),
-            border: (60, 60, 70),
+            panel_bg: None,
+            top_bg: None,
+            search_bg: None,
+            border: (100, 120, 130),
             panel_fg: (230, 230, 240),
             bright: (200, 220, 255),
             dim: (150, 150, 160),
@@ -71,9 +71,9 @@ impl Default for Theme {
             selected_row_bg: (80, 170, 255),
             white: (255, 255, 255),
             paused: (255, 200, 100),
-            visualizer_bg: (11, 14, 24),
+            visualizer_bg: None,
             search_hint: (90, 110, 100),
-            art_bg: (11, 14, 24),
+            art_bg: None,
             overlay_border: (90, 120, 110),
             overlay_key: (200, 220, 200),
             overlay_selected: (255, 220, 120),
@@ -89,9 +89,9 @@ impl Theme {
     /// "name" → "#rrggbb". Used by `--print-config` and tests.
     pub fn to_hex(&self) -> Vec<(String, String)> {
         vec![
-            ("panel_bg".into(), hex(self.panel_bg)),
-            ("top_bg".into(), hex(self.top_bg)),
-            ("search_bg".into(), hex(self.search_bg)),
+            ("panel_bg".into(), hex_opt(self.panel_bg)),
+            ("top_bg".into(), hex_opt(self.top_bg)),
+            ("search_bg".into(), hex_opt(self.search_bg)),
             ("border".into(), hex(self.border)),
             ("panel_fg".into(), hex(self.panel_fg)),
             ("bright".into(), hex(self.bright)),
@@ -108,9 +108,9 @@ impl Theme {
             ("selected_row_bg".into(), hex(self.selected_row_bg)),
             ("white".into(), hex(self.white)),
             ("paused".into(), hex(self.paused)),
-            ("visualizer_bg".into(), hex(self.visualizer_bg)),
+            ("visualizer_bg".into(), hex_opt(self.visualizer_bg)),
             ("search_hint".into(), hex(self.search_hint)),
-            ("art_bg".into(), hex(self.art_bg)),
+            ("art_bg".into(), hex_opt(self.art_bg)),
             ("overlay_border".into(), hex(self.overlay_border)),
             ("overlay_key".into(), hex(self.overlay_key)),
             ("overlay_selected".into(), hex(self.overlay_selected)),
@@ -126,9 +126,18 @@ fn hex(c: (u8, u8, u8)) -> String {
     format!("#{:02x}{:02x}{:02x}", c.0, c.1, c.2)
 }
 
+fn hex_opt(c: Option<(u8, u8, u8)>) -> String {
+    c.map(hex).unwrap_or_else(|| "default".to_string())
+}
+
 /// Convert a `(u8, u8, u8)` theme triple to a ratatui `Color::Rgb`.
 pub fn color(c: (u8, u8, u8)) -> Color {
     Color::Rgb(c.0, c.1, c.2)
+}
+
+/// Background: None = the terminal's own background.
+pub fn bg(c: Option<(u8, u8, u8)>) -> Color {
+    c.map(color).unwrap_or(Color::Reset)
 }
 
 /// Convenience: every field has a Color-typed accessor.
@@ -143,8 +152,9 @@ mod tests {
     #[test]
     fn default_theme_has_expected_values() {
         let t = Theme::default();
-        assert_eq!(t.panel_bg, (22, 22, 28));
-        assert_eq!(t.border, (60, 60, 70));
+        assert_eq!(t.panel_bg, None);
+        assert_eq!(t.top_bg, None);
+        assert_eq!(t.border, (100, 120, 130));
         assert_eq!(t.playing, (80, 230, 160));
         assert_eq!(t.accent, (255, 235, 180));
         assert_eq!(t.title, (140, 200, 255));
@@ -155,6 +165,7 @@ mod tests {
     fn to_hex_produces_two_digit_hex() {
         let t = Theme::default();
         for (_name, hex) in t.to_hex() {
+            if hex == "default" { continue; }
             assert!(hex.starts_with('#'));
             assert_eq!(hex.len(), 7);
             assert!(hex[1..].chars().all(|c| c.is_ascii_hexdigit()));

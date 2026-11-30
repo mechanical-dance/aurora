@@ -59,7 +59,7 @@ pub fn help_lines(app: &App) -> Vec<(String, String)> {
     }
     let mut out: Vec<(String, String)> = Vec::new();
     for (g, mut actions) in groups {
-        out.push(("".to_string(), g.to_uppercase()));
+        out.push(("".to_string(), g.to_string()));
         actions.sort_by(|a, b| a.1.cmp(&b.1));
         out.extend(actions);
     }
@@ -76,7 +76,7 @@ pub fn draw_help(f: &mut Frame, area: Rect, app: &App) {
 
     f.render_widget(Clear, box_area);
     let block = Block::default()
-        .title(" help ")
+        .title(Line::styled(" help ", Style::default().fg(crate::theme::color(app.theme.section_header))))
         .borders(Borders::ALL)
         .border_style(Style::default().fg(crate::theme::color(app.theme.overlay_border)));
     f.render_widget(block.clone(), box_area);
@@ -120,7 +120,7 @@ pub fn draw_help(f: &mut Frame, area: Rect, app: &App) {
     // Footer
     let footer_y = box_area.y + box_area.height.saturating_sub(1);
     let footer = Line::from(Span::styled(
-        truncate_to_width("Esc/Enter close · j/k scroll · ctrl+c quit", box_area.width as usize),
+        truncate_to_width("esc close · j/k scroll", box_area.width as usize),
         Style::default().fg(crate::theme::color(app.theme.overlay_outline)),
     ));
     f.render_widget(Paragraph::new(footer), Rect::new(box_area.x + 1, footer_y, box_area.width.saturating_sub(2), 1));
@@ -167,7 +167,7 @@ pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
     let block = Block::default()
         .borders(Borders::ALL)
         .border_style(Style::default().fg(crate::theme::color(app.theme.overlay_border)))
-        .title(" :  ");
+        .title(Line::styled(" :  ", Style::default().fg(crate::theme::color(app.theme.section_header))));
     f.render_widget(block, box_area);
 
     let inner = Rect::new(box_area.x + 1, box_area.y + 1, box_area.width.saturating_sub(2), box_area.height.saturating_sub(2));
@@ -226,14 +226,14 @@ pub fn draw_quit(f: &mut Frame, area: Rect, app: &App) {
 
     f.render_widget(Clear, box_area);
     let block = Block::default()
-        .title(" quit aurora? ")
+        .title(Line::styled(" quit aurora? ", Style::default().fg(crate::theme::color(app.theme.section_header))))
         .borders(Borders::ALL)
         .border_style(Style::default().fg(crate::theme::color(app.theme.overlay_border)));
     f.render_widget(block.clone(), box_area);
     let inner = block.inner(box_area);
 
     let msg = Line::from(Span::styled(
-        "Stop the music and quit?",
+        "stop the music and quit?",
         Style::default().fg(crate::theme::color(app.theme.panel_fg)),
     ));
     f.render_widget(Paragraph::new(msg), Rect::new(inner.x, inner.y + 1, inner.width, 1));
@@ -284,21 +284,21 @@ pub fn draw_prompt(f: &mut Frame, area: Rect, app: &App) {
             label_part_cut,
             Style::default()
                 .fg(crate::theme::color(app.theme.hover))
-                .bg(crate::theme::color(app.theme.search_bg))
+                .bg(crate::theme::bg(app.theme.search_bg))
                 .add_modifier(ratatui::style::Modifier::BOLD),
         ),
         Span::styled(
             text_part,
             Style::default()
                 .fg(crate::theme::color(app.theme.panel_fg))
-                .bg(crate::theme::color(app.theme.search_bg))
+                .bg(crate::theme::bg(app.theme.search_bg))
                 .add_modifier(ratatui::style::Modifier::BOLD),
         ),
     ];
     let prompt = Line::from(spans);
     let row = Rect::new(area.x, area.y, area.width, 1);
     f.render_widget(
-        Paragraph::new(prompt).style(Style::default().bg(crate::theme::color(app.theme.search_bg))),
+        Paragraph::new(prompt).style(Style::default().bg(crate::theme::bg(app.theme.search_bg))),
         row,
     );
 }

@@ -21,7 +21,7 @@ impl App {
             .border_style(Style::default().fg(crate::theme::color(self.theme.border)));
         f.render_widget(outer, area);
 
-        let bg = crate::theme::color(self.theme.visualizer_bg);
+        let bg = crate::theme::bg(self.theme.visualizer_bg);
         let inner = Rect {
             x: area.x + 1,
             y: area.y + 1,

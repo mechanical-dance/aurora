@@ -248,6 +248,28 @@ impl PartialToml {
 }
 
 fn apply_theme(cfg: &mut Config, t: &PartialTheme) {
+    fn parse_bg(s: &str) -> Option<Option<(u8, u8, u8)>> {
+        if s.trim().eq_ignore_ascii_case("default") { return Some(None); }
+        parse_hex(s).map(Some)
+    }
+    // bg fields accept "default" or "#rrggbb"; handle them before the
+    // `tgt` borrow below (two closures can't both borrow cfg).
+    type BgSlot = fn(&mut crate::theme::Theme, Option<(u8, u8, u8)>);
+    let bgs: [(&str, &Option<String>, BgSlot); 5] = [
+        ("panel_bg", &t.panel_bg, |th, c| th.panel_bg = c),
+        ("top_bg", &t.top_bg, |th, c| th.top_bg = c),
+        ("search_bg", &t.search_bg, |th, c| th.search_bg = c),
+        ("visualizer_bg", &t.visualizer_bg, |th, c| th.visualizer_bg = c),
+        ("art_bg", &t.art_bg, |th, c| th.art_bg = c),
+    ];
+    for (name, v, slot) in bgs {
+        if let Some(s) = v {
+            match parse_bg(s) {
+                Some(c) => slot(&mut cfg.theme, c),
+                None => cfg.warnings.push(format!("theme.{}: bad color '{}' (use \"default\" or \"#rrggbb\")", name, s)),
+            }
+        }
+    }
     let tgt = &mut cfg.theme;
     let mut assign = |name: &str, v: &Option<String>, slot: fn(&mut crate::theme::Theme, (u8, u8, u8))| {
         if let Some(s) = v {
@@ -257,9 +279,6 @@ fn apply_theme(cfg: &mut Config, t: &PartialTheme) {
             }
         }
     };
-    assign("panel_bg", &t.panel_bg, |th, c| th.panel_bg = c);
-    assign("top_bg", &t.top_bg, |th, c| th.top_bg = c);
-    assign("search_bg", &t.search_bg, |th, c| th.search_bg = c);
     assign("border", &t.border, |th, c| th.border = c);
     assign("panel_fg", &t.panel_fg, |th, c| th.panel_fg = c);
     assign("bright", &t.bright, |th, c| th.bright = c);
@@ -276,9 +295,7 @@ fn apply_theme(cfg: &mut Config, t: &PartialTheme) {
     assign("selected_row_bg", &t.selected_row_bg, |th, c| th.selected_row_bg = c);
     assign("white", &t.white, |th, c| th.white = c);
     assign("paused", &t.paused, |th, c| th.paused = c);
-    assign("visualizer_bg", &t.visualizer_bg, |th, c| th.visualizer_bg = c);
     assign("search_hint", &t.search_hint, |th, c| th.search_hint = c);
-    assign("art_bg", &t.art_bg, |th, c| th.art_bg = c);
     assign("overlay_border", &t.overlay_border, |th, c| th.overlay_border = c);
     assign("overlay_key", &t.overlay_key, |th, c| th.overlay_key = c);
     assign("overlay_selected", &t.overlay_selected, |th, c| th.overlay_selected = c);
@@ -302,6 +319,17 @@ mod tests {
         let mut cfg = Config::default();
         over.apply(&mut cfg).unwrap();
         assert_eq!(cfg.theme.accent, (0xaa, 0xbb, 0xcc));
+    }
+
+    #[test]
+    fn theme_bg_fields_accept_default_and_hex() {
+        let toml_str = "[theme]\ntop_bg = \"default\"\npanel_bg = \"#112233\"\n";
+        let over: PartialToml = toml::from_str(toml_str).unwrap();
+        let mut cfg = Config::default();
+        over.apply(&mut cfg).unwrap();
+        assert_eq!(cfg.theme.top_bg, None);
+        assert_eq!(cfg.theme.panel_bg, Some((0x11, 0x22, 0x33)));
+        assert!(cfg.warnings.is_empty(), "{:?}", cfg.warnings);
     }
 
     #[test]

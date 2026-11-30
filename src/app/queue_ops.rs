@@ -285,7 +285,7 @@ impl App {
             return;
         };
         if summary.source_type == "apple_music" {
-            self.status = "Apple playlists are read-only".to_string();
+            self.status = "apple playlists are read-only".to_string();
             return;
         }
         if self.armed_delete.as_ref().map(|(aid, _)| aid.as_str()) == Some(id.as_str()) {

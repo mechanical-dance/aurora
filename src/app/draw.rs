@@ -2,6 +2,12 @@
 use super::*;
 
 impl App {
+    /// Block title in its own color (not the border's).
+    pub(super) fn block_title(&self, text: impl Into<String>) -> Line<'static> {
+        Line::from(Span::styled(text.into(),
+            Style::default().fg(crate::theme::color(self.theme.section_header))))
+    }
+
     pub fn draw(&mut self, f: &mut Frame, _size_note: &str) {
         let area = f.area();
         if area.width == 0 || area.height == 0 { return; }
@@ -118,11 +124,11 @@ impl App {
 
     pub(super) fn draw_top(&mut self, f: &mut Frame, area: Rect) {
         let (status, status_style) = match self.current.as_ref() {
-            Some(c) if c.paused => (" ❚❚ PAUSED",
+            Some(c) if c.paused => (" ❚❚ paused",
                 Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)),
-            Some(_) => (" ▶ PLAYING",
+            Some(_) => (" ▶ playing",
                 Style::default().fg(crate::theme::color(self.theme.playing)).add_modifier(Modifier::BOLD)),
-            None => (" IDLE", Style::default().fg(crate::theme::color(self.theme.dim))),
+            None => (" idle", Style::default().fg(crate::theme::color(self.theme.dim))),
         };
         let vol_bit = if self.muted { "muted".to_string() } else { format!("vol {}", self.volume) };
         let track_count = self.items.len();
@@ -158,7 +164,7 @@ impl App {
         let line = Line::from(spans);
         f.render_widget(
             Paragraph::new(line)
-                .style(Style::default().bg(crate::theme::color(self.theme.top_bg))),
+                .style(Style::default().bg(crate::theme::bg(self.theme.top_bg))),
             area,
         );
     }
@@ -263,7 +269,7 @@ impl App {
         }
         let widget = Paragraph::new(lines)
             .block(Block::default().borders(Borders::RIGHT).border_style(Style::default().fg(crate::theme::color(self.theme.border))))
-            .style(Style::default().bg(crate::theme::color(self.theme.panel_bg)));
+            .style(Style::default().bg(crate::theme::bg(self.theme.panel_bg)));
         f.render_widget(widget, area);
     }
 
@@ -436,7 +442,7 @@ impl App {
         };
         let title = truncate_to_width(&title_text, area.width.saturating_sub(2));
         let widget = Paragraph::new(lines)
-            .block(Block::default().borders(Borders::ALL).title(title).border_style(Style::default().fg(crate::theme::color(self.theme.border))));
+            .block(Block::default().borders(Borders::ALL).title(self.block_title(title)).border_style(Style::default().fg(crate::theme::color(self.theme.border))));
         f.render_widget(widget, area);
     }
 
@@ -472,7 +478,7 @@ impl App {
             let art_title = truncate_to_width(&art_title, art_area.width.saturating_sub(10));
             let block = Block::default()
                 .borders(Borders::ALL)
-                .title(format!(" art ▸ {} ", art_title))
+                .title(self.block_title(format!(" art ▸ {} ", art_title)))
                 .border_style(Style::default().fg(crate::theme::color(self.theme.border)));
             let inner = block.inner(art_area);
             f.render_widget(block, art_area);
@@ -538,7 +544,7 @@ impl App {
                 Style::default().add_modifier(Modifier::BOLD).fg(crate::theme::color(self.theme.white)),
             )));
         } else {
-            lines.push(Line::from(Span::styled(truncate_to_width("Nothing loaded.", details_w), Style::default().fg(crate::theme::color(self.theme.dim)).add_modifier(Modifier::BOLD))));
+            lines.push(Line::from(Span::styled(truncate_to_width("nothing playing", details_w), Style::default().fg(crate::theme::color(self.theme.dim)).add_modifier(Modifier::BOLD))));
             lines.push(Line::default());
             if !self.index_status.is_empty() {
                 lines.push(Line::from(Span::styled(truncate_to_width(&format!("indexing: {}", self.index_status), details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
@@ -550,7 +556,7 @@ impl App {
         }
         if title_scrolling { self.needs_draw = true; }
         let details_widget = Paragraph::new(lines)
-            .block(Block::default().borders(Borders::ALL).title(" details ").border_style(Style::default().fg(crate::theme::color(self.theme.border))));
+            .block(Block::default().borders(Borders::ALL).title(self.block_title(" details ")).border_style(Style::default().fg(crate::theme::color(self.theme.border))));
         f.render_widget(details_widget, rows[1]);
     }
 
@@ -590,7 +596,7 @@ impl App {
     pub(super) fn draw_lyrics(&mut self, f: &mut Frame, area: Rect) {
         let block = Block::default()
             .borders(Borders::ALL)
-            .title(" lyrics ")
+            .title(self.block_title(" lyrics "))
             .border_style(Style::default().fg(crate::theme::color(self.theme.border)));
         let inner = block.inner(area);
         f.render_widget(block, area);
@@ -706,7 +712,7 @@ impl App {
                 Style::default().fg(crate::theme::color(self.theme.playing)),
             ));
             f.render_widget(
-                Paragraph::new(prompt).style(Style::default().bg(crate::theme::color(self.theme.search_bg))),
+                Paragraph::new(prompt).style(Style::default().bg(crate::theme::bg(self.theme.search_bg))),
                 area,
             );
             return;
