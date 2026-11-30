@@ -83,8 +83,7 @@ fn load_apple(item: &MediaItem, db_path: &std::path::Path) -> (Option<Lyrics>, O
     // Cached raw TTML: parse at load, never re-fetch.
     if let Ok(db) = crate::db::Db::open(db_path) {
         if let Some(cached) = db.get_lyrics_ttml(&item.id) {
-            let lyrics = parse_ttml(&cached);
-            return (Some(lyrics), None);
+            return (plain_or_none(parse_ttml(&cached)), None);
         }
     }
 
@@ -177,7 +176,16 @@ fn load_apple(item: &MediaItem, db_path: &std::path::Path) -> (Option<Lyrics>, O
             .unwrap_or(0);
         let _ = db.set_lyrics_ttml(&item.id, source, &ttml, now);
     }
-    (Some(lyrics), None)
+    (plain_or_none(lyrics), None)
+}
+
+/// An empty `Lyrics::Plain` is treated as no lyrics (the pane would render
+/// blank). Everything else passes through.
+fn plain_or_none(lyrics: Lyrics) -> Option<Lyrics> {
+    match lyrics {
+        Lyrics::Plain(p) if p.trim().is_empty() => None,
+        l => Some(l),
+    }
 }
 
 /// Pull the raw TTML out of the web-player API response body.

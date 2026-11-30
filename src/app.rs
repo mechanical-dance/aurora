@@ -113,6 +113,10 @@ pub struct App {
     pub lyrics: Option<Lyrics>,
     /// Per-item-id lyrics cache (None = no lyrics).
     pub lyrics_cache: std::collections::HashMap<String, Option<Lyrics>>,
+    /// Line offset into the plain-text lyrics view (0 = top).
+    pub lyrics_scroll: u16,
+    /// Last item id seen by ensure_lyrics (resets lyrics_scroll on change).
+    pub lyrics_last_id: Option<String>,
     /// In-flight lyrics load.
     pub lyrics_rx: Option<Receiver<(String, Option<Lyrics>, Option<String>)>>,
     pub prefetch_rx: Option<std::sync::mpsc::Receiver<String>>,
@@ -237,6 +241,8 @@ impl App {
             kitty_want: None,
             lyrics: None,
             lyrics_cache: std::collections::HashMap::new(),
+            lyrics_scroll: 0,
+            lyrics_last_id: None,
             lyrics_rx: None,
             prefetch_rx: None,
             prefetch_cancel: None,
@@ -1686,6 +1692,10 @@ impl App {
             return;
         };
         let id = current.item.id.clone();
+        if self.lyrics_last_id.as_deref() != Some(id.as_str()) {
+            self.lyrics_scroll = 0;
+            self.lyrics_last_id = Some(id.clone());
+        }
         if self.lyrics_cache.contains_key(&id) {
             self.lyrics = self.lyrics_cache.get(&id).cloned().unwrap_or(None);
             return;
@@ -2307,22 +2317,27 @@ impl App {
                     .fg(crate::theme::color(self.theme.accent))
                     .add_modifier(Modifier::BOLD);
                 let lines_vec = vec![Line::from(Span::styled(text.clone(), style))];
-                // Vertically centered single-line display.
+                // Vertically centered single-line display (no scroll — it
+                // would skip the single line).
                 let total = inner.height as usize;
                 let avail = lines_vec.len();
                 let y_offset = if total > avail { ((total - avail) / 2) as u16 } else { 0 };
+                let rect = Rect {
+                    y: inner.y + y_offset,
+                    height: 1,
+                    ..inner
+                };
                 let para = Paragraph::new(lines_vec)
-                    .scroll((y_offset, 0))
                     .wrap(ratatui::widgets::Wrap { trim: false });
-                f.render_widget(para, inner);
+                f.render_widget(para, rect);
             }
             Lyrics::Plain(text) => {
                 let lines: Vec<Line> = text.lines().map(|l| Line::from(Span::styled(l.to_string(), Style::default().fg(crate::theme::color(self.theme.dim))))).collect();
                 let total = inner.height as usize;
                 let avail = lines.len();
-                let scroll = if avail > total { (avail - total) as u16 } else { 0 };
+                let max = avail.saturating_sub(total) as u16;
                 let para = Paragraph::new(lines)
-                    .scroll((scroll, 0))
+                    .scroll((self.lyrics_scroll.min(max), 0))
                     .wrap(ratatui::widgets::Wrap { trim: false });
                 f.render_widget(para, inner);
             }
@@ -2557,6 +2572,8 @@ impl App {
         self.art_key = None;
         self.lyrics = None;
         self.lyrics_rx = None;
+        self.lyrics_scroll = 0;
+        self.lyrics_last_id = None;
     }
 
     /// Surface an error: write it to the log file and keep it visible in
@@ -2678,6 +2695,12 @@ impl App {
             }
             (crossterm::event::MouseEventKind::ScrollDown, Some(Pane::List)) => {
                 for _ in 0..3 { self.dispatch(Action::MoveDown); }
+            }
+            (crossterm::event::MouseEventKind::ScrollUp, Some(Pane::Right)) if self.show_lyrics => {
+                self.lyrics_scroll = self.lyrics_scroll.saturating_sub(3);
+            }
+            (crossterm::event::MouseEventKind::ScrollDown, Some(Pane::Right)) if self.show_lyrics => {
+                self.lyrics_scroll = self.lyrics_scroll.saturating_add(3);
             }
             _ => {}
         }
