@@ -321,7 +321,7 @@ fn headless_selftest(cfg: &Config) -> Result<()> {
     let mut probe_items = 0usize;
     let mut probe_art = 0usize;
     for d in &cfg.local_dirs {
-        let files = indexer::find_local_files(std::slice::from_ref(d));
+        let files = indexer::find_local_files(std::slice::from_ref(d), &cfg.exclude_dirs);
         for f in files.into_iter().take(3) {
             match indexer::index_local_file(&f, &cfg.art_cache_dir) {
                 Ok(item) => {
@@ -363,9 +363,10 @@ fn run_headless_index(cfg: &Config, no_local: bool) -> Result<()> {
     let (tx, rx) = std::sync::mpsc::channel();
     let cache_dir = cfg.art_cache_dir.clone();
     let dirs = if no_local { Vec::new() } else { cfg.local_dirs.clone() };
+    let exclude_dirs = cfg.exclude_dirs.clone();
     let apple = cfg.index_apple_music;
     let handle = std::thread::spawn(move || {
-        indexer::run_index(dirs, apple, cache_dir, Some(tx))
+        indexer::run_index(dirs, apple, cache_dir, exclude_dirs, Some(tx))
     });
     let mut live_paths: std::collections::HashSet<std::path::PathBuf> = std::collections::HashSet::new();
     let mut apple_items = 0usize;
@@ -404,7 +405,7 @@ fn run_headless_index(cfg: &Config, no_local: bool) -> Result<()> {
 fn run_mpv_events(cfg: &Config) -> Result<()> {
     use crate::driver::local::MpvDriver;
     use crate::models::{MediaItem, SourceType};
-    let mut files = indexer::find_local_files(&cfg.local_dirs);
+    let mut files = indexer::find_local_files(&cfg.local_dirs, &cfg.exclude_dirs);
     files.retain(|p| {
         p.extension()
             .and_then(|e| e.to_str())
@@ -483,7 +484,7 @@ fn run_mpv_events(cfg: &Config) -> Result<()> {
 }
 
 fn run_mpv_smoke(cfg: &Config) -> Result<()> {
-    let mut files = indexer::find_local_files(&cfg.local_dirs);
+    let mut files = indexer::find_local_files(&cfg.local_dirs, &cfg.exclude_dirs);
     files.retain(|f| {
         f.extension().map(|e| e.to_string_lossy().to_lowercase())
             .map(|e| ["mp3","m4a","flac","wav","ogg","opus","aac","aiff"].contains(&e.as_str()))
@@ -609,6 +610,7 @@ fn main() -> Result<()> {
     app.record("session", "start");
     app.index_config = Some((
         cfg.local_dirs.clone(),
+        cfg.exclude_dirs.clone(),
         cfg.index_apple_music,
         cfg.art_cache_dir.clone(),
     ));
@@ -616,6 +618,7 @@ fn main() -> Result<()> {
         // First launch (or empty cache): index immediately.
         app.start_index(
             cfg.local_dirs.clone(),
+            cfg.exclude_dirs.clone(),
             cfg.index_apple_music,
             cfg.art_cache_dir.clone(),
             true, // empty cache: full index
@@ -890,7 +893,7 @@ mod tests {
 fn run_mpv_respawn(cfg: &Config) -> Result<()> {
     use crate::driver::local::MpvDriver;
     use crate::models::{MediaItem, SourceType};
-    let mut files = indexer::find_local_files(&cfg.local_dirs);
+    let mut files = indexer::find_local_files(&cfg.local_dirs, &cfg.exclude_dirs);
     files.retain(|f| {
         f.extension()
             .and_then(|e| e.to_str())

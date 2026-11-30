@@ -140,7 +140,7 @@ pub struct App {
     /// Append-only telemetry log for monitoring playback from another process.
     pub telemetry_path: std::path::PathBuf,
     pub quit: bool,
-    pub index_config: Option<(Vec<PathBuf>, bool, PathBuf)>,
+    pub index_config: Option<(Vec<PathBuf>, Vec<PathBuf>, bool, PathBuf)>,
     /// The active queue built from the visible song rows. None when nothing
     /// is loaded or the visible list is empty.
     /// One-shot seek request: set by the resume-track in toggle_pause, then
@@ -374,7 +374,7 @@ impl App {
 
     // ---------- indexer ----------
 
-    pub fn start_index(&mut self, dirs: Vec<PathBuf>, apple: bool, cache_dir: PathBuf, force: bool) {
+    pub fn start_index(&mut self, dirs: Vec<PathBuf>, exclude_dirs: Vec<PathBuf>, apple: bool, cache_dir: PathBuf, force: bool) {
         if self.index_rx.is_some() {
             self.index_status = "indexing…".to_string();
             return;
@@ -402,7 +402,7 @@ impl App {
                     if tx2.send(msg).is_err() { return; }
                 }
             });
-            let msg = match indexer::run_index_incremental(dirs, apple, cache_dir, skip_existing, Some(events_tx)) {
+            let msg = match indexer::run_index_incremental(dirs, apple, cache_dir, exclude_dirs, skip_existing, Some(events_tx)) {
                 Ok(()) => None,
                 Err(e) => Some(e),
             };
@@ -454,6 +454,9 @@ impl App {
                     self.set_error("index", &format!("apply failed: {}", e));
                     self.index_status = format!("index apply failed: {}", e);
                     return;
+                }
+                if let Some(ref cfg) = self.index_config {
+                    let _ = self.db.remove_excluded_local(&cfg.1);
                 }
                 if let Some(ids) = &apple_ids {
                     let _ = self.db.remove_stale_apple(ids);
@@ -2938,15 +2941,15 @@ impl App {
             Action::ToggleMute => self.toggle_mute(),
             Action::Search => { self.search_mode = !self.search_mode; }
             Action::Index => {
-                if let Some((dirs, apple, cache)) = self.index_config.clone() {
-                    self.start_index(dirs, apple, cache, false);
+                if let Some((dirs, exclude, apple, cache)) = self.index_config.clone() {
+                    self.start_index(dirs, exclude, apple, cache, false);
                 } else {
                     self.status = "no index configuration".to_string();
                 }
             }
             Action::ForceIndex => {
-                if let Some((dirs, apple, cache)) = self.index_config.clone() {
-                    self.start_index(dirs, apple, cache, true);
+                if let Some((dirs, exclude, apple, cache)) = self.index_config.clone() {
+                    self.start_index(dirs, exclude, apple, cache, true);
                 } else {
                     self.status = "no index configuration".to_string();
                 }

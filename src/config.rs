@@ -11,6 +11,9 @@ pub struct Config {
     pub warnings: Vec<String>,
     /// Directories scanned for local audio files.
     pub local_dirs: Vec<PathBuf>,
+    /// Directories excluded from the local scan. Also skipped: any path
+    /// with a `Samples` segment.
+    pub exclude_dirs: Vec<PathBuf>,
     /// Apple Music source toggle.
     pub index_apple_music: bool,
     /// Local SQLite path (default ~/.local/share/aurora/aurora.db)
@@ -36,6 +39,7 @@ impl Default for Config {
         let h = home();
         Config {
             local_dirs: vec![h.join("Music")],
+            exclude_dirs: Vec::new(),
             index_apple_music: true,
             db_path: h.join(".local/share/aurora/aurora.db"),
             art_cache_dir: h.join(".cache/aurora/art"),
@@ -85,14 +89,29 @@ impl Config {
                 Err(e) => cfg.warnings.push(format!("config: {e}")),
             }
         }
+        cfg.local_dirs = cfg.local_dirs.into_iter().map(|p| expand_home(p)).collect();
+        cfg.exclude_dirs = cfg.exclude_dirs.into_iter().map(|p| expand_home(p)).collect();
         Ok(cfg)
     }
+}
+
+/// Expand a leading `~/` (or a bare `~`) to the home directory.
+fn expand_home(path: PathBuf) -> PathBuf {
+    let s = path.to_string_lossy();
+    if let Some(rest) = s.strip_prefix("~/") {
+        return home().join(rest);
+    }
+    if s == "~" {
+        return home();
+    }
+    path
 }
 
 /// Empty-ish struct for JSON overrides; each field optional.
 #[derive(Debug, Default, Deserialize)]
 struct Partial {
     #[serde(default)] local_dirs: Option<Vec<PathBuf>>,
+    #[serde(default)] exclude_dirs: Option<Vec<PathBuf>>,
     #[serde(default)] index_apple_music: Option<bool>,
     #[serde(default)] db_path: Option<PathBuf>,
     #[serde(default)] art_cache_dir: Option<PathBuf>,
@@ -105,6 +124,7 @@ struct Partial {
 impl Partial {
     fn apply(self, cfg: &mut Config) {
         if let Some(v) = self.local_dirs { cfg.local_dirs = v; }
+        if let Some(v) = self.exclude_dirs { cfg.exclude_dirs = v; }
         if let Some(v) = self.index_apple_music { cfg.index_apple_music = v; }
         if let Some(v) = self.db_path { cfg.db_path = v; }
         if let Some(v) = self.art_cache_dir { cfg.art_cache_dir = v; }
@@ -125,6 +145,7 @@ impl Partial {
 #[derive(Debug, Default, Deserialize)]
 struct PartialToml {
     #[serde(default)] local_dirs: Option<Vec<PathBuf>>,
+    #[serde(default)] exclude_dirs: Option<Vec<PathBuf>>,
     #[serde(default)] index_apple_music: Option<bool>,
     #[serde(default)] db_path: Option<PathBuf>,
     #[serde(default)] art_cache_dir: Option<PathBuf>,
@@ -182,6 +203,7 @@ fn parse_hex(s: &str) -> Option<(u8, u8, u8)> {
 impl PartialToml {
     fn apply(self, cfg: &mut Config) -> Result<()> {
         if let Some(v) = self.local_dirs { cfg.local_dirs = v; }
+        if let Some(v) = self.exclude_dirs { cfg.exclude_dirs = v; }
         if let Some(v) = self.index_apple_music { cfg.index_apple_music = v; }
         if let Some(v) = self.db_path { cfg.db_path = v; }
         if let Some(v) = self.art_cache_dir { cfg.art_cache_dir = v; }

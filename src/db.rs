@@ -331,6 +331,28 @@ impl Db {
         })
     }
 
+    /// Delete local rows whose file is under an excluded dir or has a
+    /// `Samples` segment (and their playlist_items). Returns rows deleted.
+    pub fn remove_excluded_local(&mut self, exclude_dirs: &[PathBuf]) -> Result<usize> {
+        self.in_tx(|db| -> Result<usize> {
+        let mut stmt = db.conn.prepare("SELECT id, file_path FROM media_items WHERE source_type='local'")?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut deleted = 0usize;
+        for (id, path) in rows {
+            let Some(p) = path.as_ref().map(std::path::PathBuf::from) else { continue; };
+            if !crate::indexer::is_excluded_path(&p, exclude_dirs) { continue; }
+            db.conn.execute("DELETE FROM playlist_items WHERE media_id = ?1", params![id])?;
+            db.conn.execute("DELETE FROM media_items WHERE id=?1", params![id])?;
+            deleted += 1;
+        }
+        Ok(deleted)
+        })
+    }
+
     /// Delete a scalar meta key (e.g. "last_index_completed_at").
     pub fn delete_meta(&mut self, key: &str) -> Result<()> {
         self.conn.execute("DELETE FROM meta WHERE key=?1", params![key])?;

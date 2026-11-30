@@ -8,13 +8,29 @@ use crate::models::{MediaItem, SourceType};
 
 const AUDIO_EXTS: &[&str] = &["mp3", "m4a", "flac", "ogg", "wav", "opus", "aac", "wma", "aiff", "aif"];
 
+/// True if `path` is excluded by `exclude_dirs` (it's under one of them)
+/// or if any of its path segments is exactly `Samples`.
+pub fn is_excluded_path(path: &Path, exclude_dirs: &[PathBuf]) -> bool {
+    if path.components().any(|c| c.as_os_str() == "Samples") {
+        return true;
+    }
+    let p = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    for ex in exclude_dirs {
+        let ex = std::fs::canonicalize(ex).unwrap_or_else(|_| ex.clone());
+        if p.starts_with(&ex) { return true; }
+    }
+    false
+}
+
 /// Walk a directory tree for audio files (non-recursive-symlink safe).
-pub fn find_local_files(dirs: &[PathBuf]) -> Vec<PathBuf> {
+/// Skips any dir under an excluded path and any path with a `Samples` segment.
+pub fn find_local_files(dirs: &[PathBuf], exclude_dirs: &[PathBuf]) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut stack: Vec<PathBuf> = dirs.to_vec();
     let mut seen: HashSet<PathBuf> = HashSet::new();
     while let Some(dir) = stack.pop() {
         if !dir.exists() { continue; }
+        if is_excluded_path(&dir, exclude_dirs) { continue; }
         let canonical = std::fs::canonicalize(&dir).unwrap_or(dir.clone());
         if !seen.insert(canonical) { continue; }
         let read = match std::fs::read_dir(&dir) {
@@ -25,6 +41,7 @@ pub fn find_local_files(dirs: &[PathBuf]) -> Vec<PathBuf> {
             let p = ent.path();
             let ft = match ent.file_type() { Ok(t) => t, Err(_) => continue };
             if ft.is_symlink() { continue; }
+            if is_excluded_path(&p, exclude_dirs) { continue; }
             if ft.is_dir() {
                 stack.push(p);
             } else if ft.is_file() {
@@ -279,9 +296,10 @@ pub fn run_index(
     dirs: Vec<PathBuf>,
     apple: bool,
     cache_dir: PathBuf,
+    exclude_dirs: Vec<PathBuf>,
     events: Option<std::sync::mpsc::Sender<IndexEvent>>,
 ) -> Result<()> {
-    run_index_incremental(dirs, apple, cache_dir, None, events)
+    run_index_incremental(dirs, apple, cache_dir, exclude_dirs, None, events)
 }
 
 /// Incremental: skip local files already in the cache (`skip_existing`
@@ -291,6 +309,7 @@ pub fn run_index_incremental(
     dirs: Vec<PathBuf>,
     apple: bool,
     cache_dir: PathBuf,
+    exclude_dirs: Vec<PathBuf>,
     skip_existing: Option<std::collections::HashMap<PathBuf, (i64, i64)>>,
     events: Option<std::sync::mpsc::Sender<IndexEvent>>,
 ) -> Result<()> {
@@ -299,7 +318,7 @@ pub fn run_index_incremental(
         tx
     });
     let mut live: HashSet<PathBuf> = HashSet::new();
-    let files = find_local_files(&dirs);
+    let files = find_local_files(&dirs, &exclude_dirs);
     let mut batch: Vec<MediaItem> = Vec::new();
     let mut skipped = 0usize;
     let mut already = 0usize;
@@ -397,7 +416,7 @@ mod tests {
         }
 
         let (tx, rx) = std::sync::mpsc::channel();
-        run_index(vec![dir.clone()], false, dir.clone(), Some(tx)).unwrap();
+        run_index(vec![dir.clone()], false, dir.clone(), Vec::new(), Some(tx)).unwrap();
 
         let mut batches = 0usize;
         let mut items = 0usize;
@@ -416,6 +435,33 @@ mod tests {
         assert!(statuses >= 1, "indexer must emit status lines");
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn find_local_files_skips_excluded_dirs_and_samples() {
+        let root = std::env::temp_dir().join(format!("aurora-exclude-{}", std::process::id()));
+        let keep = root.join("keep");
+        let drop_sub = root.join("drop");
+        let drop_samples = root.join("keep").join("Samples");
+        std::fs::create_dir_all(&keep).unwrap();
+        std::fs::create_dir_all(&drop_sub).unwrap();
+        std::fs::create_dir_all(&drop_samples).unwrap();
+        let audio = root.join("keep").join("a.mp3");
+        let audio_drop = root.join("drop").join("b.mp3");
+        let audio_samples = root.join("keep").join("Samples").join("c.mp3");
+        std::fs::write(&audio, b"x").unwrap();
+        std::fs::write(&audio_drop, b"x").unwrap();
+        std::fs::write(&audio_samples, b"x").unwrap();
+
+        let found = find_local_files(
+            std::slice::from_ref(&root),
+            std::slice::from_ref(&drop_sub),
+        );
+        assert!(found.contains(&audio), "kept file missing: {:?}", found);
+        assert!(!found.contains(&audio_drop), "excluded dir file found: {:?}", found);
+        assert!(!found.contains(&audio_samples), "Samples file found: {:?}", found);
+
+        std::fs::remove_dir_all(&root).ok();
     }
 }
 

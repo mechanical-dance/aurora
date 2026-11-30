@@ -65,6 +65,7 @@ All bindings are configurable in `~/.config/aurora/config.toml` under
 
 ```toml
 local_dirs = ["~/Music"]        # local scan dirs
+exclude_dirs = ["~/Music/Samples"]  # excluded sub-dirs (any "Samples" segment is skipped too)
 index_apple_music = true        # scan Apple Music too
 
 [keys]                          # override any binding; see `aurora --print-config`
@@ -124,13 +125,14 @@ Reload with `r` if the file changes while aurora is running.
 ```json
 {
   "local_dirs": ["~/Music"],
+  "exclude_dirs": ["~/Music/Samples"],
   "index_apple_music": true,
   "db_path": "~/.local/share/aurora/aurora.db",
   "art_cache_dir": "~/.cache/aurora/art"
 }
 ```
 
-Note: `~` in paths is **not** expanded yet — absolute paths or `./…` work.
+Note: a leading `~/` is expanded (both `local_dirs` and `exclude_dirs`).
 
 ## Known limitations (MVP)
 
