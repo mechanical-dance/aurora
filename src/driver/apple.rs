@@ -126,6 +126,32 @@ while (true) {
           reply(cmd.id, { state: state });
           break;
         }
+        case 'queue_sync': {
+          const pids = Array.isArray(cmd.pids) ? cmd.pids : [];
+          let playlist = null;
+          try { playlist = Music.playlists.whose({ name: 'aurora queue' })()[0]; } catch (e) {}
+          if (!playlist) {
+            playlist = Music.make({ new: 'userPlaylist', withProperties: { name: 'aurora queue' } });
+          }
+          while (playlist.tracks.length > 0) playlist.tracks[0].delete();
+          for (let i = 0; i < pids.length; i++) {
+            const t = findTrack(String(pids[i]));
+            if (t === null) continue;
+            Music.duplicate(t, { to: playlist });
+          }
+          try { Music.shuffleEnabled = false; } catch (e) {}
+          reply(cmd.id, { count: pids.length });
+          break;
+        }
+        case 'load_in_queue': {
+          const playlist = Music.playlists.whose({ name: 'aurora queue' })()[0];
+          if (!playlist) throw new Error('aurora queue not found');
+          const t = playlist.tracks.whose({ persistentID: String(cmd.pid) })()[0];
+          if (!t) throw new Error('no track with persistent id ' + cmd.pid + ' in aurora queue');
+          Music.play(t);
+          reply(cmd.id, { name: t.name() });
+          break;
+        }
         default:
           throw new Error('unknown cmd: ' + cmd.cmd);
       }
@@ -297,6 +323,21 @@ impl Driver for AppleDriver {
             anyhow::bail!("no Music.app ID for {} — re-index with I", item.title);
         }
         self.call("load", Some(("pid", serde_json::Value::String(id))))?;
+        self.last_path = item.file_path.clone();
+        Ok(())
+    }
+
+    fn queue_sync(&mut self, pids: &[String]) -> Result<()> {
+        self.call("queue_sync", Some(("pids", serde_json::json!(pids))))?;
+        Ok(())
+    }
+
+    fn load_in_queue(&mut self, item: &crate::models::MediaItem) -> Result<()> {
+        let id = item.music_id.as_deref().unwrap_or("").trim().to_string();
+        if id.is_empty() {
+            anyhow::bail!("no Music.app ID for {} — re-index with I", item.title);
+        }
+        self.call("load_in_queue", Some(("pid", serde_json::Value::String(id))))?;
         self.last_path = item.file_path.clone();
         Ok(())
     }

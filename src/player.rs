@@ -28,6 +28,10 @@ pub enum Command {
     /// Attach to a track already playing in Music.app — no commands sent,
     /// just start the watcher. For local items: no-op.
     Attach(MediaItem),
+    /// Mirror a queue window into Music.app's `aurora queue` playlist.
+    QueueSync(Vec<String>),
+    /// Start an item from Music.app's `aurora queue` playlist.
+    LoadInQueue(MediaItem),
     /// Set output volume (0–100).
     SetVolume(u8),
     /// Mute/unmute output.
@@ -461,6 +465,48 @@ fn run_player_with<A: Driver>(rx: Receiver<Command>, tx: Sender<Event>, mut mpv:
                     let r = match s { SourceType::Local => mpv.seek(secs), SourceType::AppleMusic => apple.seek(secs) };
                     apple_pause_or_report(&s, r, &mut mpv, &mut apple, &tx);
                 respawn_reader_if_needed!(s);
+                }
+            }
+            Command::QueueSync(pids) => {
+                if let Err(e) = apple.queue_sync(&pids) {
+                    let _ = tx.send(Event::Error { message: e.to_string(), context: "queue_sync" });
+                }
+            }
+            Command::LoadInQueue(item) => {
+                kill_reader!();
+                kill_watcher!();
+                if let Some(s) = current_source.clone() {
+                    if let Err(e) = stop_source(&s, &mut mpv, &mut apple) {
+                        let _ = tx.send(Event::Error { message: e.to_string(), context: "stop previous" });
+                    }
+                }
+                current_source = Some(item.source_type.clone());
+                let result = apple.load_in_queue(&item);
+                match result {
+                    Ok(()) => {
+                        if item.source_type == SourceType::AppleMusic {
+                            let (stop, child, handle) = match watcher_spawn(tx.clone()) {
+                                Ok(out) => out,
+                                Err(e) => {
+                                    let _ = tx.send(Event::Error {
+                                        message: format!("apple watcher: {}", e),
+                                        context: "apple watcher",
+                                    });
+                                    continue;
+                                }
+                            };
+                            watcher_stop = Some(stop);
+                            watcher_child = Some(child);
+                            watcher_handle = Some(handle);
+                        }
+                        // Deferred confirmation is the UI's job — do not
+                        // trust the immediate state (see play_item).
+                        let duration = item.duration_secs as f64;
+                        let _ = tx.send(Event::Loaded { item, position: 0.0, duration });
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Event::Error { message: e.to_string(), context: "load_and_play" });
+                    }
                 }
             }
             Command::Attach(item) => {

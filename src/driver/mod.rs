@@ -27,4 +27,12 @@ pub trait Driver {
     fn set_volume(&mut self, _v: u8) -> Result<()>;
     /// Mute/unmute output.
     fn set_mute(&mut self, _m: bool) -> Result<()>;
+    /// Mirror a queue window into Music.app's `aurora queue` playlist.
+    fn queue_sync(&mut self, _pids: &[String]) -> Result<()> {
+        Ok(())
+    }
+    /// Start an item from Music.app's `aurora queue` playlist.
+    fn load_in_queue(&mut self, item: &crate::models::MediaItem) -> Result<()> {
+        self.load_and_play(item)
+    }
 }

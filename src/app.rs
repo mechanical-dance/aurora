@@ -156,6 +156,10 @@ pub struct App {
     /// How many ticks the current load has been confirmed with without a
     /// matching persistent ID; reset on each new load.
     pending_confirm_attempts: u8,
+    /// Signature of the queue window mirrored into Music.app's
+    /// `aurora queue` playlist (pos, ahead count, before count). Re-sync
+    /// when the signature changes.
+    pub mirror_sync_key: Option<(usize, usize, usize)>,
 }
 
 /// Live Apple-track marker so the panic hook can stop Music.app only when
@@ -227,6 +231,7 @@ impl App {
             anim_start: std::time::Instant::now(),
             player_dead: false,
             pending_confirm_attempts: 0,
+            mirror_sync_key: None,
         };
         // Load persisted volume/muted (defaults 100/false).
         if let Some(v) = app.db.get_meta("volume") {
@@ -460,6 +465,92 @@ impl App {
         None
     }
 
+    /// Apple queue window for mirroring into Music.app: up to 10 Apple
+    /// items before the current pos, plus the Apple items from pos forward
+    /// (stopping at the first non-Apple item, max 50).
+    fn mirrored_window(&self) -> Vec<(usize, MediaItem)> {
+        let Some(q) = self.queue.as_ref() else { return Vec::new() };
+        let pos = q.pos;
+        let mut out: Vec<(usize, MediaItem)> = Vec::new();
+        let mut before = 0usize;
+        for (i, it) in q.items.iter().enumerate().take(pos).rev() {
+            if before >= 10 { break; }
+            if it.source_type != SourceType::AppleMusic { continue; }
+            out.push((i, it.clone()));
+            before += 1;
+        }
+        let mut after = 0usize;
+        for (i, it) in q.items.iter().enumerate().skip(pos) {
+            if after >= 50 { break; }
+            if it.source_type != SourceType::AppleMusic { break; }
+            out.push((i, it.clone()));
+            after += 1;
+        }
+        out.sort_by_key(|(i, _)| *i);
+        out
+    }
+
+    fn mirrored_window_pids(&self) -> Vec<String> {
+        self.mirrored_window()
+            .into_iter()
+            .filter_map(|(_, it)| it.music_id.clone())
+            .collect()
+    }
+
+    /// Queue the mirror sync for the current Apple window. Called after any
+    /// queue change while an Apple item is current (spec M3).
+    fn queue_sync_window(&mut self) {
+        let pids = self.mirrored_window_pids();
+        if pids.is_empty() { return; }
+        let _ = self.players.tx.send(crate::player::Command::QueueSync(pids));
+        if let Some(q) = self.queue.as_ref() {
+            let pos = q.pos;
+            let win = self.mirrored_window();
+            let before = win.iter().filter(|(i, _)| *i < pos).count();
+            let ahead = win.iter().filter(|(i, _)| *i >= pos).count();
+            self.mirror_sync_key = Some((pos, ahead, before));
+        }
+    }
+
+    /// Queue the mirror sync only when an Apple item is current (spec M3).
+    fn queue_sync_window_if_current_apple(&mut self) {
+        let is_apple = self.current.as_ref()
+            .map(|c| c.item.source_type == SourceType::AppleMusic)
+            .unwrap_or(false);
+        if !is_apple { return; }
+        self.queue_sync_window();
+    }
+
+    /// Re-sync the mirror window when its signature changes (pos moved,
+    /// window shrank, or ahead/before counts changed) while an Apple item
+    /// is current.
+    fn maybe_sync_mirror(&mut self) {
+        let is_apple = self.current.as_ref()
+            .map(|c| c.item.source_type == SourceType::AppleMusic)
+            .unwrap_or(false);
+        if !is_apple { return; }
+        let Some(q) = self.queue.as_ref() else { return };
+        let pos = q.pos;
+        let mut before = 0usize;
+        for (_i, it) in q.items.iter().enumerate().take(pos).rev() {
+            if it.source_type != SourceType::AppleMusic { continue; }
+            before += 1;
+            if before >= 10 { break; }
+        }
+        let mut ahead = 0usize;
+        for (_i, it) in q.items.iter().enumerate().skip(pos) {
+            if it.source_type != SourceType::AppleMusic { break; }
+            ahead += 1;
+            if ahead >= 50 { break; }
+        }
+        let key = (pos, ahead, before);
+        if self.mirror_sync_key == Some(key) { return; }
+        let pids = self.mirrored_window_pids();
+        if pids.is_empty() { return; }
+        self.mirror_sync_key = Some(key);
+        let _ = self.players.tx.send(crate::player::Command::QueueSync(pids));
+    }
+
     fn add_to_queue(&mut self) {
         let Some(row) = self.view.get(self.selected).cloned() else { return };
         let Some(item) = self.row_item(&row) else { return };
@@ -472,6 +563,7 @@ impl App {
         }
         self.status = format!("added to queue: {}", item.title);
         self.rebuild_view();
+        self.queue_sync_window_if_current_apple();
     }
 
     fn play_next(&mut self) {
@@ -486,6 +578,7 @@ impl App {
         }
         self.status = format!("playing next: {}", item.title);
         self.rebuild_view();
+        self.queue_sync_window_if_current_apple();
     }
 
     fn queue_remove(&mut self) {
@@ -504,6 +597,7 @@ impl App {
             // view rebuilt below; just clamp selection to valid range
         }
         self.rebuild_view();
+        self.queue_sync_window_if_current_apple();
     }
 
     fn queue_move(&mut self, delta: isize) {
@@ -518,6 +612,7 @@ impl App {
         }
         self.selected = target as usize;
         self.rebuild_view();
+        self.queue_sync_window_if_current_apple();
     }
 
     fn open_prompt_save_queue(&mut self) {
@@ -638,8 +733,24 @@ impl App {
             return;
         }
         self.status = format!("loading {}", item.title);
-        self.record("cmd-load-play", &format!("{} ({})", item.title, item.source_type));
-        let _ = self.players.tx.send(crate::player::Command::LoadAndPlay(item.clone()));
+        if item.source_type == SourceType::AppleMusic {
+            let pids = self.mirrored_window_pids();
+            if !pids.is_empty() {
+                let _ = self.players.tx.send(crate::player::Command::QueueSync(pids));
+                if let Some(q) = self.queue.as_ref() {
+                    let pos = q.pos;
+                    let win = self.mirrored_window();
+                    let before = win.iter().filter(|(i, _)| *i < pos).count();
+                    let ahead = win.iter().filter(|(i, _)| *i >= pos).count();
+                    self.mirror_sync_key = Some((pos, ahead, before));
+                }
+            }
+            let _ = self.players.tx.send(crate::player::Command::LoadInQueue(item.clone()));
+            self.record("cmd-load-in-queue", &format!("{} ({})", item.title, item.source_type));
+        } else {
+            self.record("cmd-load-play", &format!("{} ({})", item.title, item.source_type));
+            let _ = self.players.tx.send(crate::player::Command::LoadAndPlay(item.clone()));
+        }
         self.pending_load = Some(item.clone());
         self.pending_confirm_attempts = 0;
         self.pending_snapshot = false;
@@ -1001,7 +1112,19 @@ impl App {
     fn auto_next(&mut self) {
         let next = self.queue.as_mut().and_then(|q| q.next().cloned());
         match next {
-            Some(item) => { self.play_item(&item); self.sync_selection_to_current(); }
+            Some(item) => {
+                // Spec M3: Music.app advances by itself through the
+                // mirrored window — don't play the track; the AppleState
+                // branch follows it instead.
+                if item.source_type == SourceType::AppleMusic {
+                    let pid = item.music_id.clone().unwrap_or_default();
+                    if !pid.is_empty() && self.mirrored_window_pids().contains(&pid) {
+                        return;
+                    }
+                }
+                self.play_item(&item);
+                self.sync_selection_to_current();
+            }
             None => {
                 let _ = self.players.tx.send(crate::player::Command::Detach);
                 self.clear_current_belief();
@@ -1064,6 +1187,7 @@ impl App {
         if let Some(q) = self.queue.as_mut() {
             q.toggle_shuffle();
             self.status = format!("queue: {}", q.label());
+            self.queue_sync_window_if_current_apple();
         } else {
             self.status = "nothing loaded".to_string();
         }
@@ -1166,6 +1290,31 @@ impl App {
                     && !mid.trim().is_empty()
                     && !persistent_id.eq_ignore_ascii_case(mid)
                 {
+                    // Spec M3: if the new track is in our queue, follow it
+                    // instead of erroring.
+                    let new_id = persistent_id.trim().to_string();
+                    let match_qi = self.queue.as_ref().and_then(|q| {
+                        q.items.iter().position(|it| {
+                            it.music_id.as_deref()
+                                .map(|m| m.trim().eq_ignore_ascii_case(&new_id))
+                                .unwrap_or(false)
+                        })
+                    });
+                    if let Some(qi) = match_qi {
+                        let (item, _) = {
+                            let q = self.queue.as_mut().unwrap();
+                            q.pos = qi;
+                            (q.items[qi].clone(), qi)
+                        };
+                        self.current = Some(CurrentPlay { item: item.clone(), paused, resume_from: None });
+                        self.clock.hard_sync(position, duration);
+                        self.clock.set_running(!paused);
+                        self.sync_selection_to_current();
+                        self.queue_sync_window_if_current_apple();
+                        self.status = format!("playing: {}", item.title);
+                        self.needs_draw = true;
+                        return;
+                    }
                     let title = c.item.title.clone();
                     self.current = None;
                     self.clear_current_belief();
@@ -1266,6 +1415,7 @@ impl App {
         }
         self.poll_player_events();
         self.auto_advance_if_needed();
+        self.maybe_sync_mirror();
     }
 
     /// Handle the deferred play-confirmation after load_and_play.
