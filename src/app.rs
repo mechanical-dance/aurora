@@ -288,12 +288,10 @@ impl App {
             marquee_since: std::time::Instant::now(),
             marquee_key: None,
         };
-        // Load persisted volume/muted (defaults 100/false).
+        // Load persisted volume (default 100). Mute is not persisted —
+        // it starts off each launch.
         if let Some(v) = app.db.get_meta("volume") {
             if let Ok(n) = v.parse::<u8>() { app.volume = n.min(100); }
-        }
-        if let Some(m) = app.db.get_meta("muted") {
-            app.muted = m == "true" || m == "1";
         }
         app.reload_playlists();
         app.rebuild_view();
@@ -1344,7 +1342,6 @@ impl App {
                 self.clock.on_load(position, duration);
                 self.current = Some(CurrentPlay { item: item.clone(), paused, resume_from: None });
                 self.status = format!("playing: {}", item.title);
-                self.apply_volume_on_load();
                 if let Some(pos) = self.pending_seek.take() {
                     let _ = self.players.tx.send(crate::player::Command::Seek(pos));
                     self.clock.hard_sync(pos, duration);
@@ -2951,7 +2948,6 @@ impl App {
 
     pub fn toggle_mute(&mut self) {
         self.muted = !self.muted;
-        let _ = self.db.set_meta("muted", if self.muted { "true" } else { "false" });
         let _ = self.players.tx.send(crate::player::Command::SetMute(self.muted));
         self.needs_draw = true;
     }
@@ -3181,6 +3177,27 @@ mod tests {
 
     fn test_app(db: Db, db_path: std::path::PathBuf, item: MediaItem) -> App {
         App::new(db, vec![item], db_path)
+    }
+
+    #[test]
+    fn apple_confirm_sends_no_volume_mute() {
+        let item = apple_item();
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, item.clone());
+        // Even with mute on, a confirm must not push volume/mute into Music.app.
+        app.muted = true;
+        app.volume = 42;
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.pending_load = Some(item.clone());
+        app.handle_apple_state(2.0, 180.0, "playing".to_string(), false, "5818CD3F0E2640D4".to_string());
+        assert!(app.current.is_some(), "expected a confirmed Apple load");
+        let mut cmds = Vec::new();
+        while let Ok(cmd) = cmd_rx.try_recv() { cmds.push(cmd); }
+        for cmd in cmds {
+            assert!(!matches!(cmd, crate::player::Command::SetVolume(_) | crate::player::Command::SetMute(_)), "confirm sent {:?}; expected no SetVolume/SetMute", cmd);
+        }
     }
 
     #[test]
