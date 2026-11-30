@@ -461,7 +461,7 @@ impl App {
                     return;
                 }
                 if let Some(ref cfg) = self.index_config {
-                    if let Err(e) = self.db.remove_excluded_local(&cfg.1) {
+                    if let Err(e) = self.db.remove_excluded_local(&cfg.0, &cfg.1) {
                         self.record("index", &format!("remove_excluded_local: {}", e));
                     }
                 }
