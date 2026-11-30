@@ -42,12 +42,18 @@ Helper flags:
 | S | shuffle (off by default) |
 | R | cycle repeat (off → all → one) |
 | v | toggle visualizer |
+| y | toggle lyrics |
 | i / I | incremental / full re-index |
 | r | refresh library view |
 | ? | help overlay |
 | : | command palette |
 | w | save queue as a playlist |
 | Q or Ctrl-C | quit |
+
+Media keys — next/previous are handled for local playback (mpv IPC) and
+Apple Music (via Music.app's `aurora queue` mirror). Previous restarts the
+current track from the beginning when it has been playing more than 3
+seconds, otherwise returns to the previous track.
 
 All bindings are configurable in `~/.config/aurora/config.toml` under
 `[keys]` (see below). `aurora --print-config` prints the effective config
@@ -106,6 +112,10 @@ Reload with `r` if the file changes while aurora is running.
   the spec schema: `media_items` / `playlists` / `playlist_items`.
 - **TUI** (`src/app.rs`) — ratatui/crossterm, three-pane layout: library list,
   artwork, details + progress bar.
+- **Lyrics** (`src/lyrics.rs`) — local `.lrc` or embedded tag; Apple Music
+  fetched from the signed-in web-player API (TTML, cached forever in the
+  `lyrics` table; set the `media-user-token` cookie with the
+  `set-apple-token` palette action).
 
 ## Configuration
 
