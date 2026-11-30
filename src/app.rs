@@ -1479,19 +1479,22 @@ impl App {
             }
         }
         if let Some(rx) = self.catalog_rx.as_ref() {
-            while let Ok(msg) = rx.try_recv() {
-                match msg {
-                    CatalogMsg::Status(s) => { self.index_status = s; self.needs_draw = true; }
-                    CatalogMsg::Token(t) => { let _ = self.db.set_meta("amp_token", &t); }
-                    CatalogMsg::AlbumDone { catalog_id, assignments } => {
-                        for (item_id, cid) in &assignments {
-                            let _ = self.db.set_catalog_id(item_id, cid);
+            loop {
+                match rx.try_recv() {
+                    Ok(msg) => match msg {
+                        CatalogMsg::Status(s) => { self.index_status = s; self.needs_draw = true; }
+                        CatalogMsg::Token(t) => { let _ = self.db.set_meta("amp_token", &t); }
+                        CatalogMsg::AlbumDone { catalog_id, assignments } => {
+                            for (item_id, cid) in &assignments {
+                                let _ = self.db.set_catalog_id(item_id, cid);
+                            }
+                            self.index_status = format!("catalog ids: album {}", catalog_id);
                         }
-                        self.index_status = format!("catalog ids: album {}", catalog_id);
-                    }
+                    },
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => { self.catalog_rx = None; break; }
                 }
             }
-            if matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected)) { self.catalog_rx = None; }
         }
         self.poll_player_events();
         // lyrics: drain an in-flight load
