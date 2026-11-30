@@ -874,7 +874,15 @@ impl App {
                         }
                         self.needs_draw = true;
                     }
-                    Err(_) => { /* keep previous art */ }
+                    Err(_) => {
+                        // A failed Apple fetch marks this track as art-less so ensure_art doesn't respawn osascript every frame.
+                        if let Some(ref key) = self.art_key {
+                            if let Some(pid) = key.strip_prefix("apple-pending:") {
+                                self.art_key = Some(format!("apple-none:{pid}"));
+                            }
+                        }
+                        /* keep previous art */
+                    }
                 }
             }
         }
@@ -917,6 +925,8 @@ impl App {
             let cache_file = self.art_cache_dir.join(format!("apple-{pid}.img"));
             if cache_file.exists() {
                 art_path = Some(cache_file);
+            } else if matches!(self.art_key.as_deref(), Some(k) if k == format!("apple-pending:{pid}") || k == format!("apple-none:{pid}")) {
+                return;
             } else if music_is_running() {
                 let pid2 = pid.clone();
                 let cache_file2 = cache_file.clone();

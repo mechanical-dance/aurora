@@ -69,7 +69,8 @@ fn fetch_apple_art(cache_file: &std::path::Path, pid: &str) -> Result<DynamicIma
         std::fs::create_dir_all(parent)
             .with_context(|| format!("creating {}", parent.display()))?;
     }
-    let out_str = cache_file.to_string_lossy().into_owned();
+    let tmp = cache_file.with_extension("tmp");
+    let out_str = tmp.to_string_lossy().into_owned();
     let mut child = std::process::Command::new("osascript")
         .arg("-")
         .arg(pid)
@@ -88,6 +89,7 @@ fn fetch_apple_art(cache_file: &std::path::Path, pid: &str) -> Result<DynamicIma
     if !status.success() {
         anyhow::bail!("osascript exited with {status}");
     }
+    std::fs::rename(&tmp, cache_file)?;
     let img = image::ImageReader::open(cache_file)
         .with_context(|| format!("opening {}", cache_file.display()))?
         .with_guessed_format()
