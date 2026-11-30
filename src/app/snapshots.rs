@@ -121,3 +121,16 @@ fn snap_compact() {
     let s = render(&mut app, 60, 12);
     check("compact", &s);
 }
+
+#[test]
+fn snap_narrow_widths_never_panics() {
+    let its = items();
+    for (w, h) in [(1, 1), (20, 5), (40, 10), (63, 13), (64, 14), (80, 24), (200, 60)] {
+        let mut app = snap_app(its.clone());
+        app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+        app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+        app.clock.on_load(61.0, 185.0);
+        app.clock.set_running(false);
+        let _ = render(&mut app, w, h);
+    }
+}
