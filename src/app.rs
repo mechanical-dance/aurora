@@ -354,6 +354,18 @@ impl App {
                 self.apply_index_batch(items);
             }
             IndexMsg::Done { live_paths, apple_ok, apple_ids } => {
+                if apple_ok {
+                    match indexer::fetch_apple_playlists() {
+                        Ok(plist) => {
+                            let n = plist.len();
+                            match self.db.replace_apple_playlists(&plist) {
+                                Ok(matched) => self.record("apple-playlists-indexed", &format!("{} playlists, {} tracks", n, matched)),
+                                Err(e) => self.record("apple-playlists-failed", &e.to_string()),
+                            }
+                        }
+                        Err(e) => self.record("apple-playlists-failed", &e.to_string()),
+                    }
+                }
                 if let Err(e) = self.db.remove_stale_local(&live_paths) {
                     self.set_error("index", &format!("apply failed: {}", e));
                     self.index_status = format!("index apply failed: {}", e);

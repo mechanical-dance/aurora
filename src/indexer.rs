@@ -177,6 +177,34 @@ fn apple_chunk(start: i64, end: i64) -> Result<Vec<MediaItem>> {
     Ok(parse_apple_output(&out.stdout))
 }
 
+/// Enumerate user playlists (skip special/smart ones) with persistent IDs.
+/// One AppleScript call; tracks are matched to media_items by music_id later.
+pub fn fetch_apple_playlists() -> Result<Vec<crate::db::ApplePlaylistImport>> {
+    let script = "tell application \"Music\"\n  set out to \"\"\n  repeat with p in playlists\n    try\n      set sk to special kind of p\n      if sk is not \"none\" then\n        next\n      end if\n      set pid to persistent id of p\n      set pname to name of p\n      set trackids to \"\"\n      repeat with t in tracks of p\n        try\n          set tid to persistent id of t\n          if tid is not missing value then\n            if trackids is \"\" then\n              set trackids to tid\n            else\n              set trackids to trackids & \",\" & tid\n            end if\n          end if\n        end try\n      end repeat\n      set out to out & pname & \"|||\" & (pid as text) & \"|||\" & trackids & linefeed\n    on error\n      -- skip unsupported playlist\n    end try\n  end repeat\n  return out\nend tell";
+    let out = std::process::Command::new("osascript")
+        .args(["-e", script])
+        .output()?;
+    if !out.status.success() {
+        anyhow::bail!("apple playlists failed: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    let mut result = Vec::new();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let parts: Vec<&str> = line.splitn(3, "|||").collect();
+        if parts.len() < 3 { continue; }
+        let name = parts[0].trim().to_string();
+        let pid = parts[1].trim().to_string();
+        let track_pids: Vec<String> = parts[2]
+            .trim()
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if name.is_empty() || pid.is_empty() { continue; }
+        result.push(crate::db::ApplePlaylistImport { pid, name, track_pids });
+    }
+    Ok(result)
+}
+
 /// Parse osascript output of the chunk script. Duration is a float string;
 /// truncating to an int is fine for display.
 fn parse_apple_output(stdout: &[u8]) -> Vec<MediaItem> {
