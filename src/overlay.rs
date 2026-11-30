@@ -16,6 +16,8 @@ pub enum Overlay {
     Help { scroll: usize },
     /// Command palette state (kept for D1; unused until then).
     Palette { query: String, selected: usize },
+    /// Yes/no confirmation before tearing the app down.
+    Quit,
 }
 
 impl Overlay {
@@ -192,4 +194,35 @@ fn truncate_to_width(s: &str, max_w: usize) -> String {
     }
     out.push('…');
     out
+}
+
+/// Draw the quit confirmation dialog (centered, dim backdrop).
+pub fn draw_quit(f: &mut Frame, area: Rect, app: &App) {
+    let w = area.width.saturating_sub(20).max(30);
+    let h = 7;
+    let x = area.x + area.width.saturating_sub(w) / 2;
+    let y = area.y + area.height.saturating_sub(h) / 3;
+    let box_area = Rect::new(x, y, w, h);
+
+    f.render_widget(Clear, box_area);
+    let block = Block::default()
+        .title(" quit aurora? ")
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(crate::theme::color(app.theme.overlay_border)));
+    f.render_widget(block.clone(), box_area);
+    let inner = block.inner(box_area);
+
+    let msg = Line::from(Span::styled(
+        "Stop the music and quit?",
+        Style::default().fg(crate::theme::color(app.theme.panel_fg)),
+    ));
+    f.render_widget(Paragraph::new(msg), Rect::new(inner.x, inner.y + 1, inner.width, 1));
+
+    let keys = Line::from(vec![
+        Span::styled(" y ", Style::default().fg(crate::theme::color(app.theme.overlay_playing))),
+        Span::styled("yes   ", Style::default().fg(crate::theme::color(app.theme.dim))),
+        Span::styled(" n/esc ", Style::default().fg(crate::theme::color(app.theme.overlay_key))),
+        Span::styled("no", Style::default().fg(crate::theme::color(app.theme.dim))),
+    ]);
+    f.render_widget(Paragraph::new(keys), Rect::new(inner.x, inner.y + 3, inner.width, 1));
 }

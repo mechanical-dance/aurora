@@ -13,6 +13,7 @@ mod nav;
 mod models;
 mod queue;
 mod orchestrator;
+mod session;
 mod player;
 
 use std::time::Duration;
@@ -620,6 +621,7 @@ fn main() -> Result<()> {
         app.status = app.index_status.clone();
     }
 
+    app.restore_session();
     let mut terminal = init_terminal()?;
     app.picker = ratatui_image::picker::Picker::from_query_stdio()
         .unwrap_or_else(|_| ratatui_image::picker::Picker::from_fontsize((8, 16)));

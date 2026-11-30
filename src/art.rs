@@ -41,6 +41,22 @@ const APPLE_ART: &str = r#"on run argv
 
 /// Is Music.app actually running? Used to avoid spawning osascript when it
 /// is not (the osascript call would fail and produce no file).
+/// One-shot fetch of the current Music.app track's persistent ID, or
+/// None when Music.app is absent or the call fails.
+pub fn apple_current_track_pid() -> Option<String> {
+    if !music_is_running() { return None; }
+    let out = std::process::Command::new("osascript")
+        .arg("-l")
+        .arg("JavaScript")
+        .arg("-e")
+        .arg("Application('Music').currentTrack.persistentID()")
+        .output()
+        .ok()?;
+    if !out.status.success() { return None; }
+    let pid = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if pid.is_empty() { None } else { Some(pid) }
+}
+
 pub fn music_is_running() -> bool {
     std::process::Command::new("pgrep")
         .arg("-x")

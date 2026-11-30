@@ -641,6 +641,60 @@ impl App {
     
 
     // R2: write session state to meta (or delete it when nothing is playing).
+    /// Restore the session saved on quit (R3): rebuild the queue from the
+    /// saved ids and either re-attach to Music.app or set the current track
+    /// paused with `resume_from`. Skips silently when the session is missing
+    /// or unparsable or the item is gone from the library.
+    pub fn restore_session(&mut self) {
+        let Some(state) = crate::session::load(&self.db) else { return };
+        let Some(item) = self.items.iter().find(|i| i.id == state.item_id).cloned() else { return };
+
+        let mut queue_ids: Vec<String> = state.queue_ids.iter()
+            .filter(|id| self.items.iter().any(|i| &i.id == *id))
+            .cloned()
+            .collect();
+        if !queue_ids.contains(&item.id) { queue_ids.push(item.id.clone()); }
+        let items: Vec<MediaItem> = queue_ids.iter()
+            .filter_map(|id| self.items.iter().find(|i| &i.id == id).cloned())
+            .collect();
+        if items.is_empty() { return; }
+        let original_ids = state.original_ids.as_ref().map(|v| v.iter()
+            .filter(|id| self.items.iter().any(|i| &i.id == *id))
+            .cloned()
+            .collect::<Vec<String>>());
+        let pos = state.pos.min(items.len().saturating_sub(1));
+        let repeat = match state.repeat.as_str() {
+            "all" => crate::queue::RepeatMode::All,
+            "one" => crate::queue::RepeatMode::One,
+            _ => crate::queue::RepeatMode::Off,
+        };
+        let queue = crate::queue::Queue::from_parts(
+            items, original_ids, pos, state.shuffle, repeat,
+        );
+        self.queue = Some(queue);
+
+        // Keep the selected row pointed at the restored track.
+        self.selected = 0;
+        self.rebuild_view();
+
+        let apple_pid = item.music_id.clone();
+        let reattach = item.source_type == crate::models::SourceType::AppleMusic
+            && crate::art::music_is_running()
+            && apple_pid.as_deref().and_then(|p| crate::art::apple_current_track_pid().map(|cur| cur == p.to_string())).unwrap_or(false);
+
+        if reattach {
+            self.current = Some(CurrentPlay { item: item.clone(), paused: false, resume_from: None });
+            let _ = self.players.tx.send(crate::player::Command::Attach(item.clone()));
+            self.status = "reattached to Music.app".to_string();
+        } else {
+            self.current = Some(CurrentPlay { item: item.clone(), paused: true, resume_from: Some(state.position) });
+            self.clock.hard_sync(state.position, state.duration);
+            self.clock.set_running(false);
+            self.status = "restored — space to resume".to_string();
+        }
+        self.sync_selection_to_current();
+    }
+
     fn save_session(&mut self) {
         match self.current.clone() {
             Some(c) => {
@@ -669,54 +723,6 @@ impl App {
         }
     }
 
-    // R3: restore the session at startup. Skip silently when missing,
-    // unparsable, or the item is no longer in the library.
-    pub fn restore_session(&mut self) {
-        let Some(state) = crate::session::load(&self.db) else { return };
-        let Some(item) = self.items.iter().find(|i| i.id == state.item_id).cloned() else { return };
-        let mut queue_ids: Vec<String> = state.queue_ids.iter()
-            .filter(|id| self.items.iter().any(|i| &i.id == *id))
-            .cloned()
-            .collect();
-        if !queue_ids.contains(&item.id) { queue_ids.push(item.id.clone()); }
-        let items: Vec<MediaItem> = queue_ids.iter()
-            .filter_map(|id| self.items.iter().find(|i| &i.id == id).cloned())
-            .collect();
-        if items.is_empty() { return; }
-        let original_ids = state.original_ids.as_ref().map(|v| {
-            v.iter().filter(|id| self.items.iter().any(|i| &i.id == *id)).cloned().collect()
-        });
-        let pos = state.pos.min(items.len().saturating_sub(1));
-        let repeat = match state.repeat.as_str() {
-            "all" => crate::queue::RepeatMode::All,
-            "one" => crate::queue::RepeatMode::One,
-            _ => crate::queue::RepeatMode::Off,
-        };
-        let queue = crate::queue::Queue::from_parts(items, original_ids, pos, state.shuffle, repeat);
-        self.queue = Some(queue);
-
-        // Apple item with the same track playing: attach, no commands sent.
-        if item.source_type == crate::models::SourceType::AppleMusic {
-            let pid = item.music_id.clone().unwrap_or_default();
-            let running = crate::art::music_is_running();
-            let current_pid = crate::art::apple_current_track_pid();
-            if running && !pid.is_empty() && current_pid.as_deref() == Some(pid.as_str()) {
-                let item_clone = item.clone();
-                self.current = Some(CurrentPlay { item, paused: false, resume_from: None });
-                let _ = self.players.tx.send(crate::player::Command::Attach(item_clone));
-                self.status = "reattached to Music.app".to_string();
-                self.sync_selection_to_current();
-                return;
-            }
-        }
-
-        // Otherwise: paused, resume_from, clock stopped.
-        self.clock.hard_sync(state.position, state.duration);
-        self.clock.set_running(false);
-        self.current = Some(CurrentPlay { item, paused: true, resume_from: Some(state.position) });
-        self.status = "restored — space to resume".to_string();
-        self.sync_selection_to_current();
-    }
 
     /// Keep the selection on the currently playing track (Song row).
     fn sync_selection_to_current(&mut self) {
@@ -1137,6 +1143,7 @@ impl App {
                 Overlay::None => {}
                 Overlay::Help { .. } => overlay::draw_help(f, area, self),
                 Overlay::Palette { .. } => overlay::draw_palette(f, area, self),
+                Overlay::Quit => overlay::draw_quit(f, area, self),
             }
             return;
         }
@@ -1170,6 +1177,7 @@ impl App {
             Overlay::None => {}
             Overlay::Help { .. } => overlay::draw_help(f, area, self),
             Overlay::Palette { .. } => overlay::draw_palette(f, area, self),
+            Overlay::Quit => overlay::draw_quit(f, area, self),
         }
     }
 
@@ -1800,7 +1808,27 @@ impl App {
                 }
             }
             Overlay::None => {}
+            Overlay::Quit => {
+                match key.code {
+                    crossterm::event::KeyCode::Enter
+                    | crossterm::event::KeyCode::Char('y')
+                    | crossterm::event::KeyCode::Char('Y')
+                        => self.confirm_quit(),
+                    _ => { self.overlay = Overlay::None; }
+                }
+            }
         }
+    }
+
+    /// On the quit dialog, "Yes": stop the player and its driver, remove the
+    /// Apple marker, save the session, record the final telemetry line, quit.
+    fn confirm_quit(&mut self) {
+        self.overlay = Overlay::None;
+        let _ = self.players.tx.send(crate::player::Command::Stop);
+        remove_apple_marker();
+        self.save_session();
+        self.record("session-end", "");
+        self.quit = true;
     }
 
     /// Wheel → move through the list. Ignored while an overlay is open.
@@ -1822,9 +1850,27 @@ impl App {
     pub fn handle_key(&mut self, key: crossterm::event::KeyEvent) {
         self.needs_draw = true;
         self.clear_error();
-        match key.code {
-            crossterm::event::KeyCode::Char('c') if key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) => { remove_apple_marker(); self.save_session(); self.quit = true; return; }
-            _ => {}
+
+        // Quit is intercepted before any dialog or search-mode handler.
+        // Ctrl+C always intercepts; the Quit key intercepts unless the user
+        // is typing in the search box (where 'q' is a valid search char).
+        let ctrl_c = key.code == crossterm::event::KeyCode::Char('c')
+            && key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL);
+        let combo = KeyCombo {
+            code: key.code,
+            ctrl: key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL),
+        };
+        let is_quit = ctrl_c
+            || matches!(self.keymap.get(&combo), Some(Action::Quit));
+        if is_quit {
+            if matches!(self.overlay, Overlay::Quit) {
+                // Dialog already open — the dialog handles the key.
+                self.handle_overlay_key(key);
+            } else if ctrl_c || !self.search_mode {
+                // Close any other overlay, then open the quit dialog.
+                self.overlay = Overlay::Quit;
+            }
+            return;
         }
 
         if self.overlay.is_open() {
@@ -1861,7 +1907,7 @@ impl App {
     pub fn dispatch(&mut self, a: Action) {
         self.needs_draw = true;
         match a {
-            Action::Quit => { remove_apple_marker(); self.save_session(); self.quit = true; }
+            Action::Quit => { self.overlay = Overlay::Quit; }
             Action::MoveDown => self.move_selection(1),
             Action::MoveUp => self.move_selection(-1),
             Action::PageDown => self.move_selection_pages(1),
