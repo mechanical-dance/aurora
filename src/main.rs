@@ -16,6 +16,7 @@ mod orchestrator;
 mod session;
 mod player;
 mod lyrics;
+mod trackinfo;
 mod catalog;
 mod picker_cache;
 

@@ -55,7 +55,7 @@ impl App {
                 Overlay::Quit => overlay::draw_quit(f, area, self),
                 Overlay::Prompt { .. } => {}
                 Overlay::Menu { .. } => overlay::draw_menu(f, area, self),
-                Overlay::TrackInfo { .. } => {}
+                Overlay::TrackInfo { .. } => { let p = overlay::draw_track_info(f, area, self); self.info_page = p; }
             }
             self.draw_fade_overlay(f, area);
             return;
@@ -97,7 +97,7 @@ impl App {
             Overlay::Quit => overlay::draw_quit(f, area, self),
             Overlay::Prompt { .. } => {}
             Overlay::Menu { .. } => overlay::draw_menu(f, area, self),
-            Overlay::TrackInfo { .. } => {}
+            Overlay::TrackInfo { .. } => { let p = overlay::draw_track_info(f, area, self); self.info_page = p; }
         }
         self.draw_fade_overlay(f, area);
     }

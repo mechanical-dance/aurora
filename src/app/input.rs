@@ -61,7 +61,7 @@ impl App {
                 }
             }
             Overlay::Menu { .. } => self.handle_menu_key(key),
-            Overlay::TrackInfo { .. } => {}
+            Overlay::TrackInfo { .. } => self.handle_track_info_key(key),
             Overlay::Prompt { label: _, text, on_enter } => {
                 match key.code {
                     crossterm::event::KeyCode::Esc => { self.overlay = Overlay::None; }
@@ -403,6 +403,36 @@ impl App {
         }
         self.collapsed = c;
         let _ = self.db.set_meta("collapsed", &c.to_meta());
+    }
+
+    /// Keys for the track info overlay (M3c): scroll, close.
+    fn handle_track_info_key(&mut self, key: crossterm::event::KeyEvent) {
+        let ti_total = overlay::track_info_lines(self).len();
+        let max_scroll = ti_total.saturating_sub(self.info_page.max(1));
+        let Overlay::TrackInfo { scroll } = &self.overlay else { return };
+        let mut scroll = *scroll;
+        let prev = scroll;
+        match key.code {
+            crossterm::event::KeyCode::Down | crossterm::event::KeyCode::Char('j') => {
+                scroll = (scroll + 1).min(max_scroll);
+            }
+            crossterm::event::KeyCode::Up | crossterm::event::KeyCode::Char('k') => {
+                scroll = scroll.saturating_sub(1);
+            }
+            crossterm::event::KeyCode::PageDown => { scroll = (scroll + 8).min(max_scroll); }
+            crossterm::event::KeyCode::PageUp => { scroll = scroll.saturating_sub(8); }
+            crossterm::event::KeyCode::Esc | crossterm::event::KeyCode::Char('h') | crossterm::event::KeyCode::Left => {
+                self.overlay = Overlay::None;
+                self.track_info = None;
+                self.track_info_rx = None;
+                return;
+            }
+            _ => {}
+        }
+        if scroll != prev {
+            self.overlay = Overlay::TrackInfo { scroll };
+            self.needs_draw = true;
+        }
     }
 
 }

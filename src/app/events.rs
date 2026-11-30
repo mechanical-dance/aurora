@@ -303,6 +303,34 @@ impl App {
             }
         }
         self.poll_player_events();
+        // track info: drain an in-flight load
+        if let Some(rx) = self.track_info_rx.as_ref() {
+            loop {
+                match rx.try_recv() {
+                    Ok(crate::trackinfo::TrackInfoMsg::Props(id, result)) => {
+                        if self.track_info.as_ref().map(|ti| ti.item.id.as_str()) == Some(id.as_str()) {
+                            if let Some(ti) = self.track_info.as_mut() {
+                                ti.props = Some(result);
+                            }
+                            self.needs_draw = true;
+                        }
+                    }
+                    Ok(crate::trackinfo::TrackInfoMsg::Credits(id, result)) => {
+                        if self.track_info.as_ref().map(|ti| ti.item.id.as_str()) == Some(id.as_str()) {
+                            if let Ok(groups) = &result {
+                                self.credits_cache.insert(id.clone(), groups.clone());
+                            }
+                            if let Some(ti) = self.track_info.as_mut() {
+                                ti.credits = Some(result);
+                            }
+                            self.needs_draw = true;
+                        }
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(_) => { self.track_info_rx = None; break; }
+                }
+            }
+        }
         // lyrics: drain an in-flight load
         if let Some(rx) = self.lyrics_rx.as_ref() {
             if let Ok((id, lyrics, status)) = rx.try_recv() {

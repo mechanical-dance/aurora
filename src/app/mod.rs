@@ -108,6 +108,13 @@ impl Panes {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pane { List, Sidebar, Right, Hints }
 
+/// What the track info overlay shows; None fields are still loading.
+pub struct TrackInfo {
+    pub item: MediaItem,
+    pub props: Option<Result<crate::trackinfo::Rows, String>>,
+    pub credits: Option<Result<Vec<crate::trackinfo::CreditGroup>, String>>,
+}
+
 pub struct App {
     pub db: Db,
     /// Path to the SQLite database (reopened by the lyrics thread for TTML cache).
@@ -124,6 +131,13 @@ pub struct App {
     pub frame_h: u16,
     /// Index of the first row rendered by the list (set each draw).
     pub list_start: usize,
+    /// Track info overlay state (M3c). `track_info_rx` drives the background load.
+    pub track_info: Option<TrackInfo>,
+    pub track_info_rx: Option<Receiver<crate::trackinfo::TrackInfoMsg>>,
+    /// Credits already fetched for an item id (Ok results only).
+    pub credits_cache: std::collections::HashMap<String, Vec<crate::trackinfo::CreditGroup>>,
+    /// Page height of the last drawn track info box.
+    pub info_page: usize,
     pub search_mode: bool,
     pub view: Vec<ViewRow>,
     pub selected: usize,
@@ -302,6 +316,10 @@ impl App {
             help_page: 0,
             frame_h: 0,
             list_start: 0,
+            track_info: None,
+            track_info_rx: None,
+            credits_cache: std::collections::HashMap::new(),
+            info_page: 0,
             search_mode: false,
             view: Vec::new(),
             selected: 0,

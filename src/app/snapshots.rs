@@ -407,3 +407,40 @@ fn help_lists_song_menu_and_track_info_groups() {
     assert!(s.contains("song menu"), "help should list the song menu group:\n{s}");
     assert!(s.contains("track info"), "help should list the track info group:\n{s}");
 }
+
+#[test]
+fn track_info_local_no_file() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    let mut item = its[0].clone();
+    item.file_path = None;
+    app.open_track_info(item);
+    assert!(matches!(app.overlay, Overlay::TrackInfo { scroll: 0 }), "track info overlay should be open");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while app.track_info_rx.is_some() && std::time::Instant::now() < deadline {
+        app.poll_messages();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let s = render(&mut app, 100, 30);
+    assert!(s.contains("track info"), "rendered without the track info header:\n{s}");
+    assert!(s.contains("no file"), "rendered without the no-file error:\n{s}");
+}
+
+#[test]
+fn track_info_apple_no_catalog_match() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    let mut item = its[1].clone();
+    item.source_type = SourceType::AppleMusic;
+    item.music_id = None;
+    item.catalog_id = Some(String::new());
+    app.open_track_info(item);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while app.track_info_rx.is_some() && std::time::Instant::now() < deadline {
+        app.poll_messages();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let lines = overlay::track_info_lines(&app);
+    let text: String = lines.iter().map(|(_, v)| v.clone()).collect::<Vec<_>>().join("\n");
+    assert!(text.contains("no apple catalog match"), "lines should report no apple catalog match:\n{text}");
+}

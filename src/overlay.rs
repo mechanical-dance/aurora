@@ -25,7 +25,6 @@ pub enum Overlay {
     /// selection when a submenu is closed.
     Menu { item_id: String, level: MenuLevel, selected: usize, parent_selected: usize },
     /// Track info for one song (M3).
-    #[allow(dead_code)] // constructed by M3c
     TrackInfo { scroll: usize },
 }
 
@@ -460,4 +459,119 @@ pub fn draw_menu(f: &mut Frame, area: Rect, app: &App) {
         )));
     }
     f.render_widget(Paragraph::new(lines), inner);
+}
+
+/// Lines for the track info box, in the `help_lines` convention (key `""` = section header).
+pub fn track_info_lines(app: &App) -> Vec<(String, String)> {
+    let Some(ti) = &app.track_info else { return Vec::new() };
+    let item = &ti.item;
+    let mut out: Vec<(String, String)> = Vec::new();
+    out.push(("".to_string(), item.title.clone()));
+    out.push(("artist".to_string(), item.artist.clone()));
+    out.push(("album".to_string(), item.album.clone()));
+    match &ti.props {
+        None => {
+            let pending = match item.source_type {
+                crate::models::SourceType::Local => "reading tags…",
+                crate::models::SourceType::AppleMusic => "asking music.app…",
+            };
+            out.push(("".to_string(), pending.to_string()));
+        }
+        Some(Ok(rows)) => {
+            for (k, v) in rows {
+                out.push((k.clone(), v.clone()));
+            }
+        }
+        Some(Err(e)) => out.push(("".to_string(), e.clone())),
+    }
+    if item.source_type == crate::models::SourceType::AppleMusic {
+        out.push(("".to_string(), "credits".to_string()));
+        match item.catalog_id.as_deref() {
+            None => out.push(("".to_string(), "matching apple catalog ids…".to_string())),
+            Some("") => out.push(("".to_string(), "no apple catalog match".to_string())),
+            Some(_) => match &ti.credits {
+                None => out.push(("".to_string(), "fetching credits…".to_string())),
+                Some(Ok(groups)) if groups.is_empty() => {
+                    out.push(("".to_string(), "no credits for this song".to_string()));
+                }
+                Some(Err(e)) => out.push(("".to_string(), e.clone())),
+                Some(Ok(groups)) => {
+                    for g in groups {
+                        out.push(("".to_string(), g.title.clone()));
+                        for (name, roles) in &g.credits {
+                            out.push((name.clone(), roles.clone()));
+                        }
+                    }
+                }
+            },
+        }
+    }
+    out
+}
+
+/// Draw the track info box (same shell as the help box, one column).
+/// Returns the page height (stored in `app.info_page` by the draw arm).
+pub fn draw_track_info(f: &mut Frame, area: Rect, app: &App) -> usize {
+    let box_area = Rect::new(
+        area.x + 2,
+        area.y + 1,
+        area.width.saturating_sub(4),
+        area.height.saturating_sub(2),
+    );
+    f.render_widget(Clear, box_area);
+    let block = Block::default()
+        .title(Line::styled(" track info ", Style::default().fg(crate::theme::color(app.theme.section_header))))
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(crate::theme::color(app.theme.overlay_border)));
+    f.render_widget(block.clone(), box_area);
+
+    let inner = Rect::new(
+        box_area.x + 1,
+        box_area.y + 1,
+        box_area.width.saturating_sub(2),
+        box_area.height.saturating_sub(2),
+    );
+    let body_h = inner.height as usize;
+    let lines = track_info_lines(app);
+    let total = lines.len();
+    let mut scroll = 0usize;
+    if let Overlay::TrackInfo { scroll: s } = &app.overlay {
+        scroll = *s;
+    }
+    scroll = scroll.min(total.saturating_sub(body_h));
+
+    let key_w = lines.iter()
+        .filter(|(k, _)| !k.is_empty())
+        .map(|(k, _)| UnicodeWidthStr::width(k.as_str()))
+        .max().unwrap_or(0).min(16);
+
+    let mut col_lines: Vec<Line> = Vec::new();
+    for (keys, desc) in lines.iter().skip(scroll).take(body_h) {
+        if keys.is_empty() {
+            col_lines.push(Line::from(Span::styled(
+                truncate_to_width(&format!("  {}", desc), inner.width as usize),
+                Style::default().fg(crate::theme::color(app.theme.overlay_playing)).add_modifier(ratatui::style::Modifier::BOLD),
+            )));
+        } else {
+            let keys_str = format!("  {:<w$} ", keys, w = key_w);
+            let avail = (inner.width as usize).saturating_sub(UnicodeWidthStr::width(keys_str.as_str()));
+            let desc_trunc = truncate_to_width(desc, avail);
+            col_lines.push(Line::from(vec![
+                Span::styled(keys_str, Style::default().fg(crate::theme::color(app.theme.overlay_key))),
+                Span::styled(desc_trunc, Style::default().fg(crate::theme::color(app.theme.panel_fg))),
+            ]));
+        }
+    }
+    let para = Paragraph::new(col_lines);
+    f.render_widget(para, inner);
+
+    let more = scroll < total.saturating_sub(body_h);
+    let footer_y = box_area.y + box_area.height.saturating_sub(1);
+    let footer_text = if more { "↓ more (j/k) · esc close" } else { "esc close" };
+    let footer = Line::from(Span::styled(
+        truncate_to_width(footer_text, box_area.width as usize),
+        Style::default().fg(crate::theme::color(app.theme.overlay_outline)),
+    ));
+    f.render_widget(Paragraph::new(footer), Rect::new(box_area.x + 1, footer_y, box_area.width.saturating_sub(2), 1));
+    body_h
 }

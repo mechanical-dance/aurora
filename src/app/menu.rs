@@ -178,8 +178,15 @@ impl App {
         }
     }
 
-    /// M3c adds the real track info overlay; until then, a stub.
-    pub(super) fn open_track_info(&mut self, _item: MediaItem) {
-        self.status = "track info (not yet implemented)".to_string();
+    /// Track info overlay for the given item (M3c).
+    pub(super) fn open_track_info(&mut self, item: MediaItem) {
+        let credits = self.credits_cache.get(&item.id).cloned().map(Ok::<_, String>);
+        self.track_info = Some(TrackInfo {
+            item: item.clone(),
+            props: None,
+            credits,
+        });
+        self.track_info_rx = Some(crate::trackinfo::spawn(item, self.db_path.clone()));
+        self.overlay = Overlay::TrackInfo { scroll: 0 };
     }
 }
