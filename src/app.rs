@@ -177,10 +177,10 @@ pub struct App {
     /// How many ticks the current load has been confirmed with without a
     /// matching persistent ID; reset on each new load.
     pending_confirm_attempts: u8,
-    /// Signature of the queue window mirrored into Music.app's
-    /// `aurora queue` playlist (pos, ahead count, before count). Re-sync
-    /// when the signature changes.
-    pub mirror_sync_key: Option<(usize, usize, usize)>,
+    /// Pid list of the queue window last mirrored into Music.app's
+    /// `aurora queue` playlist. Re-sync only when the current item's pid
+    /// is missing or near the window's end, or the window itself changed.
+    pub mirror_sync_key: Option<Vec<String>>,
     /// Locked UI: ignore everything except the lock key and Ctrl+C.
     pub locked: bool,
     /// Last accepted-input instant (drives auto_lock_secs).
@@ -554,14 +554,8 @@ impl App {
     fn queue_sync_window(&mut self) {
         let pids = self.mirrored_window_pids();
         if pids.is_empty() { return; }
+        self.mirror_sync_key = Some(pids.clone());
         let _ = self.players.tx.send(crate::player::Command::QueueSync(pids));
-        if let Some(q) = self.queue.as_ref() {
-            let pos = q.pos;
-            let win = self.mirrored_window();
-            let before = win.iter().filter(|(i, _)| *i < pos).count();
-            let ahead = win.iter().filter(|(i, _)| *i >= pos).count();
-            self.mirror_sync_key = Some((pos, ahead, before));
-        }
     }
 
     /// Queue the mirror sync only when an Apple item is current (spec M3).
@@ -573,33 +567,29 @@ impl App {
         self.queue_sync_window();
     }
 
-    /// Re-sync the mirror window when its signature changes (pos moved,
-    /// window shrank, or ahead/before counts changed) while an Apple item
-    /// is current.
+    /// Re-sync the mirror window only when the current item's pid is no
+    /// longer in the last synced list, or it is within 5 of the window's
+    /// end and the window changed (spec M3).
     fn maybe_sync_mirror(&mut self) {
         let is_apple = self.current.as_ref()
             .map(|c| c.item.source_type == SourceType::AppleMusic)
             .unwrap_or(false);
         if !is_apple { return; }
-        let Some(q) = self.queue.as_ref() else { return };
-        let pos = q.pos;
-        let mut before = 0usize;
-        for (_i, it) in q.items.iter().enumerate().take(pos).rev() {
-            if it.source_type != SourceType::AppleMusic { continue; }
-            before += 1;
-            if before >= 10 { break; }
-        }
-        let mut ahead = 0usize;
-        for (_i, it) in q.items.iter().enumerate().skip(pos) {
-            if it.source_type != SourceType::AppleMusic { break; }
-            ahead += 1;
-            if ahead >= 50 { break; }
-        }
-        let key = (pos, ahead, before);
-        if self.mirror_sync_key == Some(key) { return; }
+        let Some(cur_pid) = self.current.as_ref()
+            .and_then(|c| c.item.music_id.clone())
+            .filter(|p| !p.is_empty())
+        else { return };
         let pids = self.mirrored_window_pids();
         if pids.is_empty() { return; }
-        self.mirror_sync_key = Some(key);
+        let should_sync = match &self.mirror_sync_key {
+            Some(list) => match list.iter().position(|p| p == &cur_pid) {
+                Some(idx) => idx + 5 >= list.len() && pids != *list,
+                None => true,
+            },
+            None => true,
+        };
+        if !should_sync { return; }
+        self.mirror_sync_key = Some(pids.clone());
         let _ = self.players.tx.send(crate::player::Command::QueueSync(pids));
     }
 
@@ -822,14 +812,8 @@ impl App {
         if item.source_type == SourceType::AppleMusic {
             let pids = self.mirrored_window_pids();
             if !pids.is_empty() {
+                self.mirror_sync_key = Some(pids.clone());
                 let _ = self.players.tx.send(crate::player::Command::QueueSync(pids));
-                if let Some(q) = self.queue.as_ref() {
-                    let pos = q.pos;
-                    let win = self.mirrored_window();
-                    let before = win.iter().filter(|(i, _)| *i < pos).count();
-                    let ahead = win.iter().filter(|(i, _)| *i >= pos).count();
-                    self.mirror_sync_key = Some((pos, ahead, before));
-                }
             }
             let _ = self.players.tx.send(crate::player::Command::LoadInQueue(item.clone()));
             self.record("cmd-load-in-queue", &format!("{} ({})", item.title, item.source_type));
@@ -1399,7 +1383,6 @@ impl App {
                         self.clock.hard_sync(position, duration);
                         self.clock.set_running(!paused);
                         self.sync_selection_to_current();
-                        self.queue_sync_window_if_current_apple();
                         self.status = format!("playing: {}", item.title);
                         self.needs_draw = true;
                         return;

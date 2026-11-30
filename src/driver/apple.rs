@@ -133,11 +133,27 @@ while (true) {
           if (!playlist) {
             playlist = Music.make({ new: 'userPlaylist', withProperties: { name: 'aurora queue' } });
           }
-          while (playlist.tracks.length > 0) playlist.tracks[0].delete();
-          for (let i = 0; i < pids.length; i++) {
-            const t = findTrack(String(pids[i]));
-            if (t === null) continue;
-            Music.duplicate(t, { to: playlist });
+          let cur = null;
+          try {
+            if (Music.playerState() !== 'stopped' && Music.currentPlaylist.name() === 'aurora queue')
+              cur = Music.currentTrack.persistentID();
+          } catch (e) {}
+          const at = cur === null ? -1 : pids.indexOf(cur);
+          if (at >= 0) {
+            for (let i = playlist.tracks.length - 1; i >= 0; i--) {
+              const t = playlist.tracks[i];
+              if (t.persistentID() !== cur) t.delete();
+            }
+            for (const pid of pids.slice(at + 1)) {
+              const t = findTrack(String(pid));
+              if (t !== null) Music.duplicate(t, { to: playlist });
+            }
+          } else {
+            while (playlist.tracks.length > 0) playlist.tracks[0].delete();
+            for (const pid of pids) {
+              const t = findTrack(String(pid));
+              if (t !== null) Music.duplicate(t, { to: playlist });
+            }
           }
           try { Music.shuffleEnabled = false; } catch (e) {}
           reply(cmd.id, { count: pids.length });
