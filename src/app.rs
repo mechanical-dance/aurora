@@ -1026,6 +1026,14 @@ impl App {
     }
 
     pub fn prev_item(&mut self) {
+        // Media keys / "previous" behavior: if we're more than 3s into the
+        // track, restart it instead of going back to the previous track.
+        if self.clock.estimated_position() > 3.0 {
+            let dur = self.clock.duration();
+            let _ = self.players.tx.send(crate::player::Command::Seek(0.0));
+            self.clock.hard_sync(0.0, dur);
+            return;
+        }
         if let Some(q) = self.queue.as_mut() {
             if let Some(item) = q.prev() {
                 let item = item.clone();
