@@ -1149,7 +1149,7 @@ impl App {
             )));
         }
         let widget = Paragraph::new(lines)
-            .block(Block::default().borders(Borders::RIGHT).border_style(Style::default().fg(crate::theme::color(self.theme.muted))))
+            .block(Block::default().borders(Borders::RIGHT).border_style(Style::default().fg(crate::theme::color(self.theme.border))))
             .style(Style::default().bg(crate::theme::color(self.theme.panel_bg)));
         f.render_widget(widget, area);
     }
@@ -1250,7 +1250,7 @@ impl App {
         let total = self.items.len();
         let title = truncate_to_width(&format!(" library — {} tracks ", total), area.width.saturating_sub(2));
         let widget = Paragraph::new(lines)
-            .block(Block::default().borders(Borders::ALL).title(title).border_style(Style::default().fg(crate::theme::color(self.theme.muted))));
+            .block(Block::default().borders(Borders::ALL).title(title).border_style(Style::default().fg(crate::theme::color(self.theme.border))));
         f.render_widget(widget, area);
     }
 
@@ -1284,7 +1284,7 @@ impl App {
             let block = Block::default()
                 .borders(Borders::ALL)
                 .title(format!(" art ▸ {} ", art_title))
-                .border_style(Style::default().fg(crate::theme::color(self.theme.muted)));
+                .border_style(Style::default().fg(crate::theme::color(self.theme.border)));
             let inner = block.inner(art_area);
             f.render_widget(block, art_area);
             if let Some(art) = &mut self.art {
@@ -1332,7 +1332,7 @@ impl App {
             }
         }
         let details_widget = Paragraph::new(lines)
-            .block(Block::default().borders(Borders::ALL).title(" details ").border_style(Style::default().fg(crate::theme::color(self.theme.muted))));
+            .block(Block::default().borders(Borders::ALL).title(" details ").border_style(Style::default().fg(crate::theme::color(self.theme.border))));
         f.render_widget(details_widget, rows[1]);
     }
 
@@ -1353,7 +1353,7 @@ impl App {
 
         let outer = Block::default()
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(crate::theme::color(self.theme.muted)));
+            .border_style(Style::default().fg(crate::theme::color(self.theme.border)));
         f.render_widget(outer, area);
 
         let bg = crate::theme::color(self.theme.visualizer_bg);
@@ -1457,7 +1457,7 @@ impl App {
         // bordered outer box; center row carries the block bar and times.
         let outer = Block::default()
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(crate::theme::color(self.theme.muted)));
+            .border_style(Style::default().fg(crate::theme::color(self.theme.border)));
         let inner = outer.inner(area);
         f.render_widget(outer, area);
 
