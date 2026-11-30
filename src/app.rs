@@ -1638,7 +1638,11 @@ impl App {
         if !matches!(c.item.source_type, SourceType::AppleMusic) { return; }
         let paused = c.paused;
         let (dur, pos) = (self.clock.duration(), self.clock.estimated_position());
-        if paused || dur <= 0.0 { return; }
+        if paused {
+            self.apple_end_since = None;
+            return;
+        }
+        if dur <= 0.0 { return; }
         if pos >= dur - 0.4 {
             // Distinguish "stuck at the end" from "at the end": estimated_position
             // is capped at the duration, so track when we first reached the end.
@@ -1667,6 +1671,8 @@ impl App {
             }
             // Avoid double auto-advance: auto_next will reset the clock.
             self.auto_next();
+        } else {
+            self.apple_end_since = None;
         }
     }
 
@@ -3448,6 +3454,33 @@ mod tests {
         let cmds: Vec<_> = cmd_rx.try_iter().collect();
         assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::LoadInQueue(_))),
             "expected LoadInQueue, sent: {:?}", cmds);
+    }
+
+    #[test]
+    fn apple_end_timer_resets_when_leaving_end_zone() {
+        let current = apple_item();
+        let mut next_item = apple_item();
+        next_item.id = "next-id".to_string();
+        next_item.title = "next".to_string();
+        next_item.music_id = Some("NEXT-PID".to_string());
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, current.clone());
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(vec![current.clone(), next_item.clone()], 0));
+        app.current = Some(CurrentPlay { item: current.clone(), paused: false, resume_from: None });
+        app.apple_end_since = Some(std::time::Instant::now() - std::time::Duration::from_secs(5));
+        app.clock.hard_sync(10.0, 180.0);
+        app.auto_advance_if_needed();
+        assert!(app.apple_end_since.is_none(), "expected timer reset outside end zone");
+        let cmds: Vec<_> = cmd_rx.try_iter().collect();
+        assert!(cmds.is_empty(), "expected no commands, sent: {:?}", cmds);
+        app.clock.hard_sync(179.9, 180.0);
+        app.auto_advance_if_needed();
+        let cmds: Vec<_> = cmd_rx.try_iter().collect();
+        assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::QueueSync(_) | crate::player::Command::LoadInQueue(_))),
+            "expected no QueueSync/LoadInQueue (timer restarted, not stuck), sent: {:?}", cmds);
     }
 
     #[test]
