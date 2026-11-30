@@ -28,6 +28,10 @@ pub enum Command {
     /// Attach to a track already playing in Music.app — no commands sent,
     /// just start the watcher. For local items: no-op.
     Attach(MediaItem),
+    /// Set output volume (0–100).
+    SetVolume(u8),
+    /// Mute/unmute output.
+    SetMute(bool),
     Shutdown,
 }
 
@@ -455,6 +459,18 @@ fn run_player_with<A: Driver>(rx: Receiver<Command>, tx: Sender<Event>, mut mpv:
                     watcher_handle = Some(handle);
                 }
                 // Local Attach: no-op per spec.
+            }
+            Command::SetVolume(v) => {
+                if let Some(s) = current_source.clone() {
+                    let r = match s { SourceType::Local => mpv.set_volume(v), SourceType::AppleMusic => apple.set_volume(v) };
+                    if let Err(e) = r { let _ = tx.send(Event::Error { message: e.to_string(), context: "set_volume" }); }
+                }
+            }
+            Command::SetMute(m) => {
+                if let Some(s) = current_source.clone() {
+                    let r = match s { SourceType::Local => mpv.set_mute(m), SourceType::AppleMusic => apple.set_mute(m) };
+                    if let Err(e) = r { let _ = tx.send(Event::Error { message: e.to_string(), context: "set_mute" }); }
+                }
             }
             Command::Detach => {
                 kill_reader!();

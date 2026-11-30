@@ -112,6 +112,14 @@ while (true) {
           reply(cmd.id, { duration: dur });
           break;
         }
+        case 'volume':
+          Music.soundVolume = Number(cmd.v);
+          reply(cmd.id, {});
+          break;
+        case 'mute':
+          Music.mute = Boolean(cmd.m);
+          reply(cmd.id, {});
+          break;
         case 'state': {
           let state = 'unknown';
           try { state = Music.playerState(); } catch (e) {}
@@ -355,5 +363,15 @@ impl Driver for AppleDriver {
 
     fn current_path(&self) -> Option<&std::path::PathBuf> {
         self.last_path.as_ref()
+    }
+
+    fn set_volume(&mut self, v: u8) -> Result<()> {
+        self.call("volume", Some(("v", serde_json::json!(v))))?;
+        Ok(())
+    }
+
+    fn set_mute(&mut self, m: bool) -> Result<()> {
+        self.call("mute", Some(("m", serde_json::json!(m))))?;
+        Ok(())
     }
 }

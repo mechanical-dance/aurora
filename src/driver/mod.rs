@@ -23,4 +23,8 @@ pub trait Driver {
         Ok(if self.is_paused()? { "paused".to_string() } else { "playing".to_string() })
     }
     fn current_path(&self) -> Option<&std::path::PathBuf>;
+    /// Set the output volume (0–100).
+    fn set_volume(&mut self, _v: u8) -> Result<()>;
+    /// Mute/unmute output.
+    fn set_mute(&mut self, _m: bool) -> Result<()>;
 }

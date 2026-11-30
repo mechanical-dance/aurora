@@ -258,6 +258,24 @@ impl Driver for MpvDriver {
     fn is_paused(&mut self) -> Result<bool> { self.get_bool("pause") }
 
     fn current_path(&self) -> Option<&std::path::PathBuf> { self.current_path.as_ref() }
+
+    fn set_volume(&mut self, v: u8) -> Result<()> {
+        self.call(vec![
+            serde_json::json!("set_property"),
+            serde_json::json!("volume"),
+            serde_json::json!(v),
+        ])?;
+        Ok(())
+    }
+
+    fn set_mute(&mut self, m: bool) -> Result<()> {
+        self.call(vec![
+            serde_json::json!("set_property"),
+            serde_json::json!("mute"),
+            serde_json::json!(m),
+        ])?;
+        Ok(())
+    }
 }
 
 impl Drop for MpvDriver {
