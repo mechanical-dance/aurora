@@ -1,8 +1,8 @@
 //! Theme: every hard-coded RGB value in the UI lives here.
 //!
 //! Colors are stored as `(u8, u8, u8)` triples so the whole theme is
-//! deterministic and serializable. `Color` is constructed at the draw
-//! site via `theme.to_color(field)`.
+//! deterministic and serializable. `Color` is constructed at the draw site
+//! via `crate::theme::color(self.theme.FIELD)`.
 
 use ratatui::style::Color;
 
@@ -10,21 +10,43 @@ use ratatui::style::Color;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Theme {
     // Core surfaces + borders
-    pub panel_bg: (u8, u8, u8),   // 22, 22, 28 (panel bg)
-    pub top_bg: (u8, u8, u8),     // 14, 14, 20 (header)
-    pub search_bg: (u8, u8, u8),  // 14, 22, 18 (prompt bar)
+    pub panel_bg: (u8, u8, u8),   // 22, 22, 28
+    pub top_bg: (u8, u8, u8),     // 14, 14, 20
+    pub search_bg: (u8, u8, u8),  // 14, 22, 18
     pub border: (u8, u8, u8),     // 60, 60, 70
 
     // Text
     pub panel_fg: (u8, u8, u8),   // 230, 230, 240
-    pub bright: (u8, u8, u8),     // 200, 220, 255 (white-blue)
-    pub dim: (u8, u8, u8),        // 150, 150, 160 (recurring gray)
-    pub muted: (u8, u8, u8),      // 110, 110, 120 (borders too)
+    pub bright: (u8, u8, u8),     // 200, 220, 255
+    pub dim: (u8, u8, u8),        // 150, 150, 160
+    pub muted: (u8, u8, u8),      // 110, 110, 120
 
     // Accents
     pub accent: (u8, u8, u8),     // 255, 235, 180 (gold)
     pub playing: (u8, u8, u8),    // 80, 230, 160 (green)
     pub error: (u8, u8, u8),      // 255, 150, 150
+
+    // Named extras — restored from the pre-theme values so nothing changes
+    pub title: (u8, u8, u8),           // 140, 200, 255
+    pub section_header: (u8, u8, u8),  // 200, 210, 230
+    pub label_dim: (u8, u8, u8),       // 150, 150, 165
+    pub hover: (u8, u8, u8),           // 80, 200, 255
+    pub outline_dim: (u8, u8, u8),     // 100, 100, 112
+    pub selected_row_bg: (u8, u8, u8), // 80, 170, 255
+    pub white: (u8, u8, u8),           // 255, 255, 255
+    pub paused: (u8, u8, u8),          // 255, 200, 100
+    pub visualizer_bg: (u8, u8, u8),   // 11, 14, 24
+    pub search_hint: (u8, u8, u8),     // 90, 110, 100
+    pub art_bg: (u8, u8, u8),          // 11, 14, 24 (same as visualizer)
+
+    // Overlay (help/palette) extras
+    pub overlay_border: (u8, u8, u8),  // 90, 120, 110
+    pub overlay_key: (u8, u8, u8),     // 200, 220, 200
+    pub overlay_selected: (u8, u8, u8),// 255, 220, 120
+    pub overlay_unselected: (u8, u8, u8), // 180, 190, 180
+    pub overlay_desc: (u8, u8, u8),    // 130, 140, 130
+    pub overlay_playing: (u8, u8, u8), // 90, 220, 160
+    pub overlay_outline: (u8, u8, u8), // 90, 90, 100
 }
 
 impl Default for Theme {
@@ -41,14 +63,32 @@ impl Default for Theme {
             accent: (255, 235, 180),
             playing: (80, 230, 160),
             error: (255, 150, 150),
+            title: (140, 200, 255),
+            section_header: (200, 210, 230),
+            label_dim: (150, 150, 165),
+            hover: (80, 200, 255),
+            outline_dim: (100, 100, 112),
+            selected_row_bg: (80, 170, 255),
+            white: (255, 255, 255),
+            paused: (255, 200, 100),
+            visualizer_bg: (11, 14, 24),
+            search_hint: (90, 110, 100),
+            art_bg: (11, 14, 24),
+            overlay_border: (90, 120, 110),
+            overlay_key: (200, 220, 200),
+            overlay_selected: (255, 220, 120),
+            overlay_unselected: (180, 190, 180),
+            overlay_desc: (130, 140, 130),
+            overlay_playing: (90, 220, 160),
+            overlay_outline: (90, 90, 100),
         }
     }
 }
 
 impl Theme {
-    /// Hex string like "#3c3c46". Used in tests and future TOML loading.
-    pub fn to_hex(&self) -> [(String, String); 11] {
-        [
+    /// "name" → "#rrggbb". Used by `--print-config` and tests.
+    pub fn to_hex(&self) -> Vec<(String, String)> {
+        vec![
             ("panel_bg".into(), hex(self.panel_bg)),
             ("top_bg".into(), hex(self.top_bg)),
             ("search_bg".into(), hex(self.search_bg)),
@@ -60,6 +100,24 @@ impl Theme {
             ("accent".into(), hex(self.accent)),
             ("playing".into(), hex(self.playing)),
             ("error".into(), hex(self.error)),
+            ("title".into(), hex(self.title)),
+            ("section_header".into(), hex(self.section_header)),
+            ("label_dim".into(), hex(self.label_dim)),
+            ("hover".into(), hex(self.hover)),
+            ("outline_dim".into(), hex(self.outline_dim)),
+            ("selected_row_bg".into(), hex(self.selected_row_bg)),
+            ("white".into(), hex(self.white)),
+            ("paused".into(), hex(self.paused)),
+            ("visualizer_bg".into(), hex(self.visualizer_bg)),
+            ("search_hint".into(), hex(self.search_hint)),
+            ("art_bg".into(), hex(self.art_bg)),
+            ("overlay_border".into(), hex(self.overlay_border)),
+            ("overlay_key".into(), hex(self.overlay_key)),
+            ("overlay_selected".into(), hex(self.overlay_selected)),
+            ("overlay_unselected".into(), hex(self.overlay_unselected)),
+            ("overlay_desc".into(), hex(self.overlay_desc)),
+            ("overlay_playing".into(), hex(self.overlay_playing)),
+            ("overlay_outline".into(), hex(self.overlay_outline)),
         ]
     }
 }
@@ -89,6 +147,8 @@ mod tests {
         assert_eq!(t.border, (60, 60, 70));
         assert_eq!(t.playing, (80, 230, 160));
         assert_eq!(t.accent, (255, 235, 180));
+        assert_eq!(t.title, (140, 200, 255));
+        assert_eq!(t.paused, (255, 200, 100));
     }
 
     #[test]
@@ -98,6 +158,22 @@ mod tests {
             assert!(hex.starts_with('#'));
             assert_eq!(hex.len(), 7);
             assert!(hex[1..].chars().all(|c| c.is_ascii_hexdigit()));
+        }
+    }
+
+    #[test]
+    fn to_hex_covers_every_field() {
+        let t = Theme::default();
+        let pairs = t.to_hex();
+        let names: Vec<&str> = pairs.iter().map(|(n, _)| n.as_str()).collect();
+        for f in [
+            "panel_bg","top_bg","search_bg","border","panel_fg","bright","dim","muted",
+            "accent","playing","error","title","section_header","label_dim","hover",
+            "outline_dim","selected_row_bg","white","paused","visualizer_bg","search_hint",
+            "art_bg","overlay_border","overlay_key","overlay_selected","overlay_unselected",
+            "overlay_desc","overlay_playing","overlay_outline",
+        ] {
+            assert!(names.contains(&f), "missing {}", f);
         }
     }
 

@@ -61,7 +61,7 @@ pub fn draw_help(f: &mut Frame, area: Rect, app: &App) {
     let block = Block::default()
         .title(" help ")
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::Rgb(90, 120, 110)));
+        .border_style(Style::default().fg(crate::theme::color(app.theme.overlay_border)));
     f.render_widget(block.clone(), box_area);
 
     let inner = Rect::new(
@@ -86,12 +86,12 @@ pub fn draw_help(f: &mut Frame, area: Rect, app: &App) {
             // Group header
             Line::from(Span::styled(
                 format!("  {}", desc),
-                Style::default().fg(Color::Rgb(90, 220, 160)).add_modifier(ratatui::style::Modifier::BOLD),
+                Style::default().fg(crate::theme::color(app.theme.overlay_playing)).add_modifier(ratatui::style::Modifier::BOLD),
             ))
         } else {
             Line::from(vec![
-                Span::styled(format!("  {:<12}", keys), Style::default().fg(Color::Rgb(200, 220, 200))),
-                Span::styled(desc.clone(), Style::default().fg(Color::Rgb(150, 150, 160))),
+                Span::styled(format!("  {:<12}", keys), Style::default().fg(crate::theme::color(app.theme.overlay_key))),
+                Span::styled(desc.clone(), Style::default().fg(crate::theme::color(app.theme.dim))),
             ])
         };
         let _ = i;
@@ -104,7 +104,7 @@ pub fn draw_help(f: &mut Frame, area: Rect, app: &App) {
     let footer_y = box_area.y + box_area.height.saturating_sub(1);
     let footer = Line::from(Span::styled(
         truncate_to_width("Esc/Enter close · j/k scroll · ctrl+c quit", box_area.width as usize),
-        Style::default().fg(Color::Rgb(90, 90, 100)),
+        Style::default().fg(crate::theme::color(app.theme.overlay_outline)),
     ));
     f.render_widget(Paragraph::new(footer), Rect::new(box_area.x + 1, footer_y, box_area.width.saturating_sub(2), 1));
 }
@@ -149,7 +149,7 @@ pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
 
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::Rgb(90, 120, 110)))
+        .border_style(Style::default().fg(crate::theme::color(app.theme.overlay_border)))
         .title(" :  ");
     f.render_widget(block, box_area);
 
@@ -158,11 +158,11 @@ pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
     for (i, (a, _)) in rows.iter().enumerate() {
         let keys: String = crate::action::key_labels(&app.keymap, *a).join(" ");
         let selected = i == selected;
-        let fg = if selected { Color::Rgb(255, 220, 120) } else { Color::Rgb(180, 190, 180) };
+        let fg = if selected { crate::theme::color(app.theme.overlay_selected) } else { crate::theme::color(app.theme.overlay_unselected) };
         lines.push(Line::from(vec![
             Span::styled(format!("{:<16}", a.name()), Style::default().fg(fg).add_modifier(ratatui::style::Modifier::BOLD)),
-            Span::styled(format!("  {:<22}", a.describe()), Style::default().fg(Color::Rgb(130, 140, 130))),
-            Span::styled(format!("  {}", keys), Style::default().fg(Color::Rgb(90, 110, 100))),
+            Span::styled(format!("  {:<22}", a.describe()), Style::default().fg(crate::theme::color(app.theme.overlay_desc))),
+            Span::styled(format!("  {}", keys), Style::default().fg(crate::theme::color(app.theme.search_hint))),
         ]));
     }
     let inner_h = inner.height as usize;
@@ -179,7 +179,7 @@ pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
     };
     let prompt = Line::from(Span::styled(
         truncate_to_width(&format!(":{}▍", query), inner.width as usize),
-        Style::default().fg(Color::Rgb(200, 230, 200)).add_modifier(ratatui::style::Modifier::BOLD),
+        Style::default().fg(crate::theme::color(app.theme.overlay_key)).add_modifier(ratatui::style::Modifier::BOLD),
     ));
     f.render_widget(Paragraph::new(prompt), Rect::new(inner.x, inner.y + inner.height.saturating_sub(1), inner.width, 1));
 }

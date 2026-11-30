@@ -10,7 +10,7 @@ use ratatui::{
     Frame,
 };
 
-use crate::art::spawn_load;
+use crate::art::{spawn_load, spawn_apple_art, music_is_running};
 use ratatui_image::protocol::StatefulProtocol;
 use crate::db::Db;
 use crate::indexer;
@@ -86,6 +86,7 @@ pub struct App {
     pub art: Option<StatefulProtocol>,
     pub art_rx: Option<Receiver<anyhow::Result<image::DynamicImage>>>,
     pub art_key: Option<String>,
+    pub art_cache_dir: std::path::PathBuf,
     pub picker: ratatui_image::picker::Picker,
     /// Deferred play-confirmation channel: after load_and_play we wait
     /// ~1.5s and only then trust the state Music.app reports.
@@ -164,6 +165,7 @@ impl App {
             art: None,
             art_rx: None,
             art_key: None,
+            art_cache_dir: std::path::PathBuf::new(),
             picker: ratatui_image::picker::Picker::from_fontsize((8, 16)),
             index_rx: None,
             index_status: String::new(),
@@ -861,6 +863,15 @@ impl App {
                 match res {
                     Ok(img) => {
                         self.art = Some(self.picker.new_resize_protocol(img));
+                        // If this was a pending Apple-Music fetch, point
+                        // art_key at the real cache file so ensure_art
+                        // doesn't re-fetch every frame.
+                        if let Some(ref key) = self.art_key {
+                            if let Some(pid) = key.strip_prefix("apple-pending:") {
+                                let cache_file = self.art_cache_dir.join(format!("apple-{pid}.img"));
+                                self.art_key = Some(cache_file.to_string_lossy().into_owned());
+                            }
+                        }
                         self.needs_draw = true;
                     }
                     Err(_) => { /* keep previous art */ }
@@ -891,10 +902,32 @@ impl App {
     // ---------- art pipeline ----------
 
     pub fn ensure_art(&mut self) {
-        let art_path = self.current.as_ref()
-            .and_then(|c| c.item.art_path.clone());
+        let Some(current) = self.current.clone() else {
+            self.art_rx = None;
+            self.art = None;
+            self.art_key = None;
+            return;
+        };
+        let item = current.item.clone();
+        let mut art_path = item.art_path.clone();
+        // No local artwork? Fall back to Apple Music's cached artwork.
+        let pid = if item.source_type == SourceType::AppleMusic { item.music_id.clone() } else { None };
+        if art_path.is_none() && pid.is_some() {
+            let pid = pid.unwrap();
+            let cache_file = self.art_cache_dir.join(format!("apple-{pid}.img"));
+            if cache_file.exists() {
+                art_path = Some(cache_file);
+            } else if music_is_running() {
+                let pid2 = pid.clone();
+                let cache_file2 = cache_file.clone();
+                self.art_rx = Some(spawn_apple_art(cache_file2.clone(), pid2));
+                self.art = None;
+                self.art_key = Some(format!("apple-pending:{pid}"));
+                return;
+            }
+        }
         let key = art_path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "_none_".into());
-        if self.art_key.as_deref() == Some(key.as_str()) { return; }
+        if self.art_key.as_deref() == Some(key.as_str()) && self.art.is_some() { return; }
         self.art_key = Some(key);
         match art_path {
             Some(p) => { self.art_rx = Some(spawn_load(p)); self.art = None; }
@@ -990,16 +1023,16 @@ impl App {
             "search".to_string()
         };
         let mut spans = vec![
-            Span::styled(" aurora", Style::default().fg(Color::Rgb(140, 200, 255)).add_modifier(Modifier::BOLD)),
+            Span::styled(" aurora", Style::default().fg(crate::theme::color(self.theme.title)).add_modifier(Modifier::BOLD)),
             Span::styled(
                 format!("   {} tracks · {} artists · {} albums · {} art", track_count, artist_count, album_count, art_count),
-                Style::default().fg(Color::Rgb(150, 150, 165)),
+                Style::default().fg(crate::theme::color(self.theme.label_dim)),
             ),
             Span::styled(
                 format!("   {}   ", if self.index_status.is_empty() { "—" } else { &self.index_status }),
                 Style::default().fg(crate::theme::color(self.theme.panel_fg)),
             ),
-            Span::styled(section_bit.clone(), Style::default().fg(Color::Rgb(200, 210, 230)).add_modifier(Modifier::BOLD)),
+            Span::styled(section_bit.clone(), Style::default().fg(crate::theme::color(self.theme.section_header)).add_modifier(Modifier::BOLD)),
         ];
         let status_w = status.chars().count();
         let used = spans.iter().map(|sp| sp.content.chars().count()).sum::<usize>() + status_w;
@@ -1009,7 +1042,7 @@ impl App {
         let line = Line::from(spans);
         f.render_widget(
             Paragraph::new(line)
-                .style(Style::default().bg(Color::Rgb(14, 14, 20))),
+                .style(Style::default().bg(crate::theme::color(self.theme.top_bg))),
             area,
         );
     }
@@ -1063,15 +1096,15 @@ impl App {
             let marker = if active { "▶" } else { "·" };
             let text = format!("{}   {}", label, count);
             let style = if active {
-                Style::default().fg(Color::Rgb(230, 230, 240)).add_modifier(Modifier::BOLD)
+                Style::default().fg(crate::theme::color(self.theme.panel_fg)).add_modifier(Modifier::BOLD)
             } else {
                 Style::default().fg(crate::theme::color(self.theme.dim))
             };
             let text_w = truncate_to_width(&text, area.width.saturating_sub(4));
             let marker_style = if active {
-                Style::default().fg(Color::Rgb(80, 200, 255)).add_modifier(Modifier::BOLD)
+                Style::default().fg(crate::theme::color(self.theme.hover)).add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(Color::Rgb(100, 100, 112))
+                Style::default().fg(crate::theme::color(self.theme.outline_dim))
             };
             let mut spans = vec![Span::styled(format!("{} ", marker), marker_style)];
             spans.push(Span::styled(text_w, style));
@@ -1086,7 +1119,7 @@ impl App {
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
                 truncate_to_width(&format!(" queue: {}", q.label()), area.width.saturating_sub(2)),
-                Style::default().fg(Color::Rgb(80, 200, 255)),
+                Style::default().fg(crate::theme::color(self.theme.hover)),
             )));
         }
         if let Some(drill) = &self.nav.drill {
@@ -1096,7 +1129,7 @@ impl App {
                 Style::default().fg(crate::theme::color(self.theme.dim)),
             )));
             let label = match drill { Drill::Artist(a) => a.as_str(), Drill::Album(a) => a.as_str() };
-            lines.push(Line::from(Span::styled(truncate_to_width(label, area.width.saturating_sub(2)), Style::default().fg(Color::Rgb(200, 220, 255)))));
+            lines.push(Line::from(Span::styled(truncate_to_width(label, area.width.saturating_sub(2)), Style::default().fg(crate::theme::color(self.theme.bright)))));
         }
         if !self.nav.search.is_empty() {
             lines.push(Line::from(""));
@@ -1107,7 +1140,7 @@ impl App {
         }
         let widget = Paragraph::new(lines)
             .block(Block::default().borders(Borders::RIGHT).border_style(Style::default().fg(crate::theme::color(self.theme.muted))))
-            .style(Style::default().bg(Color::Rgb(22, 22, 28)));
+            .style(Style::default().bg(crate::theme::color(self.theme.panel_bg)));
         f.render_widget(widget, area);
     }
 
@@ -1153,7 +1186,7 @@ impl App {
                 ),
                 RowKind::Artist | RowKind::Album => (
                     format!("  {}  {}", truncate_chars(&row.label, 30), row.detail),
-                    Style::default().fg(Color::Rgb(200, 220, 255)),
+                    Style::default().fg(crate::theme::color(self.theme.bright)),
                 ),
                 RowKind::Song => {
                     let marker = if playing { "▶" } else { " " };
@@ -1185,7 +1218,7 @@ impl App {
                 }
             };
             let style = if is_selected && row.kind != RowKind::Header {
-                Style::default().fg(Color::Black).bg(Color::Rgb(80, 170, 255)).add_modifier(Modifier::BOLD)
+                Style::default().fg(Color::Black).bg(crate::theme::color(self.theme.selected_row_bg)).add_modifier(Modifier::BOLD)
             } else {
                 style
             };
@@ -1263,7 +1296,7 @@ impl App {
             lines.push(Line::default());
             lines.push(Line::from(Span::styled(
                 truncate_to_width(if cur.paused { "state: paused" } else { "state: playing" }, details_w),
-                Style::default().add_modifier(Modifier::BOLD).fg(Color::Rgb(255, 255, 255)),
+                Style::default().add_modifier(Modifier::BOLD).fg(crate::theme::color(self.theme.white)),
             )));
         } else {
             lines.push(Line::from(Span::styled(truncate_to_width("Nothing loaded.", details_w), Style::default().fg(crate::theme::color(self.theme.dim)).add_modifier(Modifier::BOLD))));
@@ -1271,7 +1304,7 @@ impl App {
             if !self.index_status.is_empty() {
                 lines.push(Line::from(Span::styled(truncate_to_width(&format!("indexing: {}", self.index_status), details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
             } else if let Some(err) = &self.error {
-                lines.push(Line::from(Span::styled(truncate_to_width(err, details_w), Style::default().fg(Color::Rgb(255, 150, 150)).add_modifier(Modifier::BOLD))));
+                lines.push(Line::from(Span::styled(truncate_to_width(err, details_w), Style::default().fg(crate::theme::color(self.theme.error)).add_modifier(Modifier::BOLD))));
             } else if !self.status.is_empty() {
                 lines.push(Line::from(Span::styled(truncate_to_width(&self.status, details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
             }
@@ -1301,7 +1334,7 @@ impl App {
             .border_style(Style::default().fg(crate::theme::color(self.theme.muted)));
         f.render_widget(outer, area);
 
-        let bg = Color::Rgb(11, 14, 24);
+        let bg = crate::theme::color(self.theme.visualizer_bg);
         let inner = Rect {
             x: area.x + 1,
             y: area.y + 1,
@@ -1446,7 +1479,7 @@ impl App {
                 Style::default().fg(crate::theme::color(self.theme.playing)),
             ));
             f.render_widget(
-                Paragraph::new(prompt).style(Style::default().bg(Color::Rgb(14, 22, 18))),
+                Paragraph::new(prompt).style(Style::default().bg(crate::theme::color(self.theme.search_bg))),
                 area,
             );
             return;
@@ -1488,7 +1521,7 @@ impl App {
             }
         }
         let hints = Line::from(vec![
-            Span::styled("/ ", Style::default().fg(Color::Rgb(90, 110, 100))),
+            Span::styled("/ ", Style::default().fg(crate::theme::color(self.theme.search_hint))),
             Span::styled(
                 truncate_to_width(&parts.join(" · "), area.width.saturating_sub(2)),
                 Style::default().fg(crate::theme::color(self.theme.dim)),
