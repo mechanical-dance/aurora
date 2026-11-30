@@ -77,6 +77,8 @@ Reload with `r` if the file changes while aurora is running.
 
 ## Architecture
 
+Before committing: `scripts/check.sh` (build, clippy `-D warnings`, tests).
+
 - **Driver-Based Orchestrator** — `src/driver/`. `Driver` is the single
   abstraction. `apple.rs` drives Music.app via `osascript`; `local.rs` spawns
   mpv headless (`--idle=yes`) with `--input-ipc-server` and speaks
