@@ -111,8 +111,16 @@ Reload with `r` if the file changes while aurora is running.
   toggles to the artwork.
 - **Data layer** (`src/db.rs`) — SQLite (bundled, no external dependency) with
   the spec schema: `media_items` / `playlists` / `playlist_items`.
-- **TUI** (`src/app.rs`) — ratatui/crossterm, three-pane layout: library list,
+- **TUI** (`src/app/`) — ratatui/crossterm, three-pane layout: library list,
   artwork, details + progress bar.
+  - `mod.rs` (App state)
+  - `draw.rs` + `visualizer.rs` (rendering)
+  - `input.rs` (keys, mouse, dispatch)
+  - `playback.rs` + `events.rs` (player commands and events)
+  - `queue_ops.rs`
+  - `index.rs`
+  - `media.rs` (art, lyrics, kitty)
+  - `util.rs`
 - **Lyrics** (`src/lyrics.rs`) — local `.lrc` or embedded tag; Apple Music
   fetched from the signed-in web-player API (TTML, cached forever in the
   `lyrics` table; set the `media-user-token` cookie with the
