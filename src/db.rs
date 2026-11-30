@@ -227,7 +227,7 @@ impl Db {
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
              ON CONFLICT(id) DO UPDATE SET title=excluded.title, artist=excluded.artist,
                album=excluded.album, duration_secs=excluded.duration_secs,
-               file_path=excluded.file_path, art_path=excluded.art_path, music_id=excluded.music_id,
+               file_path=excluded.file_path, art_path=COALESCE(excluded.art_path, media_items.art_path), music_id=excluded.music_id,
                mtime=excluded.mtime, size=excluded.size",
             params![
                 item.id, item.title, item.artist, item.album, item.duration_secs,
@@ -619,6 +619,29 @@ mod tests {
         let b = MediaItem::new("t".into(), "a".into(), "al".into(), 1, SourceType::Local, Some(path));
         db.upsert_media(&b).unwrap();
         assert_eq!(db.count().unwrap(), 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn upsert_without_art_path_keeps_existing() {
+        let (mut db, dir) = tmp_db();
+        let mut a = MediaItem::new("t".into(), "a".into(), "al".into(), 1, SourceType::Local, None);
+        a.art_path = Some(PathBuf::from("/tmp/a.jpg"));
+        let id = a.id.clone();
+        db.upsert_media(&a).unwrap();
+        let mut b = MediaItem::new("t".into(), "a".into(), "al".into(), 1, SourceType::Local, None);
+        b.art_path = None;
+        assert_eq!(b.id, id);
+        db.upsert_media(&b).unwrap();
+        let rows = db.list("").unwrap();
+        let row = rows.iter().find(|i| i.id == id).unwrap();
+        assert_eq!(row.art_path, Some(PathBuf::from("/tmp/a.jpg")));
+        let mut c = MediaItem::new("t".into(), "a".into(), "al".into(), 1, SourceType::Local, None);
+        c.art_path = Some(PathBuf::from("/tmp/b.jpg"));
+        db.upsert_media(&c).unwrap();
+        let rows = db.list("").unwrap();
+        let row = rows.iter().find(|i| i.id == id).unwrap();
+        assert_eq!(row.art_path, Some(PathBuf::from("/tmp/b.jpg")));
         std::fs::remove_dir_all(&dir).ok();
     }
 
