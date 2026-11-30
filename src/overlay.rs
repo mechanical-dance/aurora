@@ -37,7 +37,6 @@ impl Overlay {
     }
 }
 
-/// Build the help lines grouped by [`Action::group`].
 /// Mode keys shown in the help overlay as extra groups.
 const MODE_KEYS: &[(&str, &[(&str, &str)])] = &[
     ("search box", &[("enter /", "keep the search"), ("esc", "clear the search"), ("backspace", "delete a character")]),
@@ -47,6 +46,7 @@ const MODE_KEYS: &[(&str, &[(&str, &str)])] = &[
     ("help", &[("j k up down", "scroll"), ("pageup pagedown", "scroll a page"), ("esc ?", "close")]),
 ];
 
+/// Build the help lines grouped by [`Action::group`].
 pub fn help_lines(app: &App) -> Vec<(String, String)> {
     let mut groups: Vec<(&'static str, Vec<(String, String)>)> = Vec::new();
     for a in crate::action::ALL {
@@ -82,7 +82,7 @@ pub fn help_lines(app: &App) -> Vec<(String, String)> {
     out
 }
 
-/// Draw the help overlay (centered 80% × 80%, dim backdrop).
+/// Draw the help overlay (the whole screen minus a 2-column / 1-row margin, laid out in columns). Returns the page size in lines, which input uses to clamp scrolling.
 pub fn draw_help(f: &mut Frame, area: Rect, app: &App) -> usize {
     let box_area = Rect::new(
         area.x + 2,
