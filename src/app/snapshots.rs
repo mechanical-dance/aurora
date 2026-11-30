@@ -134,3 +134,20 @@ fn snap_narrow_widths_never_panics() {
         let _ = render(&mut app, w, h);
     }
 }
+
+#[test]
+fn now_playing_title_marquee_scrolls() {
+    let long = MediaItem::new(
+        "A Very Long Song Title That Cannot Fit In The Details Width At 100".to_string(),
+        "Ada Artist".to_string(),
+        "First Album".to_string(),
+        185, SourceType::Local, None,
+    );
+    let mut app = snap_app(vec![long.clone()]);
+    app.queue = Some(crate::queue::Queue::new(vec![long.clone()], 0));
+    app.current = Some(CurrentPlay { item: long.clone(), paused: false, resume_from: None });
+    let first = render(&mut app, 100, 30);
+    app.marquee_since = std::time::Instant::now() - std::time::Duration::from_secs(5);
+    let second = render(&mut app, 100, 30);
+    assert_ne!(first, second, "details title should differ after the hold time");
+}

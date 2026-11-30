@@ -473,9 +473,13 @@ impl App {
         // --- details ---
         let mut lines: Vec<Line> = Vec::new();
         let details_w = rows[1].width.saturating_sub(2);
+        let mut title_scrolling = false;
         if let Some(cur) = &self.current {
             let i = &cur.item;
-            lines.push(Line::from(Span::styled(truncate_to_width(&i.title, details_w), Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD))));
+            let (title, scrolling) = self.marquee_title(&i.title, details_w);
+            title_scrolling = scrolling;
+            let title = truncate_to_width(&title, details_w);
+            lines.push(Line::from(Span::styled(title, Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD))));
             lines.push(Line::from(Span::styled(truncate_to_width(&i.artist, details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
             lines.push(Line::from(Span::styled(truncate_to_width(&format!("{} · {}", i.album, source_label(i.source_type.clone())), details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
             lines.push(Line::default());
@@ -505,6 +509,7 @@ impl App {
                 lines.push(Line::from(Span::styled(truncate_to_width(&self.status, details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
             }
         }
+        if title_scrolling { self.needs_draw = true; }
         let details_widget = Paragraph::new(lines)
             .block(Block::default().borders(Borders::ALL).title(" details ").border_style(Style::default().fg(crate::theme::color(self.theme.border))));
         f.render_widget(details_widget, rows[1]);
