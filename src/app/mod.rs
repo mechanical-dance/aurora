@@ -117,6 +117,8 @@ pub struct App {
     pub nav: Nav,
     /// Which panels are collapsed (persisted in meta `collapsed`).
     pub collapsed: Collapsed,
+    /// Current help page size (lines per page); input clamps scroll against it.
+    pub help_page: usize,
     pub search_mode: bool,
     pub view: Vec<ViewRow>,
     pub selected: usize,
@@ -292,6 +294,7 @@ impl App {
             items,
             nav: Nav::default(),
             collapsed: Collapsed::default(),
+            help_page: 0,
             search_mode: false,
             view: Vec::new(),
             selected: 0,

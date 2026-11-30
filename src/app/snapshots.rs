@@ -198,3 +198,40 @@ fn fade_overlay_renders_over_the_list() {
     assert!(s.contains("vol"), "overlay text should render over the list:\n{s}");
     assert!(app.fade_overlay.is_some(), "overlay should still be active");
 }
+
+#[test]
+fn snap_visualizer_half_blocks() {
+    let app = snap_app(items());
+    let mut term = Terminal::new(TestBackend::new(30, 12)).unwrap();
+    term.draw(|f| app.draw_visualizer(f, f.area(), true)).unwrap();
+    let buf = term.backend().buffer().clone();
+    let mut halves = 0;
+    let mut bars = 0;
+    for row in buf.content().chunks(30) {
+        for cell in row {
+            let s = cell.symbol();
+            if s.contains('▀') || s.contains('▄') { halves += 1; }
+            if s.contains('█') { bars += 1; }
+        }
+    }
+    assert!(halves > 0, "expected half-block cells in the buffer");
+    assert_eq!(bars, 0, "expected no █ cells in the buffer");
+}
+
+#[test]
+fn help_shows_more_indicator_at_100x30() {
+    let mut app = snap_app(items());
+    app.overlay = Overlay::Help { scroll: 0 };
+    let s = render(&mut app, 100, 30);
+    assert!(s.contains("↓ more (j/k)"), "small help should show the more indicator:\n{s}");
+}
+
+#[test]
+fn help_shows_everything_at_200x60() {
+    let mut app = snap_app(items());
+    app.overlay = Overlay::Help { scroll: 0 };
+    let s = render(&mut app, 200, 60);
+    assert!(s.contains("quit dialog"), "large help should show the quit dialog group:\n{s}");
+    assert!(s.contains(": set-apple-token"), "large help should show the palette-only action:\n{s}");
+    assert!(!s.contains("↓ more"), "large help should not show the more indicator:\n{s}");
+}

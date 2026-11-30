@@ -48,7 +48,7 @@ impl App {
             self.kitty_want = None;
             match self.overlay {
                 Overlay::None => {}
-                Overlay::Help { .. } => overlay::draw_help(f, area, self),
+                Overlay::Help { .. } => { let p = overlay::draw_help(f, area, self); self.help_page = p; }
                 Overlay::Palette { .. } => overlay::draw_palette(f, area, self),
                 Overlay::Quit => overlay::draw_quit(f, area, self),
                 Overlay::Prompt { .. } => {}
@@ -88,7 +88,7 @@ impl App {
         // Overlay above everything (help/palette/prompt/quit).
         match self.overlay {
             Overlay::None => {}
-            Overlay::Help { .. } => overlay::draw_help(f, area, self),
+            Overlay::Help { .. } => { let p = overlay::draw_help(f, area, self); self.help_page = p; }
             Overlay::Palette { .. } => overlay::draw_palette(f, area, self),
             Overlay::Quit => overlay::draw_quit(f, area, self),
             Overlay::Prompt { .. } => {}

@@ -11,16 +11,17 @@ impl App {
         } else { String::new() };
         let rows = if is_palette { overlay::palette_matches(self, &query, 10) } else { Vec::new() };
         let total = if is_help { overlay::help_lines(self).len() } else { 0usize };
+        let max_scroll = total.saturating_sub(self.help_page.max(1));
         match &mut self.overlay {
             Overlay::Help { scroll } => {
                 match key.code {
                     crossterm::event::KeyCode::Down | crossterm::event::KeyCode::Char('j') => {
-                        *scroll = (*scroll + 1).min(total.saturating_sub(1));
+                        *scroll = (*scroll + 1).min(max_scroll);
                     }
                     crossterm::event::KeyCode::Up | crossterm::event::KeyCode::Char('k') => {
                         *scroll = scroll.saturating_sub(1);
                     }
-                    crossterm::event::KeyCode::PageDown => { *scroll = (*scroll + 8).min(total.saturating_sub(1)); }
+                    crossterm::event::KeyCode::PageDown => { *scroll = (*scroll + 8).min(max_scroll); }
                     crossterm::event::KeyCode::PageUp => { *scroll = scroll.saturating_sub(8); }
                     crossterm::event::KeyCode::Esc | crossterm::event::KeyCode::Char('?') | crossterm::event::KeyCode::Char('q') => {
                         self.overlay = Overlay::None;

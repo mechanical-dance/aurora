@@ -8,6 +8,7 @@ use ratatui::{
 };
 
 use crate::action::Action;
+use unicode_width::UnicodeWidthStr;
 use crate::app::App;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +38,15 @@ impl Overlay {
 }
 
 /// Build the help lines grouped by [`Action::group`].
+/// Mode keys shown in the help overlay as extra groups.
+const MODE_KEYS: &[(&str, &[(&str, &str)])] = &[
+    ("search box", &[("enter /", "keep the search"), ("esc", "clear the search"), ("backspace", "delete a character")]),
+    ("palette", &[("type", "filter actions"), ("up down", "select"), ("enter", "run"), ("esc", "close")]),
+    ("text prompt", &[("enter", "save"), ("esc", "cancel"), ("backspace", "delete a character")]),
+    ("quit dialog", &[("y enter", "quit"), ("other keys", "stay")]),
+    ("help", &[("j k up down", "scroll"), ("pageup pagedown", "scroll a page"), ("esc ?", "close")]),
+];
+
 pub fn help_lines(app: &App) -> Vec<(String, String)> {
     let mut groups: Vec<(&'static str, Vec<(String, String)>)> = Vec::new();
     for a in crate::action::ALL {
@@ -63,16 +73,23 @@ pub fn help_lines(app: &App) -> Vec<(String, String)> {
         actions.sort_by(|a, b| a.1.cmp(&b.1));
         out.extend(actions);
     }
+    for (name, mode_rows) in MODE_KEYS {
+        out.push(("".to_string(), name.to_string()));
+        for (k, d) in *mode_rows {
+            out.push((k.to_string(), d.to_string()));
+        }
+    }
     out
 }
 
 /// Draw the help overlay (centered 80% × 80%, dim backdrop).
-pub fn draw_help(f: &mut Frame, area: Rect, app: &App) {
-    let x = area.x + area.width / 10;
-    let y = area.y + area.height / 10;
-    let w = area.width * 8 / 10;
-    let h = area.height * 8 / 10;
-    let box_area = Rect::new(x, y, w.max(20), h.max(10));
+pub fn draw_help(f: &mut Frame, area: Rect, app: &App) -> usize {
+    let box_area = Rect::new(
+        area.x + 2,
+        area.y + 1,
+        area.width.saturating_sub(4),
+        area.height.saturating_sub(2),
+    );
 
     f.render_widget(Clear, box_area);
     let block = Block::default()
@@ -91,39 +108,65 @@ pub fn draw_help(f: &mut Frame, area: Rect, app: &App) {
     let lines = help_lines(app);
     let total = lines.len();
 
+    let key_w = lines.iter()
+        .filter(|(k, _)| !k.is_empty() && !k.starts_with(':'))
+        .map(|(k, _)| UnicodeWidthStr::width(k.as_str()))
+        .max().unwrap_or(0).min(18);
+    let ncols = (inner.width as usize / 44).max(1);
+    let col_w = (inner.width as usize / ncols).max(1);
+    let page = ncols * body_h;
+
     let mut scroll = 0usize;
     if let Overlay::Help { scroll: s } = &app.overlay {
         scroll = *s;
     }
-    scroll = scroll.min(total.saturating_sub(body_h));
+    scroll = scroll.min(total.saturating_sub(page));
 
-    let mut rendered: Vec<Line> = Vec::new();
-    for (i, (keys, desc)) in lines.iter().enumerate().skip(scroll).take(body_h) {
-        let line = if keys.is_empty() {
-            // Group header
-            Line::from(Span::styled(
-                format!("  {}", desc),
-                Style::default().fg(crate::theme::color(app.theme.overlay_playing)).add_modifier(ratatui::style::Modifier::BOLD),
-            ))
+    for n in 0..ncols {
+        let start = scroll + n * body_h;
+        if start >= total { break; }
+        let col_x = inner.x + (n * col_w) as u16;
+        if col_x >= inner.x + inner.width { break; }
+        let col_width = if n + 1 >= ncols {
+            inner.width.saturating_sub((n * col_w) as u16)
         } else {
-            Line::from(vec![
-                Span::styled(format!("  {:<18}", keys), Style::default().fg(crate::theme::color(app.theme.overlay_key))),
-                Span::styled(desc.clone(), Style::default().fg(crate::theme::color(app.theme.dim))),
-            ])
+            col_w as u16
         };
-        let _ = i;
-        rendered.push(line);
+        let mut col_lines: Vec<Line> = Vec::new();
+        for (keys, desc) in lines.iter().enumerate().skip(start).take(body_h).map(|(_, item)| item) {
+            if keys.is_empty() {
+                col_lines.push(Line::from(Span::styled(
+                    truncate_to_width(&format!("  {}", desc), col_width as usize),
+                    Style::default().fg(crate::theme::color(app.theme.overlay_playing)).add_modifier(ratatui::style::Modifier::BOLD),
+                )));
+            } else {
+                let keys_str = format!("  {:<w$} ", keys, w = key_w);
+                let avail = col_width.saturating_sub(UnicodeWidthStr::width(keys_str.as_str()) as u16) as usize;
+                let desc_trunc = truncate_to_width(desc, avail);
+                col_lines.push(Line::from(vec![
+                    Span::styled(keys_str, Style::default().fg(crate::theme::color(app.theme.overlay_key))),
+                    Span::styled(desc_trunc, Style::default().fg(crate::theme::color(app.theme.dim))),
+                ]));
+            }
+        }
+        let para = Paragraph::new(col_lines);
+        f.render_widget(para, Rect::new(col_x, inner.y, col_width, body_h as u16));
     }
-    let para = Paragraph::new(rendered);
-    f.render_widget(para, inner);
 
     // Footer
+    let more = scroll < total.saturating_sub(page);
     let footer_y = box_area.y + box_area.height.saturating_sub(1);
+    let footer_text = if more {
+        "↓ more (j/k) · esc close"
+    } else {
+        "esc close"
+    };
     let footer = Line::from(Span::styled(
-        truncate_to_width("esc close · j/k scroll", box_area.width as usize),
+        truncate_to_width(footer_text, box_area.width as usize),
         Style::default().fg(crate::theme::color(app.theme.overlay_outline)),
     ));
     f.render_widget(Paragraph::new(footer), Rect::new(box_area.x + 1, footer_y, box_area.width.saturating_sub(2), 1));
+    page
 }
 
 /// Match actions against a query using the E1 fuzzy helper.
@@ -203,7 +246,6 @@ pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
 
 /// Truncate to display width.
 fn truncate_to_width(s: &str, max_w: usize) -> String {
-    use unicode_width::UnicodeWidthStr;
     if UnicodeWidthStr::width(s) <= max_w { return s.to_string(); }
     let mut out = String::new();
     let mut w = 0;

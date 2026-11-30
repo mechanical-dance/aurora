@@ -1,5 +1,6 @@
 //! Visualizer: animated ribbons in the art pane.
 use super::*;
+use std::collections::HashSet;
 
 impl App {
     /// Animated aurora ribbons in the art pane: a living gradient sweep with
@@ -16,78 +17,95 @@ impl App {
         };
         let dim: f64 = if playing { 1.0 } else { 0.45 };
 
-        let bg = crate::theme::bg(self.theme.visualizer_bg);
+        let bg_opt = self.theme.visualizer_bg;
         let inner = area;
         f.render_widget(ratatui::widgets::Clear, inner);
 
-        let stars: Vec<(usize, usize, u64)> = {
-            let mut v = Vec::new();
-            let n = (cols * rows / 6).max(1);
+        let prows = rows * 2;
+        let stars: HashSet<(usize, usize)> = {
+            let mut v = HashSet::new();
+            let n = (cols * prows / 12).max(1);
             for i in 0..n as u64 {
                 let seed = i.wrapping_mul(2_654_435_761).wrapping_add(123_456_789);
                 let xx = (seed % cols as u64) as usize;
-                let yy = ((seed / 7) % rows as u64) as usize;
-                v.push((xx, yy, seed));
+                let yy = ((seed / 7) % prows as u64) as usize;
+                v.insert((xx, yy));
             }
             v
         };
+
+        let rgb = |c: (u8, u8, u8)| Color::Rgb(c.0, c.1, c.2);
+        let bg = bg_opt.map(|(r, g, b)| Color::Rgb(r, g, b));
 
         let mut lines: Vec<Line> = Vec::new();
         for y in 0..rows {
             let mut spans: Vec<Span> = Vec::with_capacity(cols);
             for x in 0..cols {
-                let mut r = 0u8; let mut g = 0u8; let mut b = 0u8;
-                let mut bg_override = bg;
-
-                for &(sx, sy, _seed) in stars.iter() {
-                    if sx == x && sy == y {
-                        let tw = (t * 0.7 + x as f64 * 0.3 + y as f64 * 0.15).sin().abs();
-                        let bright = (35.0 + tw * 75.0) * dim;
-                        r = bright.min(255.0) as u8;
-                        g = (bright * 1.1).min(255.0) as u8;
-                        b = (bright * 1.4).min(255.0) as u8;
-                        break;
-                    }
-                }
-
-                // aurora ribbons: 3 bands
-                let mut intensity = 0.0f64;
-                let mut rr = 0.0f64; let mut gg = 0.0f64; let mut bb = 0.0f64;
-                for band in 0..3i32 {
-                    let phase = t * (0.5 + band as f64 * 0.33) + band as f64 * 1.7;
-                    let amp = rows as f64 * (0.18 + band as f64 * 0.12);
-                    let freq = 0.16 + band as f64 * 0.05;
-                    let center = rows as f64 / 2.0 + (band as f64 - 1.0) * 2.0;
-                    let wave = center - amp * (x as f64 * freq + phase).sin();
-                    let d = (y as f64 - wave).abs();
-                    let sigma = 1.6 + band as f64 * 0.8;
-                    let i = (-(d * d) / (2.0 * sigma * sigma)).exp();
-                    let color = match band {
-                        0 => (60.0, 255.0, 130.0),
-                        1 => (90.0, 180.0, 255.0),
-                        _ => (220.0, 120.0, 255.0),
-                    };
-                    intensity += i;
-                    rr += color.0 * i;
-                    gg += color.1 * i;
-                    bb += color.2 * i;
-                }
-                if intensity > 0.08 {
-                    let inv = 1.0 / intensity.max(0.0001);
-                    let norm = (intensity.min(1.4) / 1.4) * dim;
-                    let cr = (rr * inv * norm * 1.4).min(255.0) as u8;
-                    let cg = (gg * inv * norm * 1.4).min(255.0) as u8;
-                    let cb = (bb * inv * norm * 1.4).min(255.0) as u8;
-                    r = cr; g = cg; b = cb;
-                    bg_override = Color::Rgb((cr / 4).max(1), (cg / 4).max(1), (cb / 3).max(1));
-                }
-
-                spans.push(Span::styled("█", Style::default().fg(Color::Rgb(r, g, b)).bg(bg_override)));
+                let top = aurora_pixel(x, 2 * y, prows, t, dim, stars.contains(&(x, 2 * y)));
+                let bottom = aurora_pixel(x, 2 * y + 1, prows, t, dim, stars.contains(&(x, 2 * y + 1)));
+                let span = match (top, bottom) {
+                    (None, None) => match bg {
+                        Some(g) => Span::styled(" ", Style::default().bg(g)),
+                        None => Span::raw(" "),
+                    },
+                    (Some(a), None) => match bg {
+                        Some(g) => Span::styled("▀", Style::default().fg(rgb(a)).bg(g)),
+                        None => Span::styled("▀", Style::default().fg(rgb(a))),
+                    },
+                    (None, Some(b)) => match bg {
+                        Some(g) => Span::styled("▄", Style::default().fg(rgb(b)).bg(g)),
+                        None => Span::styled("▄", Style::default().fg(rgb(b))),
+                    },
+                    (Some(a), Some(b)) => Span::styled("▀", Style::default().fg(rgb(a)).bg(rgb(b))),
+                };
+                spans.push(span);
             }
             lines.push(Line::from(spans));
         }
         let inner_widget = Paragraph::new(lines);
         f.render_widget(inner_widget, inner);
     }
+}
 
+/// Aurora color at column x, half-row py; None = empty sky.
+fn aurora_pixel(x: usize, py: usize, prows: usize, t: f64, dim: f64, star: bool) -> Option<(u8, u8, u8)> {
+    // aurora ribbons: 3 bands
+    let mut intensity = 0.0f64;
+    let mut rr = 0.0f64; let mut gg = 0.0f64; let mut bb = 0.0f64;
+    for band in 0..3i32 {
+        let phase = t * (0.5 + band as f64 * 0.33) + band as f64 * 1.7;
+        let amp = prows as f64 * (0.18 + band as f64 * 0.12);
+        let freq = 0.16 + band as f64 * 0.05;
+        let center = prows as f64 / 2.0 + (band as f64 - 1.0) * 4.0;
+        let wave = center - amp * (x as f64 * freq + phase).sin();
+        let d = (py as f64 - wave).abs();
+        let sigma = (1.6 + band as f64 * 0.8) * 2.0;
+        let i = (-(d * d) / (2.0 * sigma * sigma)).exp();
+        let color = match band {
+            0 => (60.0, 255.0, 130.0),
+            1 => (90.0, 180.0, 255.0),
+            _ => (220.0, 120.0, 255.0),
+        };
+        intensity += i;
+        rr += color.0 * i;
+        gg += color.1 * i;
+        bb += color.2 * i;
+    }
+    if intensity > 0.08 {
+        let inv = 1.0 / intensity.max(0.0001);
+        let norm = (intensity.min(1.4) / 1.4) * dim;
+        let cr = (rr * inv * norm * 1.4).min(255.0) as u8;
+        let cg = (gg * inv * norm * 1.4).min(255.0) as u8;
+        let cb = (bb * inv * norm * 1.4).min(255.0) as u8;
+        return Some((cr, cg, cb));
+    }
+    if star {
+        let tw = (t * 0.7 + x as f64 * 0.3 + py as f64 * 0.075).sin().abs();
+        let bright = (35.0 + tw * 75.0) * dim;
+        let r = bright.min(255.0) as u8;
+        let g = (bright * 1.1).min(255.0) as u8;
+        let b = (bright * 1.4).min(255.0) as u8;
+        return Some((r, g, b));
+    }
+    None
 }
