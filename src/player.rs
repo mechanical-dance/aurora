@@ -35,6 +35,13 @@ pub enum Command {
     Shutdown,
 }
 
+/// Hardware/system next/previous key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MediaKey {
+    Next,
+    Prev,
+}
+
 #[derive(Clone, Debug)]
 pub enum Event {
     /// Emitted after a successful LoadAndPlay.
@@ -55,6 +62,8 @@ pub enum Event {
     /// Apple-path watch tick: position/duration/state from the persistent
     /// long-lived osascript watcher process.
     AppleState { position: f64, duration: f64, state: String, paused: bool, persistent_id: String },
+    /// Synthesized from mpv keybinds (NEXT/PREV).
+    MediaKey(MediaKey),
 }
 
 pub struct PlayerHandle {
@@ -172,6 +181,18 @@ fn handle_event(tx: &Sender<Event>, line: &str) {
         "end-file" => {
             let reason = v.get("reason").and_then(|r| r.as_str()).unwrap_or("").to_string();
             let _ = tx.send(Event::TrackEnd { reason });
+        }
+        "client-message" => {
+            let args = v.get("args").and_then(|a| a.as_array());
+            if let Some(args) = args {
+                if args.len() == 2 && args[0].as_str() == Some("aurora") {
+                    match args[1].as_str() {
+                        Some("next") => { let _ = tx.send(Event::MediaKey(MediaKey::Next)); }
+                        Some("prev") => { let _ = tx.send(Event::MediaKey(MediaKey::Prev)); }
+                        _ => {}
+                    }
+                }
+            }
         }
         _ => {}
     }

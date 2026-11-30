@@ -84,6 +84,14 @@ impl MpvDriver {
         stream.set_read_timeout(Some(CMD_TIMEOUT))
             .context("setting mpv IPC read timeout")?;
         self.stream = Some(BufReader::new(stream));
+        // Bind NEXT/PREV hardware keys to client-message events our reader
+        // (and thus aurora) sees on its own IPC connection. Failures here
+        // are non-fatal — media keys just won't work.
+        for (key, msg) in [("NEXT", "next"), ("PREV", "prev")] {
+            let _ = self.cmd(serde_json::json!([
+                "keybind", key, format!("script-message aurora {}", msg)
+            ]));
+        }
         Ok(())
     }
 

@@ -752,6 +752,13 @@ impl App {
                         _ => {}
                     }
                 }
+                crate::player::Event::MediaKey(key) => {
+                    self.needs_draw = true;
+                    match key {
+                        crate::player::MediaKey::Next => self.next_item(),
+                        crate::player::MediaKey::Prev => self.prev_item(),
+                    }
+                }
                 crate::player::Event::AppleState { position, duration, state, paused, persistent_id } => {
                     self.handle_apple_state(position, duration, state, paused, persistent_id);
                 }
