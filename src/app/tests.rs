@@ -1,0 +1,332 @@
+    use super::*;
+
+    #[test]
+    fn wrapped_line_count_counts_wraps() {
+        // 10-col line wraps to 1 at width 10, 2 at width 5, 3 at width 4
+        assert_eq!(wrapped_line_count("0123456789", 10), 1);
+        assert_eq!(wrapped_line_count("0123456789", 5), 2);
+        assert_eq!(wrapped_line_count("0123456789", 4), 3);
+        // Empty line counts as 1; multiple lines sum
+        assert_eq!(wrapped_line_count("\n\n", 10), 2);
+        assert_eq!(wrapped_line_count("aaaa\nbbbb", 4), 2);
+        assert_eq!(wrapped_line_count("aaaa\nbbbb", 3), 4);
+        // Zero width: one per line
+        assert_eq!(wrapped_line_count("a\nb\nc", 0), 3);
+        // Wide chars: 2 cols each, width 5 → line of 3 chars = 6 cols → 2 lines
+        assert_eq!(wrapped_line_count("漢字漢", 5), 2);
+    }
+
+    #[test]
+    fn truncate_by_screen_columns_not_chars() {
+        // '漢' at 2 columns each; width 5 → fit 2 chars (4 cols) + ellipsis
+        let out = truncate_to_width("漢字漢字漢", 5);
+        assert_eq!(unicode_width::UnicodeWidthStr::width(out.as_str()), 5);
+        assert!(out.ends_with('…'));
+        // ASCII unaffected
+        assert_eq!(truncate_to_width("hello", 5), "hello");
+        assert_eq!(truncate_to_width("hello world", 5), "hell…");
+    }
+
+    #[test]
+    fn truncate_chars_counts_width() {
+        assert_eq!(truncate_chars("ab", 10), "ab");
+        assert_eq!(unicode_width::UnicodeWidthStr::width(truncate_chars("漢字ab", 5).as_str()), 5);
+    }
+
+    #[test]
+    fn table_cols_always_fits_screen() {
+        for width in [30u16, 60, 80, 120, 200] {
+            let cols = TableCols::from_width(width);
+            if cols.artist > 0 {
+                // Normal layout: total after truncation + gaps is within the frame.
+                let total = cols.title as u32 + cols.artist as u32 + cols.album as u32 + 9;
+                assert!(total <= width as u32, "width {width} too wide");
+            } else {
+                // Title-only mode: marker + title fits the screen.
+                let total = cols.title as u32 + 9;
+                assert!(total <= width as u32, "title-only too wide at width {width}");
+            }
+        }
+        // Wider than the fixed-only minimum must produce full columns.
+        let cols = TableCols::from_width(120);
+        assert!(cols.artist > 0 && cols.album > 0 && cols.artist >= 12 && cols.album >= 30, "{:?}", cols);
+        // Width 80 must also produce full columns.
+        let cols = TableCols::from_width(80);
+        assert!(cols.artist > 0 && cols.album > 0, "{:?}", cols);
+    }
+
+    fn test_db() -> (Db, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("aurora-app-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.db");
+        (Db::open(&path).unwrap(), path)
+    }
+
+    fn apple_item() -> MediaItem {
+        let mut it = MediaItem::new(
+            "t".to_string(), "a".to_string(), "b".to_string(), 180,
+            SourceType::AppleMusic, None,
+        );
+        it.music_id = Some("5818CD3F0E2640D4".to_string());
+        it
+    }
+
+    fn local_item(title: &str, dur: i64) -> MediaItem {
+        MediaItem::new(
+            title.to_string(), "a".to_string(), "b".to_string(), dur,
+            SourceType::Local, None,
+        )
+    }
+
+    fn test_app(db: Db, db_path: std::path::PathBuf, item: MediaItem) -> App {
+        App::new(db, vec![item], db_path)
+    }
+
+    #[test]
+    fn apple_confirm_sends_no_volume_mute() {
+        let item = apple_item();
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, item.clone());
+        // Even with mute on, a confirm must not push volume/mute into Music.app.
+        app.muted = true;
+        app.volume = 42;
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.pending_load = Some(item.clone());
+        app.handle_apple_state(2.0, 180.0, "playing".to_string(), false, "5818CD3F0E2640D4".to_string());
+        assert!(app.current.is_some(), "expected a confirmed Apple load");
+        let mut cmds = Vec::new();
+        while let Ok(cmd) = cmd_rx.try_recv() { cmds.push(cmd); }
+        for cmd in cmds {
+            assert!(!matches!(cmd, crate::player::Command::SetVolume(_) | crate::player::Command::SetMute(_)), "confirm sent {:?}; expected no SetVolume/SetMute", cmd);
+        }
+    }
+
+    #[test]
+    fn play_selected_on_current_queue_row_does_nothing() {
+        let item = apple_item();
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, item.clone());
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(vec![item.clone()], 0));
+        app.current = Some(CurrentPlay { item: item.clone(), paused: false, resume_from: None });
+        app.nav.section = Section::Queue;
+        app.rebuild_view();
+        assert_eq!(app.view[app.selected].queue_idx, Some(0));
+        app.play_selected();
+        let mut cmds = Vec::new();
+        while let Ok(cmd) = cmd_rx.try_recv() { cmds.push(cmd); }
+        assert!(cmds.is_empty(), "expected no commands, sent: {:?}", cmds);
+        assert_eq!(app.current.as_ref().unwrap().item.id, item.id);
+    }
+
+    #[test]
+    fn sub_second_local_file_advances_queue_after_loaded_both_orders() {
+        for order in [0usize, 1usize] {
+            let item = local_item("short", 1);
+            let next = local_item("next", 180);
+            let (db, dbf) = test_db();
+            let mut app = test_app(db, dbf, item.clone());
+            let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+            let (evt_tx, evt_rx) = std::sync::mpsc::channel();
+            app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+            app.queue = Some(crate::queue::Queue::new(vec![item.clone(), next.clone()], 0));
+            app.pending_load = Some(item.clone());
+            app.pending_eof = false;
+            let loaded = crate::player::Event::Loaded { item: item.clone(), position: 0.0, duration: 0.1 };
+            let eof = crate::player::Event::TrackEnd { reason: "eof".to_string() };
+            if order == 0 {
+                // end-file before Loaded
+                let _ = evt_tx.send(eof);
+                let _ = evt_tx.send(loaded);
+            } else {
+                // Loaded before end-file
+                let _ = evt_tx.send(loaded);
+                let _ = evt_tx.send(eof);
+            }
+            app.poll_player_events();
+            let cmds: Vec<_> = cmd_rx.try_iter().collect();
+            assert!(
+                cmds.iter().any(|c| matches!(c, crate::player::Command::LoadAndPlay(_))),
+                "order {}: expected LoadAndPlay for the next track, sent: {:?}", order, cmds
+            );
+            assert_eq!(app.queue.as_ref().unwrap().pos, 1, "order {}: expected queue to advance", order);
+        }
+    }
+
+    #[test]
+    fn apple_first_tick_confirms_load_on_matching_id() {
+        let item = apple_item();
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, item.clone());
+        app.pending_load = Some(item.clone());
+        // case-insensitive match
+        app.handle_apple_state(2.0, 180.0, "playing".to_string(), false, "5818cd3f0e2640d4".to_string());
+        assert!(app.pending_load.is_none());
+        assert!(app.current.is_some());
+        assert!(!app.current.as_ref().unwrap().paused);
+        assert_eq!(app.current.as_ref().unwrap().item.title, "t");
+        assert!(app.status.contains("playing:"));
+    }
+
+    #[test]
+    fn apple_second_tick_updates_pause_state() {
+        let item = apple_item();
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, item.clone());
+        app.pending_load = Some(item.clone());
+        app.handle_apple_state(2.0, 180.0, "playing".to_string(), false, "5818CD3F0E2640D4".to_string());
+        app.handle_apple_state(3.0, 180.0, "paused".to_string(), true, "5818CD3F0E2640D4".to_string());
+        assert!(app.current.as_ref().unwrap().paused);
+    }
+
+    #[test]
+    fn apple_mismatched_id_does_not_confirm() {
+        let item = apple_item();
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, item.clone());
+        app.pending_load = Some(item.clone());
+        app.handle_apple_state(2.0, 180.0, "playing".to_string(), false, "DEADBEEF1234".to_string());
+        assert!(app.current.is_none());
+        // pending load still waiting
+        assert!(app.pending_load.is_some());
+        assert_eq!(app.pending_confirm_attempts, 1);
+    }
+
+    #[test]
+    fn apple_no_match_after_3_ticks_shows_different_track_error() {
+        let item = apple_item();
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, item.clone());
+        app.pending_load = Some(item.clone());
+        for _ in 0..3 {
+            app.handle_apple_state(0.0, 0.0, "playing".to_string(), true, "DEADBEEF1234".to_string());
+        }
+        assert!(app.pending_load.is_none());
+        assert!(app.current.is_none());
+        assert!(app.error.as_deref().unwrap_or("").contains("different track"));
+    }
+
+    #[test]
+    fn apple_changed_track_after_confirm_clears_current() {
+        let item = apple_item();
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, item.clone());
+        app.pending_load = Some(item.clone());
+        app.handle_apple_state(2.0, 180.0, "playing".to_string(), false, "5818CD3F0E2640D4".to_string());
+        assert!(app.current.is_some());
+        // later tick reports a different ID — Music moved on by itself
+        app.handle_apple_state(3.0, 180.0, "playing".to_string(), false, "DEADBEEF1234".to_string());
+        assert!(app.current.is_none());
+        assert!(app.error.as_deref().unwrap_or("").contains("changed track outside aurora"));
+    }
+
+    #[test]
+    fn player_disconnect_sets_error_and_stops_sending() {
+        let item = apple_item();
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, item.clone());
+        app.current = Some(CurrentPlay { item: item.clone(), paused: false, resume_from: None });
+        app.players.tx.send(crate::player::Command::Shutdown).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while std::time::Instant::now() < deadline && !app.player_dead {
+            app.poll_player_events();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(app.player_dead, "player_dead should be set after Shutdown");
+        assert!(app.error.as_deref().unwrap_or("").contains("player thread stopped"));
+        // sends are suppressed while the thread is dead
+        app.play_item(&item);
+        assert_eq!(app.status, "player thread stopped");
+    }
+
+    #[test]
+    fn apple_end_of_track_waits_for_music_app_advance() {
+        let current = apple_item();
+        let mut next_item = apple_item();
+        next_item.id = "next-id".to_string();
+        next_item.title = "next".to_string();
+        next_item.music_id = Some("NEXT-PID".to_string());
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, current.clone());
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(vec![current.clone(), next_item.clone()], 0));
+        app.current = Some(CurrentPlay { item: current.clone(), paused: false, resume_from: None });
+        app.clock.hard_sync(179.9, 180.0);
+        // Apple current at its end, Apple next in the mirrored window: no
+        // QueueSync/LoadInQueue — Music.app advances on its own.
+        app.auto_advance_if_needed();
+        let cmds: Vec<_> = cmd_rx.try_iter().collect();
+        assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::QueueSync(_) | crate::player::Command::LoadInQueue(_))),
+            "expected no QueueSync/LoadInQueue, sent: {:?}", cmds);
+        // Watcher reports stopped: aurora must play the next track.
+        app.last_watcher_state = Some("stopped".to_string());
+        app.auto_advance_if_needed();
+        let cmds: Vec<_> = cmd_rx.try_iter().collect();
+        assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::QueueSync(_))),
+            "expected QueueSync, sent: {:?}", cmds);
+        assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::LoadInQueue(_))),
+            "expected LoadInQueue, sent: {:?}", cmds);
+    }
+
+    #[test]
+    fn apple_end_of_track_stuck_plays_after_3s() {
+        let current = apple_item();
+        let mut next_item = apple_item();
+        next_item.id = "next-id".to_string();
+        next_item.title = "next".to_string();
+        next_item.music_id = Some("NEXT-PID".to_string());
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, current.clone());
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(vec![current.clone(), next_item.clone()], 0));
+        app.current = Some(CurrentPlay { item: current.clone(), paused: false, resume_from: None });
+        app.clock.hard_sync(179.9, 180.0);
+        app.apple_end_since = Some(std::time::Instant::now() - std::time::Duration::from_secs(3));
+        app.auto_advance_if_needed();
+        let cmds: Vec<_> = cmd_rx.try_iter().collect();
+        assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::LoadInQueue(_))),
+            "expected LoadInQueue, sent: {:?}", cmds);
+    }
+
+    #[test]
+    fn apple_end_timer_resets_when_leaving_end_zone() {
+        let current = apple_item();
+        let mut next_item = apple_item();
+        next_item.id = "next-id".to_string();
+        next_item.title = "next".to_string();
+        next_item.music_id = Some("NEXT-PID".to_string());
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, current.clone());
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(vec![current.clone(), next_item.clone()], 0));
+        app.current = Some(CurrentPlay { item: current.clone(), paused: false, resume_from: None });
+        app.apple_end_since = Some(std::time::Instant::now() - std::time::Duration::from_secs(5));
+        app.clock.hard_sync(10.0, 180.0);
+        app.auto_advance_if_needed();
+        assert!(app.apple_end_since.is_none(), "expected timer reset outside end zone");
+        let cmds: Vec<_> = cmd_rx.try_iter().collect();
+        assert!(cmds.is_empty(), "expected no commands, sent: {:?}", cmds);
+        app.clock.hard_sync(179.9, 180.0);
+        app.auto_advance_if_needed();
+        let cmds: Vec<_> = cmd_rx.try_iter().collect();
+        assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::QueueSync(_) | crate::player::Command::LoadInQueue(_))),
+            "expected no QueueSync/LoadInQueue (timer restarted, not stuck), sent: {:?}", cmds);
+    }
+
+    #[test]
+    fn truncates_to_exact_width() {
+        assert_eq!(truncate_to_width("hello", 10), "hello");
+        assert_eq!(truncate_to_width("0123456789012345", 5), "0123…");
+        assert_eq!(truncate_to_width("12345", 5), "12345");
+        assert_eq!(truncate_to_width("anything", 0), "");
+    }

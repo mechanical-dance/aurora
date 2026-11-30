@@ -1,0 +1,686 @@
+use super::*;
+
+impl App {
+    // ---------- drawing ----------
+
+    pub fn draw(&mut self, f: &mut Frame, _size_note: &str) {
+        let area = f.area();
+        if area.width == 0 || area.height == 0 { return; }
+
+        self.ensure_marquee();
+
+        let compact = area.width < 64 || area.height < 14;
+
+        if compact {
+            // Narrow/short pane: top bar, single column list, hints. No art, no gauge.
+            let layout = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([
+                    Constraint::Length(1),
+                    Constraint::Min(1),
+                    Constraint::Length(1),
+                ])
+                .split(area);
+            self.draw_top(f, layout[0]);
+            self.draw_main(f, layout[1]);
+            if matches!(self.overlay, Overlay::Prompt { .. }) {
+                overlay::draw_prompt(f, layout[2], self);
+            } else {
+                self.draw_hints(f, layout[2]);
+            }
+            self.panes.hints = layout[2];
+            self.kitty_want = None;
+            match self.overlay {
+                Overlay::None => {}
+                Overlay::Help { .. } => overlay::draw_help(f, area, self),
+                Overlay::Palette { .. } => overlay::draw_palette(f, area, self),
+                Overlay::Quit => overlay::draw_quit(f, area, self),
+                Overlay::Prompt { .. } => {}
+            }
+            return;
+        }
+
+        // Explicit fixed heights so the bottom row is never cut off.
+        let top_h: u16 = 1;
+        let gauge_h: u16 = 3;      // bordered gauge (1 content row)
+        let hints_h: u16 = 1;
+        let fixed = top_h + gauge_h + hints_h;
+        let main_h = area.height.saturating_sub(fixed).max(1);
+
+        let layout = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(top_h),
+                Constraint::Length(main_h),
+                Constraint::Length(gauge_h),
+                Constraint::Length(hints_h),
+            ])
+            .split(area);
+
+        self.draw_top(f, layout[0]);
+        self.draw_main(f, layout[1]);
+        self.draw_bottom_gauge(f, layout[2]);
+        if matches!(self.overlay, Overlay::Prompt { .. }) {
+            overlay::draw_prompt(f, layout[3], self);
+        } else {
+            self.draw_hints(f, layout[3]);
+        }
+
+        self.panes.hints = layout[3];
+
+        // Overlay above everything (help/palette/prompt/quit).
+        match self.overlay {
+            Overlay::None => {}
+            Overlay::Help { .. } => overlay::draw_help(f, area, self),
+            Overlay::Palette { .. } => overlay::draw_palette(f, area, self),
+            Overlay::Quit => overlay::draw_quit(f, area, self),
+            Overlay::Prompt { .. } => {}
+        }
+    }
+
+    pub(super) fn draw_top(&mut self, f: &mut Frame, area: Rect) {
+        let status = if self.current.is_some() {
+            if self.current.as_ref().unwrap().paused { " ❚❚ PAUSED" } else { " ▶ PLAYING" }
+        } else {
+            " IDLE"
+        };
+        let status_style = if self.current.is_some() && !self.current.as_ref().unwrap().paused {
+            Style::default().fg(crate::theme::color(self.theme.playing)).add_modifier(Modifier::BOLD)
+        } else if self.current.is_some() {
+            Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(crate::theme::color(self.theme.dim))
+        };
+        let vol_bit = if self.muted { "muted".to_string() } else { format!("vol {}", self.volume) };
+        let track_count = self.items.len();
+        let artist_count = self.cached_artist_count;
+        let album_count = self.cached_album_count;
+        let art_count = self.cached_art_count;
+        let section_bit = if self.nav.search.is_empty() {
+            format!("{} [{}]", self.nav.section.label(), self.sort_label())
+        } else {
+            "search".to_string()
+        };
+        let mut spans = vec![
+            Span::styled(format!(" aurora v{}", env!("CARGO_PKG_VERSION")), Style::default().fg(crate::theme::color(self.theme.title)).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                format!("   {} tracks · {} artists · {} albums · {} art", track_count, artist_count, album_count, art_count),
+                Style::default().fg(crate::theme::color(self.theme.label_dim)),
+            ),
+            Span::styled(
+                format!("   {}   ", if self.index_status.is_empty() { "—" } else { &self.index_status }),
+                Style::default().fg(crate::theme::color(self.theme.panel_fg)),
+            ),
+            Span::styled(vol_bit, Style::default().fg(crate::theme::color(self.theme.label_dim))),
+            Span::styled(section_bit.clone(), Style::default().fg(crate::theme::color(self.theme.section_header)).add_modifier(Modifier::BOLD)),
+        ];
+        if self.locked {
+            spans.push(Span::styled(" locked", Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)));
+        }
+        let status_w = status.chars().count();
+        let used = spans.iter().map(|sp| sp.content.chars().count()).sum::<usize>() + status_w;
+        let pad = area.width.saturating_sub(used as u16) as usize;
+        spans.push(Span::raw(" ".repeat(pad)));
+        spans.push(Span::styled(status.to_string(), status_style));
+        let line = Line::from(spans);
+        f.render_widget(
+            Paragraph::new(line)
+                .style(Style::default().bg(crate::theme::color(self.theme.top_bg))),
+            area,
+        );
+    }
+
+    pub(super) fn sort_label(&self) -> String {
+        match self.nav.section {
+            Section::Songs => self.nav.song_sort.label().to_string(),
+            Section::Artists => self.nav.artists_sort.label().to_string(),
+            Section::Albums => self.nav.albums_sort.label().to_string(),
+            Section::Playlists | Section::Queue => "queue".to_string(),
+        }
+    }
+
+    pub(super) fn draw_main(&mut self, f: &mut Frame, area: Rect) {
+        // Hand layout: compact mode shows list only; otherwise a sidebar
+        // (sections) followed by the list, then the art/details column.
+        let compact = area.width < 64;
+        let sidebar_w = if compact { 0 } else { 22u16.min(area.width.saturating_sub(40)) };
+        let right_w = if compact { 0 } else { area.width.saturating_sub(sidebar_w) / 3 };
+        let list_w = area.width.saturating_sub(sidebar_w + right_w).max(10);
+
+        let cols = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([
+                Constraint::Length(sidebar_w),
+                Constraint::Length(list_w),
+                Constraint::Length(right_w),
+            ])
+            .split(area);
+        if sidebar_w > 0 { self.draw_sidebar(f, cols[0]); }
+        self.draw_list(f, cols[1]);
+        if right_w > 0 { self.draw_right(f, cols[2]); }
+        self.panes.list = cols[1];
+        self.panes.sidebar = cols[0];
+        self.panes.right = cols[2];
+    }
+
+    pub(super) fn draw_sidebar(&mut self, f: &mut Frame, area: Rect) {
+        let mut lines: Vec<Line> = Vec::new();
+        lines.push(Line::from(Span::styled(
+            truncate_to_width("  Sections", area.width.saturating_sub(2)),
+            Style::default().fg(crate::theme::color(self.theme.panel_fg)).add_modifier(Modifier::BOLD),
+        )));
+        lines.push(Line::from(""));
+        for section in Section::ALL {
+            let active = self.nav.search.is_empty() && self.nav.section == section;
+            let (label, count) = match section {
+                Section::Songs => (section.label(), self.items.len()),
+                Section::Artists => (section.label(), self.distinct_artists()),
+                Section::Albums => (section.label(), self.distinct_albums()),
+                Section::Playlists => (section.label(), self.playlists.len()),
+                Section::Queue => (section.label(), self.queue.as_ref().map(|q| q.items.len()).unwrap_or(0)),
+            };
+            let marker = if active { "▶" } else { "·" };
+            let text = format!("{}   {}", label, count);
+            let style = if active {
+                Style::default().fg(crate::theme::color(self.theme.panel_fg)).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(crate::theme::color(self.theme.dim))
+            };
+            let text_w = truncate_to_width(&text, area.width.saturating_sub(4));
+            let marker_style = if active {
+                Style::default().fg(crate::theme::color(self.theme.hover)).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(crate::theme::color(self.theme.outline_dim))
+            };
+            let mut spans = vec![Span::styled(format!("{} ", marker), marker_style)];
+            spans.push(Span::styled(text_w, style));
+            lines.push(Line::from(spans));
+        }
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            truncate_to_width(&format!(" sort: {}", self.sort_label()), area.width.saturating_sub(2)),
+            Style::default().fg(crate::theme::color(self.theme.panel_fg)),
+        )));
+        if let Some(q) = &self.queue {
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                truncate_to_width(&format!(" queue: {}", q.label()), area.width.saturating_sub(2)),
+                Style::default().fg(crate::theme::color(self.theme.hover)),
+            )));
+        }
+        if let Some(drill) = &self.nav.drill {
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                truncate_to_width("drill:", area.width.saturating_sub(2)),
+                Style::default().fg(crate::theme::color(self.theme.dim)),
+            )));
+            let label = match drill {
+                Drill::Artist(a) => a.as_str(),
+                Drill::Album(a) => a.as_str(),
+                Drill::Playlist(id) => self.playlists.iter().find(|p| p.id == *id).map(|p| p.name.as_str()).unwrap_or(id.as_str()),
+            };
+            lines.push(Line::from(Span::styled(truncate_to_width(label, area.width.saturating_sub(2)), Style::default().fg(crate::theme::color(self.theme.bright)))));
+        }
+        if !self.nav.search.is_empty() {
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                truncate_to_width(&format!("/{}", self.nav.search), area.width.saturating_sub(2)),
+                Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD),
+            )));
+        }
+        let widget = Paragraph::new(lines)
+            .block(Block::default().borders(Borders::RIGHT).border_style(Style::default().fg(crate::theme::color(self.theme.border))))
+            .style(Style::default().bg(crate::theme::color(self.theme.panel_bg)));
+        f.render_widget(widget, area);
+    }
+
+    pub(super) fn distinct_artists(&self) -> usize {
+        let mut s = std::collections::HashSet::new();
+        for it in &self.items { if !it.artist.trim().is_empty() { s.insert(it.artist.trim().to_lowercase()); } }
+        s.len()
+    }
+
+    pub(super) fn distinct_albums(&self) -> usize {
+        let mut s = std::collections::HashSet::new();
+        for it in &self.items { if !it.album.trim().is_empty() { s.insert(it.album.trim().to_lowercase()); } }
+        s.len()
+    }
+
+    /// Reset the marquee clock when the selected row or the current track
+    /// changes. Called at the top of `draw`.
+    pub(super) fn ensure_marquee(&mut self) {
+        let track = self.current.as_ref().map(|c| c.item.id.clone());
+        let key = (self.selected, track);
+        if self.marquee_key.as_ref() != Some(&key) {
+            self.marquee_key = Some(key);
+            self.marquee_since = std::time::Instant::now();
+        }
+    }
+
+    /// Long song title: hold 2s at the start, shift left one column per 250
+    /// ms until the end is visible, hold 1s, jump back, repeat. Returns the
+    /// visible window and whether it is currently scrolling (so the caller
+    /// can request another frame).
+    pub(super) fn marquee_title(&self, text: &str, width: u16) -> (String, bool) {
+        let w = width as usize;
+        if w == 0 || text.is_empty() { return (String::new(), false); }
+        let tw = unicode_width::UnicodeWidthStr::width(text);
+        if tw <= w { return (text.to_string(), false); }
+        const HOLD_START: f64 = 2.0;
+        const HOLD_END: f64 = 1.0;
+        const STEP: f64 = 0.25;
+        let total = tw - w;
+        let scroll_secs = total as f64 * STEP;
+        let period = HOLD_START + scroll_secs + HOLD_END;
+        let t = self.marquee_since.elapsed().as_secs_f64() % period;
+        let (col, scrolling) = if t < HOLD_START {
+            (0usize, false)
+        } else if t < HOLD_START + scroll_secs {
+            (((t - HOLD_START) / STEP).floor() as usize, true)
+        } else {
+            (total, false)
+        };
+        // Walk columns to extract [col, col + w). Chars clipped at the
+        // left edge are dropped whole (keeps the window simple).
+        let mut out = String::new();
+        let mut used = 0usize;
+        let mut skip = col;
+        for ch in text.chars() {
+            let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(1);
+            if skip >= cw { skip -= cw; continue; }
+            if skip > 0 { skip = 0; continue; }
+            if used + cw > w { break; }
+            out.push(ch);
+            used += cw;
+        }
+        (out, scrolling)
+    }
+
+    pub(super) fn draw_list(&mut self, f: &mut Frame, area: Rect) {
+        let rows = &self.view;
+        let h = area.height.saturating_sub(2) as usize; // borders
+        self.list_height = h;
+
+        // Virtual scroll: render only the visible slice.
+        let mut start = 0usize;
+        if self.selected >= h {
+            start = self.selected - h + 1;
+        }
+        start = start.min(rows.len().saturating_sub(h));
+        let end = (start + h).min(rows.len());
+
+        let playing_id = self.current.as_ref().map(|c| c.item.id.clone());
+        let queue_pos = self.queue.as_ref().map(|q| q.pos).unwrap_or(0);
+        let queue_items: Option<&Vec<MediaItem>> = self.queue.as_ref().map(|q| &q.items);
+        let table_cols = TableCols::from_width(area.width.saturating_sub(2));
+        let mut lines: Vec<Line> = Vec::new();
+        for (offset, row) in rows[start..end].iter().enumerate() {
+            let idx_in_view = start + offset;
+            let is_selected = idx_in_view == self.selected;
+
+            let playing = playing_id.as_ref().map(|pid| {
+                row.item_idx.map(|i| self.items.get(i).map(|it| &it.id == pid).unwrap_or(false))
+                    .or_else(|| row.queue_idx.and_then(|qi| queue_items.and_then(|qs| qs.get(qi))).map(|it| &it.id == pid))
+                    .unwrap_or(false)
+            }).unwrap_or(false);
+            // Items before pos in the queue are dimmed (history).
+            let dimmed = row.queue_idx
+                .map(|qi| qi < queue_pos)
+                .unwrap_or(false);
+
+            let (text, style): (String, Style) = match row.kind {
+                RowKind::Header => (
+                    format!("  {}", row.label),
+                    Style::default().fg(crate::theme::color(self.theme.panel_fg)).add_modifier(Modifier::BOLD),
+                ),
+                RowKind::Artist | RowKind::Album | RowKind::Playlist => (
+                    format!("  {}  {}", truncate_chars(&row.label, 30), row.detail),
+                    Style::default().fg(crate::theme::color(self.theme.bright)),
+                ),
+                RowKind::Song => {
+                    let marker = if playing { "▶" } else { " " };
+                    let cols = &table_cols;
+                    let item = row.item_idx.and_then(|i| self.items.get(i))
+                        .or_else(|| row.queue_idx.and_then(|qi| queue_items.and_then(|qs| qs.get(qi))));
+                    let (title, artist, album, dur) = match item {
+                        Some(it) => {
+                            let title = if is_selected {
+                                let (t, scrolling) = self.marquee_title(&it.title, cols.title);
+                                if scrolling { self.needs_draw = true; }
+                                t
+                            } else {
+                                truncate_to_width(&it.title, cols.title)
+                            };
+                            (title,
+                             truncate_to_width(&it.artist, cols.artist),
+                             truncate_to_width(&it.album, cols.album),
+                             fmt_secs(it.duration_secs as f64))
+                        }
+                        None => (truncate_chars(&row.label, cols.title as usize), String::new(), String::new(), String::new()),
+                    };
+                    let pad = |s: &str, w: u16| -> String {
+                        let mut t = s.to_string();
+                        let cur = unicode_width::UnicodeWidthStr::width(t.as_str());
+                        if cur < w as usize { t.push_str(&" ".repeat(w as usize - cur)); }
+                        t
+                    };
+                    let (text, _) = if cols.artist > 0 {
+                        (
+                            format!("{} {}  {}  {}  {}", marker, pad(&title, cols.title), pad(&artist, cols.artist), pad(&album, cols.album), dur),
+                            (),
+                        )
+                    } else {
+                        (
+                            format!("{} {}", marker, pad(&title, cols.title)),
+                            (),
+                        )
+                    };
+                    (
+                        text,
+                        if playing {
+                            Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)
+                        } else if dimmed {
+                            Style::default().fg(crate::theme::color(self.theme.dim))
+                        } else {
+                            Style::default().fg(crate::theme::color(self.theme.bright))
+                        },
+                    )
+                }
+            };
+            let style = if is_selected && row.kind != RowKind::Header {
+                Style::default().fg(Color::Black).bg(crate::theme::color(self.theme.selected_row_bg)).add_modifier(Modifier::BOLD)
+            } else {
+                style
+            };
+            let row_text = truncate_to_width(&text, area.width.saturating_sub(2));
+            lines.push(Line::from(Span::styled(row_text, style)));
+        }
+        let total = self.items.len();
+        let title_text = match self.nav.section {
+            Section::Queue => format!(" queue — {} tracks ", self.queue.as_ref().map(|q| q.items.len()).unwrap_or(0)),
+            Section::Playlists => " playlists ".to_string(),
+            _ => format!(" library — {} tracks ", total),
+        };
+        let title = truncate_to_width(&title_text, area.width.saturating_sub(2));
+        let widget = Paragraph::new(lines)
+            .block(Block::default().borders(Borders::ALL).title(title).border_style(Style::default().fg(crate::theme::color(self.theme.border))));
+        f.render_widget(widget, area);
+    }
+
+    pub(super) fn draw_right(&mut self, f: &mut Frame, area: Rect) {
+        let rows = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Percentage(55),
+                Constraint::Percentage(45),
+            ])
+            .split(area);
+
+        // --- art / visualizer / lyrics ---
+        let art_area = rows[0];
+        let is_playing = self.current.as_ref().map(|c| !c.paused).unwrap_or(false);
+        let show_vis = self.show_visualizer
+            && self.current.is_some();
+
+        if self.show_lyrics {
+            self.draw_lyrics(f, art_area);
+            self.kitty_want = None;
+        } else if show_vis {
+            self.draw_visualizer(f, art_area, is_playing);
+            self.kitty_want = None;
+        } else {
+            self.ensure_art();
+
+            let art_title = self.current.as_ref()
+                .map(|c| if !c.item.title.trim().is_empty() { c.item.title.clone() } else { "artwork".to_string() })
+                .unwrap_or_else(|| "no artwork".to_string());
+            let (art_title, scrolling) = self.marquee_title(&art_title, art_area.width.saturating_sub(10));
+            if scrolling { self.needs_draw = true; }
+            let art_title = truncate_to_width(&art_title, art_area.width.saturating_sub(10));
+            let block = Block::default()
+                .borders(Borders::ALL)
+                .title(format!(" art ▸ {} ", art_title))
+                .border_style(Style::default().fg(crate::theme::color(self.theme.border)));
+            let inner = block.inner(art_area);
+            f.render_widget(block, art_area);
+            if self.art_backend == ArtBackend::KittyClassic {
+                f.render_widget(ratatui::widgets::Clear, inner);
+                self.kitty_want = if let Some(img) = self.art_image.as_ref() {
+                    if self.overlay == Overlay::None && img.width() > 0 && img.height() > 0 {
+                        let (cw, ch) = self.picker.font_size();
+                        let iw = img.width() as f64;
+                        let ih = img.height() as f64;
+                        let scale = (inner.width as f64 * cw as f64 / iw).min(inner.height as f64 * ch as f64 / ih);
+                        let mut cols = (iw * scale / cw as f64).round().max(1.0) as u16;
+                        let mut rows = (ih * scale / ch as f64).round().max(1.0) as u16;
+                        cols = cols.min(inner.width);
+                        rows = rows.min(inner.height);
+                        let x = inner.x + (inner.width - cols) / 2;
+                        let y = inner.y + (inner.height - rows) / 2;
+                        Some(ratatui::layout::Rect::new(x, y, cols, rows))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+            } else {
+                self.kitty_want = None;
+                if let Some(art) = &mut self.art {
+                    f.render_stateful_widget(ratatui_image::StatefulImage::default(), inner, art);
+                } else if self.art_rx.is_some() {
+                    f.render_widget(Paragraph::new(" (loading art…)").style(Style::default().fg(crate::theme::color(self.theme.dim))), inner);
+                } else {
+                    f.render_widget(Paragraph::new(" (artwork omitted · nothing playing)").style(Style::default().fg(crate::theme::color(self.theme.dim))), inner);
+                }
+            }
+        }
+
+        // --- details ---
+        let mut lines: Vec<Line> = Vec::new();
+        let details_w = rows[1].width.saturating_sub(2);
+        if let Some(cur) = &self.current {
+            let i = &cur.item;
+            lines.push(Line::from(Span::styled(truncate_to_width(&i.title, details_w), Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD))));
+            lines.push(Line::from(Span::styled(truncate_to_width(&i.artist, details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
+            lines.push(Line::from(Span::styled(truncate_to_width(&format!("{} · {}", i.album, source_label(i.source_type.clone())), details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
+            lines.push(Line::default());
+            let dur = self.clock.duration();
+            if dur > 0.0 {
+                let pos = self.clock.estimated_position();
+                lines.push(Line::from(Span::styled(truncate_to_width(&format!("⏱  {} / {}", fmt_secs(pos), fmt_secs(dur)), details_w), Style::default().fg(crate::theme::color(self.theme.playing)))));
+            } else {
+                lines.push(Line::default());
+            }
+            if let Some(p) = &i.file_path {
+                lines.push(Line::from(Span::styled(truncate_to_width(&p.to_string_lossy().into_owned(), details_w), Style::default().fg(crate::theme::color(self.theme.panel_fg)))));
+            }
+            lines.push(Line::default());
+            lines.push(Line::from(Span::styled(
+                truncate_to_width(if cur.paused { "state: paused" } else { "state: playing" }, details_w),
+                Style::default().add_modifier(Modifier::BOLD).fg(crate::theme::color(self.theme.white)),
+            )));
+        } else {
+            lines.push(Line::from(Span::styled(truncate_to_width("Nothing loaded.", details_w), Style::default().fg(crate::theme::color(self.theme.dim)).add_modifier(Modifier::BOLD))));
+            lines.push(Line::default());
+            if !self.index_status.is_empty() {
+                lines.push(Line::from(Span::styled(truncate_to_width(&format!("indexing: {}", self.index_status), details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
+            } else if let Some(err) = &self.error {
+                lines.push(Line::from(Span::styled(truncate_to_width(err, details_w), Style::default().fg(crate::theme::color(self.theme.error)).add_modifier(Modifier::BOLD))));
+            } else if !self.status.is_empty() {
+                lines.push(Line::from(Span::styled(truncate_to_width(&self.status, details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
+            }
+        }
+        let details_widget = Paragraph::new(lines)
+            .block(Block::default().borders(Borders::ALL).title(" details ").border_style(Style::default().fg(crate::theme::color(self.theme.border))));
+        f.render_widget(details_widget, rows[1]);
+    }
+
+
+    /// Animated aurora ribbons in the art pane: a living gradient sweep with
+    /// faint twinkling stars. Frozen and dim while paused.
+    pub(super) fn draw_lyrics(&mut self, f: &mut Frame, area: Rect) {
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .title(" lyrics ")
+            .border_style(Style::default().fg(crate::theme::color(self.theme.border)));
+        let inner = block.inner(area);
+        f.render_widget(block, area);
+        let Some(cur) = self.current.as_ref() else {
+            let msg = Paragraph::new("no lyrics").style(Style::default().fg(crate::theme::color(self.theme.dim)));
+            f.render_widget(msg, inner);
+            return;
+        };
+        let Some(lyrics) = self.lyrics.as_ref() else {
+            let msg = Paragraph::new("no lyrics").style(Style::default().fg(crate::theme::color(self.theme.dim)));
+            f.render_widget(msg, inner);
+            return;
+        };
+        let _ = cur;
+        match lyrics {
+            Lyrics::Synced(lines) => {
+                if lines.is_empty() {
+                    let msg = Paragraph::new("no lyrics").style(Style::default().fg(crate::theme::color(self.theme.dim)));
+                    f.render_widget(msg, inner);
+                    return;
+                }
+                let pos = self.clock.estimated_position();
+                let mut line_idx = 0usize;
+                for (i, (t, _)) in lines.iter().enumerate() {
+                    if *t <= pos { line_idx = i; } else { break; }
+                }
+                let (_, text) = &lines[line_idx];
+                let style = Style::default()
+                    .fg(crate::theme::color(self.theme.accent))
+                    .add_modifier(Modifier::BOLD);
+                let lines_vec = vec![Line::from(Span::styled(text.clone(), style))];
+                // Vertically centered single-line display (no scroll — it
+                // would skip the single line).
+                let total = inner.height as usize;
+                let avail = lines_vec.len();
+                let y_offset = if total > avail { ((total - avail) / 2) as u16 } else { 0 };
+                let rect = Rect {
+                    y: inner.y + y_offset,
+                    height: 1,
+                    ..inner
+                };
+                let para = Paragraph::new(lines_vec)
+                    .wrap(ratatui::widgets::Wrap { trim: false });
+                f.render_widget(para, rect);
+            }
+            Lyrics::Plain(text) => {
+                let lines: Vec<Line> = text.lines().map(|l| Line::from(Span::styled(l.to_string(), Style::default().fg(crate::theme::color(self.theme.dim))))).collect();
+                let total = inner.height as usize;
+                let wrapped = wrapped_line_count(text, inner.width);
+                self.lyrics_scroll_max = wrapped.saturating_sub(total) as u16;
+                let para = Paragraph::new(lines)
+                    .scroll((self.lyrics_scroll.min(self.lyrics_scroll_max), 0))
+                    .wrap(ratatui::widgets::Wrap { trim: false });
+                f.render_widget(para, inner);
+            }
+        }
+    }
+
+    pub(super) fn draw_bottom_gauge(&mut self, f: &mut Frame, area: Rect) {
+        let pos = self.clock.estimated_position();
+        let dur = self.clock.duration();
+        let ratio = if dur > 0.0 { (pos / dur).clamp(0.0, 1.0) } else { 0.0 };
+        // bordered outer box; center row carries the block bar and times.
+        let outer = Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(crate::theme::color(self.theme.border)));
+        let inner = outer.inner(area);
+        f.render_widget(outer, area);
+
+        // inner content: pos on the left, bar in the middle, duration on the right
+        let inner_w = inner.width as usize;
+        let pos_text = fmt_secs(pos);
+        let dur_text = fmt_secs(dur);
+        let spare = inner_w.saturating_sub(pos_text.len() + dur_text.len() + 4);
+        let too_narrow = spare < 8;
+        let bar_w2 = if too_narrow { 12usize } else { spare.min(60) };
+        let filled = ((bar_w2 as f64) * ratio).round() as usize;
+
+        let mut spans: Vec<Span> = Vec::new();
+        spans.push(Span::styled(pos_text.clone(), Style::default().fg(crate::theme::color(self.theme.dim))));
+        spans.push(Span::raw("  "));
+        let mut bar = String::new();
+        for i in 0..bar_w2 {
+            bar.push(if i < filled { '█' } else { '░' });
+        }
+        spans.push(Span::styled(bar, Style::default().fg(crate::theme::color(self.theme.playing))));
+        spans.push(Span::raw("  "));
+        spans.push(Span::styled(dur_text.clone(), Style::default().fg(crate::theme::color(self.theme.dim))));
+        let line = Line::from(spans);
+        let mut line_area = Rect { x: inner.x, y: inner.y, width: inner.width, height: 1 };
+        // vertical center in the bordered box
+        let cy = inner.y + (inner.height.saturating_sub(1) / 2);
+        line_area.y = cy;
+        f.render_widget(Paragraph::new(line), line_area);
+    }
+
+    pub(super) fn draw_hints(&mut self, f: &mut Frame, area: Rect) {
+        // Prompt bar — always visible. Enter applies, Esc clears, / toggles.
+        if self.search_mode || !self.nav.search.is_empty() {
+            let query = if self.search_mode {
+                format!("/{}▍", self.nav.search)
+            } else {
+                format!("/{}", self.nav.search)
+            };
+            let prompt = Line::from(Span::styled(
+                truncate_to_width(&query, area.width),
+                Style::default().fg(crate::theme::color(self.theme.playing)),
+            ));
+            f.render_widget(
+                Paragraph::new(prompt).style(Style::default().bg(crate::theme::color(self.theme.search_bg))),
+                area,
+            );
+            return;
+        }
+        // Idle: built from the keymap so it always matches real bindings.
+        let actions = [
+            Action::MoveDown,
+            Action::Play,
+            Action::Search,
+            Action::TogglePause,
+            Action::Next,
+            Action::Prev,
+            Action::CycleSort,
+            Action::ToggleShuffle,
+            Action::ToggleVisualizer,
+            Action::Help,
+            Action::Quit,
+        ];
+        let mut parts: Vec<String> = Vec::new();
+        for a in actions {
+            let labels = crate::action::key_labels(&self.keymap, a);
+            if let Some(label) = labels.first() {
+                let label = label.clone();
+                let short: &str = match a {
+                    Action::MoveDown => "move",
+                    Action::Play => "play",
+                    Action::Search => "search",
+                    Action::TogglePause => "pause",
+                    Action::Next => "next",
+                    Action::Prev => "prev",
+                    Action::CycleSort => "sort",
+                    Action::ToggleShuffle => "shuffle",
+                    Action::ToggleVisualizer => if self.show_visualizer { "art" } else { "visuals" },
+                    Action::Help => "help",
+                    Action::Quit => "quit",
+                    _ => a.name(),
+                };
+                parts.push(format!("{} {}", label, short));
+            }
+        }
+        let hints = Line::from(vec![
+            Span::styled("/ ", Style::default().fg(crate::theme::color(self.theme.search_hint))),
+            Span::styled(
+                truncate_to_width(&parts.join(" · "), area.width.saturating_sub(2)),
+                Style::default().fg(crate::theme::color(self.theme.dim)),
+            ),
+        ]);
+        f.render_widget(Paragraph::new(hints), area);
+    }
+
+}

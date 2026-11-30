@@ -1,0 +1,362 @@
+use super::*;
+
+impl App {
+    // ---------- sync ----------
+
+    /// First Apple watcher tick after a load confirms playback; later
+    /// ticks update the clock like a hard sync.
+    pub(super) fn handle_apple_state(&mut self, position: f64, duration: f64, state: String, paused: bool, persistent_id: String) {
+        self.last_watcher_state = Some(state.clone());
+        // A6: Music.app is not running — freeze the clock, send Detach.
+        if state == "notrunning" {
+            if let Some(c) = self.current.as_ref() {
+                if c.item.source_type == SourceType::AppleMusic {
+                    let pos = self.clock.estimated_position();
+                    self.clock.set_running(false);
+                    self.pending_seek = None;
+                    let mut c = c.clone();
+                    c.resume_from = Some(pos);
+                    c.paused = true;
+                    self.current = Some(c);
+                    self.status = "Music.app closed — space to resume".to_string();
+                    let _ = self.players.tx.send(crate::player::Command::Detach);
+                    self.needs_draw = true;
+                    return;
+                }
+            }
+        }
+        if let Some(item) = self.pending_load.clone() {
+            self.needs_draw = true;
+            let item_id = item.music_id.clone().unwrap_or_default();
+            let match_id = !persistent_id.is_empty()
+                && !item_id.is_empty()
+                && persistent_id.eq_ignore_ascii_case(item_id.as_str());
+            let state_ok = state == "playing" || state == "paused";
+            if state_ok && match_id {
+                self.pending_load = None;
+                self.pending_confirm_attempts = 0;
+                self.record(
+                    "confirm",
+                    &format!("state={} pos={:.1}s dur={:.1}s for: {} (persistent id {})", state, position, duration, item.title, persistent_id),
+                );
+                self.clock.on_load(position, duration);
+                self.current = Some(CurrentPlay { item: item.clone(), paused, resume_from: None });
+                self.status = format!("playing: {}", item.title);
+                if let Some(pos) = self.pending_seek.take() {
+                    let _ = self.players.tx.send(crate::player::Command::Seek(pos));
+                    self.clock.hard_sync(pos, duration);
+                }
+            } else {
+                // Unknown state while Music.app starts the track is not a
+                // real mismatch — don't count it toward the give-up limit.
+                if state != "unknown" {
+                    self.pending_confirm_attempts += 1;
+                }
+                self.record(
+                    "confirm",
+                    &format!("pending tick {}/3 state={} id={}/{} for: {}", self.pending_confirm_attempts, state, persistent_id, item.music_id.as_deref().unwrap_or(""), item.title),
+                );
+                if self.pending_confirm_attempts >= 3 {
+                    self.pending_load = None;
+                    self.pending_confirm_attempts = 0;
+                    self.set_error(
+                        "play",
+                        &format!("Music.app is playing a different track (state: {}, id: {})", state, persistent_id),
+                    );
+                    self.clear_current_belief();
+                }
+            }
+        } else if let Some(c) = self.current.as_ref() {
+            // No load pending: a changed persistent ID means Music.app moved
+            // to a different track on its own.
+            if let Some(mid) = &c.item.music_id {
+                if !persistent_id.is_empty()
+                    && !mid.trim().is_empty()
+                    && !persistent_id.eq_ignore_ascii_case(mid)
+                {
+                    // Spec M3: if the new track is in our queue, follow it
+                    // instead of erroring.
+                    let new_id = persistent_id.trim().to_string();
+                    let match_qi = self.queue.as_ref().and_then(|q| {
+                        q.items.iter().position(|it| {
+                            it.music_id.as_deref()
+                                .map(|m| m.trim().eq_ignore_ascii_case(&new_id))
+                                .unwrap_or(false)
+                        })
+                    });
+                    if let Some(qi) = match_qi {
+                        let (item, _) = {
+                            let q = self.queue.as_mut().unwrap();
+                            q.pos = qi;
+                            (q.items[qi].clone(), qi)
+                        };
+                        self.current = Some(CurrentPlay { item: item.clone(), paused, resume_from: None });
+                        self.clock.hard_sync(position, duration);
+                        self.clock.set_running(!paused);
+                        self.sync_selection_to_current();
+                        self.apple_end_since = None;
+                        self.record("follow", &format!("{} ({})", item.title, new_id));
+                        self.status = format!("playing: {}", item.title);
+                        self.needs_draw = true;
+                        return;
+                    }
+                    let title = c.item.title.clone();
+                    self.current = None;
+                    self.clear_current_belief();
+                    self.set_error("play", &format!("Music.app changed track outside aurora (was: {})", title));
+                    return;
+                }
+            }
+        } else if state == "playing" && !persistent_id.trim().is_empty() {
+            // Neither pending nor current: adopt a track Music.app is
+            // already playing that aurora lost track of.
+            let new_id = persistent_id.trim().to_string();
+            let match_qi = self.queue.as_ref().and_then(|q| {
+                q.items.iter().position(|it| {
+                    it.music_id.as_deref()
+                        .map(|m| m.trim().eq_ignore_ascii_case(&new_id))
+                        .unwrap_or(false)
+                })
+            });
+            let item = match match_qi {
+                Some(qi) => {
+                    let q = self.queue.as_mut().unwrap();
+                    q.pos = qi;
+                    Some(q.items[qi].clone())
+                }
+                None => self.items.iter().find(|it| {
+                    it.music_id.as_deref()
+                        .map(|m| m.trim().eq_ignore_ascii_case(&new_id))
+                        .unwrap_or(false)
+                }).cloned(),
+            };
+            if let Some(item) = item {
+                self.current = Some(CurrentPlay { item: item.clone(), paused, resume_from: None });
+                self.clock.on_load(position, duration);
+                self.sync_selection_to_current();
+                self.apple_end_since = None;
+                self.record("follow", &format!("adopt: {} ({})", item.title, new_id));
+                self.status = format!("playing: {}", item.title);
+                self.needs_draw = true;
+                return;
+            }
+        }
+        if self.current.is_none() { return; }
+        self.clock.hard_sync(position, duration);
+        if let Some(c) = self.current.as_mut() {
+            c.paused = paused;
+        }
+        self.clock.set_running(!paused);
+        let sec = self.clock.estimated_position() as u64;
+        if self.last_drawn_second != Some(sec) {
+            self.last_drawn_second = Some(sec);
+            self.needs_draw = true;
+        }
+    }
+
+    // ---------- shared messages ----------
+
+    pub fn poll_messages(&mut self) {
+        // Auto-lock after the configured idle time.
+        if self.auto_lock_secs > 0 && !self.locked
+            && self.last_input.elapsed() >= std::time::Duration::from_secs(self.auto_lock_secs)
+        {
+            self.locked = true;
+            self.status = "locked".to_string();
+            self.needs_draw = true;
+        }
+        // indexer: drain all pending messages
+        if self.index_rx.is_some() {
+            loop {
+                match self.index_rx.as_ref().unwrap().try_recv() {
+                    Ok(IndexMsg::Status(s)) => { self.index_status = s; self.needs_draw = true; }
+                    Ok(msg @ IndexMsg::Batch(_)) => self.handle_index_msg(msg),
+                    Ok(msg @ (IndexMsg::Done { .. } | IndexMsg::Failed(_))) => {
+                        self.index_rx = None;
+                        self.handle_index_msg(msg);
+                        break;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(_) => { self.index_rx = None; break; }
+                }
+            }
+        }
+        // Apple playlist import in flight (spawned at index Done)
+        if let Some(rx) = self.apple_import_rx.as_ref() {
+            match rx.try_recv() {
+                Ok(Ok(plist)) => {
+                    self.apple_import_rx = None;
+                    let n = plist.len();
+                    match self.db.replace_apple_playlists(&plist) {
+                        Ok(matched) => self.record("apple-playlists-indexed", &format!("{} playlists, {} tracks", n, matched)),
+                        Err(e) => self.record("apple-playlists-failed", &e.to_string()),
+                    }
+                    self.reload_playlists();
+                    self.rebuild_view();
+                    self.needs_draw = true;
+                }
+                Ok(Err(e)) => {
+                    self.apple_import_rx = None;
+                    self.record("apple-playlists-failed", &e.to_string());
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(_) => { self.apple_import_rx = None; }
+            }
+        }
+        // art renderer
+        if let Some(rx) = self.art_rx.as_ref() {
+            if let Ok(res) = rx.try_recv() {
+                self.art_rx = None;
+                match res {
+                    Ok(img) => {
+                        if self.art_backend == ArtBackend::KittyClassic {
+                            self.art_image = Some(img);
+                            self.art = None;
+                        } else {
+                            self.art = Some(self.picker.new_resize_protocol(img));
+                            self.art_image = None;
+                        }
+                        // If this was a pending Apple-Music fetch, point
+                        // art_key at the real cache file so ensure_art
+                        // doesn't re-fetch every frame.
+                        if let Some(ref key) = self.art_key {
+                            if let Some(album_key) = key.strip_prefix("apple-album-pending:") {
+                                let cache_file = self.art_cache_dir.join(format!("apple-album-{album_key}.img"));
+                                self.art_key = Some(cache_file.to_string_lossy().into_owned());
+                            } else if let Some(pid) = key.strip_prefix("apple-pending:") {
+                                let cache_file = self.art_cache_dir.join(format!("apple-{pid}.img"));
+                                self.art_key = Some(cache_file.to_string_lossy().into_owned());
+                            }
+                        }
+                        self.needs_draw = true;
+                    }
+                    Err(_) => {
+                        // A failed Apple fetch marks this track as art-less so ensure_art doesn't respawn osascript every frame.
+                        if let Some(ref key) = self.art_key {
+                            if let Some(album_key) = key.strip_prefix("apple-album-pending:") {
+                                self.art_key = Some(format!("apple-album-none:{album_key}"));
+                            } else if let Some(pid) = key.strip_prefix("apple-pending:") {
+                                self.art_key = Some(format!("apple-none:{pid}"));
+                            }
+                        }
+                        /* keep previous art */
+                    }
+                }
+            }
+        }
+        // F4: a long-running art prefetch dies with the app.
+        if self.quit {
+            if let Some(c) = &self.prefetch_cancel { c.store(true, std::sync::atomic::Ordering::Relaxed); }
+        }
+        if let Some(rx) = self.prefetch_rx.as_ref() {
+            while let Ok(s) = rx.try_recv() {
+                self.index_status = s;
+                self.needs_draw = true;
+            }
+        }
+        if let Some(rx) = self.catalog_rx.as_ref() {
+            loop {
+                match rx.try_recv() {
+                    Ok(msg) => match msg {
+                        CatalogMsg::Status(s) => { self.index_status = s; self.needs_draw = true; }
+                        CatalogMsg::Token(t) => { let _ = self.db.set_meta("amp_token", &t); }
+                        CatalogMsg::AlbumDone { catalog_id, assignments } => {
+                            for (item_id, cid) in &assignments {
+                                let _ = self.db.set_catalog_id(item_id, cid);
+                                let cid_opt = Some(cid.clone());
+                                for it in self.items.iter_mut() {
+                                    if it.id == *item_id { it.catalog_id = cid_opt.clone(); }
+                                }
+                                if let Some(q) = self.queue.as_mut() {
+                                    for it in q.items.iter_mut() {
+                                        if it.id == *item_id { it.catalog_id = cid_opt.clone(); }
+                                    }
+                                }
+                                if let Some(c) = self.current.as_mut() {
+                                    if c.item.id == *item_id { c.item.catalog_id = cid_opt.clone(); }
+                                }
+                                self.lyrics_cache.remove(item_id);
+                                if self.current.as_ref().map(|c| c.item.id.as_str()) == Some(item_id.as_str()) {
+                                    self.lyrics = None;
+                                }
+                            }
+                            self.index_status = format!("catalog ids: album {}", catalog_id);
+                        }
+                    },
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => { self.catalog_rx = None; break; }
+                }
+            }
+        }
+        self.poll_player_events();
+        // lyrics: drain an in-flight load
+        if let Some(rx) = self.lyrics_rx.as_ref() {
+            if let Ok((id, lyrics, status)) = rx.try_recv() {
+                self.lyrics_rx = None;
+                self.lyrics_cache.insert(id.clone(), lyrics.clone());
+                if let Some(line) = status {
+                    if !self.apple_token_hint_shown {
+                        self.apple_token_hint_shown = true;
+                        self.status = line;
+                        self.needs_draw = true;
+                    }
+                }
+                if self.current.as_ref().map(|c| c.item.id.clone()).as_deref() == Some(id.as_str()) {
+                    self.lyrics = lyrics;
+                    self.needs_draw = true;
+                }
+            }
+        }
+        self.ensure_lyrics();
+        self.auto_advance_if_needed();
+    }
+
+    /// Handle the deferred play-confirmation after load_and_play.
+    /// Auto-advance at track end.
+    pub(super) fn auto_advance_if_needed(&mut self) {
+        // Local advance is driven by the end-file event; keep the estimated-
+        // clock heuristic for Apple only (no event stream there).
+        if self.pending_load.is_some() { return; }
+        let Some(c) = &self.current else { return };
+        if !matches!(c.item.source_type, SourceType::AppleMusic) { return; }
+        let paused = c.paused;
+        let (dur, pos) = (self.clock.duration(), self.clock.estimated_position());
+        if paused {
+            self.apple_end_since = None;
+            return;
+        }
+        if dur <= 0.0 { return; }
+        if pos >= dur - 0.4 {
+            // Distinguish "stuck at the end" from "at the end": estimated_position
+            // is capped at the duration, so track when we first reached the end.
+            if self.apple_end_since.is_none() {
+                self.apple_end_since = Some(std::time::Instant::now());
+            }
+            let next = self.queue.as_ref().and_then(|q| q.peek_next().cloned());
+            if let Some(item) = next {
+                if item.source_type == SourceType::AppleMusic {
+                    let pid = item.music_id.clone().unwrap_or_default();
+                    if !pid.is_empty() && self.mirrored_window_pids().contains(&pid) {
+                        // Music.app advances on its own through the mirrored
+                        // window — don't play the track; the AppleState
+                        // branch follows it instead. Play only when the
+                        // watcher reports `stopped` or the track has sat at
+                        // its end for >= 3 s (stuck).
+                        let watcher_stopped = self.last_watcher_state.as_deref() == Some("stopped");
+                        let stuck = self.apple_end_since
+                            .map(|t| t.elapsed() >= std::time::Duration::from_secs(3))
+                            .unwrap_or(false);
+                        if !watcher_stopped && !stuck {
+                            return;
+                        }
+                    }
+                }
+            }
+            // Avoid double auto-advance: auto_next will reset the clock.
+            self.auto_next();
+        } else {
+            self.apple_end_since = None;
+        }
+    }
+
+}

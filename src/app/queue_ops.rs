@@ -1,0 +1,295 @@
+use super::*;
+
+impl App {
+    // ---------- playback ----------
+
+    /// Used by --shot to exercise the playing pipeline without playing sound.
+    pub fn play_item_for_shot(&mut self, item: &MediaItem) {
+        self.build_queue_for(&item.id);
+    }
+
+    /// Build a queue from the currently visible song rows. `current_item_id`
+    /// is the track that was just pressed.
+    pub(super) fn build_queue_for(&mut self, current_item_id: &str) {
+        let mut rows: Vec<MediaItem> = Vec::new();
+        let mut start = 0usize;
+        for row in self.view.iter() {
+            if row.kind != RowKind::Song { continue; }
+            if let Some(idx) = row.item_idx {
+                if let Some(it) = self.items.get(idx).cloned() {
+                    if it.id == current_item_id { start = rows.len(); }
+                    rows.push(it);
+                }
+            }
+        }
+        if rows.is_empty() {
+            // Fallback: queue = full library
+            rows = self.items.clone();
+            start = rows.iter().position(|it| it.id == current_item_id).unwrap_or(0);
+        }
+        self.queue = Some(crate::queue::Queue::new(rows, start));
+    }
+
+    /// Resolve the MediaItem a view row currently points at.
+    pub(super) fn row_item(&self, row: &nav::ViewRow) -> Option<MediaItem> {
+        if let Some(qi) = row.queue_idx {
+            return self.queue.as_ref().and_then(|q| q.items.get(qi).cloned());
+        }
+        if let Some(idx) = row.item_idx {
+            return self.items.get(idx).cloned();
+        }
+        None
+    }
+
+    /// Apple queue window for mirroring into Music.app: up to 10 Apple
+    /// items before the current pos, plus the Apple items from pos forward
+    /// (stopping at the first non-Apple item, max 50).
+    pub(super) fn mirrored_window(&self) -> Vec<(usize, MediaItem)> {
+        let Some(q) = self.queue.as_ref() else { return Vec::new() };
+        let pos = q.pos;
+        let mut out: Vec<(usize, MediaItem)> = Vec::new();
+        let mut before = 0usize;
+        for (i, it) in q.items.iter().enumerate().take(pos).rev() {
+            if before >= 10 { break; }
+            if it.source_type != SourceType::AppleMusic { continue; }
+            out.push((i, it.clone()));
+            before += 1;
+        }
+        let mut after = 0usize;
+        for (i, it) in q.items.iter().enumerate().skip(pos) {
+            if after >= 50 { break; }
+            if it.source_type != SourceType::AppleMusic { break; }
+            out.push((i, it.clone()));
+            after += 1;
+        }
+        out.sort_by_key(|(i, _)| *i);
+        out
+    }
+
+    pub(super) fn mirrored_window_pids(&self) -> Vec<String> {
+        self.mirrored_window()
+            .into_iter()
+            .filter_map(|(_, it)| it.music_id.clone())
+            .collect()
+    }
+
+    /// Apple pids from `start_idx` forward (stopping at the first non-Apple
+    /// item, max 50) — the window to start a playlist play at a target.
+    pub(super) fn mirrored_window_from(&self, start_idx: usize) -> Vec<String> {
+        let Some(q) = self.queue.as_ref() else { return Vec::new() };
+        let mut out = Vec::new();
+        let mut after = 0usize;
+        for (_, it) in q.items.iter().enumerate().skip(start_idx) {
+            if after >= 50 { break; }
+            if it.source_type != SourceType::AppleMusic { break; }
+            if let Some(pid) = it.music_id.clone() { out.push(pid); }
+            after += 1;
+        }
+        out
+    }
+
+    /// Queue the mirror sync for the current Apple window. Called after any
+    /// queue change while an Apple item is current (spec M3).
+    pub(super) fn queue_sync_window(&mut self) {
+        let pids = self.mirrored_window_pids();
+        if pids.is_empty() { return; }
+        self.mirror_sync_key = Some(pids.clone());
+        let _ = self.players.tx.send(crate::player::Command::QueueSync(pids));
+    }
+
+    /// Queue the mirror sync only when an Apple item is current (spec M3).
+    pub(super) fn queue_sync_window_if_current_apple(&mut self) {
+        let is_apple = self.current.as_ref()
+            .map(|c| c.item.source_type == SourceType::AppleMusic)
+            .unwrap_or(false);
+        if !is_apple { return; }
+        self.queue_sync_window();
+    }
+
+    pub(super) fn add_to_queue(&mut self) {
+        let Some(row) = self.view.get(self.selected).cloned() else { return };
+        let Some(item) = self.row_item(&row) else { return };
+        if self.queue.as_ref().map(|q| q.items.is_empty()).unwrap_or(true) {
+            self.play_item(&item);
+            return;
+        }
+        if let Some(q) = self.queue.as_mut() {
+            q.append(item.clone());
+        }
+        self.status = format!("added to queue: {}", item.title);
+        self.rebuild_view();
+        self.queue_sync_window_if_current_apple();
+    }
+
+    pub(super) fn play_next(&mut self) {
+        let Some(row) = self.view.get(self.selected).cloned() else { return };
+        let Some(item) = self.row_item(&row) else { return };
+        if self.queue.as_ref().map(|q| q.items.is_empty()).unwrap_or(true) {
+            self.play_item(&item);
+            return;
+        }
+        if let Some(q) = self.queue.as_mut() {
+            q.insert_next(item.clone());
+        }
+        self.status = format!("playing next: {}", item.title);
+        self.rebuild_view();
+        self.queue_sync_window_if_current_apple();
+    }
+
+    pub(super) fn queue_remove(&mut self) {
+        if self.nav.section != Section::Queue { self.status = "queue view only".to_string(); return; }
+        let Some(row) = self.view.get(self.selected).cloned() else { return };
+        let Some(qi) = row.queue_idx else { self.status = "queue view only".to_string(); return };
+        let Some(q) = self.queue.as_mut() else { return };
+        if qi == q.pos {
+            self.status = "can't remove the playing track".to_string();
+            return;
+        }
+        let removed = q.remove_at(qi).unwrap();
+        self.status = format!("removed from queue: {}", removed.title);
+        // Selection: followed the row that was in place (which shifted).
+        if self.selected >= qi && self.selected < self.view.len() {
+            // view rebuilt below; just clamp selection to valid range
+        }
+        self.rebuild_view();
+        self.queue_sync_window_if_current_apple();
+    }
+
+    pub(super) fn queue_move(&mut self, delta: isize) {
+        if self.nav.section != Section::Queue { self.status = "queue view only".to_string(); return }
+        let Some(row) = self.view.get(self.selected).cloned() else { return };
+        let Some(qi) = row.queue_idx else { self.status = "queue view only".to_string(); return };
+        let len = self.queue.as_ref().map(|q| q.items.len()).unwrap_or(0);
+        let target = qi as isize + delta;
+        if target < 0 || target as usize >= len { return }
+        if let Some(q) = self.queue.as_mut() {
+            q.move_item(qi, target as usize);
+        }
+        self.selected = target as usize;
+        self.rebuild_view();
+        self.queue_sync_window_if_current_apple();
+    }
+
+    pub(super) fn open_prompt_save_queue(&mut self) {
+        if self.queue.as_ref().map(|q| q.items.is_empty()).unwrap_or(true) {
+            self.status = "queue is empty".to_string();
+            return;
+        }
+        self.overlay = crate::overlay::Overlay::Prompt {
+            label: "save queue as".to_string(),
+            text: String::new(),
+            on_enter: crate::overlay::PromptAction::SaveQueue,
+        };
+    }
+
+    /// Open the masked "apple token:" prompt (palette-only).
+    pub(super) fn open_prompt_set_apple_token(&mut self) {
+        self.overlay = crate::overlay::Overlay::Prompt {
+            label: "apple token".to_string(),
+            text: String::new(),
+            on_enter: crate::overlay::PromptAction::SetAppleToken,
+        };
+    }
+
+    /// Save the media-user-token in the macOS Keychain, then re-check the
+    /// current track's lyrics.
+    pub(super) fn save_apple_token(&mut self, text: String) {
+        let token = text.trim().to_string();
+        if token.is_empty() {
+            self.status = "token required".to_string();
+            return;
+        }
+        match crate::catalog::set_apple_token(&token) {
+            Ok(()) => {
+                self.status = "apple token saved".to_string();
+                // Refresh the current track's lyrics now that a token exists.
+                let id = self.current.as_ref().map(|c| c.item.id.clone());
+                if let Some(id) = id {
+                    self.lyrics_cache.remove(&id);
+                    self.lyrics = None;
+                }
+                self.ensure_lyrics();
+            }
+            Err(e) => {
+                self.status = format!("token save failed: {}", e);
+            }
+        }
+    }
+
+    /// Save the current queue as a local playlist (Q4).
+    pub(super) fn save_queue(&mut self, text: String) {
+        let name = text.trim().to_string();
+        if name.is_empty() {
+            self.status = "queue name required".to_string();
+            self.overlay = crate::overlay::Overlay::Prompt {
+                label: "save queue as".to_string(),
+                text: String::new(),
+                on_enter: crate::overlay::PromptAction::SaveQueue,
+            };
+            return;
+        }
+        let ids: Vec<String> = self.queue.as_ref().map(|q| q.items.iter().map(|i| i.id.clone()).collect()).unwrap_or_default();
+        if ids.is_empty() {
+            self.status = "queue is empty".to_string();
+            return;
+        }
+        let q_len = ids.len();
+        match self.db.create_playlist(&name, &ids) {
+            Ok(_) => {
+                self.status = format!("saved playlist {} ({} tracks)", name, q_len);
+                self.reload_playlists();
+                self.rebuild_view();
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                if msg.contains("playlist exists") {
+                    self.status = format!("playlist exists: {}", name);
+                    self.overlay = crate::overlay::Overlay::Prompt {
+                        label: "save queue as".to_string(),
+                        text: name.clone(),
+                        on_enter: crate::overlay::PromptAction::SaveQueue,
+                    };
+                } else {
+                    self.status = format!("save failed: {}", msg);
+                    self.overlay = crate::overlay::Overlay::None;
+                }
+            }
+        }
+    }
+
+    /// Delete a local playlist via the two-step x-again flow (P4).
+    pub(super) fn playlist_remove(&mut self) {
+        let Some(row) = self.view.get(self.selected).cloned() else { return };
+        if row.kind != RowKind::Playlist {
+            self.status = "no playlist selected".to_string();
+            return;
+        }
+        let Some(crate::nav::Drill::Playlist(id)) = row.drill else {
+            self.status = "no playlist selected".to_string();
+            return;
+        };
+        let Some(summary) = self.playlists.iter().find(|p| p.id == id).cloned() else {
+            self.status = "playlist not found".to_string();
+            return;
+        };
+        if summary.source_type == "apple_music" {
+            self.status = "Apple playlists are read-only".to_string();
+            return;
+        }
+        if self.armed_delete.as_ref().map(|(aid, _)| aid.as_str()) == Some(id.as_str()) {
+            self.armed_delete = None;
+            match self.db.delete_playlist(&id) {
+                Ok(_) => {
+                    self.status = format!("deleted playlist {}", summary.name);
+                    self.reload_playlists();
+                    self.rebuild_view();
+                }
+                Err(e) => self.status = format!("delete failed: {}", e),
+            }
+            return;
+        }
+        self.armed_delete = Some((id.clone(), summary.name.clone()));
+        self.status = format!("x again to delete {}", summary.name);
+    }
+
+}

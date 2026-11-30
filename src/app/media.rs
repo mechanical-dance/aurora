@@ -1,0 +1,186 @@
+use super::*;
+
+impl App {
+    // ---------- art pipeline ----------
+
+    pub fn ensure_art(&mut self) {
+        let Some(current) = self.current.clone() else {
+            self.art_rx = None;
+            self.art = None;
+            self.art_key = None;
+            self.art_image = None;
+            self.kitty_want = None;
+            return;
+        };
+        let item = current.item.clone();
+        let mut art_path = item.art_path.clone();
+        // No local artwork? Fall back to Apple Music's cached artwork.
+        let pid = if item.source_type == SourceType::AppleMusic { item.music_id.clone() } else { None };
+        if art_path.is_none() && pid.is_some() {
+            let pid = pid.unwrap();
+            let album_key = album_art_key(&item.artist, &item.album);
+            let album_file = self.art_cache_dir.join(format!("apple-album-{album_key}.img"));
+            let old_file = self.art_cache_dir.join(format!("apple-{pid}.img"));
+            if album_file.exists() {
+                art_path = Some(album_file);
+            } else if old_file.exists() {
+                art_path = Some(old_file);
+            } else {
+                let pending = format!("apple-album-pending:{album_key}");
+                let none = format!("apple-album-none:{album_key}");
+                if matches!(self.art_key.as_deref(), Some(k) if k == pending || k == none) {
+                    return;
+                } else if music_is_running() {
+                    let pid2 = pid.clone();
+                    let album_file2 = album_file.clone();
+                    self.art_rx = Some(spawn_apple_art(album_file2.clone(), pid2));
+                    self.art = None;
+                    self.art_key = Some(pending);
+                    return;
+                }
+            }
+        }
+        let key = art_path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "_none_".into());
+        if self.art_key.as_deref() == Some(key.as_str()) && (self.art.is_some() || self.art_image.is_some()) { return; }
+        self.art_key = Some(key);
+        match art_path {
+            Some(p) => { self.art_rx = Some(spawn_load(p)); self.art = None; }
+            None => {
+                self.art_rx = None;
+                self.art = None;
+            }
+        }
+    }
+
+    /// One image per album that has no file yet; one at a time, using the
+    /// first track's pid. Progress lines go to index_status; the thread is
+    /// stopped by `prefetch_cancel` when the app quits.
+
+    /// F5: one album-level lookup per album that still has a track with
+    /// `catalog_id` NULL, then a per-track match against the album's track
+    /// list. Resumable (only NULL rows); force resets "" to NULL first.
+    pub(super) fn spawn_catalog_pass(&mut self) {
+        let rows = match self.db.untried_catalog_rows() {
+            Ok(r) => r,
+            Err(e) => { self.index_status = format!("catalog ids: {}", e); return; }
+        };
+        if rows.is_empty() { return; }
+        let token = self.db.get_meta("amp_token");
+        let rx = catalog::spawn_catalog_pass(rows, token);
+        self.catalog_rx = Some(rx);
+    }
+
+    /// ended by `prefetch_cancel` when the app quits.
+    pub(super) fn spawn_art_prefetch(&mut self) {
+        use std::collections::HashMap;
+        let mut albums: HashMap<String, String> = HashMap::new();
+        for item in &self.items {
+            if item.source_type != SourceType::AppleMusic { continue; }
+            let Some(pid) = item.music_id.clone() else { continue; };
+            let key = album_art_key(&item.artist, &item.album);
+            let album_file = self.art_cache_dir.join(format!("apple-album-{key}.img"));
+            if album_file.exists() { continue; }
+            albums.entry(key).or_insert(pid);
+        }
+        if albums.is_empty() { return; }
+        let albums: Vec<(String, String)> = albums.into_iter().collect();
+        let total = albums.len();
+        let cache_dir = self.art_cache_dir.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.prefetch_rx = Some(rx);
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.prefetch_cancel = Some(cancel.clone());
+        std::thread::spawn(move || {
+            for (i, (key, pid)) in albums.iter().enumerate() {
+                if cancel.load(std::sync::atomic::Ordering::Relaxed) { return; }
+                if !music_is_running() { return; }
+                let file = cache_dir.join(format!("apple-album-{key}.img"));
+                let _ = fetch_apple_art(&file, pid);
+                let _ = tx.send(format!("prefetching album art: {}/{} albums", i + 1, total));
+            }
+            let _ = tx.send(format!("album art prefetch complete ({}/{} albums)", total, total));
+        });
+    }
+
+    /// Kick a background lyrics load for the current track (cached per
+    /// item id). Resets `self.lyrics` when the track or its cache entry ends.
+    pub fn ensure_lyrics(&mut self) {
+        let Some(current) = self.current.as_ref() else {
+            self.lyrics = None;
+            self.lyrics_rx = None;
+            return;
+        };
+        let id = current.item.id.clone();
+        if self.lyrics_last_id.as_deref() != Some(id.as_str()) {
+            self.lyrics_scroll = 0;
+            self.lyrics_last_id = Some(id.clone());
+        }
+        if self.lyrics_cache.contains_key(&id) {
+            self.lyrics = self.lyrics_cache.get(&id).cloned().unwrap_or(None);
+            return;
+        }
+        if self.lyrics_rx.is_some() {
+            // In-flight load for this exact item.
+            return;
+        }
+        let rx = lyrics::spawn_load(current.item.clone(), self.db_path.clone());
+        self.lyrics_rx = Some(rx);
+    }
+
+    // ---------- kitty-classic graphics ----------
+
+    /// Write any pending kitty escape sequences and flush. Called after every
+    /// `terminal.draw` in the interactive loop. No-op for Ratatui backend.
+    pub fn flush_kitty(&mut self, out: &mut dyn std::io::Write) -> std::io::Result<()> {
+        if self.art_backend != ArtBackend::KittyClassic { return Ok(()); }
+        // Image gone (track cleared / art dropped)? Release the transmission.
+        if self.art_image.is_none() && self.kitty_sent_key.is_some() {
+            write!(out, "{}", crate::kitty::free())?;
+            self.kitty_sent_key = None;
+            self.kitty_placed = None;
+        }
+        if let Some(img) = self.art_image.as_ref() {
+            if self.kitty_sent_key.as_deref() != self.art_key.as_deref() {
+                write!(out, "{}", crate::kitty::free())?;
+                write!(out, "{}", crate::kitty::transmit(img))?;
+                self.kitty_sent_key = self.art_key.clone();
+                self.kitty_placed = None; // force re-place
+            }
+        }
+        if self.kitty_want != self.kitty_placed {
+            match self.kitty_want {
+                Some(r) => write!(out, "{}", crate::kitty::place(r))?,
+                None => {
+                    if self.kitty_placed.is_some() {
+                        write!(out, "{}", crate::kitty::hide())?;
+                    }
+                }
+            }
+            self.kitty_placed = self.kitty_want;
+        }
+        out.flush()?;
+        Ok(())
+    }
+
+    /// Free the kitty image transmission (used on quit/panic paths).
+    pub fn kitty_cleanup(&mut self, out: &mut dyn std::io::Write) -> std::io::Result<()> {
+        if self.art_backend != ArtBackend::KittyClassic { return Ok(()); }
+        if self.kitty_sent_key.is_some() {
+            write!(out, "{}", crate::kitty::free())?;
+            out.flush()?;
+            self.kitty_sent_key = None;
+            self.kitty_placed = None;
+        }
+        Ok(())
+    }
+
+    /// Force the next flush to re-place the image (terminal resized).
+    pub fn note_resize(&mut self) {
+        self.kitty_placed = None;
+        // Zellij drops the image on resize — force re-transmit (not just
+        // re-place) on the next flush_kitty.
+        self.kitty_sent_key = None;
+        self.needs_draw = true;
+    }
+
+}

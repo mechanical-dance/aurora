@@ -1,0 +1,368 @@
+use super::*;
+
+impl App {
+    /// Handle a single key press. Maps the key to an `Action` and dispatches.
+    pub(super) fn handle_overlay_key(&mut self, key: crossterm::event::KeyEvent) {
+        let is_palette = matches!(self.overlay, Overlay::Palette { .. });
+        let is_help = matches!(self.overlay, Overlay::Help { .. });
+        let query = if is_palette {
+            match &self.overlay { Overlay::Palette { query, .. } => query.clone(), _ => String::new() }
+        } else { String::new() };
+        let rows = if is_palette { overlay::palette_matches(self, &query, 10) } else { Vec::new() };
+        let total = if is_help { overlay::help_lines(self).len() } else { 0usize };
+        match &mut self.overlay {
+            Overlay::Help { scroll } => {
+                match key.code {
+                    crossterm::event::KeyCode::Down | crossterm::event::KeyCode::Char('j') => {
+                        *scroll = (*scroll + 1).min(total.saturating_sub(1));
+                    }
+                    crossterm::event::KeyCode::Up | crossterm::event::KeyCode::Char('k') => {
+                        *scroll = scroll.saturating_sub(1);
+                    }
+                    crossterm::event::KeyCode::PageDown => { *scroll = (*scroll + 8).min(total.saturating_sub(1)); }
+                    crossterm::event::KeyCode::PageUp => { *scroll = scroll.saturating_sub(8); }
+                    crossterm::event::KeyCode::Esc | crossterm::event::KeyCode::Char('?') | crossterm::event::KeyCode::Char('q') => {
+                        self.overlay = Overlay::None;
+                    }
+                    _ => {}
+                }
+            }
+            Overlay::Palette { query, selected } => {
+                let max = rows.len().saturating_sub(1);
+                match key.code {
+                    crossterm::event::KeyCode::Esc => { self.overlay = Overlay::None; }
+                    crossterm::event::KeyCode::Enter => {
+                        if let Some((a, _)) = rows.get(*selected) {
+                            self.overlay = Overlay::None;
+                            self.dispatch(*a);
+                        }
+                    }
+                    crossterm::event::KeyCode::Up => {
+                        *selected = selected.saturating_sub(1);
+                    }
+                    crossterm::event::KeyCode::Down => {
+                        *selected = (*selected + 1).min(max);
+                    }
+                    crossterm::event::KeyCode::Backspace => { query.pop(); *selected = 0; }
+                    crossterm::event::KeyCode::Char(c) => { query.push(c); *selected = 0; }
+                    _ => {}
+                }
+            }
+            Overlay::None => {}
+            Overlay::Quit => {
+                match key.code {
+                    crossterm::event::KeyCode::Enter
+                    | crossterm::event::KeyCode::Char('y')
+                    | crossterm::event::KeyCode::Char('Y')
+                        => self.confirm_quit(),
+                    _ => { self.overlay = Overlay::None; }
+                }
+            }
+            Overlay::Prompt { label: _, text, on_enter } => {
+                match key.code {
+                    crossterm::event::KeyCode::Esc => { self.overlay = Overlay::None; }
+                    crossterm::event::KeyCode::Enter => {
+                        let on_enter = on_enter.clone();
+                        let text = text.clone();
+                        self.overlay = Overlay::None;
+                        match on_enter {
+                            crate::overlay::PromptAction::SaveQueue => { self.save_queue(text); }
+                            crate::overlay::PromptAction::SetAppleToken => { self.save_apple_token(text); }
+                        }
+                    }
+                    crossterm::event::KeyCode::Backspace => { text.pop(); }
+                    crossterm::event::KeyCode::Char(c) => { text.push(c); }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// On the quit dialog, "Yes": stop the player and its driver, remove the
+    /// Apple marker, save the session, record the final telemetry line, quit.
+    pub(super) fn confirm_quit(&mut self) {
+        self.overlay = Overlay::None;
+        // Apple Music: pause and detach so Music.app stays on the track,
+        // paused. Local: full stop as before.
+        let is_apple = self.current.as_ref().map(|c| c.item.source_type == crate::models::SourceType::AppleMusic).unwrap_or(false);
+        if is_apple {
+            let _ = self.players.tx.send(crate::player::Command::Pause);
+            let _ = self.players.tx.send(crate::player::Command::Detach);
+        } else {
+            let _ = self.players.tx.send(crate::player::Command::Stop);
+        }
+        remove_apple_marker();
+        self.save_session();
+        self.record("session-end", "");
+        self.quit = true;
+    }
+
+    /// Wheel → move through the list. Ignored while an overlay is open.
+    pub fn handle_mouse(&mut self, m: crossterm::event::MouseEvent) {
+        if self.locked { return; }
+        self.last_input = std::time::Instant::now();
+        if self.overlay.is_open() { return; }
+        let pane = self.panes.contains(m.column, m.row);
+        match (m.kind, pane) {
+            (crossterm::event::MouseEventKind::ScrollUp, Some(Pane::List)) => {
+                for _ in 0..3 { self.dispatch(Action::MoveUp); }
+            }
+            (crossterm::event::MouseEventKind::ScrollDown, Some(Pane::List)) => {
+                for _ in 0..3 { self.dispatch(Action::MoveDown); }
+            }
+            (crossterm::event::MouseEventKind::ScrollUp, Some(Pane::Right)) if self.show_lyrics => {
+                self.lyrics_scroll = self.lyrics_scroll.saturating_sub(3);
+            }
+            (crossterm::event::MouseEventKind::ScrollDown, Some(Pane::Right)) if self.show_lyrics => {
+                self.lyrics_scroll = self.lyrics_scroll.saturating_add(3).min(self.lyrics_scroll_max);
+            }
+            _ => {}
+        }
+        self.needs_draw = true;
+    }
+
+    pub fn handle_key(&mut self, key: crossterm::event::KeyEvent) {
+        self.needs_draw = true;
+        self.clear_error();
+
+        let combo = KeyCombo {
+            code: key.code,
+            ctrl: key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL),
+        };
+        let ctrl_c = key.code == crossterm::event::KeyCode::Char('c')
+            && key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL);
+
+        // Lock mode: ignore everything except the lock key and Ctrl+C.
+        if self.locked {
+            if matches!(self.keymap.get(&combo), Some(Action::ToggleLock)) {
+                self.locked = false;
+                self.last_input = std::time::Instant::now();
+                self.status = "unlocked".to_string();
+                self.needs_draw = true;
+                return;
+            }
+            if !ctrl_c {
+                self.status = "locked — ctrl+l to unlock".to_string();
+                self.needs_draw = true;
+                return;
+            }
+            // Ctrl+C falls through to the quit handling below.
+        } else {
+            self.last_input = std::time::Instant::now();
+        }
+
+        // Quit is intercepted before any dialog or search-mode handler.
+        // Ctrl+C always intercepts; the Quit key intercepts unless the user
+        // is typing in the search box (where 'q' is a valid search char).
+        let is_quit = ctrl_c
+            || matches!(self.keymap.get(&combo), Some(Action::Quit));
+        let prompt_open = matches!(self.overlay, Overlay::Prompt { .. });
+        if is_quit && !prompt_open {
+            if matches!(self.overlay, Overlay::Quit) {
+                // Dialog already open — the dialog handles the key.
+                self.handle_overlay_key(key);
+            } else if ctrl_c || !self.search_mode {
+                // Close any other overlay, then open the quit dialog.
+                self.overlay = Overlay::Quit;
+            }
+            return;
+        }
+
+        if self.overlay.is_open() {
+            self.handle_overlay_key(key);
+            return;
+        }
+
+        if self.search_mode {
+            match key.code {
+                crossterm::event::KeyCode::Esc => {
+                    self.search_mode = false;
+                    self.nav.search.clear();
+                    self.rebuild_view();
+                }
+                crossterm::event::KeyCode::Enter => { self.search_mode = false; }
+                crossterm::event::KeyCode::Char('/') => { self.search_mode = false; }
+                crossterm::event::KeyCode::Backspace => { self.nav.search.pop(); self.rebuild_view(); }
+                crossterm::event::KeyCode::Char(c) => { self.nav.search.push(c); self.rebuild_view(); }
+                _ => {}
+            }
+            return;
+        }
+
+        if let Some(a) = self.keymap.get(&combo) {
+            // Any key other than the confirming x clears the two-step delete arm.
+            if !(matches!(*a, Action::QueueRemove) && self.nav.section == Section::Playlists) {
+                self.armed_delete = None;
+            }
+            self.dispatch(*a);
+        }
+    }
+
+    /// One arm per `Action`, called by `handle_key`.
+    pub fn dispatch(&mut self, a: Action) {
+        self.needs_draw = true;
+        match a {
+            Action::Quit => { self.overlay = Overlay::Quit; }
+            Action::MoveDown => self.move_selection(1),
+            Action::MoveUp => self.move_selection(-1),
+            Action::PageDown => self.move_selection_pages(1),
+            Action::PageUp => self.move_selection_pages(-1),
+            Action::Top => self.move_selection_extreme(true),
+            Action::Bottom => self.move_selection_extreme(false),
+            // Left / Right: back out of drill, clear search, or switch sections.
+            Action::Left => {
+                if self.nav.search.is_empty() && self.nav.drill.is_some() {
+                    self.nav.drill = None;
+                    self.rebuild_view();
+                    self.selected = 0;
+                } else if !self.nav.search.is_empty() {
+                    self.nav.search.clear();
+                    self.rebuild_view();
+                } else {
+                    self.nav.section = self.nav.section.prev();
+                    self.rebuild_view();
+                    self.selected = 0;
+                    if self.nav.section == Section::Queue { self.sync_selection_to_current(); }
+                }
+            }
+            Action::Right => {
+                if !self.nav.search.is_empty() {
+                    self.nav.search.clear();
+                    self.rebuild_view();
+                } else {
+                    self.nav.section = self.nav.section.next();
+                    self.nav.drill = None;
+                    self.rebuild_view();
+                    self.selected = 0;
+                    if self.nav.section == Section::Queue { self.sync_selection_to_current(); }
+                }
+            }
+            Action::Play => self.play_selected(),
+            Action::TogglePause => self.toggle_pause(),
+            Action::Next => self.next_item(),
+            Action::Prev => self.prev_item(),
+            Action::SeekBack => self.seek_delta(-10.0),
+            Action::SeekForward => self.seek_delta(10.0),
+            Action::CycleSort => {
+                match self.nav.section {
+                    Section::Songs => self.nav.song_sort = self.nav.song_sort.next(),
+                    Section::Artists => self.nav.artists_sort = self.nav.artists_sort.next(),
+                    Section::Albums => self.nav.albums_sort = self.nav.albums_sort.next(),
+                    Section::Playlists | Section::Queue => {}
+                }
+                self.rebuild_view();
+                self.selected = 0;
+            }
+            Action::ToggleShuffle => self.toggle_shuffle(),
+            Action::CycleRepeat => self.cycle_repeat(),
+            Action::ToggleVisualizer => { self.show_visualizer = !self.show_visualizer; }
+            Action::ToggleLyrics => { self.show_lyrics = !self.show_lyrics; }
+            Action::ToggleLock => {
+                self.locked = !self.locked;
+                self.last_input = std::time::Instant::now();
+                self.status = if self.locked { "locked".to_string() } else { "unlocked".to_string() };
+            }
+            Action::AddToQueue => { self.add_to_queue(); }
+            Action::PlayNext => { self.play_next(); }
+            Action::QueueRemove => {
+                if self.nav.section == Section::Playlists { self.playlist_remove(); } else { self.queue_remove(); }
+            }
+            Action::QueueMoveUp => { self.queue_move(-1); }
+            Action::QueueMoveDown => { self.queue_move(1); }
+            Action::SaveQueue => {
+                if self.nav.section != crate::nav::Section::Queue {
+                    self.status = "queue view only".to_string();
+                } else {
+                    self.open_prompt_save_queue();
+                }
+            }
+            Action::SetAppleToken => { self.open_prompt_set_apple_token(); }
+            Action::VolumeUp => self.adjust_volume(5),
+            Action::VolumeDown => self.adjust_volume(-5),
+            Action::ToggleMute => self.toggle_mute(),
+            Action::Search => { self.search_mode = !self.search_mode; }
+            Action::Index => {
+                crate::picker_cache::clear(&mut self.db);
+                if let Some((dirs, exclude, apple, cache)) = self.index_config.clone() {
+                    self.start_index(dirs, exclude, apple, cache, false);
+                } else {
+                    self.status = "no index configuration".to_string();
+                }
+            }
+            Action::ForceIndex => {
+                if let Some((dirs, exclude, apple, cache)) = self.index_config.clone() {
+                    self.start_index(dirs, exclude, apple, cache, true);
+                } else {
+                    self.status = "no index configuration".to_string();
+                }
+            }
+            Action::Refresh => {
+                self.status = "refreshing library".to_string();
+                self.refresh_list();
+            }
+            Action::Help => { self.overlay = Overlay::Help { scroll: 0 }; }
+            Action::Palette => { self.overlay = Overlay::Palette { query: String::new(), selected: 0 }; }
+        }
+    }
+
+    /// Volume up/down ±5, clamp 0–100. Sends SetVolume to the driver,
+    /// persists to meta.
+    pub fn adjust_volume(&mut self, delta: i32) {
+        let cur = self.volume as i32;
+        self.volume = (cur + delta).clamp(0, 100) as u8;
+        let _ = self.db.set_meta("volume", &self.volume.to_string());
+        let _ = self.players.tx.send(crate::player::Command::SetVolume(self.volume));
+        self.needs_draw = true;
+    }
+
+    pub fn toggle_mute(&mut self) {
+        self.muted = !self.muted;
+        let _ = self.players.tx.send(crate::player::Command::SetMute(self.muted));
+        self.needs_draw = true;
+    }
+
+    /// Send SetVolume (+ SetMute if muted) after a load is confirmed.
+    pub(super) fn apply_volume_on_load(&self) {
+        let _ = self.players.tx.send(crate::player::Command::SetVolume(self.volume));
+        if self.muted {
+            let _ = self.players.tx.send(crate::player::Command::SetMute(true));
+        }
+    }
+
+    /// Move the selection by `delta` rows, skipping headers.
+    pub(super) fn move_selection(&mut self, delta: i32) {
+        let len = self.view.len();
+        if len == 0 { return; }
+        let mut pos = self.selected as i32;
+        for _ in 0..len {
+            pos += delta;
+            if pos < 0 || pos >= len as i32 { return; }
+            let row = &self.view[pos as usize];
+            if row.kind != RowKind::Header {
+                self.selected = pos as usize;
+                return;
+            }
+        }
+    }
+
+    /// Move by a page (list height).
+    pub(super) fn move_selection_pages(&mut self, pages: i32) {
+        let page = self.list_height.max(1) as i32;
+        self.move_selection(pages * page);
+    }
+
+    /// Jump to the first (`top == true`) or last non-header row.
+    pub(super) fn move_selection_extreme(&mut self, top: bool) {
+        if self.view.is_empty() { return; }
+        let mut pos = if top { 0usize } else { self.view.len() - 1 };
+        while (top && pos < self.view.len()) || (!top && pos < self.view.len()) {
+            let row = &self.view[pos];
+            if row.kind != RowKind::Header {
+                self.selected = pos;
+                return;
+            }
+            if top { pos += 1; } else { if pos == 0 { return; } pos -= 1; }
+        }
+    }
+
+}

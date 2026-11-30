@@ -1,0 +1,536 @@
+use super::*;
+
+impl App {
+    pub(super) fn play_item(&mut self, item: &MediaItem) {
+        self.record("play", &format!("target: {} | music_id: {:?}", item.title, item.music_id));
+        // Build the queue only when the item isn't in the current queue —
+        // otherwise keep shuffle order and play history (next/prev/repeat
+        // were driven by the queue, which already knows the right position).
+        let in_queue = self.queue.as_ref()
+            .map(|q| q.items.iter().any(|it| it.id == item.id))
+            .unwrap_or(false);
+        if !in_queue {
+            self.build_queue_for(&item.id);
+        } else if let Some(q) = self.queue.as_mut() {
+            if q.current().map(|c| c.id.as_str()) != Some(item.id.as_str()) {
+                if let Some(p) = q.items.iter().position(|it| it.id == item.id) {
+                    q.pos = p;
+                }
+            }
+        }
+        // The previous track is stopped by the player-core thread before
+        // the new one loads. The UI just queues the command and waits for
+        // the Loaded/Error event.
+        if item.source_type == SourceType::AppleMusic {
+            write_apple_marker();
+        } else {
+            remove_apple_marker();
+        }
+        if self.player_dead {
+            self.status = "player thread stopped".to_string();
+            return;
+        }
+        self.status = format!("loading {}", item.title);
+        if item.source_type == SourceType::AppleMusic {
+            // Rebuild the window starting at the target track: drop every pid
+            // before it so Music.app's playlist starts at the target.
+            let start = self.queue.as_ref()
+                .and_then(|q| q.items.iter().position(|it| it.id == item.id));
+            let pids: Vec<String> = start
+                .map(|i| self.mirrored_window_from(i))
+                .unwrap_or_default();
+            if !pids.is_empty() {
+                self.mirror_sync_key = Some(pids.clone());
+                let _ = self.players.tx.send(crate::player::Command::QueueSync(pids));
+            }
+            let _ = self.players.tx.send(crate::player::Command::LoadInQueue(item.clone()));
+            self.record("cmd-load-in-queue", &format!("{} ({})", item.title, item.source_type));
+        } else {
+            self.record("cmd-load-play", &format!("{} ({})", item.title, item.source_type));
+            let _ = self.players.tx.send(crate::player::Command::LoadAndPlay(item.clone()));
+        }
+        self.pending_load = Some(item.clone());
+        self.pending_eof = false;
+        self.apple_end_since = None;
+        self.pending_confirm_attempts = 0;
+        self.pending_snapshot = false;
+        self.clear_current_belief();
+    }
+
+    /// Apply an event from the player-core thread.
+    pub(super) fn poll_player_events(&mut self) {
+        while let Ok(evt) = self.players.rx.try_recv() {
+            match &evt {
+                crate::player::Event::Loaded { .. } => self.record("event-loaded", ""),
+                crate::player::Event::TrackEnd { .. } => self.record("event-track-end", ""),
+                crate::player::Event::Error { message, .. } => self.record("event-error", message),
+                _ => {}
+            }
+            match evt {
+                crate::player::Event::Loaded { item, position, duration } => {
+                    self.needs_draw = true;
+                    self.record("play", &format!("load_and_play ok: {}", item.title));
+                    if item.source_type == SourceType::AppleMusic {
+                        // The persistent watcher process streams state every
+                        // ~1s; its first tick is the confirmation. Keep the
+                        // pending load — the AppleState handler performs the
+                        // confirm and only then sets `current`. Do not trust
+                        // the transient state observed right after the play.
+                        self.record("play", &format!("expecting confirmation for: {}", item.title));
+                        continue;
+                    }
+                    self.pending_load = None;
+                    // Local playback: trust the player's reported position.
+                    let mut dur = item.duration_secs as f64;
+                    if duration > 0.0 { dur = duration; }
+                    self.clock.on_load(position, dur);
+                    self.current = Some(CurrentPlay { item: item.clone(), paused: false, resume_from: None });
+                    self.status = format!("playing: {}", item.title);
+                    self.apply_volume_on_load();
+                    if let Some(pos) = self.pending_seek.take() {
+                        let _ = self.players.tx.send(crate::player::Command::Seek(pos));
+                        self.clock.hard_sync(pos, dur);
+                    }
+                    // End-file fired while the load was in flight (sub-second
+                    // file): advance the queue now that the track is set.
+                    if self.pending_eof {
+                        self.pending_eof = false;
+                        self.auto_next();
+                    }
+                }
+                crate::player::Event::Snapshot { position, duration, paused, state } => {
+                    self.pending_snapshot = false;
+                    self.needs_draw = true;
+                    // Skip stale snapshots: a load is in flight and will set
+                    // everything when it lands.
+                    if self.pending_load.is_some() { continue; }
+                    // Stopping emits a zero snapshot with state="stopped" —
+                    // that clears the belief on the UI side.
+                    if state == "stopped" {
+                        self.current = None;
+                        self.art_rx = None;
+                        self.art = None;
+                        self.art_key = None;
+                        self.status = "stopped".to_string();
+                        continue;
+                    }
+                    if self.current.is_none() { continue; }
+                    self.clock.hard_sync(position, duration);
+                    if let Some(c) = self.current.as_mut() {
+                        c.paused = paused;
+                    }
+                    self.clock.set_running(!paused);
+                    if state == "stopped" {
+                        self.current = None;
+                        self.status = "stopped".to_string();
+                    }
+                }
+                crate::player::Event::TimePos { position } => {
+                    if self.pending_load.is_some() { continue; }
+                    if self.current.is_none() { continue; }
+                    let dur = self.clock.duration();
+                    self.clock.hard_sync(position, dur);
+                    // Redraw only when the whole second shown changes.
+                    let sec = self.clock.estimated_position() as u64;
+                    if self.last_drawn_second != Some(sec) {
+                        self.last_drawn_second = Some(sec);
+                        self.needs_draw = true;
+                    }
+                }
+                crate::player::Event::PauseChanged { paused } => {
+                    if self.pending_load.is_some() { continue; }
+                    if self.current.is_none() { continue; }
+                    if let Some(c) = self.current.as_mut() { c.paused = paused; }
+                    self.clock.set_running(!paused);
+                    self.needs_draw = true;
+                }
+                crate::player::Event::Duration { secs } => {
+                    if self.pending_load.is_some() { continue; }
+                    if self.current.is_none() { continue; }
+                    self.clock.set_duration(secs);
+                    self.needs_draw = true;
+                }
+                crate::player::Event::TrackEnd { reason } => {
+                    // A sub-second local file can hit end-file before the
+                    // Loaded event lands: remember it; the Loaded handler
+                    // below advances the queue once the load is confirmed.
+                    if reason == "eof" && self.pending_load.as_ref().map(|i| i.source_type != SourceType::AppleMusic).unwrap_or(false) {
+                        self.pending_eof = true;
+                        continue;
+                    }
+                    if self.pending_load.is_some() { continue; }
+                    if self.current.is_none() { continue; }
+                    self.needs_draw = true;
+                    match reason.as_str() {
+                        "eof" => {
+                            self.record("track-end", &format!("eof: {}", self.current.as_ref().map(|c| c.item.title.as_str()).unwrap_or("")));
+                            self.auto_next();
+                        }
+                        "error" => {
+                            let title = self.current.as_ref().map(|c| c.item.title.clone()).unwrap_or_default();
+                            let audio_error = format!("mpv could not play {}", title);
+                            self.record("track-end", &format!("error: {}", title));
+                            self.set_error("play", &audio_error);
+                            self.auto_next();
+                        }
+                        _ => {}
+                    }
+                }
+                crate::player::Event::MediaKey(key) => {
+                    self.needs_draw = true;
+                    match key {
+                        crate::player::MediaKey::Next => self.next_item(),
+                        crate::player::MediaKey::Prev => self.prev_item(),
+                    }
+                }
+                crate::player::Event::AppleState { position, duration, state, paused, persistent_id } => {
+                    self.handle_apple_state(position, duration, state, paused, persistent_id);
+                }
+                crate::player::Event::Error { message, context } => {
+                    self.needs_draw = true;
+                    if context == "load_and_play" || context == "apple watcher" {
+                        self.pending_load = None;
+                    }
+                    self.pending_snapshot = false;
+                    self.record("play", &format!("FAILED ({}): {}", context, message));
+                    self.set_error(
+                        if context == "mpv reader" { "mpv" } else { "play" },
+                        &message,
+                    );
+                    if context == "load_and_play" || context == "apple watcher" {
+                        self.clear_current_belief();
+                    }
+                    // C1: local track whose mpv reader died — freeze clock,
+                    // allow space-to-resume (same mode as A6 notrunning).
+                    if context == "mpv reader" && self.current.is_some() {
+                        if let Some(c) = self.current.as_ref() {
+                            if c.item.source_type == SourceType::Local {
+                                let pos = self.clock.estimated_position();
+                                self.clock.set_running(false);
+                                self.pending_seek = None;
+                                let mut c = c.clone();
+                                c.resume_from = Some(pos);
+                                c.paused = true;
+                                self.current = Some(c);
+                                self.status = "mpv stopped — space to resume".to_string();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if matches!(
+            self.players.rx.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected)
+        ) {
+            self.handle_player_disconnect();
+        }
+    }
+
+    /// Player thread died. Mark dead, set the error, restart aurora once
+    /// (live path only), and stop sending commands.
+    pub(super) fn handle_player_disconnect(&mut self) {
+        if self.player_dead {
+            return;
+        }
+        self.player_dead = true;
+        self.pending_load = None;
+        self.clear_current_belief();
+        self.set_error("player", "player thread stopped — restart aurora");
+    }
+
+    pub fn play_selected(&mut self) {
+        let Some(row) = self.view.get(self.selected).cloned() else {
+            self.status = "nothing to play".to_string();
+            return;
+        };
+        match row.kind {
+            RowKind::Song => {
+                if let Some(qi) = row.queue_idx {
+                    if let Some(q) = self.queue.as_mut() {
+                        if qi < q.items.len() {
+                            let already_current = q.pos == qi
+                                && self.current.as_ref().map(|c| c.item.id == q.items[qi].id).unwrap_or(false);
+                            if already_current { return; }
+                            let item = q.items[qi].clone();
+                            q.pos = qi;
+                            self.play_item(&item);
+                            self.sync_selection_to_current();
+                        }
+                    }
+                } else if let Some(idx) = row.item_idx {
+                    if let Some(item) = self.items.get(idx).cloned() {
+                        self.play_item(&item);
+                        self.sync_selection_to_current();
+                    }
+                }
+            }
+            RowKind::Artist | RowKind::Album | RowKind::Playlist => {
+                if let Some(drill) = row.drill.clone() {
+                    self.nav.section = match drill {
+                        Drill::Artist(_) => Section::Artists,
+                        Drill::Album(_) => Section::Albums,
+                        Drill::Playlist(_) => Section::Playlists,
+                    };
+                    self.nav.drill = Some(drill);
+                    self.nav.search.clear();
+                    self.search_mode = false;
+                    self.rebuild_view();
+                    self.selected = 0;
+                }
+            }
+            RowKind::Header => {
+                if self.nav.drill.is_some() {
+                    self.nav.drill = None;
+                    self.rebuild_view();
+                    self.selected = 0;
+                }
+            }
+        }
+    }
+
+    
+
+    // R2: write session state to meta (or delete it when nothing is playing).
+    /// Restore the session saved on quit (R3): rebuild the queue from the
+    /// saved ids and either re-attach to Music.app or set the current track
+    /// paused with `resume_from`. Skips silently when the session is missing
+    /// or unparsable or the item is gone from the library.
+    pub fn restore_session(&mut self) {
+        let Some(state) = crate::session::load(&self.db) else { return };
+        let Some(item) = self.items.iter().find(|i| i.id == state.item_id).cloned() else { return };
+
+        let mut queue_ids: Vec<String> = state.queue_ids.iter()
+            .filter(|id| self.items.iter().any(|i| &i.id == *id))
+            .cloned()
+            .collect();
+        if !queue_ids.contains(&item.id) { queue_ids.push(item.id.clone()); }
+        let items: Vec<MediaItem> = queue_ids.iter()
+            .filter_map(|id| self.items.iter().find(|i| &i.id == id).cloned())
+            .collect();
+        if items.is_empty() { return; }
+        let original_ids = state.original_ids.as_ref().map(|v| v.iter()
+            .filter(|id| self.items.iter().any(|i| &i.id == *id))
+            .cloned()
+            .collect::<Vec<String>>());
+        let pos = items.iter().position(|i| i.id == item.id).unwrap_or(0);
+        let repeat = match state.repeat.as_str() {
+            "all" => crate::queue::RepeatMode::All,
+            "one" => crate::queue::RepeatMode::One,
+            _ => crate::queue::RepeatMode::Off,
+        };
+        let queue = crate::queue::Queue::from_parts(
+            items, original_ids, pos, state.shuffle, repeat,
+        );
+        self.queue = Some(queue);
+
+        // Keep the selected row pointed at the restored track.
+        self.selected = 0;
+        self.rebuild_view();
+
+        let apple_pid = item.music_id.clone();
+        let reattach = item.source_type == crate::models::SourceType::AppleMusic
+            && crate::art::music_is_running()
+            && apple_pid.as_deref().and_then(|p| crate::art::apple_current_track_pid().map(|cur| cur == p.to_string())).unwrap_or(false);
+
+        if reattach {
+            // Paused at the saved position; the watcher corrects if Music is
+            // actually playing. The clock starts stopped.
+            self.current = Some(CurrentPlay { item: item.clone(), paused: true, resume_from: None });
+            self.clock.hard_sync(state.position, state.duration);
+            self.clock.set_running(false);
+            let _ = self.players.tx.send(crate::player::Command::Attach(item.clone()));
+            self.status = "reattached to Music.app".to_string();
+        } else {
+            self.current = Some(CurrentPlay { item: item.clone(), paused: true, resume_from: Some(state.position) });
+            self.clock.hard_sync(state.position, state.duration);
+            self.clock.set_running(false);
+            self.status = "restored — space to resume".to_string();
+        }
+        self.locked = state.locked;
+        self.last_input = std::time::Instant::now();
+        self.sync_selection_to_current();
+    }
+
+    pub(super) fn save_session(&mut self) {
+        match self.current.clone() {
+            Some(c) => {
+                let queue_ids: Vec<String> = self.queue.as_ref().map(|q| q.items.iter().map(|i| i.id.clone()).collect()).unwrap_or_default();
+                let original_ids = self.queue.as_ref().and_then(|q| q.original_ids());
+                let pos = self.queue.as_ref().map(|q| q.pos).unwrap_or(0);
+                let shuffle = self.queue.as_ref().map(|q| q.shuffle).unwrap_or(false);
+                let repeat = self.queue.as_ref().map(|q| q.repeat.label().to_string()).unwrap_or_else(|| "off".to_string());
+                let state = crate::session::SessionState {
+                    item_id: c.item.id.clone(),
+                    position: self.clock.estimated_position(),
+                    duration: self.clock.duration(),
+                    queue_ids,
+                    original_ids,
+                    pos,
+                    shuffle,
+                    repeat,
+                    volume: self.volume,
+                    muted: self.muted,
+                    locked: self.locked,
+                };
+                let _ = crate::session::save(&mut self.db, &state);
+            }
+            None => {
+                let _ = crate::session::delete(&mut self.db);
+            }
+        }
+    }
+
+
+    /// Keep the selection on the currently playing track (Song row).
+    pub(super) fn sync_selection_to_current(&mut self) {
+        let Some(cur) = self.current.clone() else { return; };
+        let q_ids: Option<Vec<String>> = self.queue.as_ref().map(|q| q.items.iter().map(|i| i.id.clone()).collect());
+        if let Some(i) = self.view.iter().position(|r| {
+            r.queue_idx
+                .and_then(|qi| q_ids.as_ref().and_then(|ids| ids.get(qi).cloned()))
+                .map(|id| id == cur.item.id)
+                .unwrap_or_else(|| r.item_idx.map(|idx| self.items.get(idx).map(|it| it.id == cur.item.id).unwrap_or(false)).unwrap_or(false))
+        }) {
+            self.selected = i;
+        }
+    }
+
+    pub fn toggle_pause(&mut self) {
+        // A6: if the clock was frozen because the driver stopped, resume into
+        // it: re-load the track and seek back.
+        if let Some(c) = &self.current {
+            if let Some(pos) = c.resume_from {
+                let item = c.item.clone();
+                self.pending_seek = Some(pos);
+                self.play_item(&item);
+                return;
+            }
+        }
+        let paused = match &self.current {
+            Some(c) => c.paused,
+            None => { self.status = "nothing playing".to_string(); return; }
+        };
+        self.record("pause-toggle", &format!("paused={} state: {}", paused, self.current.as_ref().map(|c| c.item.title.as_str()).unwrap_or("?")));
+        if self.player_dead {
+            self.status = "player thread stopped".to_string();
+            return;
+        }
+        self.record("cmd-pause", &format!("paused={}", paused));
+        let _ = self.players.tx.send(if paused {
+            crate::player::Command::Resume
+        } else {
+            crate::player::Command::Pause
+        });
+        if let Some(c) = self.current.as_mut() { c.paused = !paused; }
+        self.clock.set_running(paused);
+        self.status = if paused { "resumed".to_string() } else { "paused".to_string() };
+    }
+
+    /// Advance because the track ended (not a key press).
+    pub(super) fn auto_next(&mut self) {
+        let next = self.queue.as_mut().and_then(|q| q.next().cloned());
+        match next {
+            Some(item) => {
+                // The mirrored-window skip is decided by the caller
+                // (auto_advance_if_needed); auto_next always plays the next.
+                self.play_item(&item);
+                self.sync_selection_to_current();
+            }
+            None => {
+                let _ = self.players.tx.send(crate::player::Command::Detach);
+                self.clear_current_belief();
+                self.status = "end of queue".to_string();
+            }
+        }
+    }
+
+    pub fn next_item(&mut self) {
+        if let Some(q) = self.queue.as_mut() {
+            if let Some(item) = q.next() {
+                let item = item.clone();
+                self.play_item(&item);
+                self.sync_selection_to_current();
+            } else {
+                self.status = "end of queue".to_string();
+            }
+            return;
+        }
+        // Fallback: no queue — wrap through full library
+        if self.items.is_empty() { return; }
+        let pos = match &self.current {
+            Some(c) => self.items.iter().position(|i| i.id == c.item.id).unwrap_or(0),
+            None => 0,
+        };
+        let next = self.items[(pos + 1) % self.items.len()].clone();
+        self.play_item(&next);
+        self.sync_selection_to_current();
+    }
+
+    pub fn prev_item(&mut self) {
+        // Media keys / "previous" behavior: if we're more than 3s into the
+        // track, restart it instead of going back to the previous track.
+        if self.clock.estimated_position() > 3.0 {
+            let dur = self.clock.duration();
+            let _ = self.players.tx.send(crate::player::Command::Seek(0.0));
+            self.clock.hard_sync(0.0, dur);
+            return;
+        }
+        if let Some(q) = self.queue.as_mut() {
+            if let Some(item) = q.prev() {
+                let item = item.clone();
+                self.play_item(&item);
+                self.sync_selection_to_current();
+            }
+            return;
+        }
+        if self.items.is_empty() { return; }
+        let pos = match &self.current {
+            Some(c) => self.items.iter().position(|i| i.id == c.item.id).unwrap_or(0),
+            None => 0,
+        };
+        let prev = self.items[(pos + self.items.len() - 1) % self.items.len()].clone();
+        self.play_item(&prev);
+        self.sync_selection_to_current();
+    }
+
+    /// Toggle shuffle on the active queue.
+    pub fn toggle_shuffle(&mut self) {
+        if let Some(q) = self.queue.as_mut() {
+            q.toggle_shuffle();
+            self.status = format!("queue: {}", q.label());
+            self.queue_sync_window_if_current_apple();
+        } else {
+            self.status = "nothing loaded".to_string();
+        }
+    }
+
+    /// Cycle repeat mode on the active queue.
+    pub fn cycle_repeat(&mut self) {
+        if let Some(q) = self.queue.as_mut() {
+            q.cycle_repeat();
+            self.status = format!("repeat: {}", q.repeat.label());
+        } else {
+            self.status = "nothing loaded".to_string();
+        }
+    }
+
+    /// Jump relative to estimated position.
+    pub fn seek_delta(&mut self, delta: f64) {
+        let dur = match &self.current {
+            Some(c) => (c.item.duration_secs as f64).max(self.clock.duration()),
+            None => { self.status = "nothing playing".to_string(); return; }
+        }.max(1.0);
+        let pos = (self.clock.estimated_position() + delta)
+            .max(0.0)
+            .min(dur);
+        if self.player_dead {
+            self.status = "player thread stopped".to_string();
+            return;
+        }
+        self.record("cmd-seek", &format!("pos={:.1}", pos));
+        let _ = self.players.tx.send(crate::player::Command::Seek(pos));
+        self.clock.hard_sync(pos, dur);
+    }
+
+}

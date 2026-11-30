@@ -1,0 +1,427 @@
+mod draw;
+mod events;
+mod index;
+mod input;
+mod media;
+mod playback;
+mod queue_ops;
+mod util;
+mod visualizer;
+#[cfg(test)]
+mod tests;
+
+use util::*;
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::mpsc::{channel, Receiver};
+
+use ratatui::{
+    layout::{Constraint, Direction, Layout, Rect},
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, Borders, Paragraph},
+    Frame,
+};
+
+use crate::art::{spawn_load, spawn_apple_art, music_is_running, album_art_key, fetch_apple_art};
+use crate::catalog::{self, CatalogMsg};
+use crate::lyrics::{self, Lyrics};
+use ratatui_image::protocol::StatefulProtocol;
+use crate::db::Db;
+use crate::indexer;
+use crate::models::{MediaItem, SourceType};
+use crate::orchestrator::PredictiveClock;
+use crate::action::{default_keymap, Action, KeyCombo, Keymap};
+use crate::overlay::{self, Overlay};
+use crate::nav::{self, Drill, Nav, RowKind, Section, ViewRow};
+
+pub enum IndexMsg {
+    Status(String),
+    Batch(Vec<MediaItem>),
+    Done { live_paths: HashSet<PathBuf>, apple_ok: bool, apple_ids: Option<std::collections::HashSet<String>> },
+    Failed(String),
+}
+
+/// Result of the deferred play-confirmation (Apple Music path). Carries the
+/// target item so the event loop can apply the confirmed state.
+#[derive(Clone)]
+pub(crate) struct CurrentPlay {
+    pub item: MediaItem,
+    pub paused: bool,
+    /// When set, the clock was frozen because the driver stopped: resume
+    /// back here on unpause. None on a normally-playing track.
+    pub resume_from: Option<f64>,
+}
+
+/// How the art pane renders. KittyClassic sends kitty graphics escapes
+/// out-of-band and the pane interior stays blank; Ratatui renders in-buffer
+/// via ratatui-image (optionally forced to half-blocks).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArtBackend {
+    Ratatui,
+    KittyClassic,
+}
+
+/// Rectangles captured in the last `draw` call — hit-tested on mouse scroll.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Panes {
+    pub list: Rect,
+    pub sidebar: Rect,
+    pub right: Rect,
+    pub hints: Rect,
+}
+
+impl Panes {
+    fn contains(&self, col: u16, row: u16) -> Option<Pane> {
+        let pos = ratatui::layout::Position::new(col, row);
+        if self.list.width > 0 && self.list.contains(pos) { return Some(Pane::List); }
+        if self.sidebar.width > 0 && self.sidebar.contains(pos) { return Some(Pane::Sidebar); }
+        if self.right.width > 0 && self.right.contains(pos) { return Some(Pane::Right); }
+        if self.hints.width > 0 && self.hints.contains(pos) { return Some(Pane::Hints); }
+        None
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pane { List, Sidebar, Right, Hints }
+
+pub struct App {
+    pub db: Db,
+    /// Path to the SQLite database (reopened by the lyrics thread for TTML cache).
+    pub db_path: std::path::PathBuf,
+    /// Set once per run when an apple-token status line is shown.
+    pub apple_token_hint_shown: bool,
+    pub items: Vec<MediaItem>,
+    pub nav: Nav,
+    pub search_mode: bool,
+    pub view: Vec<ViewRow>,
+    pub selected: usize,
+    pub current: Option<CurrentPlay>,
+    pub clock: PredictiveClock,
+    pub players: crate::player::PlayerHandle,
+    /// Play command in flight: an event has not arrived yet.
+    pub pending_load: Option<MediaItem>,
+    /// End-file arrived before the Loaded event (sub-second local files).
+    /// Consumed by the Loaded handler, which then calls auto_next.
+    pub pending_eof: bool,
+    /// Snapshot request in flight.
+    pub pending_snapshot: bool,
+    /// Last time-pos tick applied to the clock (local event throttle).
+    /// Set when the next redraw is warranted (state change, or the
+    /// whole second shown on screen moved). Consumed by the main loop.
+    pub needs_draw: bool,
+    pub panes: Panes,
+    /// Last whole-second shown in the clock; TimePos events only set
+    /// `needs_draw` when this changes.
+    pub last_drawn_second: Option<u64>,
+    pub art: Option<StatefulProtocol>,
+    pub art_rx: Option<Receiver<anyhow::Result<image::DynamicImage>>>,
+    pub art_key: Option<String>,
+    pub art_cache_dir: std::path::PathBuf,
+    pub picker: ratatui_image::picker::Picker,
+    /// Kitty-classic state: the decoded image, its cache-file key, the
+    /// last-placed rect, and what we last attempted to place.
+    pub art_image: Option<image::DynamicImage>,
+    pub kitty_sent_key: Option<String>,
+    pub kitty_placed: Option<ratatui::layout::Rect>,
+    pub kitty_want: Option<ratatui::layout::Rect>,
+    /// Cached lyrics for the current track (None while loading or if absent).
+    pub lyrics: Option<Lyrics>,
+    /// Per-item-id lyrics cache (None = no lyrics).
+    pub lyrics_cache: std::collections::HashMap<String, Option<Lyrics>>,
+    /// Line offset into the plain-text lyrics view (0 = top).
+    pub lyrics_scroll: u16,
+    /// Max lyrics_scroll value: wrapped line count minus pane height.
+    pub lyrics_scroll_max: u16,
+    /// Last item id seen by ensure_lyrics (resets lyrics_scroll on change).
+    pub lyrics_last_id: Option<String>,
+    /// In-flight lyrics load.
+    pub lyrics_rx: Option<Receiver<(String, Option<Lyrics>, Option<String>)>>,
+    pub prefetch_rx: Option<std::sync::mpsc::Receiver<String>>,
+    pub prefetch_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub catalog_rx: Option<std::sync::mpsc::Receiver<CatalogMsg>>,
+    pub art_backend: ArtBackend,
+    /// Deferred play-confirmation channel: after load_and_play we wait
+    /// ~1.5s and only then trust the state Music.app reports.
+    pub index_rx: Option<Receiver<IndexMsg>>,
+    pub index_status: String,
+    pub status: String,
+    /// Visible error persisting until a key is pressed (or play succeeds).
+    pub error: Option<String>,
+    /// Timestamped error log path; set once from main.
+    pub log_path: std::path::PathBuf,
+    /// Append-only telemetry log for monitoring playback from another process.
+    pub telemetry_path: std::path::PathBuf,
+    pub quit: bool,
+    pub index_config: Option<(Vec<PathBuf>, Vec<PathBuf>, bool, PathBuf)>,
+    /// The active queue built from the visible song rows. None when nothing
+    /// is loaded or the visible list is empty.
+    /// One-shot seek request: set by the resume-track in toggle_pause, then
+    /// sent to the driver after the next load confirms.
+    pub pending_seek: Option<f64>,
+    pub queue: Option<crate::queue::Queue>,
+    /// Playlists from the local cache (name-sorted). Loaded on entry to the Playlists section.
+    pub playlists: Vec<crate::db::PlaylistSummary>,
+    /// Cached per-playlist media-id lists (id → ordered media ids). Refreshed
+    /// alongside `playlists`, not on every rebuild_view.
+    pub playlist_items: std::collections::HashMap<String, Vec<String>>,
+    /// Channel for the in-flight Apple playlist import (spawned at index Done).
+    pub apple_import_rx: Option<Receiver<anyhow::Result<Vec<crate::db::ApplePlaylistImport>>>>,
+    /// Visualizer toggle: false = show artwork; true = aurora waves.
+    /// Defaults to on while playing.
+    pub show_visualizer: bool,
+    /// Show lyrics instead of art/visualizer.
+    pub show_lyrics: bool,
+    /// Output volume 0–100. Loaded from meta at startup, saved on change.
+    pub volume: u8,
+    /// Muted state, saved alongside volume.
+    pub muted: bool,
+    pub list_height: usize,
+    pub overlay: Overlay,
+    /// Two-step delete arm for a Playlists row (P4).
+    pub armed_delete: Option<(String, String)>,
+    pub theme: crate::theme::Theme,
+    pub keymap: Keymap,
+    /// Start instant for the visualizer animation clock.
+    pub anim_start: std::time::Instant,
+    /// Cached counts for the top bar — computed once in rebuild_view, not
+    /// on every frame.
+    pub cached_artist_count: usize,
+    pub cached_album_count: usize,
+    pub cached_art_count: usize,
+    /// True once the player thread is known to be dead. All send arms
+    /// short-circuit while this is set.
+    pub player_dead: bool,
+    /// How many ticks the current load has been confirmed with without a
+    /// matching persistent ID; reset on each new load.
+    pending_confirm_attempts: u8,
+    /// Last state reported by the Apple watcher (e.g. "playing", "stopped").
+    last_watcher_state: Option<String>,
+    /// When the current Apple track first reached `pos >= dur - 0.4`; used to
+    /// distinguish "stuck at the end" from "at the end" (estimated_position
+    /// is capped at the duration).
+    apple_end_since: Option<std::time::Instant>,
+    /// Pid list of the queue window last mirrored into Music.app's
+    /// `aurora queue` playlist. Re-sync only when the current item's pid
+    /// is missing or near the window's end, or the window itself changed.
+    pub mirror_sync_key: Option<Vec<String>>,
+    /// Locked UI: ignore everything except the lock key and Ctrl+C.
+    pub locked: bool,
+    /// Last accepted-input instant (drives auto_lock_secs).
+    last_input: std::time::Instant,
+    /// Auto-lock after this many seconds without input (0 = off).
+    pub auto_lock_secs: u64,
+    /// Clock for the long-title marquee (reset when the selected row or the
+    /// current track changes).
+    marquee_since: std::time::Instant,
+    /// (selected row, current track id) the marquee was started for.
+    marquee_key: Option<(usize, Option<String>)>,
+}
+
+/// Live Apple-track marker so the panic hook can stop Music.app only when
+/// aurora actually loaded a track there. The hook reads this file.
+fn write_apple_marker() {
+    let path = std::env::temp_dir().join(format!("aurora-{}.state", std::process::id()));
+    let _ = std::fs::write(&path, "apple");
+}
+
+fn remove_apple_marker() {
+    let path = std::env::temp_dir().join(format!("aurora-{}.state", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+}
+
+impl App {
+    pub fn new(
+        db: Db,
+        items: Vec<MediaItem>,
+        db_path: std::path::PathBuf,
+    ) -> App {
+        let mut app = App {
+            db,
+            db_path,
+            apple_token_hint_shown: false,
+            items,
+            nav: Nav::default(),
+            search_mode: false,
+            view: Vec::new(),
+            selected: 0,
+            current: None,
+            clock: PredictiveClock::new(),
+            players: crate::player::spawn(),
+            pending_load: None,
+            pending_eof: false,
+            pending_seek: None,
+            pending_snapshot: false,
+            needs_draw: true,
+            panes: Panes::default(),
+        last_drawn_second: None,
+            art: None,
+            art_rx: None,
+            art_key: None,
+            art_cache_dir: std::path::PathBuf::new(),
+            picker: ratatui_image::picker::Picker::from_fontsize((8, 16)),
+            art_image: None,
+            kitty_sent_key: None,
+            kitty_placed: None,
+            kitty_want: None,
+            lyrics: None,
+            lyrics_cache: std::collections::HashMap::new(),
+            lyrics_scroll: 0,
+            lyrics_scroll_max: 0,
+            lyrics_last_id: None,
+            lyrics_rx: None,
+            prefetch_rx: None,
+            prefetch_cancel: None,
+            catalog_rx: None,
+            art_backend: ArtBackend::Ratatui,
+            index_rx: None,
+            index_status: String::new(),
+            status: String::new(),
+            error: None,
+            log_path: std::path::PathBuf::from("/dev/null"),
+            telemetry_path: std::path::PathBuf::from("/dev/null"),
+            index_config: None,
+            quit: false,
+            queue: None,
+            playlists: Vec::new(),
+            playlist_items: std::collections::HashMap::new(),
+            apple_import_rx: None,
+            show_visualizer: false,
+            show_lyrics: false,
+            list_height: 0,
+            volume: 100,
+            muted: false,
+            overlay: Overlay::None,
+            armed_delete: None,
+            theme: crate::theme::default_theme(),
+            keymap: default_keymap(),
+            cached_artist_count: 0,
+            cached_album_count: 0,
+            cached_art_count: 0,
+            anim_start: std::time::Instant::now(),
+            player_dead: false,
+            pending_confirm_attempts: 0,
+            last_watcher_state: None,
+            apple_end_since: None,
+            mirror_sync_key: None,
+            locked: false,
+            last_input: std::time::Instant::now(),
+            auto_lock_secs: 0,
+            marquee_since: std::time::Instant::now(),
+            marquee_key: None,
+        };
+        // Load persisted volume (default 100). Mute is not persisted —
+        // it starts off each launch.
+        if let Some(v) = app.db.get_meta("volume") {
+            if let Ok(n) = v.parse::<u8>() { app.volume = n.min(100); }
+        }
+        app.reload_playlists();
+        app.rebuild_view();
+        app
+    }
+
+    /// Reload the playlist cache (playlists + per-playlist item lists). Called
+    /// whenever playlists change: startup, save_queue, delete_playlist, Apple import.
+    fn reload_playlists(&mut self) {
+        if let Ok(ps) = self.db.list_playlists() { self.playlists = ps; }
+        let mut cache = std::collections::HashMap::new();
+        for p in &self.playlists {
+            if let Ok(ids) = self.db.playlist_items(&p.id) {
+                if !ids.is_empty() { cache.insert(p.id.clone(), ids); }
+            }
+        }
+        self.playlist_items = cache;
+    }
+
+    /// Count artists/albums/art once per data refresh — never per frame.
+    pub fn recompute_counts(&mut self) {
+        let mut artists = std::collections::HashSet::new();
+        let mut albums = std::collections::HashSet::new();
+        for it in &self.items {
+            if !it.artist.trim().is_empty() { artists.insert(it.artist.trim().to_lowercase()); }
+            if !it.album.trim().is_empty() { albums.insert(it.album.trim().to_lowercase()); }
+        }
+        self.cached_artist_count = artists.len();
+        self.cached_album_count = albums.len();
+        self.cached_art_count = self.db.count_art().unwrap_or(0);
+    }
+
+    /// Recompute the section view from the items + nav state.
+    pub fn rebuild_view(&mut self) {
+        self.view = nav::view(&self.items, &self.nav, self.queue.as_ref(), &self.playlists, &self.playlist_items);
+        if self.selected >= self.view.len() {
+            self.selected = self.view.len().saturating_sub(1);
+        }
+        self.recompute_counts();
+    }
+
+    /// Startup sweep: legacy Apple rows keyed by a library-local database ID
+    /// are dead after a library rebuild. Clear them and mark the Apple scan
+    /// stale (delete apple_indexed_at) so the next `i` re-scans with
+    /// persistent IDs.
+    pub fn ensure_apple_ids_fresh(&mut self) {
+        let stale = self.db.has_legacy_apple_music_ids();
+        if !stale { return; }
+        let cleared = self.db.clear_apple_rows().unwrap_or(0);
+        let _ = self.db.delete_meta("apple_indexed_at");
+        self.items.retain(|it| it.source_type != SourceType::AppleMusic);
+        self.rebuild_view();
+        self.record(
+            "startup",
+            &format!("cleared {} Apple rows keyed by old database IDs — next i re-scans (persistent IDs)", cleared),
+        );
+    }
+
+    /// Status line shown at startup when the cache is not empty:
+    /// "last indexed <N> <unit> ago (<count> items) — i to re-index".
+    pub fn startup_index_status(&self) -> String {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+        let ago = self.db.get_meta("last_index_completed_at")
+            .and_then(|ts| ts.parse::<u64>().ok())
+            .map(|epoch| now.saturating_sub(epoch));
+        let count = self.db.get_meta("last_index_count").unwrap_or_else(|| self.items.len().to_string());
+        let ago_str = match ago {
+            Some(secs) if secs < 3600 => format!("{} minutes ago", secs / 60),
+            Some(secs) if secs < 48 * 3600 => format!("{}h ago", secs / 3600),
+            Some(secs) => format!("{} days ago", secs / 86400),
+            None => "never".to_string(),
+        };
+        format!("last indexed {} ({} items) — i to re-index", ago_str, count)
+    }
+
+    /// Record a telemetry event. Never breaks playback.
+    pub fn record(&self, kind: &str, msg: &str) {
+        crate::log::write_log_line(&self.telemetry_path, kind, msg);
+    }
+
+    fn clear_current_belief(&mut self) {
+        self.current = None;
+        self.art_rx = None;
+        self.art = None;
+        self.art_key = None;
+        self.art_image = None;
+        self.kitty_want = None;
+        self.lyrics = None;
+        self.lyrics_rx = None;
+        self.lyrics_scroll = 0;
+        self.lyrics_scroll_max = 0;
+        self.lyrics_last_id = None;
+        self.last_watcher_state = None;
+        self.apple_end_since = None;
+        self.pending_eof = false;
+    }
+
+    /// Surface an error: write it to the log file and keep it visible in
+    /// the status line until the user acts on it.
+    pub fn set_error(&mut self, kind: &str, msg: &str) {
+        crate::log::write_log_line(&self.log_path, kind, msg);
+        self.error = Some(format!("{kind}: {msg}"));
+        self.status = self.error.clone().unwrap();
+    }
+
+    /// Any key press counts as the user acting on an error.
+    fn clear_error(&mut self) { self.error = None; }
+
+}
