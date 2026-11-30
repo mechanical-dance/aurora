@@ -1845,7 +1845,15 @@ impl App {
     /// Apple marker, save the session, record the final telemetry line, quit.
     fn confirm_quit(&mut self) {
         self.overlay = Overlay::None;
-        let _ = self.players.tx.send(crate::player::Command::Stop);
+        // Apple Music: pause and detach so Music.app stays on the track,
+        // paused. Local: full stop as before.
+        let is_apple = self.current.as_ref().map(|c| c.item.source_type == crate::models::SourceType::AppleMusic).unwrap_or(false);
+        if is_apple {
+            let _ = self.players.tx.send(crate::player::Command::Pause);
+            let _ = self.players.tx.send(crate::player::Command::Detach);
+        } else {
+            let _ = self.players.tx.send(crate::player::Command::Stop);
+        }
         remove_apple_marker();
         self.save_session();
         self.record("session-end", "");
