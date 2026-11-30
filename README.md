@@ -46,6 +46,7 @@ Helper flags:
 | r | refresh library view |
 | ? | help overlay |
 | : | command palette |
+| w | save queue as a playlist |
 | Q or Ctrl-C | quit |
 
 All bindings are configurable in `~/.config/aurora/config.toml` under
@@ -123,8 +124,10 @@ Note: `~` in paths is **not** expanded yet — absolute paths or `./…` work.
 
 ## Known limitations (MVP)
 
-- Playlists: schema is in place, but no playlist UI yet — the app plays the
-  filtered library list.
+- Queue view (S/R/x/A/a/K/J) and save-queue-as-playlist (w) are supported;
+  Playlists view (right section) lists local playlists and drills into them;
+  Apple playlists are indexed read-only.
+
 
 - Apple Music tracks can be played, but artwork is not available through
   AppleScript; the UI shows a placeholder grid for them.
