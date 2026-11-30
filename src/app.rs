@@ -418,6 +418,102 @@ impl App {
         self.queue = Some(crate::queue::Queue::new(rows, start));
     }
 
+    /// Resolve the MediaItem a view row currently points at.
+    fn row_item(&self, row: &nav::ViewRow) -> Option<MediaItem> {
+        if let Some(qi) = row.queue_idx {
+            return self.queue.as_ref().and_then(|q| q.items.get(qi).cloned());
+        }
+        if let Some(idx) = row.item_idx {
+            return self.items.get(idx).cloned();
+        }
+        None
+    }
+
+    fn ensure_queue_for_current(&mut self) -> bool {
+        if self.queue.as_ref().map(|q| !q.items.is_empty()).unwrap_or(false) { return true; }
+        // Build a queue from the visible song rows (same as play_item).
+        let cur_id = self.view.get(self.selected).cloned()
+            .and_then(|r| self.row_item(&r))
+            .map(|i| i.id)
+            .unwrap_or_default();
+        if cur_id.is_empty() { return false; }
+        self.build_queue_for(&cur_id);
+        self.queue.as_ref().map(|q| !q.items.is_empty()).unwrap_or(false)
+    }
+
+    fn add_to_queue(&mut self) {
+        let Some(row) = self.view.get(self.selected).cloned() else { return };
+        let Some(item) = self.row_item(&row) else { return };
+        if !self.ensure_queue_for_current() {
+            self.status = "nothing to add — select a song".to_string();
+            return;
+        }
+        if self.queue.as_ref().map(|q| q.items.is_empty()).unwrap_or(true) {
+            self.play_item(&item);
+            return;
+        }
+        if let Some(q) = self.queue.as_mut() {
+            q.append(item.clone());
+        }
+        self.status = format!("added to queue: {}", item.title);
+        self.rebuild_view();
+    }
+
+    fn play_next(&mut self) {
+        let Some(row) = self.view.get(self.selected).cloned() else { return };
+        let Some(item) = self.row_item(&row) else { return };
+        if !self.ensure_queue_for_current() {
+            self.status = "nothing to add — select a song".to_string();
+            return;
+        }
+        if self.queue.as_ref().map(|q| q.items.is_empty()).unwrap_or(true) {
+            self.play_item(&item);
+            return;
+        }
+        if let Some(q) = self.queue.as_mut() {
+            q.insert_next(item.clone());
+        }
+        self.status = format!("playing next: {}", item.title);
+        self.rebuild_view();
+    }
+
+    fn queue_remove(&mut self) {
+        if self.nav.section != Section::Queue { self.status = "queue view only".to_string(); return; }
+        let Some(row) = self.view.get(self.selected).cloned() else { return };
+        let Some(qi) = row.queue_idx else { self.status = "queue view only".to_string(); return };
+        let Some(q) = self.queue.as_mut() else { return };
+        if qi == q.pos {
+            self.status = "can't remove the playing track".to_string();
+            return;
+        }
+        let removed = q.remove_at(qi).unwrap();
+        self.status = format!("removed from queue: {}", removed.title);
+        // Selection: followed the row that was in place (which shifted).
+        if self.selected >= qi && self.selected < self.view.len() {
+            // view rebuilt below; just clamp selection to valid range
+        }
+        self.rebuild_view();
+    }
+
+    fn queue_move(&mut self, delta: isize) {
+        if self.nav.section != Section::Queue { self.status = "queue view only".to_string(); return }
+        let Some(row) = self.view.get(self.selected).cloned() else { return };
+        let Some(qi) = row.queue_idx else { self.status = "queue view only".to_string(); return };
+        let len = self.queue.as_ref().map(|q| q.items.len()).unwrap_or(0);
+        let target = qi as isize + delta;
+        if target < 0 || target as usize >= len { return }
+        if let Some(q) = self.queue.as_mut() {
+            q.move_item(qi, target as usize);
+        }
+        self.selected = target as usize;
+        self.rebuild_view();
+    }
+
+    fn open_prompt_save_queue(&mut self) {
+        // Q4 lands with Q3 — the overlay exists but the handler is not wired yet.
+        self.status = "queue save coming in Q3".to_string();
+    }
+
     fn play_item(&mut self, item: &MediaItem) {
         self.record("play", &format!("target: {} | music_id: {:?}", item.title, item.music_id));
         // Build the queue only when the item isn't in the current queue —
@@ -2040,6 +2136,12 @@ impl App {
             Action::ToggleShuffle => self.toggle_shuffle(),
             Action::CycleRepeat => self.cycle_repeat(),
             Action::ToggleVisualizer => { self.show_visualizer = !self.show_visualizer; }
+            Action::AddToQueue => { self.add_to_queue(); }
+            Action::PlayNext => { self.play_next(); }
+            Action::QueueRemove => { self.queue_remove(); }
+            Action::QueueMoveUp => { self.queue_move(-1); }
+            Action::QueueMoveDown => { self.queue_move(1); }
+            Action::SaveQueue => { self.open_prompt_save_queue(); }
             Action::VolumeUp => self.adjust_volume(5),
             Action::VolumeDown => self.adjust_volume(-5),
             Action::ToggleMute => self.toggle_mute(),

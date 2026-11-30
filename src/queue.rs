@@ -153,6 +153,68 @@ impl Queue {
     }
 
     /// Cycle repeat mode off -> all -> one -> off.
+    /// Append an item to the end of the queue. In shuffle mode the item is
+    /// also appended to the original order so restoring the order keeps it.
+    pub fn append(&mut self, item: MediaItem) {
+        self.items.push(item.clone());
+        if let Some(orig) = self.original_order.as_mut() {
+            orig.push(item);
+        }
+    }
+
+    /// Insert an item right after the playing position. The original order
+    /// (when shuffled) is updated to keep it consistent.
+    pub fn insert_next(&mut self, item: MediaItem) {
+        let insert_pos = (self.pos + 1).min(self.items.len());
+        let current_id = self.current().map(|i| i.id.clone());
+        self.items.insert(insert_pos, item.clone());
+        if let Some(orig) = self.original_order.as_mut() {
+            if let Some(cur_id) = current_id {
+                if let Some(idx) = orig.iter().position(|i| i.id == cur_id) {
+                    orig.insert(idx + 1, item.clone());
+                    return;
+                }
+            }
+            orig.push(item.clone());
+        }
+    }
+
+    /// Remove the row at `idx`. Fixes the playing position when a row before
+    /// it is removed. Returns the removed item.
+    pub fn remove_at(&mut self, idx: usize) -> Option<MediaItem> {
+        if idx >= self.items.len() { return None; }
+        let removed = self.items.remove(idx);
+        if let Some(orig) = self.original_order.as_mut() {
+            if let Some(i) = orig.iter().position(|i| i.id == removed.id) {
+                orig.remove(i);
+            }
+        }
+        if idx < self.pos {
+            self.pos -= 1;
+        } else if idx == self.pos {
+            self.pos = self.pos.min(self.items.len().saturating_sub(1));
+        }
+        Some(removed)
+    }
+
+    /// Move the item at `i` to `j` (one step). Keeps the playing position
+    /// pointing at the playing item.
+    pub fn move_item(&mut self, i: usize, j: usize) {
+        if i >= self.items.len() || j >= self.items.len() || i == j { return; }
+        let id_a = self.items[i].id.clone();
+        let id_b = self.items[j].id.clone();
+        self.items.swap(i, j);
+        if let Some(orig) = self.original_order.as_mut() {
+            let ai = orig.iter().position(|it| it.id == id_a);
+            let bi = orig.iter().position(|it| it.id == id_b);
+            if let (Some(a), Some(b)) = (ai, bi) {
+                orig.swap(a, b);
+            }
+        }
+        if self.pos == i { self.pos = j; }
+        else if self.pos == j { self.pos = i; }
+    }
+
     pub fn cycle_repeat(&mut self) {
         self.repeat = self.repeat.next();
     }
@@ -254,6 +316,59 @@ mod tests {
         assert_eq!(q.next().map(|i| i.title.clone()), Some(t1));
         assert_eq!(q.next().map(|i| i.title.clone()), Some(t2));
         assert_eq!(q.next().map(|i| i.title.as_str()), None);
+    }
+
+    #[test]
+    fn append_keeps_original_order_in_shuffle() {
+        let mut q = queue3();
+        q.toggle_shuffle();
+        let extra = crate::models::MediaItem {
+            id: "z".to_string(), title: "zed".to_string(), artist: "x".to_string(),
+            album: "y".to_string(), duration_secs: 1, source_type: crate::models::SourceType::Local,
+            file_path: None, art_path: None, music_id: None,
+        };
+        q.append(extra.clone());
+        assert_eq!(q.items.len(), 4);
+        assert_eq!(q.original_ids().unwrap().len(), 4);
+        assert!(q.original_ids().unwrap().contains(&"z".to_string()));
+    }
+
+    #[test]
+    fn insert_next_inserts_after_pos() {
+        let mut q = queue3();
+        let extra = crate::models::MediaItem {
+            id: "z".to_string(), title: "zed".to_string(), artist: "x".to_string(),
+            album: "y".to_string(), duration_secs: 1, source_type: crate::models::SourceType::Local,
+            file_path: None, art_path: None, music_id: None,
+        };
+        let before = q.pos;
+        q.insert_next(extra.clone());
+        assert_eq!(q.items.len(), 4);
+        assert_eq!(q.items[before + 1].id, "z");
+        assert_eq!(q.current().unwrap().id, "one");
+    }
+
+    #[test]
+    fn remove_at_fixes_pos() {
+        let mut q = queue3(); // pos=0, items one/two/three
+        // remove row 0 (before pos? no, pos=0 == idx). use a dedicated case:
+        // move pos to 2 first by advancing twice
+        let _ = q.next().unwrap();
+        let _ = q.next().unwrap();
+        assert_eq!(q.pos, 2);
+        let removed = q.remove_at(0).unwrap(); // before pos
+        assert_eq!(removed.title, "one");
+        assert_eq!(q.pos, 1); // shifted down
+        assert_eq!(q.items.len(), 2);
+    }
+
+    #[test]
+    fn move_item_keeps_pos_on_playing_item() {
+        let mut q = queue3(); // pos=0 (one)
+        q.move_item(0, 1);
+        assert_eq!(q.items[1].id, "one");
+        assert_eq!(q.pos, 1);
+        assert_eq!(q.current().unwrap().id, "one");
     }
 
     #[test]

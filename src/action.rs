@@ -4,6 +4,12 @@ pub enum Action {
     VolumeUp,
     VolumeDown,
     ToggleMute,
+    AddToQueue,
+    PlayNext,
+    QueueRemove,
+    QueueMoveUp,
+    QueueMoveDown,
+    SaveQueue,
     MoveUp,
     MoveDown,
     PageUp,
@@ -36,6 +42,12 @@ pub const ALL: &'static [Action] = &[
     Action::VolumeUp,
     Action::VolumeDown,
     Action::ToggleMute,
+    Action::AddToQueue,
+    Action::PlayNext,
+    Action::QueueRemove,
+    Action::QueueMoveUp,
+    Action::QueueMoveDown,
+    Action::SaveQueue,
     Action::MoveUp,
     Action::MoveDown,
     Action::PageUp,
@@ -70,6 +82,12 @@ impl Action {
             Action::VolumeUp => "volume-up",
             Action::VolumeDown => "volume-down",
             Action::ToggleMute => "toggle-mute",
+            Action::AddToQueue => "add-to-queue",
+            Action::PlayNext => "play-next",
+            Action::QueueRemove => "queue-remove",
+            Action::QueueMoveUp => "queue-move-up",
+            Action::QueueMoveDown => "queue-move-down",
+            Action::SaveQueue => "save-queue",
             Action::MoveUp => "move-up",
             Action::MoveDown => "move-down",
             Action::PageUp => "page-up",
@@ -103,6 +121,12 @@ impl Action {
             Action::VolumeUp => "Increase volume",
             Action::VolumeDown => "Decrease volume",
             Action::ToggleMute => "Toggle mute",
+            Action::AddToQueue => "Add selected song to queue",
+            Action::PlayNext => "Play selected song next",
+            Action::QueueRemove => "Remove selected queue row",
+            Action::QueueMoveUp => "Move selected queue row up",
+            Action::QueueMoveDown => "Move selected queue row down",
+            Action::SaveQueue => "Save queue as playlist",
             Action::MoveUp => "Move selection up",
             Action::MoveDown => "Move selection down",
             Action::PageUp => "Move selection up a page",
@@ -133,7 +157,7 @@ impl Action {
     pub const fn group(&self) -> &'static str {
         match self {
             Action::Quit | Action::Help | Action::Palette => "app",
-            Action::VolumeUp | Action::VolumeDown | Action::ToggleMute => "playback",
+            Action::VolumeUp | Action::VolumeDown | Action::ToggleMute | Action::AddToQueue | Action::PlayNext | Action::QueueRemove | Action::QueueMoveUp | Action::QueueMoveDown | Action::SaveQueue => "playback",
             Action::MoveUp | Action::MoveDown | Action::PageUp | Action::PageDown | Action::Top | Action::Bottom | Action::Left | Action::Right => "navigation",
             Action::Play | Action::TogglePause | Action::Next | Action::Prev | Action::SeekBack | Action::SeekForward | Action::ToggleShuffle | Action::CycleRepeat | Action::ToggleVisualizer => "playback",
             Action::CycleSort | Action::Search | Action::Index | Action::ForceIndex | Action::Refresh => "library",
@@ -245,6 +269,12 @@ pub fn default_keymap() -> Keymap {
     put(&["s"], Action::CycleSort);
     put(&["S"], Action::ToggleShuffle);
     put(&["R"], Action::CycleRepeat);
+    put(&["a"], Action::AddToQueue);
+    put(&["A"], Action::PlayNext);
+    put(&["x"], Action::QueueRemove);
+    put(&["K"], Action::QueueMoveUp);
+    put(&["J"], Action::QueueMoveDown);
+    put(&["w"], Action::SaveQueue);
     put(&["=", "+"], Action::VolumeUp);
     put(&["-"], Action::VolumeDown);
     put(&["m"], Action::ToggleMute);
