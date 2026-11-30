@@ -179,6 +179,8 @@ pub struct App {
     /// How many ticks the current load has been confirmed with without a
     /// matching persistent ID; reset on each new load.
     pending_confirm_attempts: u8,
+    /// Last state reported by the Apple watcher (e.g. "playing", "stopped").
+    last_watcher_state: Option<String>,
     /// Pid list of the queue window last mirrored into Music.app's
     /// `aurora queue` playlist. Re-sync only when the current item's pid
     /// is missing or near the window's end, or the window itself changed.
@@ -278,6 +280,7 @@ impl App {
             anim_start: std::time::Instant::now(),
             player_dead: false,
             pending_confirm_attempts: 0,
+            last_watcher_state: None,
             mirror_sync_key: None,
             locked: false,
             last_input: std::time::Instant::now(),
@@ -552,6 +555,21 @@ impl App {
             .collect()
     }
 
+    /// Apple pids from `start_idx` forward (stopping at the first non-Apple
+    /// item, max 50) — the window to start a playlist play at a target.
+    fn mirrored_window_from(&self, start_idx: usize) -> Vec<String> {
+        let Some(q) = self.queue.as_ref() else { return Vec::new() };
+        let mut out = Vec::new();
+        let mut after = 0usize;
+        for (_, it) in q.items.iter().enumerate().skip(start_idx) {
+            if after >= 50 { break; }
+            if it.source_type != SourceType::AppleMusic { break; }
+            if let Some(pid) = it.music_id.clone() { out.push(pid); }
+            after += 1;
+        }
+        out
+    }
+
     /// Queue the mirror sync for the current Apple window. Called after any
     /// queue change while an Apple item is current (spec M3).
     fn queue_sync_window(&mut self) {
@@ -568,32 +586,6 @@ impl App {
             .unwrap_or(false);
         if !is_apple { return; }
         self.queue_sync_window();
-    }
-
-    /// Re-sync the mirror window only when the current item's pid is no
-    /// longer in the last synced list, or it is within 5 of the window's
-    /// end and the window changed (spec M3).
-    fn maybe_sync_mirror(&mut self) {
-        let is_apple = self.current.as_ref()
-            .map(|c| c.item.source_type == SourceType::AppleMusic)
-            .unwrap_or(false);
-        if !is_apple { return; }
-        let Some(cur_pid) = self.current.as_ref()
-            .and_then(|c| c.item.music_id.clone())
-            .filter(|p| !p.is_empty())
-        else { return };
-        let pids = self.mirrored_window_pids();
-        if pids.is_empty() { return; }
-        let should_sync = match &self.mirror_sync_key {
-            Some(list) => match list.iter().position(|p| p == &cur_pid) {
-                Some(idx) => idx + 5 >= list.len() && pids != *list,
-                None => true,
-            },
-            None => true,
-        };
-        if !should_sync { return; }
-        self.mirror_sync_key = Some(pids.clone());
-        let _ = self.players.tx.send(crate::player::Command::QueueSync(pids));
     }
 
     fn add_to_queue(&mut self) {
@@ -813,7 +805,13 @@ impl App {
         }
         self.status = format!("loading {}", item.title);
         if item.source_type == SourceType::AppleMusic {
-            let pids = self.mirrored_window_pids();
+            // Rebuild the window starting at the target track: drop every pid
+            // before it so Music.app's playlist starts at the target.
+            let start = self.queue.as_ref()
+                .and_then(|q| q.items.iter().position(|it| it.id == item.id));
+            let pids: Vec<String> = start
+                .map(|i| self.mirrored_window_from(i))
+                .unwrap_or_default();
             if !pids.is_empty() {
                 self.mirror_sync_key = Some(pids.clone());
                 let _ = self.players.tx.send(crate::player::Command::QueueSync(pids));
@@ -1191,11 +1189,19 @@ impl App {
             Some(item) => {
                 // Spec M3: Music.app advances by itself through the
                 // mirrored window — don't play the track; the AppleState
-                // branch follows it instead.
+                // branch follows it instead. Keep that only while Music.app
+                // is actually advancing: if the watcher reports `stopped`
+                // or the current track sits at its end, aurora plays it.
                 if item.source_type == SourceType::AppleMusic {
                     let pid = item.music_id.clone().unwrap_or_default();
                     if !pid.is_empty() && self.mirrored_window_pids().contains(&pid) {
-                        return;
+                        let watcher_stopped = self.last_watcher_state.as_deref() == Some("stopped");
+                        let dur = self.clock.duration();
+                        let pos = self.clock.estimated_position();
+                        let at_end = dur > 0.0 && pos >= dur - 0.4;
+                        if !watcher_stopped && !at_end {
+                            return;
+                        }
                     }
                 }
                 self.play_item(&item);
@@ -1302,6 +1308,7 @@ impl App {
     /// First Apple watcher tick after a load confirms playback; later
     /// ticks update the clock like a hard sync.
     fn handle_apple_state(&mut self, position: f64, duration: f64, state: String, paused: bool, persistent_id: String) {
+        self.last_watcher_state = Some(state.clone());
         // A6: Music.app is not running — freeze the clock, send Detach.
         if state == "notrunning" {
             if let Some(c) = self.current.as_ref() {
@@ -1566,7 +1573,6 @@ impl App {
         }
         self.ensure_lyrics();
         self.auto_advance_if_needed();
-        self.maybe_sync_mirror();
     }
 
     /// Handle the deferred play-confirmation after load_and_play.
@@ -2577,6 +2583,7 @@ impl App {
         self.lyrics_scroll = 0;
         self.lyrics_scroll_max = 0;
         self.lyrics_last_id = None;
+        self.last_watcher_state = None;
     }
 
     /// Surface an error: write it to the log file and keep it visible in

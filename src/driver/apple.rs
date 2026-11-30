@@ -164,7 +164,7 @@ while (true) {
           if (!playlist) throw new Error('aurora queue not found');
           const t = playlist.tracks.whose({ persistentID: String(cmd.pid) })()[0];
           if (!t) throw new Error('no track with persistent id ' + cmd.pid + ' in aurora queue');
-          Music.play(t);
+          Music.play(playlist);
           reply(cmd.id, { name: t.name() });
           break;
         }
