@@ -1117,6 +1117,9 @@ impl App {
     /// Force the next flush to re-place the image (terminal resized).
     pub fn note_resize(&mut self) {
         self.kitty_placed = None;
+        // Zellij drops the image on resize — force re-transmit (not just
+        // re-place) on the next flush_kitty.
+        self.kitty_sent_key = None;
         self.needs_draw = true;
     }
 
