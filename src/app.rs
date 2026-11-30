@@ -2941,6 +2941,7 @@ impl App {
             Action::ToggleMute => self.toggle_mute(),
             Action::Search => { self.search_mode = !self.search_mode; }
             Action::Index => {
+                crate::picker_cache::clear(&mut self.db);
                 if let Some((dirs, exclude, apple, cache)) = self.index_config.clone() {
                     self.start_index(dirs, exclude, apple, cache, false);
                 } else {

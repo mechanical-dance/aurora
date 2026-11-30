@@ -17,6 +17,7 @@ mod session;
 mod player;
 mod lyrics;
 mod catalog;
+mod picker_cache;
 
 use std::time::Duration;
 
@@ -630,8 +631,7 @@ fn main() -> Result<()> {
 
     app.restore_session();
     let mut terminal = init_terminal()?;
-    app.picker = ratatui_image::picker::Picker::from_query_stdio()
-        .unwrap_or_else(|_| ratatui_image::picker::Picker::from_fontsize((8, 16)));
+    app.picker = picker_cache::load(&mut app.db);
     let zellij_set = std::env::var_os("ZELLIJ").is_some();
     let tmux_set = std::env::var_os("TMUX").is_some();
     app.art_backend = match cfg.art_protocol.as_str() {
