@@ -25,6 +25,9 @@ pub enum Command {
     Snapshot,
     /// Stop mpv/Music without tearing the drivers down (no Stop call).
     Detach,
+    /// Attach to a track already playing in Music.app — no commands sent,
+    /// just start the watcher. For local items: no-op.
+    Attach(MediaItem),
     Shutdown,
 }
 
@@ -434,6 +437,24 @@ fn run_player_with<A: Driver>(rx: Receiver<Command>, tx: Sender<Event>, mut mpv:
                     apple_pause_or_report(&s, r, &mut mpv, &mut apple, &tx);
                 respawn_reader_if_needed!(s);
                 }
+            }
+            Command::Attach(item) => {
+                if item.source_type == SourceType::AppleMusic {
+                    kill_reader!();
+                    kill_watcher!();
+                    current_source = Some(SourceType::AppleMusic);
+                    let (stop, child, handle) = match watcher_spawn(tx.clone()) {
+                        Ok(out) => out,
+                        Err(e) => {
+                            let _ = tx.send(Event::Error { message: format!("apple watcher: {}", e), context: "apple watcher" });
+                            continue;
+                        }
+                    };
+                    watcher_stop = Some(stop);
+                    watcher_child = Some(child);
+                    watcher_handle = Some(handle);
+                }
+                // Local Attach: no-op per spec.
             }
             Command::Detach => {
                 kill_reader!();

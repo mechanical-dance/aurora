@@ -639,6 +639,85 @@ impl App {
     }
 
     
+
+    // R2: write session state to meta (or delete it when nothing is playing).
+    fn save_session(&mut self) {
+        match self.current.clone() {
+            Some(c) => {
+                let queue_ids: Vec<String> = self.queue.as_ref().map(|q| q.items.iter().map(|i| i.id.clone()).collect()).unwrap_or_default();
+                let original_ids = self.queue.as_ref().and_then(|q| q.original_ids());
+                let pos = self.queue.as_ref().map(|q| q.pos).unwrap_or(0);
+                let shuffle = self.queue.as_ref().map(|q| q.shuffle).unwrap_or(false);
+                let repeat = self.queue.as_ref().map(|q| q.repeat.label().to_string()).unwrap_or_else(|| "off".to_string());
+                let state = crate::session::SessionState {
+                    item_id: c.item.id.clone(),
+                    position: self.clock.estimated_position(),
+                    duration: self.clock.duration(),
+                    queue_ids,
+                    original_ids,
+                    pos,
+                    shuffle,
+                    repeat,
+                    volume: 100,
+                    muted: false,
+                };
+                let _ = crate::session::save(&mut self.db, &state);
+            }
+            None => {
+                let _ = crate::session::delete(&mut self.db);
+            }
+        }
+    }
+
+    // R3: restore the session at startup. Skip silently when missing,
+    // unparsable, or the item is no longer in the library.
+    pub fn restore_session(&mut self) {
+        let Some(state) = crate::session::load(&self.db) else { return };
+        let Some(item) = self.items.iter().find(|i| i.id == state.item_id).cloned() else { return };
+        let mut queue_ids: Vec<String> = state.queue_ids.iter()
+            .filter(|id| self.items.iter().any(|i| &i.id == *id))
+            .cloned()
+            .collect();
+        if !queue_ids.contains(&item.id) { queue_ids.push(item.id.clone()); }
+        let items: Vec<MediaItem> = queue_ids.iter()
+            .filter_map(|id| self.items.iter().find(|i| &i.id == id).cloned())
+            .collect();
+        if items.is_empty() { return; }
+        let original_ids = state.original_ids.as_ref().map(|v| {
+            v.iter().filter(|id| self.items.iter().any(|i| &i.id == *id)).cloned().collect()
+        });
+        let pos = state.pos.min(items.len().saturating_sub(1));
+        let repeat = match state.repeat.as_str() {
+            "all" => crate::queue::RepeatMode::All,
+            "one" => crate::queue::RepeatMode::One,
+            _ => crate::queue::RepeatMode::Off,
+        };
+        let queue = crate::queue::Queue::from_parts(items, original_ids, pos, state.shuffle, repeat);
+        self.queue = Some(queue);
+
+        // Apple item with the same track playing: attach, no commands sent.
+        if item.source_type == crate::models::SourceType::AppleMusic {
+            let pid = item.music_id.clone().unwrap_or_default();
+            let running = crate::art::music_is_running();
+            let current_pid = crate::art::apple_current_track_pid();
+            if running && !pid.is_empty() && current_pid.as_deref() == Some(pid.as_str()) {
+                let item_clone = item.clone();
+                self.current = Some(CurrentPlay { item, paused: false, resume_from: None });
+                let _ = self.players.tx.send(crate::player::Command::Attach(item_clone));
+                self.status = "reattached to Music.app".to_string();
+                self.sync_selection_to_current();
+                return;
+            }
+        }
+
+        // Otherwise: paused, resume_from, clock stopped.
+        self.clock.hard_sync(state.position, state.duration);
+        self.clock.set_running(false);
+        self.current = Some(CurrentPlay { item, paused: true, resume_from: Some(state.position) });
+        self.status = "restored — space to resume".to_string();
+        self.sync_selection_to_current();
+    }
+
     /// Keep the selection on the currently playing track (Song row).
     fn sync_selection_to_current(&mut self) {
         let Some(cur) = self.current.clone() else { return; };
@@ -1744,7 +1823,7 @@ impl App {
         self.needs_draw = true;
         self.clear_error();
         match key.code {
-            crossterm::event::KeyCode::Char('c') if key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) => { remove_apple_marker(); self.quit = true; return; }
+            crossterm::event::KeyCode::Char('c') if key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) => { remove_apple_marker(); self.save_session(); self.quit = true; return; }
             _ => {}
         }
 
@@ -1782,7 +1861,7 @@ impl App {
     pub fn dispatch(&mut self, a: Action) {
         self.needs_draw = true;
         match a {
-            Action::Quit => { remove_apple_marker(); self.quit = true; }
+            Action::Quit => { remove_apple_marker(); self.save_session(); self.quit = true; }
             Action::MoveDown => self.move_selection(1),
             Action::MoveUp => self.move_selection(-1),
             Action::PageDown => self.move_selection_pages(1),
