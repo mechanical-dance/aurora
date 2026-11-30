@@ -1,0 +1,433 @@
+//! Catalog ids: one album by one, at most one request per 0.6s, 429-backoff,
+//! and an album-tracks match to fill `media_items.catalog_id`
+//! (NULL = not tried, "" = no match, otherwise the catalog id).
+
+use anyhow::{Context, Result};
+use std::collections::HashMap;
+use std::process::Command;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::{Duration, Instant};
+
+/// One untried Apple track to match: (item_id, title, artist, album).
+pub type CatalogItem = (String, String, String, String);
+
+/// Messages sent from the background catalog pass to the app thread.
+pub enum CatalogMsg {
+    /// Progress/debug status line.
+    Status(String),
+    /// A freshly fetched bearer token — the main thread caches it in meta.
+    Token(String),
+    /// Finished one album: (catalog_id, per-track assignments).
+    AlbumDone {
+        catalog_id: String,
+        assignments: Vec<(String, String)>,
+    },
+}
+
+fn urlencode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.' || b == b'~' {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
+/// FNV-1a over lowercased artist | album — same shape as the album art key.
+fn album_key(artist: &str, album: &str) -> String {
+    let key = format!(
+        "{}|{}",
+        artist.trim().to_lowercase(),
+        album.trim().to_lowercase()
+    );
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in key.as_bytes() {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{:016x}", hash)
+}
+
+/// Alphanumerics only, lowercased — the comparison form for track titles.
+fn norm(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase()
+}
+
+/// Fetch a web-player bearer token from music.apple.com (docs/PHASE6.md M3).
+pub fn fetch_amp_token() -> Result<String> {
+    let page = curl_get_full(
+        "https://music.apple.com/us/browse",
+        &[("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36")],
+    )
+    .context("fetching music.apple.com")?;
+    if page.status != 200 {
+        anyhow::bail!("music.apple.com returned HTTP {}", page.status);
+    }
+    let marker = "/assets/index~";
+    let after = page
+        .body
+        .find(marker)
+        .map(|i| &page.body[i + marker.len()..])
+        .context("no index bundle in music.apple.com page")?;
+    let asset_end = after
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' || c == '%' || c == '~'))
+        .unwrap_or(after.len());
+    let asset = &after[..asset_end];
+    let bundle_url = format!("https://music.apple.com/assets/index~{}", asset);
+    let bundle = curl_get_full(
+        &bundle_url,
+        &[("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36")],
+    )
+    .context("fetching music.apple.com bundle")?;
+    if bundle.status != 200 {
+        anyhow::bail!("index bundle returned HTTP {}", bundle.status);
+    }
+    extract_jwt(&bundle.body)
+}
+
+fn extract_jwt(body: &str) -> Result<String> {
+    let start = body.find("eyJ").context("no JWT in bundle")?;
+    let rest = &body[start..];
+    let end = rest
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.'))
+        .unwrap_or(rest.len());
+    let jwt = &rest[..end];
+    let parts: Vec<&str> = jwt.split('.').collect();
+    if parts.len() != 3 || jwt.len() < 100 {
+        anyhow::bail!("malformed JWT in bundle ({} parts, {} chars)", parts.len(), jwt.len());
+    }
+    Ok(jwt.to_string())
+}
+
+struct HttpResult {
+    status: u16,
+    body: String,
+}
+
+/// GETs `url` with curl, returning the status code and body. The status
+/// code is parsed from the trailing `%{http_code}` marker so body content
+/// is preserved verbatim.
+fn curl_get_full(url: &str, headers: &[(&str, &str)]) -> Result<HttpResult> {
+    let mut args = vec!["-sS".to_string(), "-L".to_string()];
+    for (k, v) in headers {
+        args.push("-H".to_string());
+        args.push(format!("{}: {}", k, v));
+    }
+    args.push("-w".to_string());
+    args.push("\n%{http_code}".to_string());
+    args.push(url.to_string());
+    let out = Command::new("curl")
+        .args(&args)
+        .output()
+        .context("running curl")?;
+    if !out.status.success() {
+        anyhow::bail!(
+            "curl failed (exit {:?}): {}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let (body, status_str) = match stdout.rsplit_once('\n') {
+        Some((b, s)) => (b.to_string(), s.trim().to_string()),
+        None => (stdout.to_string(), String::new()),
+    };
+    let status = status_str.parse::<u16>().unwrap_or(0);
+    Ok(HttpResult { status, body })
+}
+
+/// One HTTP request with retry/backoff. `auth` owns the bearer token: it is
+/// replaced with a fresh one on a 401/403 (and reported via `tx`).
+/// Returns `Ok(Some(result))` on 200, `Ok(None)` when the request could not
+/// complete (token unavailable after refetch, rate limiting capped).
+fn request_with_backoff(
+    url: &str,
+    headers: &[(&str, &str)],
+    auth: &mut Option<String>,
+    tx: &Sender<CatalogMsg>,
+) -> Result<Option<HttpResult>> {
+    let mut attempt: u32 = 0;
+    loop {
+        let Some(token) = auth.clone() else {
+            return Ok(None);
+        };
+        let auth_header = format!("Bearer {}", token);
+        let mut owned: Vec<(&str, String)> = Vec::new();
+        owned.push(("Authorization", auth_header));
+        for (k, v) in headers {
+            owned.push((k, (*v).to_string()));
+        }
+        let hdr_refs: Vec<(&str, &str)> = owned.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let r = match curl_get_full(url, &hdr_refs) {
+            Ok(r) => r,
+            Err(e) => {
+                let _ = tx.send(CatalogMsg::Status(format!("catalog ids: request failed: {e:#}")));
+                return Ok(None);
+            }
+        };
+        match r.status {
+            200 => return Ok(Some(r)),
+            401 | 403 => {
+                match fetch_amp_token() {
+                    Ok(fresh) => {
+                        let _ = tx.send(CatalogMsg::Token(fresh.clone()));
+                        *auth = Some(fresh);
+                        attempt = 0;
+                        continue;
+                    }
+                    Err(e) => {
+                        let _ = tx.send(CatalogMsg::Status(format!(
+                            "catalog ids: token refetch failed: {e:#}"
+                        )));
+                        return Ok(None);
+                    }
+                }
+            }
+            429 => {
+                let secs = (60u64 << attempt.min(4)).min(600);
+                let _ = tx.send(CatalogMsg::Status(format!(
+                    "catalog ids: rate limited, backing off {}s",
+                    secs
+                )));
+                std::thread::sleep(Duration::from_secs(secs));
+                attempt += 1;
+                if attempt > 5 {
+                    let _ = tx.send(CatalogMsg::Status(
+                        "catalog ids: rate limited after 5 backoffs; giving up this album".to_string(),
+                    ));
+                    return Ok(None);
+                }
+                continue;
+            }
+            _ => {
+                let _ = tx.send(CatalogMsg::Status(format!(
+                    "catalog ids: HTTP {}; giving up this album",
+                    r.status
+                )));
+                return Ok(None);
+            }
+        }
+    }
+}
+
+/// Parses one albums-search response and returns the first hit whose
+/// attributes match the album (case-insensitive, trimmed).
+fn parse_first_album_hit(body: &str, artist: &str, album: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    let items = v.get("data")?.as_array()?;
+    let artist = artist.trim().to_lowercase();
+    let album = album.trim().to_lowercase();
+    for hit in items {
+        let Some(attrs) = hit.get("attributes") else { continue };
+        let name = attrs.get("name").and_then(|n| n.as_str()).unwrap_or("").trim().to_lowercase();
+        let artist_name = attrs
+            .get("artistName")
+            .and_then(|n| n.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_lowercase();
+        if name == album && artist_name == artist {
+            return hit.get("id").and_then(|i| i.as_str()).map(String::from);
+        }
+    }
+    None
+}
+
+/// Parses one albums/<id>?include=tracks response → [track names].
+fn parse_album_tracks(body: &str) -> Vec<String> {
+    let v: serde_json::Value = match serde_json::from_str(body) {
+        Ok(v) => v,
+        Err(_) => return Vec::new(),
+    };
+    let Some(data) = v.get("data").and_then(|d| d.as_array()) else { return Vec::new() };
+    let Some(album) = data.first() else { return Vec::new() };
+    let Some(tracks) = album
+        .get("relationships")
+        .and_then(|r| r.get("tracks"))
+        .and_then(|t| t.get("data"))
+        .and_then(|d| d.as_array())
+    else { return Vec::new() };
+    tracks
+        .iter()
+        .filter_map(|t| {
+            t.get("attributes")
+                .and_then(|a| a.get("name"))
+                .and_then(|n| n.as_str())
+                .map(String::from)
+        })
+        .collect()
+}
+
+/// Spawn the background catalog pass. Returns the receiver of messages.
+pub fn spawn_catalog_pass(items: Vec<CatalogItem>, token: Option<String>) -> Receiver<CatalogMsg> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || run(items, token, tx));
+    rx
+}
+
+fn run(items: Vec<CatalogItem>, mut token: Option<String>, tx: Sender<CatalogMsg>) {
+    if items.is_empty() {
+        return;
+    }
+
+    // Group by album key, first-seen order.
+    let mut groups: HashMap<String, (String, String, Vec<(String, String)>)> = HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+    for (item_id, title, artist, album) in &items {
+        let key = album_key(artist, album);
+        let entry = groups.entry(key.clone()).or_insert_with(|| {
+            order.push(key.clone());
+            (artist.clone(), album.clone(), Vec::new())
+        });
+        entry.2.push((item_id.clone(), title.clone()));
+    }
+
+    if token.is_none() {
+        match fetch_amp_token() {
+            Ok(t) => {
+                let _ = tx.send(CatalogMsg::Token(t.clone()));
+                token = Some(t);
+            }
+            Err(e) => {
+                let _ = tx.send(CatalogMsg::Status(format!("catalog ids: no token ({e:#})")));
+                return;
+            }
+        }
+    }
+
+    let headers: [(&'static str, &'static str); 2] = [
+        ("Origin", "https://music.apple.com"),
+        (
+            "User-Agent",
+            "Apple Music/19.0 (iPhone11,2; U; CPU iPhone OS 17_0 like Mac OS X)",
+        ),
+    ];
+    let total = order.len();
+    let mut logged_first_shape = false;
+    let mut last_request = Instant::now();
+
+    for (i, key) in order.iter().enumerate() {
+        let (artist, album, tracks) = groups[key].clone();
+        let _ = tx.send(CatalogMsg::Status(format!(
+            "catalog ids: albums {}/{}",
+            i + 1,
+            total
+        )));
+
+        // Search albums (one request at most per 0.6s).
+        let search_url = format!(
+            "https://amp-api.music.apple.com/v1/catalog/us/search?types=albums&limit=5&term={}",
+            urlencode(&artist)
+        );
+        let elapsed = last_request.elapsed();
+        if elapsed < Duration::from_millis(600) {
+            std::thread::sleep(Duration::from_millis(600) - elapsed);
+        }
+        last_request = Instant::now();
+        let search_result = request_with_backoff(&search_url, &headers, &mut token, &tx);
+
+        if !logged_first_shape {
+            logged_first_shape = true;
+            if let Ok(Some(r)) = &search_result {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&r.body) {
+                    let top_keys: Vec<&str> = v
+                        .as_object()
+                        .map(|m| m.keys().map(|s| s.as_str()).collect())
+                        .unwrap_or_default();
+                    let hit_count = v
+                        .get("data")
+                        .and_then(|d| d.as_array())
+                        .map(|a| a.len())
+                        .unwrap_or(0);
+                    let _ = tx.send(CatalogMsg::Status(format!(
+                        "catalog ids: albums search response top-level keys: {}; {} hits",
+                        top_keys.join(","),
+                        hit_count
+                    )));
+                }
+            }
+        }
+
+        let album_id = search_result
+            .ok()
+            .flatten()
+            .map(|r| parse_first_album_hit(&r.body, &artist, &album).unwrap_or_default())
+            .unwrap_or_default();
+
+        // Fetch the album's tracks (one request at most per 0.6s).
+        let mut matched_tracks: Vec<String> = Vec::new();
+        if !album_id.is_empty() {
+            let elapsed = last_request.elapsed();
+            if elapsed < Duration::from_millis(600) {
+                std::thread::sleep(Duration::from_millis(600) - elapsed);
+            }
+            last_request = Instant::now();
+            let tracks_url = format!(
+                "https://amp-api.music.apple.com/v1/catalog/us/albums/{}?include=tracks",
+                album_id
+            );
+            match request_with_backoff(&tracks_url, &headers, &mut token, &tx) {
+                Ok(Some(r)) => matched_tracks = parse_album_tracks(&r.body),
+                _ => {}
+            }
+        }
+
+        // Write assignments: matched tracks get the catalog id, the rest "".
+        let assignments = tracks
+            .iter()
+            .map(|(item_id, title)| {
+                let matched = !album_id.is_empty()
+                    && matched_tracks.iter().any(|name| norm(name) == norm(title));
+                (item_id.clone(), if matched { album_id.clone() } else { String::new() })
+            })
+            .collect();
+        let _ = tx.send(CatalogMsg::AlbumDone {
+            catalog_id: album_id.clone(),
+            assignments,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn norm_strips_non_alphanumerics_and_case() {
+        assert_eq!(norm("Bohemian Rhapsody! (Live)"), "bohemianrhapsodylive");
+        assert_eq!(norm(""), "");
+    }
+
+    #[test]
+    fn urlencode_escapes_spaces_and_specials() {
+        assert_eq!(urlencode("a b&c"), "a%20b%26c");
+        assert_eq!(urlencode("keep.~-_"), "keep.~-_");
+    }
+
+    #[test]
+    fn album_key_matches_shape() {
+        assert_eq!(album_key("Artist", "Album").len(), 16);
+        assert_eq!(album_key("artist", "album"), album_key("ARTIST", "ALBUM"));
+    }
+
+    #[test]
+    fn parse_album_tracks_reads_relationship() {
+        let body = r#"{"data":[{"attributes":{"name":"T"},"relationships":{"tracks":{"data":[{"attributes":{"name":"One"}},{"attributes":{"name":"Two"}}]}}}]}"#;
+        assert_eq!(parse_album_tracks(body), vec!["One".to_string(), "Two".to_string()]);
+    }
+
+    #[test]
+    fn parse_first_album_hit_matches_case_insensitively() {
+        let body = r#"{"data":[{"id":"1","attributes":{"name":"Other","artistName":"Someone"}},{"id":"2","attributes":{"name":"Album","artistName":"Artist"}}]}"#;
+        assert_eq!(parse_first_album_hit(body, "artist", "album"), Some("2".to_string()));
+    }
+
+    #[test]
+    fn parse_first_album_hit_empty_when_no_match() {
+        let body = r#"{"data":[{"id":"1","attributes":{"name":"Other","artistName":"Someone"}}]}"#;
+        assert_eq!(parse_first_album_hit(body, "artist", "album"), None);
+    }
+}

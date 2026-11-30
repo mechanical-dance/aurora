@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS media_items (
     art_path TEXT,
     music_id TEXT,
     mtime INTEGER,
-    size INTEGER
+    size INTEGER,
+    catalog_id TEXT
 );
 CREATE TABLE IF NOT EXISTS playlists (
     id TEXT PRIMARY KEY,
@@ -80,6 +81,9 @@ impl Db {
         }
         if !media_cols.contains(&"size".to_string()) {
             conn.execute("ALTER TABLE media_items ADD COLUMN size INTEGER", [])?;
+        }
+        if !media_cols.contains(&"catalog_id".to_string()) {
+            conn.execute("ALTER TABLE media_items ADD COLUMN catalog_id TEXT", [])?;
         }
         // migrate playlists that lack source_type/music_id
         let playlist_cols = {
@@ -638,5 +642,47 @@ mod playlist_tests {
         let items = db.playlist_items(&playlists[0].id).unwrap();
         assert_eq!(items, vec!["apple:sid".to_string()]);
         let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+// ---- catalog id support (F5) ----
+
+/// One Apple track with no catalog id yet: (item_id, title, artist, album).
+pub type CatalogRow = (String, String, String, String);
+
+impl Db {
+    /// Apple tracks with catalog_id IS NULL, in stable order.
+    pub fn untried_catalog_rows(&self) -> Result<Vec<CatalogRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, title, artist, album FROM media_items WHERE source_type='apple_music' AND catalog_id IS NULL ORDER BY album, title")?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Write the catalog id for one track.
+    pub fn set_catalog_id(&self, item_id: &str, catalog_id: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE media_items SET catalog_id=?1 WHERE id=?2",
+            params![catalog_id, item_id],
+        )?;
+        Ok(())
+    }
+
+    /// Force-index reset: "" (no match) → NULL so the row is retried.
+    pub fn reset_empty_catalog_ids(&mut self) -> Result<()> {
+        self.conn.execute(
+            "UPDATE media_items SET catalog_id=NULL WHERE catalog_id=''",
+            [],
+        )?;
+        Ok(())
     }
 }

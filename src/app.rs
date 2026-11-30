@@ -11,6 +11,7 @@ use ratatui::{
 };
 
 use crate::art::{spawn_load, spawn_apple_art, music_is_running, album_art_key, fetch_apple_art};
+use crate::catalog::{self, CatalogMsg};
 use crate::lyrics::{self, Lyrics};
 use ratatui_image::protocol::StatefulProtocol;
 use crate::db::Db;
@@ -112,6 +113,7 @@ pub struct App {
     pub lyrics_rx: Option<Receiver<(String, Option<Lyrics>)>>,
     pub prefetch_rx: Option<std::sync::mpsc::Receiver<String>>,
     pub prefetch_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub catalog_rx: Option<std::sync::mpsc::Receiver<CatalogMsg>>,
     pub art_backend: ArtBackend,
     /// Deferred play-confirmation channel: after load_and_play we wait
     /// ~1.5s and only then trust the state Music.app reports.
@@ -231,6 +233,7 @@ impl App {
             lyrics_rx: None,
             prefetch_rx: None,
             prefetch_cancel: None,
+            catalog_rx: None,
             art_backend: ArtBackend::Ratatui,
             index_rx: None,
             index_status: String::new(),
@@ -357,6 +360,7 @@ impl App {
         }
         // Incremental mode: skip local files already in the cache.
         // Apple Music is re-scanned only when stale (>24h) or forced.
+        if force { let _ = self.db.reset_empty_catalog_ids(); }
         let skip_existing = if force { None } else { Some(self.db.existing_local_files()) };
         let apple_stale = self.apple_scan_stale();
         let apple = apple && (force || apple_stale);
@@ -423,6 +427,7 @@ impl App {
                         let _ = tx.send(indexer::fetch_apple_playlists());
                     });
                     self.spawn_art_prefetch();
+                    self.spawn_catalog_pass();
                 }
                 if let Err(e) = self.db.remove_stale_local(&live_paths) {
                     self.set_error("index", &format!("apply failed: {}", e));
@@ -1473,6 +1478,21 @@ impl App {
                 self.needs_draw = true;
             }
         }
+        if let Some(rx) = self.catalog_rx.as_ref() {
+            while let Ok(msg) = rx.try_recv() {
+                match msg {
+                    CatalogMsg::Status(s) => { self.index_status = s; self.needs_draw = true; }
+                    CatalogMsg::Token(t) => { let _ = self.db.set_meta("amp_token", &t); }
+                    CatalogMsg::AlbumDone { catalog_id, assignments } => {
+                        for (item_id, cid) in &assignments {
+                            let _ = self.db.set_catalog_id(item_id, cid);
+                        }
+                        self.index_status = format!("catalog ids: album {}", catalog_id);
+                    }
+                }
+            }
+            if matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected)) { self.catalog_rx = None; }
+        }
         self.poll_player_events();
         // lyrics: drain an in-flight load
         if let Some(rx) = self.lyrics_rx.as_ref() {
@@ -1559,6 +1579,22 @@ impl App {
     /// One image per album that has no file yet; one at a time, using the
     /// first track's pid. Progress lines go to index_status; the thread is
     /// stopped by `prefetch_cancel` when the app quits.
+
+    /// F5: one album-level lookup per album that still has a track with
+    /// `catalog_id` NULL, then a per-track match against the album's track
+    /// list. Resumable (only NULL rows); force resets "" to NULL first.
+    fn spawn_catalog_pass(&mut self) {
+        let rows = match self.db.untried_catalog_rows() {
+            Ok(r) => r,
+            Err(e) => { self.index_status = format!("catalog ids: {}", e); return; }
+        };
+        if rows.is_empty() { return; }
+        let token = self.db.get_meta("amp_token");
+        let rx = catalog::spawn_catalog_pass(rows, token);
+        self.catalog_rx = Some(rx);
+    }
+
+    /// ended by `prefetch_cancel` when the app quits.
     fn spawn_art_prefetch(&mut self) {
         use std::collections::HashMap;
         let mut albums: HashMap<String, String> = HashMap::new();
