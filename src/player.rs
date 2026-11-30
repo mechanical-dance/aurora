@@ -629,6 +629,8 @@ mod apple_command_tests {
         fn position(&mut self) -> anyhow::Result<f64> { Ok(0.0) }
         fn is_paused(&mut self) -> anyhow::Result<bool> { Ok(true) }
         fn current_path(&self) -> Option<&std::path::PathBuf> { None }
+        fn set_volume(&mut self, _v: u8) -> anyhow::Result<()> { Ok(()) }
+        fn set_mute(&mut self, _m: bool) -> anyhow::Result<()> { Ok(()) }
     }
 
     fn stub_watcher(
