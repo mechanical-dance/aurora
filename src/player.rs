@@ -329,232 +329,266 @@ fn run_player(rx: Receiver<Command>, tx: Sender<Event>) {
     run_player_with(rx, tx, MpvDriver::new(), AppleDriver::new(), spawn_apple_watcher)
 }
 
-fn run_player_with<A: Driver>(rx: Receiver<Command>, tx: Sender<Event>, mut mpv: MpvDriver, mut apple: A, watcher_spawn: SpawnWatcher) {
-    let mut current_source: Option<SourceType> = None;
-    let mut reader_stop: Option<Arc<AtomicBool>> = None;
-    let mut reader_handle: Option<JoinHandle<()>> = None;
-    let mut watcher_stop: Option<Arc<AtomicBool>> = None;
-    let mut watcher_child: Option<std::process::Child> = None;
-    let mut watcher_handle: Option<JoinHandle<()>> = None;
+struct PlayerCtx<'a, A: Driver> {
+    mpv: MpvDriver,
+    apple: A,
+    current_source: Option<SourceType>,
+    reader_stop: Option<Arc<AtomicBool>>,
+    reader_handle: Option<JoinHandle<()>>,
+    watcher_stop: Option<Arc<AtomicBool>>,
+    watcher_child: Option<std::process::Child>,
+    watcher_handle: Option<JoinHandle<()>>,
     // mpv generation at the start of the loop; when it increases, the
     // driver respawned mpv and the event reader must reconnect.
-    let mut last_gen = mpv.generation();
+    last_gen: u64,
+    watcher_spawn: SpawnWatcher,
+    tx: &'a Sender<Event>,
+}
 
-    // Kill any previous event reader (detached; the flag ends the loop
-    // within ≤250ms).
-    macro_rules! kill_reader {
-        () => {
-            if let Some(f) = reader_stop.take() { f.store(true, Ordering::Release); }
-            let _ = reader_handle.take();
-        };
-    }
-    // Kill the persistent Apple watcher (process + reader thread).
-    macro_rules! kill_watcher {
-        () => {
-            if let Some(f) = watcher_stop.take() { f.store(true, Ordering::Release); }
-            if let Some(mut c) = watcher_child.take() { let _ = c.kill(); let _ = c.wait(); }
-            let _ = watcher_handle.take();
-        };
+impl<'a, A: Driver> PlayerCtx<'a, A> {
+    fn kill_reader(&mut self) {
+        if let Some(f) = self.reader_stop.take() { f.store(true, Ordering::Release); }
+        let _ = self.reader_handle.take();
     }
 
-    // Reconnect the event reader if the driver respawned mpv (e.g. the
-    // command stream errored and a fresh mpv was started).
-    macro_rules! respawn_reader_if_needed {
-        ($s:expr) => {{
-            if $s == SourceType::Local {
-                let gen = mpv.generation();
-                if gen != last_gen {
-                    last_gen = gen;
-                    kill_reader!();
-                    let (stop, handle) = spawn_reader(mpv.socket_path(), tx.clone());
-                    reader_stop = Some(stop);
-                    reader_handle = Some(handle);
-                }
-            }
-        }};
+    fn kill_watcher(&mut self) {
+        if let Some(f) = self.watcher_stop.take() { f.store(true, Ordering::Release); }
+        if let Some(mut c) = self.watcher_child.take() { let _ = c.kill(); let _ = c.wait(); }
+        let _ = self.watcher_handle.take();
     }
 
-    while let Ok(cmd) = rx.recv() {
+    fn respawn_reader_if_needed(&mut self, source: &SourceType) {
+        if *source != SourceType::Local { return; }
+        let gen = self.mpv.generation();
+        if gen != self.last_gen {
+            self.last_gen = gen;
+            self.kill_reader();
+            let (stop, handle) = spawn_reader(self.mpv.socket_path(), self.tx.clone());
+            self.reader_stop = Some(stop);
+            self.reader_handle = Some(handle);
+        }
+    }
+
+    // Returns false on Shutdown (caller breaks the loop).
+    fn execute(&mut self, cmd: Command) -> bool {
         match cmd {
             Command::Shutdown => {
-                kill_reader!();
-                kill_watcher!();
-                break;
+                self.kill_reader();
+                self.kill_watcher();
+                return false;
             }
             Command::LoadAndPlay(item) => {
-                kill_reader!();
-                kill_watcher!();
-                if let Some(s) = current_source.clone() {
-                    if let Err(e) = stop_source(&s, &mut mpv, &mut apple) {
-                        let _ = tx.send(Event::Error { message: e.to_string(), context: "stop previous" });
+                self.kill_reader();
+                self.kill_watcher();
+                if let Some(s) = self.current_source.clone() {
+                    if let Err(e) = stop_source(&s, &mut self.mpv, &mut self.apple) {
+                        let _ = self.tx.send(Event::Error { message: e.to_string(), context: "stop previous" });
                     }
                 }
-                current_source = Some(item.source_type.clone());
+                self.current_source = Some(item.source_type.clone());
                 let result = match item.source_type {
-                    SourceType::Local => mpv.load_and_play(&item),
-                    SourceType::AppleMusic => apple.load_and_play(&item),
+                    SourceType::Local => self.mpv.load_and_play(&item),
+                    SourceType::AppleMusic => self.apple.load_and_play(&item),
                 };
                 match result {
                     Ok(()) => {
                         if item.source_type == SourceType::Local {
-                            let (stop, handle) = spawn_reader(mpv.socket_path(), tx.clone());
-                            reader_stop = Some(stop);
-                            reader_handle = Some(handle);
-                            last_gen = mpv.generation();
+                            let (stop, handle) = spawn_reader(self.mpv.socket_path(), self.tx.clone());
+                            self.reader_stop = Some(stop);
+                            self.reader_handle = Some(handle);
+                            self.last_gen = self.mpv.generation();
                         } else if item.source_type == SourceType::AppleMusic {
-                            let (stop, child, handle) = match watcher_spawn(tx.clone()) {
+                            let (stop, child, handle) = match (self.watcher_spawn)(self.tx.clone()) {
                                 Ok(out) => out,
                                 Err(e) => {
-                                    let _ = tx.send(Event::Error {
+                                    let _ = self.tx.send(Event::Error {
                                         message: format!("apple watcher: {}", e),
                                         context: "apple watcher",
                                     });
-                                    continue;
+                                    return true;
                                 }
                             };
-                            watcher_stop = Some(stop);
-                            watcher_child = Some(child);
-                            watcher_handle = Some(handle);
+                            self.watcher_stop = Some(stop);
+                            self.watcher_child = Some(child);
+                            self.watcher_handle = Some(handle);
                         }
                         let (position, duration) = match item.source_type {
                             SourceType::Local => {
-                                let p = mpv.position().unwrap_or(0.0);
-                                let d = mpv.duration().unwrap_or(0.0);
+                                let p = self.mpv.position().unwrap_or(0.0);
+                                let d = self.mpv.duration().unwrap_or(0.0);
                                 (p, d)
                             }
                             // Deferred confirmation is the UI's job — do not
                             // trust the immediate state (see play_item).
                             SourceType::AppleMusic => (0.0, item.duration_secs as f64),
                         };
-                        let _ = tx.send(Event::Loaded { item, position, duration });
+                        let _ = self.tx.send(Event::Loaded { item, position, duration });
                     }
                     Err(e) => {
-                        let _ = tx.send(Event::Error { message: e.to_string(), context: "load_and_play" });
+                        let _ = self.tx.send(Event::Error { message: e.to_string(), context: "load_and_play" });
                     }
                 }
             }
             Command::Stop => {
-                kill_reader!();
-                kill_watcher!();
-                let was_local = current_source.as_ref() == Some(&SourceType::Local);
-                if let Some(s) = current_source.clone() {
-                    if let Err(e) = stop_source(&s, &mut mpv, &mut apple) {
-                        let _ = tx.send(Event::Error { message: e.to_string(), context: "stop" });
+                self.kill_reader();
+                self.kill_watcher();
+                let was_local = self.current_source.as_ref() == Some(&SourceType::Local);
+                if let Some(s) = self.current_source.clone() {
+                    if let Err(e) = stop_source(&s, &mut self.mpv, &mut self.apple) {
+                        let _ = self.tx.send(Event::Error { message: e.to_string(), context: "stop" });
                     }
                 }
-                current_source = None;
-                let _ = tx.send(Event::Snapshot { position: 0.0, duration: 0.0, paused: true, state: "stopped".to_string() });
-                if was_local { respawn_reader_if_needed!(SourceType::Local); }
+                self.current_source = None;
+                let _ = self.tx.send(Event::Snapshot { position: 0.0, duration: 0.0, paused: true, state: "stopped".to_string() });
+                if was_local { self.respawn_reader_if_needed(&SourceType::Local); }
             }
             Command::Pause => {
-                if let Some(s) = current_source.clone() {
-                    let r = match s { SourceType::Local => mpv.pause(), SourceType::AppleMusic => apple.pause() };
-                    apple_pause_or_report(&s, r, &mut mpv, &mut apple, &tx);
-                respawn_reader_if_needed!(s);
+                if let Some(s) = self.current_source.clone() {
+                    let r = match s { SourceType::Local => self.mpv.pause(), SourceType::AppleMusic => self.apple.pause() };
+                    apple_pause_or_report(&s, r, &mut self.mpv, &mut self.apple, self.tx);
+                    self.respawn_reader_if_needed(&s);
                 }
             }
             Command::Resume => {
-                if let Some(s) = current_source.clone() {
-                    let r = match s { SourceType::Local => mpv.resume(), SourceType::AppleMusic => apple.resume() };
-                    apple_pause_or_report(&s, r, &mut mpv, &mut apple, &tx);
-                respawn_reader_if_needed!(s);
+                if let Some(s) = self.current_source.clone() {
+                    let r = match s { SourceType::Local => self.mpv.resume(), SourceType::AppleMusic => self.apple.resume() };
+                    apple_pause_or_report(&s, r, &mut self.mpv, &mut self.apple, self.tx);
+                    self.respawn_reader_if_needed(&s);
                 }
             }
             Command::Seek(secs) => {
-                if let Some(s) = current_source.clone() {
-                    let r = match s { SourceType::Local => mpv.seek(secs), SourceType::AppleMusic => apple.seek(secs) };
-                    apple_pause_or_report(&s, r, &mut mpv, &mut apple, &tx);
-                respawn_reader_if_needed!(s);
+                if let Some(s) = self.current_source.clone() {
+                    let r = match s { SourceType::Local => self.mpv.seek(secs), SourceType::AppleMusic => self.apple.seek(secs) };
+                    apple_pause_or_report(&s, r, &mut self.mpv, &mut self.apple, self.tx);
+                    self.respawn_reader_if_needed(&s);
                 }
             }
             Command::QueueSync(pids) => {
-                if let Err(e) = apple.queue_sync(&pids) {
-                    let _ = tx.send(Event::Error { message: e.to_string(), context: "queue_sync" });
+                if let Err(e) = self.apple.queue_sync(&pids) {
+                    let _ = self.tx.send(Event::Error { message: e.to_string(), context: "queue_sync" });
                 }
             }
             Command::LoadInQueue(item) => {
-                kill_reader!();
-                kill_watcher!();
-                if let Some(s) = current_source.clone() {
-                    if let Err(e) = stop_source(&s, &mut mpv, &mut apple) {
-                        let _ = tx.send(Event::Error { message: e.to_string(), context: "stop previous" });
+                self.kill_reader();
+                self.kill_watcher();
+                if let Some(s) = self.current_source.clone() {
+                    if let Err(e) = stop_source(&s, &mut self.mpv, &mut self.apple) {
+                        let _ = self.tx.send(Event::Error { message: e.to_string(), context: "stop previous" });
                     }
                 }
-                current_source = Some(item.source_type.clone());
-                let result = apple.load_in_queue(&item);
+                self.current_source = Some(item.source_type.clone());
+                let result = self.apple.load_in_queue(&item);
                 match result {
                     Ok(()) => {
                         if item.source_type == SourceType::AppleMusic {
-                            let (stop, child, handle) = match watcher_spawn(tx.clone()) {
+                            let (stop, child, handle) = match (self.watcher_spawn)(self.tx.clone()) {
                                 Ok(out) => out,
                                 Err(e) => {
-                                    let _ = tx.send(Event::Error {
+                                    let _ = self.tx.send(Event::Error {
                                         message: format!("apple watcher: {}", e),
                                         context: "apple watcher",
                                     });
-                                    continue;
+                                    return true;
                                 }
                             };
-                            watcher_stop = Some(stop);
-                            watcher_child = Some(child);
-                            watcher_handle = Some(handle);
+                            self.watcher_stop = Some(stop);
+                            self.watcher_child = Some(child);
+                            self.watcher_handle = Some(handle);
                         }
                         // Deferred confirmation is the UI's job — do not
                         // trust the immediate state (see play_item).
                         let duration = item.duration_secs as f64;
-                        let _ = tx.send(Event::Loaded { item, position: 0.0, duration });
+                        let _ = self.tx.send(Event::Loaded { item, position: 0.0, duration });
                     }
                     Err(e) => {
-                        let _ = tx.send(Event::Error { message: e.to_string(), context: "load_and_play" });
+                        let _ = self.tx.send(Event::Error { message: e.to_string(), context: "load_and_play" });
                     }
                 }
             }
             Command::Attach(item) => {
                 if item.source_type == SourceType::AppleMusic {
-                    kill_reader!();
-                    kill_watcher!();
-                    current_source = Some(SourceType::AppleMusic);
-                    let (stop, child, handle) = match watcher_spawn(tx.clone()) {
+                    self.kill_reader();
+                    self.kill_watcher();
+                    self.current_source = Some(SourceType::AppleMusic);
+                    let (stop, child, handle) = match (self.watcher_spawn)(self.tx.clone()) {
                         Ok(out) => out,
                         Err(e) => {
-                            let _ = tx.send(Event::Error { message: format!("apple watcher: {}", e), context: "apple watcher" });
-                            continue;
+                            let _ = self.tx.send(Event::Error { message: format!("apple watcher: {}", e), context: "apple watcher" });
+                            return true;
                         }
                     };
-                    watcher_stop = Some(stop);
-                    watcher_child = Some(child);
-                    watcher_handle = Some(handle);
+                    self.watcher_stop = Some(stop);
+                    self.watcher_child = Some(child);
+                    self.watcher_handle = Some(handle);
                 }
                 // Local Attach: no-op per spec.
             }
             Command::SetVolume(v) => {
-                if let Some(s) = current_source.clone() {
-                    let r = match s { SourceType::Local => mpv.set_volume(v), SourceType::AppleMusic => apple.set_volume(v) };
-                    if let Err(e) = r { let _ = tx.send(Event::Error { message: e.to_string(), context: "set_volume" }); }
+                if let Some(s) = self.current_source.clone() {
+                    let r = match s { SourceType::Local => self.mpv.set_volume(v), SourceType::AppleMusic => self.apple.set_volume(v) };
+                    if let Err(e) = r { let _ = self.tx.send(Event::Error { message: e.to_string(), context: "set_volume" }); }
                 }
             }
             Command::SetMute(m) => {
-                if let Some(s) = current_source.clone() {
-                    let r = match s { SourceType::Local => mpv.set_mute(m), SourceType::AppleMusic => apple.set_mute(m) };
-                    if let Err(e) = r { let _ = tx.send(Event::Error { message: e.to_string(), context: "set_mute" }); }
+                if let Some(s) = self.current_source.clone() {
+                    let r = match s { SourceType::Local => self.mpv.set_mute(m), SourceType::AppleMusic => self.apple.set_mute(m) };
+                    if let Err(e) = r { let _ = self.tx.send(Event::Error { message: e.to_string(), context: "set_mute" }); }
                 }
             }
             Command::Detach => {
-                kill_reader!();
-                kill_watcher!();
-                current_source = None;
+                self.kill_reader();
+                self.kill_watcher();
+                self.current_source = None;
             }
             Command::Snapshot => {
-                if let Some(s) = current_source.clone() {
+                if let Some(s) = self.current_source.clone() {
                     if s == SourceType::Local {
-                        let (p, d, paused, state) = query_state(&s, &mut mpv, &mut apple);
-                        let _ = tx.send(Event::Snapshot { position: p, duration: d, paused, state });
+                        let (p, d, paused, state) = query_state(&s, &mut self.mpv, &mut self.apple);
+                        let _ = self.tx.send(Event::Snapshot { position: p, duration: d, paused, state });
                     }
                     // Apple: the watcher reports state every second — no
                     // extra query needed.
-                    respawn_reader_if_needed!(s);
+                    self.respawn_reader_if_needed(&s);
                 }
             }
+        }
+        true
+    }
+}
+
+fn run_player_with<A: Driver>(rx: Receiver<Command>, tx: Sender<Event>, mpv: MpvDriver, apple: A, watcher_spawn: SpawnWatcher) {
+    let mut ctx = PlayerCtx {
+        last_gen: mpv.generation(),
+        mpv: mpv,
+        apple,
+        watcher_spawn,
+        tx: &tx,
+        current_source: None,
+        reader_stop: None,
+        reader_handle: None,
+        watcher_stop: None,
+        watcher_child: None,
+        watcher_handle: None,
+    };
+    while let Ok(cmd) = rx.recv() {
+        let mut to_run = vec![cmd];
+        // Skip-chain guard: QueueSync is deferrable — keep only the newest
+        // and run anything behind it (loads, seeks, pauses) first.
+        if matches!(to_run[0], Command::QueueSync(_)) {
+            while let Ok(c) = rx.try_recv() { to_run.push(c); }
+            let mut newest: Option<Vec<String>> = None;
+            let mut rest: Vec<Command> = Vec::new();
+            for c in to_run.drain(..) {
+                match c {
+                    Command::QueueSync(pids) => newest = Some(pids),
+                    other => rest.push(other),
+                }
+            }
+            if let Some(pids) = newest { rest.push(Command::QueueSync(pids)); }
+            to_run = rest;
+        }
+        for cmd in to_run {
+            if !ctx.execute(cmd) { return; }
         }
     }
 }
@@ -677,6 +711,7 @@ mod apple_command_tests {
     use std::path::PathBuf;
     use std::sync::atomic::AtomicUsize;
     use std::sync::mpsc;
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
     struct FakeAppleDriver {
@@ -706,6 +741,85 @@ mod apple_command_tests {
         let child = std::process::Command::new("sleep").arg("30").spawn().context("spawn stub child")?;
         let handle = std::thread::spawn(|| {});
         Ok((Arc::new(AtomicBool::new(false)), child, handle))
+    }
+
+    struct GatedApple {
+        calls: Arc<Mutex<Vec<String>>>,
+        gate: Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
+        n_loads: usize,
+    }
+
+    impl Driver for GatedApple {
+        fn name(&self) -> &'static str { "fake-apple-gated" }
+        fn load_and_play(&mut self, _item: &MediaItem) -> anyhow::Result<()> {
+            self.calls.lock().unwrap().push("load".to_string());
+            if self.n_loads == 0 {
+                self.n_loads += 1;
+                let (started, release) = self.gate.take().expect("gate set at construction");
+                let _ = started.send(());
+                let _ = release.recv(); // block the player thread until the test releases
+            }
+            Ok(())
+        }
+        fn pause(&mut self) -> anyhow::Result<()> { Ok(()) }
+        fn resume(&mut self) -> anyhow::Result<()> { Ok(()) }
+        fn stop(&mut self) -> anyhow::Result<()> { Ok(()) }
+        fn next(&mut self) -> anyhow::Result<()> { Ok(()) }
+        fn previous(&mut self) -> anyhow::Result<()> { Ok(()) }
+        fn seek(&mut self, _secs: f64) -> anyhow::Result<()> { Ok(()) }
+        fn duration(&mut self) -> anyhow::Result<f64> { Ok(0.0) }
+        fn position(&mut self) -> anyhow::Result<f64> { Ok(0.0) }
+        fn is_paused(&mut self) -> anyhow::Result<bool> { Ok(true) }
+        fn current_path(&self) -> Option<&std::path::PathBuf> { None }
+        fn set_volume(&mut self, _v: u8) -> anyhow::Result<()> { Ok(()) }
+        fn set_mute(&mut self, _m: bool) -> anyhow::Result<()> { Ok(()) }
+        fn queue_sync(&mut self, pids: &[String]) -> anyhow::Result<()> {
+            self.calls.lock().unwrap().push(format!("sync:{:?}", pids));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn queue_sync_replaces_older_syncs_and_runs_after_pending_loads() {
+        let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let (started_tx, started_rx) = mpsc::channel::<()>();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let fake = GatedApple {
+            calls: calls.clone(),
+            gate: Some((started_tx, release_rx)),
+            n_loads: 0,
+        };
+        let (cmd_tx, cmd_rx) = mpsc::channel();
+        let (evt_tx, _evt_rx) = mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            run_player_with(cmd_rx, evt_tx, MpvDriver::new(), fake, stub_watcher);
+        });
+
+        let item = MediaItem::new("T".into(), "A".into(), "AL".into(), 60, SourceType::AppleMusic, None);
+        cmd_tx.send(Command::LoadAndPlay(item.clone())).unwrap();
+        started_rx.recv_timeout(Duration::from_secs(3)).expect("first load started in driver");
+
+        // Queue a skip chain behind the blocked first load.
+        cmd_tx.send(Command::QueueSync(vec!["a".to_string()])).unwrap();
+        cmd_tx.send(Command::QueueSync(vec!["b".to_string()])).unwrap();
+        cmd_tx.send(Command::LoadAndPlay(item)).unwrap();
+
+        release_tx.send(()).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let snapshot = calls.lock().unwrap().clone();
+            if snapshot.len() >= 3 { break; }
+            if Instant::now() > deadline { panic!("timed out waiting for commands; got {:?}", snapshot); }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let final_calls = calls.lock().unwrap().clone();
+        // Loads run in order, then the newest sync only.
+        assert_eq!(final_calls[..2], ["load".to_string(), "load".to_string()], "loads must run in order: {:?}", final_calls);
+        assert_eq!(final_calls[2], "sync:[\"b\"]", "only the newest QueueSync reaches the driver: {:?}", final_calls);
+
+        cmd_tx.send(Command::Shutdown).unwrap();
+        let _ = handle.join();
     }
 
     #[test]
