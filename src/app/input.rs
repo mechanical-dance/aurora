@@ -9,7 +9,11 @@ impl App {
         let query = if is_palette {
             match &self.overlay { Overlay::Palette { query, .. } => query.clone(), _ => String::new() }
         } else { String::new() };
-        let rows = if is_palette { overlay::palette_matches(self, &query, 10) } else { Vec::new() };
+        let theme_cmd: Option<String> = if is_palette {
+            overlay::palette_command(&query).map(|(_, arg)| arg.to_string())
+        } else { None };
+        let rows = if is_palette && theme_cmd.is_none() { overlay::palette_matches(self, &query, 10) } else { Vec::new() };
+        let theme_names = if let Some(arg) = theme_cmd.as_deref() { overlay::theme_rows(arg) } else { Vec::new() };
         let total = if is_help { overlay::help_lines(self).len() } else { 0usize };
         let max_scroll = total.saturating_sub(self.help_page.max(1));
         match &mut self.overlay {
@@ -30,20 +34,42 @@ impl App {
                 }
             }
             Overlay::Palette { query, selected } => {
-                let max = rows.len().saturating_sub(1);
+                let theme_active = theme_cmd.is_some();
+                let max = if theme_active { theme_names.len().saturating_sub(1) } else { rows.len().saturating_sub(1) };
                 match key.code {
-                    crossterm::event::KeyCode::Esc => { self.overlay = Overlay::None; }
+                    crossterm::event::KeyCode::Esc => {
+                        self.restore_theme_preview();
+                        self.overlay = Overlay::None;
+                    }
                     crossterm::event::KeyCode::Enter => {
-                        if let Some((a, _)) = rows.get(*selected) {
+                        if theme_active {
+                            if let Some(name) = theme_names.get(*selected) {
+                                let name = name.clone();
+                                self.apply_theme_choice(&name);
+                                self.overlay = Overlay::None;
+                            }
+                        } else if let Some((a, _)) = rows.get(*selected) {
                             self.overlay = Overlay::None;
                             self.dispatch(*a);
                         }
                     }
                     crossterm::event::KeyCode::Up => {
                         *selected = selected.saturating_sub(1);
+                        if theme_active {
+                            if let Some(name) = theme_names.get(*selected) {
+                                let name = name.clone();
+                                self.preview_theme(&name);
+                            }
+                        }
                     }
                     crossterm::event::KeyCode::Down => {
                         *selected = (*selected + 1).min(max);
+                        if theme_active {
+                            if let Some(name) = theme_names.get(*selected) {
+                                let name = name.clone();
+                                self.preview_theme(&name);
+                            }
+                        }
                     }
                     crossterm::event::KeyCode::Backspace => { query.pop(); *selected = 0; }
                     crossterm::event::KeyCode::Char(c) => { query.push(c); *selected = 0; }
@@ -57,7 +83,7 @@ impl App {
                     | crossterm::event::KeyCode::Char('y')
                     | crossterm::event::KeyCode::Char('Y')
                         => self.confirm_quit(),
-                    _ => { self.overlay = Overlay::None; }
+                    _ => { self.restore_theme_preview(); self.overlay = Overlay::None; }
                 }
             }
             Overlay::Menu { .. } => self.handle_menu_key(key),
@@ -168,6 +194,7 @@ impl App {
                 self.handle_overlay_key(key);
             } else if ctrl_c || !self.search_mode {
                 // Close any other overlay, then open the quit dialog.
+                self.restore_theme_preview();
                 self.overlay = Overlay::Quit;
             }
             return;
@@ -432,6 +459,42 @@ impl App {
             self.overlay = Overlay::TrackInfo { scroll };
             self.needs_draw = true;
         }
+    }
+
+    /// Live-preview a theme from the palette. Saves the original theme only
+    /// on the first preview; Esc/restore reverts it.
+    fn preview_theme(&mut self, name: &str) {
+        if self.palette_preview_orig.is_none() {
+            self.palette_preview_orig = Some((self.theme.clone(), self.theme_name.clone()));
+        }
+        let found = crate::config::theme_by_name(name);
+        let mut theme = found.unwrap_or_default();
+        crate::config::apply_overrides(&mut theme, &self.theme_overrides);
+        self.theme = theme;
+        self.theme_name = name.to_string();
+    }
+
+    /// Revert an active palette theme preview to the original theme.
+    fn restore_theme_preview(&mut self) {
+        if let Some((theme, name)) = self.palette_preview_orig.take() {
+            self.theme = theme;
+            self.theme_name = name;
+        }
+    }
+
+    /// Apply a theme (preset or user file) from the palette: clear preview
+    /// bookkeeping, re-apply config overrides, persist the name, update the
+    /// status line.
+    fn apply_theme_choice(&mut self, name: &str) {
+        self.palette_preview_orig = None;
+        let found = crate::config::theme_by_name(name);
+        let resolved = if found.is_some() { name.to_string() } else { "default".to_string() };
+        let mut theme = found.unwrap_or_default();
+        crate::config::apply_overrides(&mut theme, &self.theme_overrides);
+        let _ = self.db.set_meta("theme", &resolved);
+        self.theme = theme;
+        self.theme_name = resolved;
+        self.status = format!("theme: {}", self.theme_name);
     }
 
 }

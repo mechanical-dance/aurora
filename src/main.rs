@@ -271,13 +271,17 @@ fn run_apple_cmd_bench(_cfg: &Config) -> Result<()> {
 
 fn run_shot(cfg: &Config) -> Result<()> {
     let db = Db::open(&cfg.db_path)?;
+    let stored_theme = db.get_meta("theme");
     let items = db.list("").unwrap_or_default();
     let mut app = App::new(db, items, cfg.db_path.clone());
     app.art_cache_dir = cfg.art_cache_dir.clone();
     app.picker = ratatui_image::picker::Picker::from_fontsize((8, 16));
     app.telemetry_path = cfg.telemetry_path.clone();
     app.keymap = cfg.keymap.clone();
-    app.theme = cfg.theme.clone();
+    let (theme, theme_name) = crate::config::resolve_theme(cfg, stored_theme.as_deref());
+    app.theme = theme;
+    app.theme_name = theme_name;
+    app.theme_overrides = cfg.theme_overrides.clone();
     app.auto_lock_secs = cfg.auto_lock_secs;
     let pick = app.items.iter().find(|it| it.art_path.is_some()).cloned()
         .or_else(|| app.items.first().cloned());
@@ -605,6 +609,7 @@ fn main() -> Result<()> {
     }
 
     let db = Db::open(&cfg.db_path)?;
+    let stored_theme = db.get_meta("theme");
     let items = db.list("").unwrap_or_default();
 
     let mut app = App::new(db, items, cfg.db_path.clone());
@@ -612,7 +617,10 @@ fn main() -> Result<()> {
     app.log_path = cfg.log_path.clone();
     app.telemetry_path = cfg.telemetry_path.clone();
     app.keymap = cfg.keymap.clone();
-    app.theme = cfg.theme.clone();
+    let (theme, theme_name) = crate::config::resolve_theme(&cfg, stored_theme.as_deref());
+    app.theme = theme;
+    app.theme_name = theme_name;
+    app.theme_overrides = cfg.theme_overrides.clone();
     app.auto_lock_secs = cfg.auto_lock_secs;
     if !cfg.warnings.is_empty() {
         app.status = format!("config warnings: {}", cfg.warnings.join("; "));

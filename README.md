@@ -49,6 +49,7 @@ Helper flags:
 | Shift+Enter / o | song menu (go to, queue, playlists, lyrics, track info) |
 | : | command palette (all actions) |
 | : set-apple-token | store the Apple lyrics token (palette only) |
+| : theme <name> | apply a theme (preset or user file: `nord`, `gruvbox-dark`, `tokyo-night`, `matcha-dark-sea`, or a name in `~/.config/aurora/themes/<name>.toml`) |
 | w | save queue as a playlist |
 | B / L / P | collapse / expand sidebar / library / now playing |
 | Q or Ctrl-C | quit |

@@ -8,6 +8,8 @@ use crate::action::{self, Keymap};
 pub struct Config {
     pub keymap: Keymap,
     pub theme: crate::theme::Theme,
+    /// Raw `[theme]` overrides, re-applied on the chosen preset at startup.
+    pub theme_overrides: PartialTheme,
     pub warnings: Vec<String>,
     /// Directories scanned for local audio files.
     pub local_dirs: Vec<PathBuf>,
@@ -49,6 +51,7 @@ impl Default for Config {
             auto_lock_secs: 0,
             keymap: action::default_keymap(),
             theme: crate::theme::Theme::default(),
+            theme_overrides: PartialTheme::default(),
             warnings: Vec::new(),
         }
     }
@@ -158,8 +161,8 @@ struct PartialToml {
 }
 
 /// `[theme]` overrides. Every field optional, values `"#rrggbb"`.
-#[derive(Debug, Default, Deserialize)]
-struct PartialTheme {
+#[derive(Debug, Default, Clone, Deserialize)]
+pub struct PartialTheme {
     #[serde(default)] panel_bg: Option<String>,
     #[serde(default)] top_bg: Option<String>,
     #[serde(default)] search_bg: Option<String>,
@@ -180,6 +183,9 @@ struct PartialTheme {
     #[serde(default)] white: Option<String>,
     #[serde(default)] paused: Option<String>,
     #[serde(default)] visualizer_bg: Option<String>,
+    #[serde(default)] meter_low: Option<String>,
+    #[serde(default)] meter_mid: Option<String>,
+    #[serde(default)] meter_high: Option<String>,
     #[serde(default)] search_hint: Option<String>,
     #[serde(default)] art_bg: Option<String>,
     #[serde(default)] overlay_border: Option<String>,
@@ -221,6 +227,7 @@ impl PartialToml {
 
         if let Some(t) = self.theme {
             apply_theme(cfg, &t);
+            cfg.theme_overrides = t;
         }
         if let Some(keys) = self.keys {
             for (name, key_strs) in keys {
@@ -248,6 +255,12 @@ impl PartialToml {
 }
 
 fn apply_theme(cfg: &mut Config, t: &PartialTheme) {
+    apply_theme_to(&mut cfg.theme, t, &mut cfg.warnings);
+}
+
+/// Apply a `[theme]` override table to a standalone theme (used by both the
+/// config loader and user theme files). Bad values push warnings.
+fn apply_theme_to(theme: &mut crate::theme::Theme, t: &PartialTheme, warnings: &mut Vec<String>) {
     fn parse_bg(s: &str) -> Option<Option<(u8, u8, u8)>> {
         if s.trim().eq_ignore_ascii_case("default") { return Some(None); }
         parse_hex(s).map(Some)
@@ -265,17 +278,17 @@ fn apply_theme(cfg: &mut Config, t: &PartialTheme) {
     for (name, v, slot) in bgs {
         if let Some(s) = v {
             match parse_bg(s) {
-                Some(c) => slot(&mut cfg.theme, c),
-                None => cfg.warnings.push(format!("theme.{}: bad color '{}' (use \"default\" or \"#rrggbb\")", name, s)),
+                Some(c) => slot(theme, c),
+                None => warnings.push(format!("theme.{}: bad color '{}' (use \"default\" or \"#rrggbb\")", name, s)),
             }
         }
     }
-    let tgt = &mut cfg.theme;
+    let tgt = theme;
     let mut assign = |name: &str, v: &Option<String>, slot: fn(&mut crate::theme::Theme, (u8, u8, u8))| {
         if let Some(s) = v {
             match parse_hex(s) {
                 Some(rgb) => slot(tgt, rgb),
-                None => cfg.warnings.push(format!("theme.{}: bad hex '{}'", name, s)),
+                None => warnings.push(format!("theme.{}: bad hex '{}'", name, s)),
             }
         }
     };
@@ -295,6 +308,9 @@ fn apply_theme(cfg: &mut Config, t: &PartialTheme) {
     assign("selected_row_bg", &t.selected_row_bg, |th, c| th.selected_row_bg = c);
     assign("white", &t.white, |th, c| th.white = c);
     assign("paused", &t.paused, |th, c| th.paused = c);
+    assign("meter_low", &t.meter_low, |th, c| th.meter_low = c);
+    assign("meter_mid", &t.meter_mid, |th, c| th.meter_mid = c);
+    assign("meter_high", &t.meter_high, |th, c| th.meter_high = c);
     assign("search_hint", &t.search_hint, |th, c| th.search_hint = c);
     assign("overlay_border", &t.overlay_border, |th, c| th.overlay_border = c);
     assign("overlay_key", &t.overlay_key, |th, c| th.overlay_key = c);
@@ -304,8 +320,96 @@ fn apply_theme(cfg: &mut Config, t: &PartialTheme) {
     assign("overlay_playing", &t.overlay_playing, |th, c| th.overlay_playing = c);
     assign("overlay_outline", &t.overlay_outline, |th, c| th.overlay_outline = c);
     for name in t.extra.keys() {
-        cfg.warnings.push(format!("unknown theme field '{}'", name));
+        warnings.push(format!("unknown theme field '{}'", name));
     }
+}
+
+/// Apply config `[theme]` overrides to a standalone theme (used by the
+/// runtime theme picker). Unknown/bad values are ignored (warnings dropped).
+pub fn apply_overrides(theme: &mut crate::theme::Theme, overrides: &PartialTheme) {
+    apply_theme_to(theme, overrides, &mut Vec::new());
+}
+
+/// `~/.config/aurora/themes` — the user theme directory.
+pub fn theme_dir() -> PathBuf {
+    home().join(".config").join("aurora").join("themes")
+}
+
+/// Load a user theme file: start from the default theme and apply the
+/// `[theme]` overrides inside it.
+pub fn load_theme_file(path: &std::path::Path) -> anyhow::Result<crate::theme::Theme> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("reading {}", path.display()))?;
+    let t: PartialTheme = toml::from_str(&text)
+        .with_context(|| format!("parsing {}", path.display()))?;
+    let mut theme = crate::theme::Theme::default();
+    let mut warnings = Vec::new();
+    apply_theme_to(&mut theme, &t, &mut warnings);
+    Ok(theme)
+}
+
+/// File stems (sorted, deduped) of the `.toml` files directly in `dir`.
+pub fn list_themes(dir: &std::path::Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir)
+        .map(|it| it.flatten()
+            .filter_map(|e| {
+                let p = e.path();
+                if p.extension().and_then(|x| x.to_str()) == Some("toml") {
+                    p.file_stem().and_then(|s| s.to_str()).map(|s| s.to_string())
+                } else {
+                    None
+                }
+            })
+            .collect())
+        .unwrap_or_default();
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// Resolve one theme by name: a user file in the themes dir wins over a
+/// preset of the same name. Presets are used otherwise; `None` means the
+/// name is unknown (caller falls back to the default, no error).
+pub fn theme_by_name(name: &str) -> Option<crate::theme::Theme> {
+    let user_path = theme_dir().join(format!("{name}.toml"));
+    if user_path.exists() {
+        if let Ok(t) = load_theme_file(&user_path) {
+            return Some(t);
+        }
+    }
+    crate::theme::presets()
+        .into_iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, t)| t)
+}
+
+/// Display names offered by the palette: presets plus user file stems,
+/// sorted, user files winning over a preset of the same name (a single
+/// name in the list means the user file wins).
+pub fn available_theme_names() -> Vec<String> {
+    let mut v: Vec<String> = crate::theme::presets().into_iter().map(|(n, _)| n.to_string()).collect();
+    for name in list_themes(&theme_dir()) {
+        if !v.contains(&name) {
+            v.push(name);
+        }
+    }
+    v.sort();
+    v
+}
+
+/// Resolve the startup theme: the stored choice (meta `theme`) as a preset
+/// or user file, with config `[theme]` keys applied last. Unknown/empty
+/// names fall back to the default theme, no error.
+/// Returns (theme, name) — the resolved name (e.g. "default") when the
+/// stored name is unknown.
+pub fn resolve_theme(cfg: &Config, stored: Option<&str>) -> (crate::theme::Theme, String) {
+    let raw = stored.unwrap_or("default").trim().to_string();
+    let name = if raw.is_empty() { "default".to_string() } else { raw };
+    let found = theme_by_name(&name);
+    let resolved_name = if found.is_some() { name.clone() } else { "default".to_string() };
+    let mut theme = found.unwrap_or_default();
+    apply_theme_to(&mut theme, &cfg.theme_overrides, &mut Vec::new());
+    (theme, resolved_name)
 }
 
 #[cfg(test)]
@@ -367,5 +471,40 @@ mod art_protocol_tests {
         over.apply(&mut cfg).unwrap();
         assert_eq!(cfg.art_protocol, "auto");
         assert!(cfg.warnings.iter().any(|w| w.contains("unknown art_protocol")));
+    }
+}
+
+#[cfg(test)]
+mod theme_file_tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "aurora-theme-test-{}-{}", std::process::id(), tag));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn load_theme_file_applies_overrides_from_default() {
+        let dir = temp_dir("load");
+        let path = dir.join("test-theme.toml");
+        std::fs::write(&path, "border = \"#112233\"\npanel_bg = \"#112233\"\n").unwrap();
+        let theme = load_theme_file(&path).unwrap();
+        assert_eq!(theme.border, (0x11, 0x22, 0x33));
+        assert_eq!(theme.panel_bg, Some((0x11, 0x22, 0x33)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn list_themes_returns_sorted_file_stems() {
+        let dir = temp_dir("list");
+        std::fs::write(dir.join("zeta.toml"), "border = \"#112233\"\n").unwrap();
+        std::fs::write(dir.join("alpha.toml"), "border = \"#112233\"\n").unwrap();
+        std::fs::write(dir.join("ignored.txt"), "border = \"#112233\"\n").unwrap();
+        let names = list_themes(&dir);
+        assert_eq!(names, vec!["alpha".to_string(), "zeta".to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

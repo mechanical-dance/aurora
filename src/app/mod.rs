@@ -252,6 +252,12 @@ pub struct App {
     /// Two-step delete arm for a Playlists row (P4).
     pub armed_delete: Option<(String, String)>,
     pub theme: crate::theme::Theme,
+    /// Raw `[theme]` config overrides re-applied on theme switches.
+    pub theme_overrides: crate::config::PartialTheme,
+    /// Name of the active theme (preset or user file); set at startup/apply.
+    pub theme_name: String,
+    /// Original theme + name while the palette is live-previewing a theme.
+    pub palette_preview_orig: Option<(crate::theme::Theme, String)>,
     pub keymap: Keymap,
     /// Start instant for the visualizer animation clock.
     pub anim_start: std::time::Instant,
@@ -393,6 +399,9 @@ impl App {
             overlay: Overlay::None,
             armed_delete: None,
             theme: crate::theme::default_theme(),
+            theme_overrides: crate::config::PartialTheme::default(),
+            theme_name: "default".to_string(),
+            palette_preview_orig: None,
             keymap: default_keymap(),
             cached_artist_count: 0,
             cached_album_count: 0,

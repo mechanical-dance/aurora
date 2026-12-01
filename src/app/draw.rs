@@ -840,12 +840,16 @@ impl App {
         let bar_w = (inner.width as usize).saturating_sub(tw);
         let filled = ((bar_w as f64) * ratio).round() as usize;
 
+        // Gradient fill: cells are coloured by their position along the
+        // bar, so the filled portion runs green → yellow → red.
         let mut spans: Vec<Span> = Vec::new();
-        let mut bar = String::new();
         for i in 0..bar_w {
-            bar.push(if i < filled { '█' } else { '░' });
+            let fg = crate::theme::gradient(&self.theme, i as f32 / bar_w.max(1) as f32);
+            spans.push(Span::styled(
+                if i < filled { '█' } else { '░' }.to_string(),
+                Style::default().fg(fg),
+            ));
         }
-        spans.push(Span::styled(bar, Style::default().fg(crate::theme::color(self.theme.playing))));
         spans.push(Span::styled(times, Style::default().fg(crate::theme::color(self.theme.dim))));
         let line = Line::from(spans);
         let line_area = Rect { x: inner.x, y: bar_y, width: inner.width, height: 1 };

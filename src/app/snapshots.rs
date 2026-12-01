@@ -533,6 +533,53 @@ fn palette_q_appends_to_query() {
     }
 }
 
+#[test]
+fn palette_theme_enter_applies_nord() {
+    let mut app = snap_app(items());
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));
+    for c in "theme nord".chars() {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Char(c)));
+    }
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    assert!(matches!(app.overlay, Overlay::None), "palette closes after apply");
+    let nord = crate::theme::presets().into_iter().find(|(n, _)| *n == "nord").unwrap().1;
+    assert_eq!(app.theme.border, nord.border, "theme should switch to nord");
+    assert_eq!(app.theme_name, "nord");
+    assert_eq!(app.db.get_meta("theme").as_deref(), Some("nord"));
+}
+
+#[test]
+fn palette_theme_esc_restores_original_theme() {
+    let mut app = snap_app(items());
+    let before = app.theme.clone();
+    let before_name = app.theme_name.clone();
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));
+    for c in "theme".chars() {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Char(c)));
+    }
+    // Down previews the next theme live.
+    app.handle_key(plain_key(crossterm::event::KeyCode::Down));
+    assert_ne!(app.theme.border, before.border, "preview should change the theme");
+    app.handle_key(plain_key(crossterm::event::KeyCode::Esc));
+    assert_eq!(app.theme, before, "Esc should restore the original theme");
+    assert_eq!(app.theme_name, before_name);
+    assert!(matches!(app.overlay, Overlay::None));
+}
+
+#[test]
+fn palette_theme_lists_at_least_five_names() {
+    let mut app = snap_app(items());
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));
+    for c in "theme".chars() {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Char(c)));
+    }
+    let names = overlay::theme_rows("");
+    assert!(names.len() >= 5, "expected >= 5 themes, got {names:?}");
+    let s = render(&mut app, 100, 30);
+    assert!(s.contains("nord"), "palette should list nord:\n{s}");
+    assert!(s.contains("matcha-dark-sea"), "palette should list matcha-dark-sea:\n{s}");
+}
+
 // --- Y1b / Y2: lyrics modes ---
 
 /// Scene for lyrics mini/full mode tests: local item playing, lyrics loaded.

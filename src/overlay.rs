@@ -98,7 +98,7 @@ impl Overlay {
 /// Mode keys shown in the help overlay as extra groups.
 const MODE_KEYS: &[(&str, &[(&str, &str)])] = &[
     ("search box", &[("enter /", "keep the search"), ("esc", "clear the search"), ("backspace", "delete a character")]),
-    ("palette", &[("type", "filter actions"), ("up down", "select"), ("enter", "run"), ("esc", "close")]),
+    ("palette", &[("type", "filter actions"), ("theme <name>", "apply a theme"), ("up down", "select"), ("enter", "run"), ("esc", "close")]),
     ("song menu", &[("shift+enter o", "open"), ("j k", "move"), ("enter l", "open / run"), ("h esc", "back / close")]),
     ("track info", &[("j k", "scroll"), ("esc h", "close")]),
     ("text prompt", &[("enter", "save"), ("esc", "cancel"), ("backspace", "delete a character")]),
@@ -249,18 +249,51 @@ pub fn palette_matches(_app: &App, query: &str, max_rows: usize) -> Vec<(Action,
     out
 }
 
+/// A leading `theme` word followed by a space or end of query: the palette
+/// shows themes instead of actions. Returns ("theme", argument) where the
+/// argument is the text after the space (empty when the query is exactly
+/// `theme`).
+pub fn palette_command(query: &str) -> Option<(&'static str, &str)> {
+    let word = "theme";
+    let rest = query.strip_prefix(word)?;
+    if rest.is_empty() { return Some(("theme", "")); }
+    if let Some(after) = rest.strip_prefix(' ') {
+        return Some(("theme", after.trim_start()));
+    }
+    None
+}
+
+/// Theme names matching the argument (empty argument lists everything).
+pub fn theme_rows(arg: &str) -> Vec<String> {
+    let mut rows = crate::config::available_theme_names();
+    if !arg.is_empty() {
+        rows.retain(|n| n.starts_with(arg));
+    }
+    rows
+}
+
 /// Draw the command palette (box above the hints line).
 pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
-    let rows = palette_matches(app, match &app.overlay {
-        Overlay::Palette { query, .. } => query,
-        _ => "",
-    }, 10);
+    let query = match &app.overlay {
+        Overlay::Palette { query, .. } => query.clone(),
+        _ => String::new(),
+    };
+    let theme_cmd = palette_command(&query).map(|(_, arg)| arg.to_string());
+    let theme_list: Option<Vec<String>> = theme_cmd.as_deref().map(theme_rows);
+    let rows = match &theme_list {
+        Some(_) => Vec::new(), // actions are not used in theme mode
+        None => palette_matches(app, &query, 10),
+    };
+    let n_rows = match &theme_list {
+        Some(r) => r.len(),
+        None => rows.len(),
+    };
     let selected = match &app.overlay {
         Overlay::Palette { selected, .. } => *selected,
         _ => 0,
     };
     let box_width = area.width.saturating_sub(4).min(60);
-    let box_height = (rows.len().max(1) + 3) as u16;
+    let box_height = (n_rows.max(1) + 3) as u16;
     let box_area = Rect::new(area.x + 2, area.y + area.height.saturating_sub(box_height + 1), box_width, box_height.min(area.height.saturating_sub(1)));
     f.render_widget(Clear, box_area);
 
@@ -272,21 +305,39 @@ pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
 
     let inner = Rect::new(box_area.x + 1, box_area.y + 1, box_area.width.saturating_sub(2), box_area.height.saturating_sub(2));
     let mut lines: Vec<Line> = Vec::new();
-    if rows.is_empty() {
-        lines.push(Line::from(Span::styled(
-            "  no match",
-            Style::default().fg(crate::theme::color(app.theme.dim)),
-        )));
-    }
-    for (i, (a, _)) in rows.iter().enumerate() {
-        let keys: String = crate::action::key_labels(&app.keymap, *a).join(" ");
-        let selected = i == selected;
-        let fg = if selected { crate::theme::color(app.theme.overlay_selected) } else { crate::theme::color(app.theme.overlay_unselected) };
-        lines.push(Line::from(vec![
-            Span::styled(format!("{:<16}", a.name()), Style::default().fg(fg).add_modifier(ratatui::style::Modifier::BOLD)),
-            Span::styled(format!("  {:<22}", a.describe()), Style::default().fg(crate::theme::color(app.theme.overlay_desc))),
-            Span::styled(format!("  {}", keys), Style::default().fg(crate::theme::color(app.theme.search_hint))),
-        ]));
+    if let Some(theme_names) = &theme_list {
+        if theme_names.is_empty() {
+            lines.push(Line::from(Span::styled(
+                "  no match",
+                Style::default().fg(crate::theme::color(app.theme.dim)),
+            )));
+        }
+        for (i, name) in theme_names.iter().enumerate() {
+            let selected_row = i == selected;
+            let fg = if selected_row { crate::theme::color(app.theme.overlay_selected) } else { crate::theme::color(app.theme.overlay_unselected) };
+            let marker = if name == &app.theme_name { "● " } else { "  " };
+            lines.push(Line::from(Span::styled(
+                format!("{marker}{name}"),
+                Style::default().fg(fg).add_modifier(ratatui::style::Modifier::BOLD),
+            )));
+        }
+    } else {
+        if rows.is_empty() {
+            lines.push(Line::from(Span::styled(
+                "  no match",
+                Style::default().fg(crate::theme::color(app.theme.dim)),
+            )));
+        }
+        for (i, (a, _)) in rows.iter().enumerate() {
+            let keys: String = crate::action::key_labels(&app.keymap, *a).join(" ");
+            let selected_row = i == selected;
+            let fg = if selected_row { crate::theme::color(app.theme.overlay_selected) } else { crate::theme::color(app.theme.overlay_unselected) };
+            lines.push(Line::from(vec![
+                Span::styled(format!("{:<16}", a.name()), Style::default().fg(fg).add_modifier(ratatui::style::Modifier::BOLD)),
+                Span::styled(format!("  {:<22}", a.describe()), Style::default().fg(crate::theme::color(app.theme.overlay_desc))),
+                Span::styled(format!("  {}", keys), Style::default().fg(crate::theme::color(app.theme.search_hint))),
+            ]));
+        }
     }
     let inner_h = inner.height as usize;
     let offset = selected.saturating_sub(inner_h.saturating_sub(1));

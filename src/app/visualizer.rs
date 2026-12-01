@@ -41,8 +41,8 @@ impl App {
         for y in 0..rows {
             let mut spans: Vec<Span> = Vec::with_capacity(cols);
             for x in 0..cols {
-                let top = aurora_pixel(x, 2 * y, prows, t, dim, stars.contains(&(x, 2 * y)));
-                let bottom = aurora_pixel(x, 2 * y + 1, prows, t, dim, stars.contains(&(x, 2 * y + 1)));
+                let top = aurora_pixel(x, 2 * y, prows, t, dim, stars.contains(&(x, 2 * y)), &self.theme);
+                let bottom = aurora_pixel(x, 2 * y + 1, prows, t, dim, stars.contains(&(x, 2 * y + 1)), &self.theme);
                 let span = match (top, bottom) {
                     (None, None) => match bg {
                         Some(g) => Span::styled(" ", Style::default().bg(g)),
@@ -68,10 +68,9 @@ impl App {
 }
 
 /// Aurora color at column x, half-row py; None = empty sky.
-fn aurora_pixel(x: usize, py: usize, prows: usize, t: f64, dim: f64, star: bool) -> Option<(u8, u8, u8)> {
+fn aurora_pixel(x: usize, py: usize, prows: usize, t: f64, dim: f64, star: bool, theme: &crate::theme::Theme) -> Option<(u8, u8, u8)> {
     // aurora ribbons: 3 bands
     let mut intensity = 0.0f64;
-    let mut rr = 0.0f64; let mut gg = 0.0f64; let mut bb = 0.0f64;
     for band in 0..3i32 {
         let phase = t * (0.5 + band as f64 * 0.33) + band as f64 * 1.7;
         let amp = prows as f64 * (0.18 + band as f64 * 0.12);
@@ -80,23 +79,21 @@ fn aurora_pixel(x: usize, py: usize, prows: usize, t: f64, dim: f64, star: bool)
         let wave = center - amp * (x as f64 * freq + phase).sin();
         let d = (py as f64 - wave).abs();
         let sigma = (1.6 + band as f64 * 0.8) * 2.0;
-        let i = (-(d * d) / (2.0 * sigma * sigma)).exp();
-        let color = match band {
-            0 => (60.0, 255.0, 130.0),
-            1 => (90.0, 180.0, 255.0),
-            _ => (220.0, 120.0, 255.0),
-        };
-        intensity += i;
-        rr += color.0 * i;
-        gg += color.1 * i;
-        bb += color.2 * i;
+        intensity += (-(d * d) / (2.0 * sigma * sigma)).exp();
     }
     if intensity > 0.08 {
-        let inv = 1.0 / intensity.max(0.0001);
+        // Colour by pixel row height: rows at the bottom run low → mid →
+        // high up the pane.
+        let row_ratio = py as f32 / prows.max(1) as f32;
+        let grad = crate::theme::gradient(theme, row_ratio);
+        let (gr, gg, gb) = match grad {
+            ratatui::style::Color::Rgb(r, g, b) => (r, g, b),
+            _ => (0, 0, 0),
+        };
         let norm = (intensity.min(1.4) / 1.4) * dim;
-        let cr = (rr * inv * norm * 1.4).min(255.0) as u8;
-        let cg = (gg * inv * norm * 1.4).min(255.0) as u8;
-        let cb = (bb * inv * norm * 1.4).min(255.0) as u8;
+        let cr = (gr as f64 * norm * 1.4).min(255.0) as u8;
+        let cg = (gg as f64 * norm * 1.4).min(255.0) as u8;
+        let cb = (gb as f64 * norm * 1.4).min(255.0) as u8;
         return Some((cr, cg, cb));
     }
     if star {
