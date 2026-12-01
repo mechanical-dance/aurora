@@ -821,3 +821,24 @@ fn snap_lyrics_full() {
     let s = render(&mut app, 100, 30);
     check("lyrics_full", &s);
 }
+
+#[test]
+fn list_keeps_selection_centred() {
+    let its: Vec<MediaItem> = (0..100).map(|i| MediaItem::new(
+        format!("Song {i:03}"), "Ada Artist".into(), "First Album".into(), 100,
+        SourceType::Local, None)).collect();
+    let mut app = snap_app(its);
+    let n = app.view.len();
+    assert!(n >= 100);
+    app.selected = 50;
+    render(&mut app, 100, 30);
+    let h = app.list_height;
+    assert!(h > 2 && h < 50);
+    assert_eq!(app.list_start, 50 - h / 2, "selection 50 is centred");
+    app.selected = 3;
+    render(&mut app, 100, 30);
+    assert_eq!(app.list_start, 0, "clamped at the top");
+    app.selected = n - 1;
+    render(&mut app, 100, 30);
+    assert_eq!(app.list_start, n - h, "clamped at the bottom");
+}

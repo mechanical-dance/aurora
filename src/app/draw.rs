@@ -434,12 +434,9 @@ impl App {
         let h = area.height.saturating_sub(2) as usize; // borders
         self.list_height = h;
 
-        // Virtual scroll: render only the visible slice.
-        let mut start = 0usize;
-        if self.selected >= h {
-            start = self.selected - h + 1;
-        }
-        start = start.min(rows.len().saturating_sub(h));
+        // Virtual scroll: render only the visible slice, keeping the
+        // selection centred, clamped at both ends of the list.
+        let start = self.selected.saturating_sub(h / 2).min(rows.len().saturating_sub(h));
         let end = (start + h).min(rows.len());
         self.list_start = start;
 
