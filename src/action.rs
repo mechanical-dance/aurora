@@ -321,9 +321,9 @@ pub fn default_keymap() -> Keymap {
     put(&["end", "G"], Action::Bottom);
     put(&["?"], Action::Help);
     put(&[":"], Action::Palette);
-    put(&["B"], Action::ToggleSidebar);
-    put(&["L"], Action::ToggleLibrary);
-    put(&["P"], Action::ToggleNowPlaying);
+    put(&["1"], Action::ToggleSidebar);
+    put(&["2"], Action::ToggleLibrary);
+    put(&["3"], Action::ToggleNowPlaying);
     put(&["o"], Action::ContextMenu);
     m
 }

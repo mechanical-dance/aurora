@@ -262,6 +262,27 @@ fn help_shows_everything_at_200x60() {
     assert!(!s.contains("↓ more"), "large help should not show the more indicator:\n{s}");
 }
 
+#[test]
+fn focused_pane_border_differs_from_sidebar_and_right() {
+    let mut app = snap_app(items());
+    let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| app.draw(f, "")).unwrap();
+    let buf = term.backend().buffer().clone();
+    let sidebar = app.panes.sidebar;
+    let list = app.panes.list;
+    let right = app.panes.right;
+    assert!(sidebar.width > 0 && list.width > 0 && right.width > 0);
+    // The selection lives in the list column, so the list (and the lyrics
+    // pane in full mode) is the focused section.
+    let list_fg = buf[(list.x, list.y)].fg;
+    let sidebar_fg = buf[(sidebar.x, sidebar.y)].fg;
+    let right_fg = buf[(right.x, right.y)].fg;
+    assert_eq!(list_fg, crate::theme::color(app.theme.accent), "focused list border should be accent");
+    assert_eq!(sidebar_fg, crate::theme::color(app.theme.border), "sidebar border should be the dim border color");
+    assert_eq!(right_fg, crate::theme::color(app.theme.border), "now playing border should be the dim border color");
+    assert_ne!(list_fg, sidebar_fg, "focused and unfocused borders must differ");
+}
+
 fn key_event(code: crossterm::event::KeyCode, modifiers: crossterm::event::KeyModifiers) -> crossterm::event::KeyEvent {
     crossterm::event::KeyEvent::new(code, modifiers)
 }

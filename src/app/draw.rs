@@ -2,21 +2,46 @@
 use super::*;
 
 impl App {
-    /// ` sidebar ` with the hotkey letter in accent bold, then `rest` dimmer.
-    pub(super) fn hot_title(&self, word: &str, hot: char, rest: &str) -> Line<'static> {
-        let head = Style::default().fg(crate::theme::color(self.theme.section_header));
+    /// btop-style pane title: a superscript digit (¹ ² ³) in the key style for the
+    /// pane's toggle key, then the word (bold when the pane is focused), then
+    /// `rest` dimmer.
+    pub(super) fn hot_title(&self, num: Option<char>, word: &str, rest: &str, focused: bool) -> Line<'static> {
+        let mut head = Style::default().fg(crate::theme::color(self.theme.section_header));
+        if focused { head = head.add_modifier(Modifier::BOLD); }
         let key = Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD);
         let mut spans = vec![Span::styled(" ", head)];
-        let mut done = false;
-        for ch in word.chars() {
-            let st = if !done && ch == hot { done = true; key } else { head };
-            spans.push(Span::styled(ch.to_string(), st));
+        if let Some(n) = num {
+            let superscript = match n {
+                '1' => "¹",
+                '2' => "²",
+                '3' => "³",
+                _ => "?",
+            };
+            spans.push(Span::styled(format!("{superscript} "), key));
         }
+        spans.push(Span::styled(word.to_string(), head));
         if !rest.is_empty() {
             spans.push(Span::styled(rest.to_string(), Style::default().fg(crate::theme::color(self.theme.label_dim))));
         }
         spans.push(Span::styled(" ", head));
         Line::from(spans)
+    }
+
+    /// Which non-hints pane has focus. Aurora keeps all selection in the list
+    /// column, so it is the focused section; the lyrics pane is the list
+    /// column too.
+    pub(super) fn focused_pane(&self) -> Pane {
+        Pane::List
+    }
+
+    /// Border/title styles for a non-hints pane: accent + bold when focused,
+    /// dim border + regular title otherwise.
+    pub(super) fn pane_chrome(&self, pane: Pane) -> (Style, bool) {
+        if pane == self.focused_pane() {
+            (Style::default().fg(crate::theme::color(self.theme.accent)), true)
+        } else {
+            (Style::default().fg(crate::theme::color(self.theme.border)), false)
+        }
     }
 
     pub fn draw(&mut self, f: &mut Frame, _size_note: &str) {
@@ -320,8 +345,9 @@ impl App {
                 Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD),
             )));
         }
+        let (border, focused) = self.pane_chrome(Pane::Sidebar);
         let widget = Paragraph::new(lines)
-            .block(Block::default().borders(Borders::ALL).title(self.hot_title("sidebar", 'b', "")).border_style(Style::default().fg(crate::theme::color(self.theme.border))))
+            .block(Block::default().borders(Borders::ALL).title(self.hot_title(Some('1'), "sidebar", "", focused)).border_style(border))
             .style(Style::default().bg(crate::theme::bg(self.theme.panel_bg)));
         f.render_widget(widget, area);
     }
@@ -494,16 +520,18 @@ impl App {
             Section::Playlists => " — playlists".to_string(),
             _ => format!(" — {} tracks", total),
         };
+        let (border, focused) = self.pane_chrome(Pane::List);
         let widget = Paragraph::new(lines)
-            .block(Block::default().borders(Borders::ALL).title(self.hot_title("library", 'l', &rest)).border_style(Style::default().fg(crate::theme::color(self.theme.border))));
+            .block(Block::default().borders(Borders::ALL).title(self.hot_title(Some('2'), "library", &rest, focused)).border_style(border));
         f.render_widget(widget, area);
     }
 
     pub(super) fn draw_right(&mut self, f: &mut Frame, area: Rect) {
+        let (border, focused) = self.pane_chrome(Pane::Right);
         let block = Block::default()
             .borders(Borders::ALL)
-            .title(self.hot_title("now playing", 'p', ""))
-            .border_style(Style::default().fg(crate::theme::color(self.theme.border)));
+            .title(self.hot_title(Some('3'), "now playing", "", focused))
+            .border_style(border);
         f.render_widget(block.clone(), area);
         let inner = block.inner(area);
         let (cw, ch) = self.picker.font_size();
@@ -644,10 +672,11 @@ impl App {
     /// Full lyrics mode in the list column. Current line sits in the middle
     /// row; lines above dim, lines below bright. Plain lyrics scroll.
     fn draw_lyrics_full(&mut self, f: &mut Frame, area: Rect) {
+        let (border, focused) = self.pane_chrome(Pane::List);
         let block = Block::default()
             .borders(Borders::ALL)
-            .title(self.hot_title("lyrics", 'y', ""))
-            .border_style(Style::default().fg(crate::theme::color(self.theme.border)));
+            .title(self.hot_title(None, "lyrics", "", focused))
+            .border_style(border);
         f.render_widget(block.clone(), area);
         let inner = block.inner(area);
         if inner.width == 0 || inner.height == 0 { return; }

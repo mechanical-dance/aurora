@@ -51,7 +51,7 @@ Helper flags:
 | : set-apple-token | store the Apple lyrics token (palette only) |
 | : theme <name> | apply a theme (preset or user file: `nord`, `gruvbox-dark`, `tokyo-night`, `matcha-dark-sea`, or a name in `~/.config/aurora/themes/<name>.toml`) |
 | w | save queue as a playlist |
-| B / L / P | collapse / expand sidebar / library / now playing |
+| 1 / 2 / 3 | collapse / expand sidebar / library / now playing |
 | Q or Ctrl-C | quit |
 
 Media keys — next/previous are handled for local playback (mpv IPC) and

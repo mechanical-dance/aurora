@@ -17,9 +17,9 @@
 │ │  N n             next track                     o               song menu (go to, queue, pla…│ │
 │ │  space           pause or resume playback       /               toggle search                │ │
 │ │  A               play selected song next        view                                         │ │
-│ │  enter           play selected track            P               collapse / expand now playing│ │
-│ │  b p             previous track                 L               collapse / expand the library│ │
-│ │  x               remove selected queue row      B               collapse / expand the sidebar│ │
+│ │  enter           play selected track            3               collapse / expand now playing│ │
+│ │  b p             previous track                 2               collapse / expand the library│ │
+│ │  x               remove selected queue row      1               collapse / expand the sidebar│ │
 │ │  w               save queue as playlist         search box                                   │ │
 │ │  [               seek back 10 seconds           enter /         keep the search              │ │
 │ │  ]               seek forward 10 seconds        esc             clear the search             │ │
