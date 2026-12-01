@@ -50,7 +50,7 @@ Helper flags:
 | Shift+Enter / o | song menu (go to, queue, playlists, lyrics, track info) |
 | : | command palette (all actions) |
 | : set-apple-token | store the Apple lyrics token (palette only) |
-| : theme <name> | apply a theme (preset or user file: `default`, `nord`, `gruvbox-dark`, `tokyo-night`, `matcha-dark-sea`, or a name in `~/.config/aurora/themes/<name>.toml`) |
+| : theme <name> | apply a theme (preset or user file: `default`, `nord`, `gruvbox-dark`, `tokyo-night`, `matcha-dark-sea`, plus `dracula`, `solarized-dark`, `catppuccin-mocha`, `one-dark`, `kanagawa`, `everforest-dark`, `btop`, `btop-highcontrast`, `github-light`, `solarized-light`, `one-light`, `gruvbox-light` and `catppuccin-latte` — every preset also has a `<name>_transparent` variant with no background — or a name in `~/.config/aurora/themes/<name>.toml`) |
 | w | save queue as a playlist |
 | 1 / 2 / 3 | collapse / expand sidebar / library / now playing |
 | Q or Ctrl-C | quit |
@@ -87,8 +87,8 @@ art_protocol = "auto"          # "auto" | "kitty-classic" | "halfblocks" | "rata
 "q" = ["q"]                     # keep / change keys
 "i" = ["F5"]                    # re-bind the re-index key
 
-[theme]                         # backgrounds: "default" (terminal) or "#rrggbb"
-top_bg = "default"             # top bar
+[theme]                         # whole-UI background: "default" (terminal) or "#rrggbb"
+background = "default"        # whole-UI background ("default" = terminal, or "#rrggbb")
 ```
 
 Reload with `r` if the file changes while aurora is running.
