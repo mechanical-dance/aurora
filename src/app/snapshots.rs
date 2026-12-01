@@ -497,6 +497,42 @@ fn track_info_apple_cached_credits() {
     assert!(!text.contains("fetching credits…"), "cached path must not show fetching credits:\n{text}");
 }
 
+#[test]
+fn palette_no_match_renders_no_match_and_stays_open() {
+    let mut app = snap_app(items());
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));
+    for c in "them".chars() {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Char(c)));
+    }
+    assert!(matches!(app.overlay, Overlay::Palette { .. }), "palette should stay open");
+    let s = render(&mut app, 100, 30);
+    assert!(s.contains("no match"), "palette should render 'no match':\n{s}");
+}
+
+#[test]
+fn palette_lyrics_query_shows_both_matches() {
+    let mut app = snap_app(items());
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));
+    for c in "lyrics".chars() {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Char(c)));
+    }
+    let s = render(&mut app, 100, 30);
+    assert!(s.contains("set-apple-token"), "palette should show set-apple-token:\n{s}");
+    assert!(s.contains("toggle-lyrics"), "palette should show toggle-lyrics:\n{s}");
+}
+
+#[test]
+fn palette_q_appends_to_query() {
+    let mut app = snap_app(items());
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('l')));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('q')));
+    match &app.overlay {
+        Overlay::Palette { query, .. } => assert_eq!(query, "lq", "q should append to the query"),
+        other => panic!("expected palette, got {other:?}"),
+    }
+}
+
 // --- Y1b / Y2: lyrics modes ---
 
 /// Scene for lyrics mini/full mode tests: local item playing, lyrics loaded.

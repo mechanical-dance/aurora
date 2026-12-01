@@ -161,8 +161,8 @@ impl App {
         // is typing in the search box (where 'q' is a valid search char).
         let is_quit = ctrl_c
             || matches!(self.keymap.get(&combo), Some(Action::Quit));
-        let prompt_open = matches!(self.overlay, Overlay::Prompt { .. });
-        if is_quit && !prompt_open {
+        let prompt_open = matches!(self.overlay, Overlay::Prompt { .. } | Overlay::Palette { .. });
+        if is_quit && (ctrl_c || !prompt_open) {
             if matches!(self.overlay, Overlay::Quit) {
                 // Dialog already open — the dialog handles the key.
                 self.handle_overlay_key(key);

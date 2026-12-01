@@ -255,15 +255,12 @@ pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
         Overlay::Palette { query, .. } => query,
         _ => "",
     }, 10);
-    if rows.is_empty() {
-        return;
-    }
     let selected = match &app.overlay {
         Overlay::Palette { selected, .. } => *selected,
         _ => 0,
     };
     let box_width = area.width.saturating_sub(4).min(60);
-    let box_height = (rows.len() + 2) as u16;
+    let box_height = (rows.len().max(1) + 3) as u16;
     let box_area = Rect::new(area.x + 2, area.y + area.height.saturating_sub(box_height + 1), box_width, box_height.min(area.height.saturating_sub(1)));
     f.render_widget(Clear, box_area);
 
@@ -275,6 +272,12 @@ pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
 
     let inner = Rect::new(box_area.x + 1, box_area.y + 1, box_area.width.saturating_sub(2), box_area.height.saturating_sub(2));
     let mut lines: Vec<Line> = Vec::new();
+    if rows.is_empty() {
+        lines.push(Line::from(Span::styled(
+            "  no match",
+            Style::default().fg(crate::theme::color(app.theme.dim)),
+        )));
+    }
     for (i, (a, _)) in rows.iter().enumerate() {
         let keys: String = crate::action::key_labels(&app.keymap, *a).join(" ");
         let selected = i == selected;
