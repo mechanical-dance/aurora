@@ -43,6 +43,9 @@ impl App {
                 .and_then(|q| q.items.iter().position(|it| it.id == item.id))
                 .unwrap_or(0);
             let window = self.mirrored_window_from(start);
+            if !window.is_empty() {
+                self.mirror_sync_key = Some(window.clone());
+            }
             let _ = self.players.tx.send(crate::player::Command::LoadInQueue(item.clone(), window));
         } else {
             let _ = self.players.tx.send(crate::player::Command::LoadAndPlay(item.clone()));

@@ -448,6 +448,34 @@
         assert_eq!(app.pending_load.as_ref().map(|i| i.id.as_str()), Some("next-id"));
     }
 
+    /// Playing an Apple item via play_item already mirrors the window in the
+    /// LoadInQueue command; the confirm must not send a second QueueSync.
+    #[test]
+    fn apple_play_item_confirm_sends_no_queue_sync() {
+        let current = apple_item();
+        let mut next_item = apple_item();
+        next_item.id = "next-id".to_string();
+        next_item.title = "next".to_string();
+        next_item.music_id = Some("NEXT-PID".to_string());
+        let mut third_item = apple_item();
+        third_item.id = "third-id".to_string();
+        third_item.title = "third".to_string();
+        third_item.music_id = Some("THIRD-PID".to_string());
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, current.clone());
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(vec![current.clone(), next_item.clone(), third_item.clone()], 0));
+        app.current = Some(CurrentPlay { item: current.clone(), paused: false, resume_from: None });
+        app.play_item(&next_item);
+        app.handle_apple_state(2.0, 180.0, "playing".to_string(), false, "NEXT-PID".to_string());
+        assert!(app.current.is_some(), "expected a confirmed Apple load");
+        let cmds: Vec<_> = cmd_rx.try_iter().collect();
+        assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::QueueSync(_))),
+            "expected no QueueSync after LoadInQueue + confirm, sent: {:?}", cmds);
+    }
+
     #[test]
     fn apple_end_timer_resets_when_leaving_end_zone() {
         let current = apple_item();

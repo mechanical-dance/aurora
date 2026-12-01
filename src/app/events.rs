@@ -59,7 +59,10 @@ impl App {
                     .and_then(|q| q.items.iter().position(|it| it.id == item.id));
                 if let Some(start) = start {
                     let pids = self.mirrored_window_from(start);
-                    if !pids.is_empty() {
+                    // LoadInQueue already mirrored this window — don't
+                    // re-run the mirror on the sync worker's own JXA
+                    // process while Music plays.
+                    if !pids.is_empty() && self.mirror_sync_key.as_ref() != Some(&pids) {
                         self.mirror_sync_key = Some(pids.clone());
                         let _ = self.players.tx.send(crate::player::Command::QueueSync(pids));
                     }

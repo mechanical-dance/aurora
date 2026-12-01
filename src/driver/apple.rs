@@ -27,6 +27,17 @@ pub struct AppleDriver {
 
 const CMD_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// Reply timeout per command: load_in_queue mirrors the window (up to 50
+/// duplicates) inside one command, which can exceed CMD_TIMEOUT on a first
+/// sync or a mostly different window.
+fn timeout_for(cmd: &str) -> Duration {
+    if cmd == "load_in_queue" {
+        Duration::from_secs(20)
+    } else {
+        CMD_TIMEOUT
+    }
+}
+
 /// The persistent JXA script: reads one JSON command per line on stdin,
 /// writes one JSON reply per line on stdout. Commands:
 ///   {"id":N,"cmd":"pause"} / "play" / "stop" / "next" / "previous"
@@ -58,10 +69,21 @@ function findTrack(pid) {
   return list.length ? list[0] : null;
 }
 
+// Full rebuild: delete everything, then duplicate the window in order.
+function fullRebuild(playlist, pids) {
+  while (playlist.tracks.length > 0) playlist.tracks[0].delete();
+  for (const pid of pids) {
+    const t = findTrack(String(pid));
+    if (t !== null) Music.duplicate(t, { to: playlist });
+  }
+}
+
 // Mirror the window into the aurora queue playlist. Diff first: only delete
 // tracks not in the window and duplicate only tracks missing from it. The
-// full rebuild is reserved for the first sync / a playlist that shares
-// nothing with the window.
+// incremental path is only valid when the kept tracks are exactly the
+// window's leading prefix, in order — otherwise fall back to a full rebuild.
+// The full rebuild is also reserved for the first sync / a playlist that
+// shares nothing with the window.
 function mirrorWindow(pids) {
   let playlist = null;
   try { playlist = Music.playlists.whose({ name: 'aurora queue' })()[0]; } catch (e) {}
@@ -73,6 +95,7 @@ function mirrorWindow(pids) {
     have[String(playlist.tracks[i].persistentID())] = true;
   }
   const shares = pids.some(pid => have[String(pid)]);
+  let incremental = false;
   if (shares) {
     const toDelete = [];
     for (let i = 0; i < playlist.tracks.length; i++) {
@@ -81,17 +104,22 @@ function mirrorWindow(pids) {
       if (pids.indexOf(tp) < 0) toDelete.push(t);
     }
     for (const t of toDelete) t.delete();
-    for (const pid of pids) {
-      if (have[String(pid)]) continue;
-      const t = findTrack(String(pid));
-      if (t !== null) Music.duplicate(t, { to: playlist });
+    const keep = [];
+    for (let i = 0; i < playlist.tracks.length; i++) {
+      keep.push(String(playlist.tracks[i].persistentID()));
     }
-  } else {
-    while (playlist.tracks.length > 0) playlist.tracks[0].delete();
-    for (const pid of pids) {
-      const t = findTrack(String(pid));
-      if (t !== null) Music.duplicate(t, { to: playlist });
+    incremental = keep.length <= pids.length &&
+      keep.every((p, i) => p === String(pids[i]));
+    if (incremental) {
+      for (const pid of pids) {
+        if (have[String(pid)]) continue;
+        const t = findTrack(String(pid));
+        if (t !== null) Music.duplicate(t, { to: playlist });
+      }
     }
+  }
+  if (!incremental) {
+    fullRebuild(playlist, pids);
   }
   try { Music.shuffleEnabled = false; } catch (e) {}
 }
@@ -275,12 +303,13 @@ impl PersistentJxa {
         let stdin = self.stdin.as_mut().context("persistent JXA stdin gone")?;
         stdin.write_all(line.as_bytes())?;
         stdin.flush()?;
-        // reply within CMD_TIMEOUT
+        // reply within the command's timeout
+        let timeout = timeout_for(cmd);
         loop {
-            let line = match self.reply_rx.recv_timeout(CMD_TIMEOUT) {
+            let line = match self.reply_rx.recv_timeout(timeout) {
                 Ok(l) => l,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    anyhow::bail!("persistent JXA did not answer in 3s")
+                    anyhow::bail!("persistent JXA did not answer in {}s", timeout.as_secs())
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                     anyhow::bail!("persistent JXA process died")
