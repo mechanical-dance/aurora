@@ -796,6 +796,57 @@ mod apple_command_tests {
         }
     }
 
+    /// Sync driver whose queue_sync takes 2 s, like a full rebuild in Music.app.
+    struct SlowSync;
+
+    impl Driver for SlowSync {
+        fn name(&self) -> &'static str { "fake-slow-sync" }
+        fn load_and_play(&mut self, _item: &MediaItem) -> anyhow::Result<()> { Ok(()) }
+        fn pause(&mut self) -> anyhow::Result<()> { Ok(()) }
+        fn resume(&mut self) -> anyhow::Result<()> { Ok(()) }
+        fn stop(&mut self) -> anyhow::Result<()> { Ok(()) }
+        fn next(&mut self) -> anyhow::Result<()> { Ok(()) }
+        fn previous(&mut self) -> anyhow::Result<()> { Ok(()) }
+        fn seek(&mut self, _secs: f64) -> anyhow::Result<()> { Ok(()) }
+        fn duration(&mut self) -> anyhow::Result<f64> { Ok(0.0) }
+        fn position(&mut self) -> anyhow::Result<f64> { Ok(0.0) }
+        fn is_paused(&mut self) -> anyhow::Result<bool> { Ok(false) }
+        fn current_path(&self) -> Option<&std::path::PathBuf> { None }
+        fn set_volume(&mut self, _v: u8) -> anyhow::Result<()> { Ok(()) }
+        fn set_mute(&mut self, _m: bool) -> anyhow::Result<()> { Ok(()) }
+        fn queue_sync(&mut self, _pids: &[String]) -> anyhow::Result<()> {
+            std::thread::sleep(Duration::from_secs(2));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn skip_chain_of_five_each_loads_under_one_second() {
+        let (cmd_tx, cmd_rx) = mpsc::channel();
+        let (evt_tx, evt_rx) = mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            run_player_with(cmd_rx, evt_tx, MpvDriver::new(),
+                FakeAppleDriver { pauses: Arc::new(AtomicUsize::new(0)) }, SlowSync, stub_watcher);
+        });
+        for i in 0..5 {
+            let item = MediaItem::new(format!("T{i}"), "A".into(), "AL".into(), 60, SourceType::AppleMusic, None);
+            let t0 = Instant::now();
+            cmd_tx.send(Command::LoadAndPlay(item)).unwrap();
+            loop {
+                let left = Duration::from_secs(1).saturating_sub(t0.elapsed());
+                match evt_rx.recv_timeout(left) {
+                    Ok(Event::Loaded { .. }) => break,
+                    Ok(_) => {}
+                    Err(_) => panic!("skip {i}: no Loaded within 1 s"),
+                }
+            }
+            // The UI sends a sync after each confirm (events.rs handle_apple_state).
+            cmd_tx.send(Command::QueueSync(vec![format!("p{i}")])).unwrap();
+        }
+        cmd_tx.send(Command::Shutdown).unwrap();
+        let _ = handle.join();
+    }
+
     #[test]
     fn queue_sync_keeps_only_newest_and_does_not_block_loads() {
         let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
