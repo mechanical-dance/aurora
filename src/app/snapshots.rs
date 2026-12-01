@@ -916,10 +916,25 @@ fn line_timed_ttml_sweeps() {
         words: vec![crate::lyrics::Word { begin: 0.0, end: 1.0, text: "first line".to_string() }],
     }]);
     app.lyrics = Some(line.clone());
-    app.lyrics_cache.insert(its[0].id.clone(), Some(line));
+    app.lyrics_cache.insert(its[0].id.clone(), Some(line.clone()));
     app.lyrics_mode = crate::app::LyricsMode::Full;
+
+    // Sweep behaviour: sung half dim, unsung half bright; all bright at
+    // begin, all dim at end.
+    let mid = app.lyric_spans(&line, 0, 0.5);
+    let colors: Vec<Option<ratatui::style::Color>> = mid.spans.iter().map(|s| s.style.fg).collect();
+    assert_eq!(colors.len(), 2, "mid-line sweep should split the line into two spans: {colors:?}");
+    assert_eq!(colors[0], Some(crate::theme::color(app.theme.dim)), "sung chars should be dim");
+    assert_eq!(colors[1], Some(crate::theme::color(app.theme.bright)), "unsung chars should be bright");
+    let at_begin = app.lyric_spans(&line, 0, 0.0);
+    assert!(at_begin.spans.iter().all(|s| s.style.fg == Some(crate::theme::color(app.theme.bright))),
+        "at begin the line is all bright");
+    let at_end = app.lyric_spans(&line, 0, 1.0);
+    assert!(at_end.spans.iter().all(|s| s.style.fg == Some(crate::theme::color(app.theme.dim))),
+        "at end the line is all dim");
+
     let s = render(&mut app, 100, 30);
 
-    let current_present = s.lines().any(|l| l.contains("f i r s t   l i n e"));
+    let current_present = s.lines().any(|l| l.contains("f i r s t"));
     assert!(current_present, "current line should be letter-spaced:\n{s}");
 }

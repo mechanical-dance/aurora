@@ -812,10 +812,31 @@ impl App {
 
     /// One line for the current lyrics line (mini mode). Words brighten
     /// with the clock; plain synced lines stay bold accent.
-    fn lyric_spans(&self, lyrics: &Lyrics, idx: usize, pos: f64) -> Line<'static> {
+    pub(super) fn lyric_spans(&self, lyrics: &Lyrics, idx: usize, pos: f64) -> Line<'static> {
         match lyrics {
             Lyrics::Words(lines) => {
                 let Some(wl) = lines.get(idx) else { return Line::from(Span::styled(String::new(), Style::default())) };
+                if wl.words.len() == 1 {
+                    // Line-timed TTML: one word per line. Sweep the fill
+                    // across the line from begin (bright, upcoming) to end
+                    // (dim, sung) — same direction as word_level.
+                    let w = &wl.words[0];
+                    let span = (w.end - w.begin).max(f64::EPSILON);
+                    let f = ((pos - w.begin) / span).clamp(0.0, 1.0);
+                    let chars: Vec<char> = w.text.chars().collect();
+                    let n = chars.len();
+                    let sung = (f * n as f64).round() as usize;
+                    let mut spans = Vec::new();
+                    if sung > 0 {
+                        let text: String = chars[..sung].iter().collect();
+                        spans.push(Span::styled(text, Style::default().fg(crate::theme::color(self.theme.dim))));
+                    }
+                    if sung < n {
+                        let text: String = chars[sung..].iter().collect();
+                        spans.push(Span::styled(text, Style::default().fg(crate::theme::color(self.theme.bright))));
+                    }
+                    return Line::from(spans);
+                }
                 let mut spans = Vec::new();
                 for w in &wl.words {
                     let level = crate::lyrics::word_level(pos, w.begin, w.end);
