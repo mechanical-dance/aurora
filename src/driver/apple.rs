@@ -145,25 +145,24 @@ while (true) {
           if (!playlist) {
             playlist = Music.make({ new: 'userPlaylist', withProperties: { name: 'aurora queue' } });
           }
-          let cur = null;
-          try {
-            if (Music.playerState() !== 'stopped' && Music.currentPlaylist.name() === 'aurora queue')
-              cur = String(Music.currentTrack.persistentID());
-          } catch (e) {}
-          if (cur !== null && pids.indexOf(cur) >= 0) {
-            // Current track is already in the window: keep it, only delete
-            // tracks not in the window, and only duplicate missing ones.
-            const have = {};
+          // Diff first: only delete tracks not in the window and duplicate
+          // only tracks missing from it. The full rebuild is reserved for
+          // the first sync / a playlist that shares nothing with the window.
+          const have = {};
+          for (let i = 0; i < playlist.tracks.length; i++) {
+            have[String(playlist.tracks[i].persistentID())] = true;
+          }
+          const shares = pids.some(pid => have[String(pid)]);
+          if (shares) {
             const toDelete = [];
             for (let i = 0; i < playlist.tracks.length; i++) {
               const t = playlist.tracks[i];
               const tp = String(t.persistentID());
-              have[tp] = true;
               if (pids.indexOf(tp) < 0) toDelete.push(t);
             }
             for (const t of toDelete) t.delete();
             for (const pid of pids) {
-              if (have[pid]) continue;
+              if (have[String(pid)]) continue;
               const t = findTrack(String(pid));
               if (t !== null) Music.duplicate(t, { to: playlist });
             }
