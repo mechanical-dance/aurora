@@ -633,6 +633,51 @@ fn palette_theme_esc_restores_original_theme() {
 }
 
 #[test]
+fn palette_theme_preview_does_not_leak_on_backspace_out_of_theme_command() {
+    let mut app = snap_app(items());
+    let before = app.theme.clone();
+    let before_name = app.theme_name.clone();
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));
+    for c in "theme".chars() {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Char(c)));
+    }
+    // Down previews the next theme live (query is exactly `theme`, so the
+    // theme list starts from the first row).
+    app.handle_key(plain_key(crossterm::event::KeyCode::Down));
+    assert_ne!(app.theme.border, before.border, "preview should change the theme");
+    // Backspace until the query is no longer a theme command.
+    for _ in 0..4 {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Backspace));
+    }
+    assert!(matches!(app.overlay, Overlay::Palette { .. }), "palette should stay open");
+    assert_eq!(app.theme, before, "theme must revert when leaving the theme command");
+    assert_eq!(app.theme_name, before_name);
+    assert!(app.palette_preview_orig.is_none(), "preview bookkeeping must be cleared");
+}
+
+#[test]
+fn palette_theme_preview_does_not_leak_on_enter_action() {
+    let mut app = snap_app(items());
+    let before = app.theme.clone();
+    let before_name = app.theme_name.clone();
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));
+    for c in "theme".chars() {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Char(c)));
+    }
+    app.handle_key(plain_key(crossterm::event::KeyCode::Down));
+    assert_ne!(app.theme.border, before.border, "preview should change the theme");
+    // Chop back to `t`, then run an action through Enter — the preview must
+    // revert, and the dispatch must still happen.
+    for _ in 0..5 {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Backspace));
+    }
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    assert_eq!(app.theme, before, "Enter must revert the previewed theme");
+    assert_eq!(app.theme_name, before_name);
+    assert!(app.palette_preview_orig.is_none(), "preview bookkeeping must be cleared");
+}
+
+#[test]
 fn palette_theme_lists_at_least_five_names() {
     let mut app = snap_app(items());
     app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));

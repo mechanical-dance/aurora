@@ -576,6 +576,7 @@ impl App {
 
     fn clear_current_belief(&mut self) {
         self.current = None;
+        self.pause_intent = None;
         self.art_rx = None;
         self.art = None;
         self.art_key = None;

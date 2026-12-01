@@ -264,6 +264,32 @@
     }
 
     #[test]
+    fn stale_pause_intent_clears_when_new_track_plays() {
+        let item = apple_item();
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, item.clone());
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.current = Some(CurrentPlay { item: item.clone(), paused: false, resume_from: None });
+        // Stage a fresh intent while the current track is playing.
+        app.toggle_pause();
+        assert!(app.pause_intent.is_some(), "toggle should record a pause intent");
+        // Start a new track — the intent must not survive.
+        app.play_item(&item);
+        assert!(app.pause_intent.is_none(), "pause intent must clear when a new track plays");
+        // Drain the load commands, then confirm the load with "playing".
+        while cmd_rx.try_recv().is_ok() {}
+        app.handle_apple_state(2.0, 180.0, "playing".to_string(), false, item.music_id.clone().unwrap());
+        assert!(!app.current.as_ref().unwrap().paused, "new track must not be stuck paused");
+        let mut sent_pause = false;
+        while let Ok(cmd) = cmd_rx.try_recv() {
+            if matches!(cmd, crate::player::Command::Pause) { sent_pause = true; }
+        }
+        assert!(!sent_pause, "stale intent must not resend Pause for the new track");
+    }
+
+    #[test]
     fn apple_second_tick_updates_pause_state() {
         let item = apple_item();
         let (db, dbf) = test_db();

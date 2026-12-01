@@ -16,6 +16,7 @@ impl App {
         let theme_names = if let Some(arg) = theme_cmd.as_deref() { overlay::theme_rows(arg) } else { Vec::new() };
         let total = if is_help { overlay::help_lines(self).len() } else { 0usize };
         let max_scroll = total.saturating_sub(self.help_page.max(1));
+        let mut needs_theme_restore = false;
         match &mut self.overlay {
             Overlay::Help { scroll } => {
                 match key.code {
@@ -48,9 +49,16 @@ impl App {
                                 self.apply_theme_choice(&name);
                                 self.overlay = Overlay::None;
                             }
-                        } else if let Some((a, _)) = rows.get(*selected) {
+                        } else {
+                            // Leaving the theme preview: revert it before
+                            // dispatching (or closing the palette) — an action
+                            // must not leak the previewed theme.
+                            let idx = *selected;
+                            self.restore_theme_preview();
                             self.overlay = Overlay::None;
-                            self.dispatch(*a);
+                            if let Some((a, _)) = rows.get(idx) {
+                                self.dispatch(*a);
+                            }
                         }
                     }
                     crossterm::event::KeyCode::Up => {
@@ -71,8 +79,18 @@ impl App {
                             }
                         }
                     }
-                    crossterm::event::KeyCode::Backspace => { query.pop(); *selected = 0; }
-                    crossterm::event::KeyCode::Char(c) => { query.push(c); *selected = 0; }
+                    crossterm::event::KeyCode::Backspace => {
+                        query.pop();
+                        *selected = 0;
+                        needs_theme_restore = overlay::palette_command(query).is_none()
+                            && self.palette_preview_orig.is_some();
+                    }
+                    crossterm::event::KeyCode::Char(c) => {
+                        query.push(c);
+                        *selected = 0;
+                        needs_theme_restore = overlay::palette_command(query).is_none()
+                            && self.palette_preview_orig.is_some();
+                    }
                     _ => {}
                 }
             }
@@ -106,6 +124,9 @@ impl App {
                     _ => {}
                 }
             }
+        }
+        if needs_theme_restore {
+            self.restore_theme_preview();
         }
     }
 
