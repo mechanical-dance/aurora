@@ -173,7 +173,6 @@ fn load_apple(item: &MediaItem, db_path: &std::path::Path) -> (Option<Lyrics>, O
     let mut ttml: String = String::new();
     let mut got = false;
     let mut retried = false;
-    let mut last_outcome: Option<String> = None;
 
     'attempt: loop {
         let headers: Vec<(&str, String)> = vec![
@@ -195,7 +194,6 @@ fn load_apple(item: &MediaItem, db_path: &std::path::Path) -> (Option<Lyrics>, O
                         break;
                     }
                     404 => {
-                        last_outcome = Some("HTTP 404".to_string());
                         continue; // fall back to the other endpoint
                     }
                     401 | 403 => {
@@ -216,13 +214,11 @@ fn load_apple(item: &MediaItem, db_path: &std::path::Path) -> (Option<Lyrics>, O
                         }
                         return (None, Some("apple token expired — : set-apple-token".to_string()));
                     }
-                    code => {
-                        last_outcome = Some(format!("HTTP {}", code));
+                    _code => {
                         continue;
                     }
                 },
-                Err(e) => {
-                    last_outcome = Some(format!("curl error: {:#}", e));
+                Err(_e) => {
                     continue;
                 }
             }
@@ -231,8 +227,7 @@ fn load_apple(item: &MediaItem, db_path: &std::path::Path) -> (Option<Lyrics>, O
     }
 
     if !got {
-        let why = last_outcome.unwrap_or_else(|| "unknown error".to_string());
-        return (None, Some(format!("lyrics request failed: {}", why)));
+        return (None, Some("lyrics unavailable".to_string()));
     }
 
     let lyrics = parse_ttml(&ttml);

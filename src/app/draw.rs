@@ -133,16 +133,18 @@ impl App {
     }
 
     /// Draw the transient volume/mute/token fading overlay, last in the
-    /// frame and over everything. Bright for 0.5 s, then fades over ~0.3 s
-    /// through 3 progressively dimmer steps, then disappears.
+    /// frame and over everything. Bright for the first stretch of the
+    /// window, then fades through 4 progressively dimmer steps.
     pub(super) fn draw_fade_overlay(&mut self, f: &mut Frame, area: Rect) {
-        const FULL_SECS: f32 = 0.5;
         const STEP_SECS: f32 = 0.1;
         const SCALES: [f32; 4] = [1.0, 0.66, 0.4, 0.2];
         if !self.fade_overlay_active() { return; }
         self.needs_draw = true;
+        let secs = self.fade_overlay.as_ref().unwrap().secs;
+        let fade_secs = if secs >= 2.0 { 1.0 } else { 0.3 };
+        let bright_end = (secs - fade_secs).max(0.5);
         let elapsed = self.fade_overlay.as_ref().unwrap().started.elapsed().as_secs_f32();
-        let step = if elapsed < FULL_SECS { 0 } else { ((elapsed - FULL_SECS) / STEP_SECS) as usize + 1 };
+        let step = if elapsed < bright_end { 0 } else { ((elapsed - bright_end) / STEP_SECS) as usize + 1 };
         let step = step.min(SCALES.len() - 1);
         let text = self.fade_overlay.as_ref().unwrap().text.clone();
         let scale = |c: (u8, u8, u8)| (

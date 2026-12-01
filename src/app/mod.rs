@@ -214,8 +214,9 @@ pub struct App {
     /// In-flight lyrics load.
     pub lyrics_rx: Option<Receiver<LyricsMsg>>,
     /// Per-item-id status from the last fetch (e.g. "no lyrics for this
-    /// song", "lyrics request failed: HTTP 500"). Rendered in the lyrics
-    /// pane when the track has no lyrics.
+    /// song" or ": set-apple-token"). Rendered in the lyrics pane when the
+    /// track has no lyrics. The ~5 s "lyrics unavailable" message is a
+    /// transient overlay, not a pane status.
     pub lyrics_status: std::collections::HashMap<String, String>,
     /// Progress from the catalog pass (albums done / albums total), parsed
     /// from the pass's status lines. None when the pass hasn't started.
@@ -342,6 +343,8 @@ pub struct FadeOverlay {
     pub started: std::time::Instant,
     /// Pre-computed one-line text, e.g. `vol 70  ███████░░░` or `muted`.
     pub text: String,
+    /// Total visible window in seconds; the box fades over the last stretch.
+    pub secs: f32,
 }
 
 /// Live Apple-track marker so the panic hook can stop Music.app only when
@@ -547,16 +550,22 @@ impl App {
     /// Expires (and clears) the overlay past that window.
     pub fn fade_overlay_active(&mut self) -> bool {
         let Some(o) = &self.fade_overlay else { return false };
-        if o.started.elapsed().as_secs_f32() >= 0.8 {
+        if o.started.elapsed().as_secs_f32() >= o.secs {
             self.fade_overlay = None;
             return false;
         }
         true
     }
 
-    /// Start (restart) the fading overlay with `text`.
+    /// Start (restart) the fading overlay with `text` (short window).
     pub fn show_fade(&mut self, text: String) {
-        self.fade_overlay = Some(FadeOverlay { started: std::time::Instant::now(), text });
+        self.show_fade_long(text, 0.8);
+    }
+
+    /// Start (restart) the fading overlay with `text` over the given window
+    /// in seconds (short boxes fade over the last half, long boxes over 1 s).
+    pub fn show_fade_long(&mut self, text: String, secs: f32) {
+        self.fade_overlay = Some(FadeOverlay { started: std::time::Instant::now(), text, secs });
         self.needs_draw = true;
     }
 

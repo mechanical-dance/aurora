@@ -397,11 +397,18 @@ impl App {
                 self.record("lyrics", &format!("{}: {:?}", id, status));
                 match status {
                     Some(line) => {
-                        self.lyrics_status.insert(id.clone(), line.clone());
-                        if line.contains("set-apple-token") && !self.apple_token_hint_shown {
-                            self.apple_token_hint_shown = true;
-                            self.status = line;
-                            self.needs_draw = true;
+                        if line == "lyrics unavailable" {
+                            // Show it as a transient overlay (~5 s); the pane falls
+                            // back to the default empty-state message.
+                            self.lyrics_status.remove(&id);
+                            self.show_fade_long("lyrics unavailable".to_string(), 5.0);
+                        } else {
+                            self.lyrics_status.insert(id.clone(), line.clone());
+                            if line.contains("set-apple-token") && !self.apple_token_hint_shown {
+                                self.apple_token_hint_shown = true;
+                                self.status = line;
+                                self.needs_draw = true;
+                            }
                         }
                     }
                     None => { self.lyrics_status.remove(&id); }
