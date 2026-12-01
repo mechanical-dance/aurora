@@ -324,11 +324,11 @@ pub struct App {
     last_input: std::time::Instant,
     /// Auto-lock after this many seconds without input (0 = off).
     pub auto_lock_secs: u64,
-    /// Clock for the long-title marquee (reset when the selected row or the
-    /// current track changes).
+    /// Clock for the long-title marquee (reset when the selected row, the current
+    /// track or the menu overlay changes).
     marquee_since: std::time::Instant,
-    /// (selected row, current track id) the marquee was started for.
-    marquee_key: Option<(usize, Option<String>)>,
+    /// (selected row, current track id, context menu open) the marquee was started for.
+    marquee_key: Option<(usize, Option<String>, bool)>,
     /// True while the Apple lyrics token is stored in the Keychain. Set at
     /// startup and after a successful `set-apple-token` save; the lyrics
     /// pane shows the no-token hint instead of an empty pane when it's

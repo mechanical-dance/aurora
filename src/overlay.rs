@@ -489,13 +489,13 @@ pub fn draw_prompt(f: &mut Frame, area: Rect, app: &App) {
 }
 
 /// Draw the song context menu next to the selected row.
-pub fn draw_menu(f: &mut Frame, area: Rect, app: &App) {
+pub fn draw_menu(f: &mut Frame, area: Rect, app: &mut App) {
     let Overlay::Menu { item_id, level, selected, .. } = &app.overlay else { return; };
     let item_id = item_id.clone();
     let level = *level;
     let entries = menu_entries(app, &item_id, level);
     if entries.is_empty() { return; }
-    let title = match level {
+    let raw_title = match level {
         MenuLevel::Root => app.menu_item(&item_id).map(|it| it.title).unwrap_or_else(|| "menu".to_string()),
         MenuLevel::GoTo => " go to ".to_string(),
         MenuLevel::AddToPlaylist => " add to playlist ".to_string(),
@@ -507,6 +507,15 @@ pub fn draw_menu(f: &mut Frame, area: Rect, app: &App) {
     }).max().unwrap_or(0);
     let w = w.clamp(18, area.width.max(1));
     let h = entries.len() as u16 + 2;
+    // The menu takes over the marquee: long song titles scroll across the
+    // menu title while the library row under it stays still.
+    let title = if level == MenuLevel::Root {
+        let (t, scrolling) = app.marquee_title(&raw_title, w.saturating_sub(4));
+        if scrolling { app.needs_draw = true; }
+        truncate_to_width(&t, w.saturating_sub(4) as usize)
+    } else {
+        raw_title
+    };
     let list = app.panes.list;
     let row_y = list.y + 1 + (app.selected.saturating_sub(app.list_start)) as u16;
     let y = if row_y + 1 + h <= area.bottom() {
@@ -520,11 +529,7 @@ pub fn draw_menu(f: &mut Frame, area: Rect, app: &App) {
     f.render_widget(Clear, box_area);
     let block = Block::default()
         .title(Line::styled(
-            if level == MenuLevel::Root {
-                truncate_to_width(&title, w.saturating_sub(4) as usize)
-            } else {
-                title
-            },
+            title,
             Style::default().fg(crate::theme::color(app.theme.section_header)),
         ))
         .borders(Borders::ALL)

@@ -540,6 +540,30 @@ fn menu_submenu_arrows_sit_at_the_right_edge() {
 }
 
 #[test]
+fn menu_title_takes_over_the_marquee_and_the_row_is_frozen() {
+    let mut its = items();
+    its[0].title = "A Very Long Song Title That Overflows The Box".to_string();
+    let mut app = snap_app(its);
+    app.handle_key(shift_enter());
+    // Mid-scroll so the marquee window is not the static text; pin the key
+    // so ensure_marquee does not reset the clock.
+    app.marquee_since = std::time::Instant::now() - std::time::Duration::from_secs(5);
+    app.marquee_key = Some((0, None, true));
+    let s = render(&mut app, 100, 30);
+    let lines: Vec<&str> = s.lines().collect();
+    // The library row under the menu must stay still: full static title.
+    assert!(lines.iter().any(|l| l.contains("A Very Long")),
+        "library row should show the static title under the menu:\n{s}");
+    // The menu block title must be the scrolled window, not the static text.
+    let go_to = lines.iter().position(|l| l.contains("go to")).expect("menu visible");
+    let title_line = lines[go_to.saturating_sub(1)];
+    assert!(!title_line.contains("A Very Long"),
+        "menu title should scroll past the static title:\n{s}");
+    assert!(title_line.contains('─') || title_line.contains('│'),
+        "expected the menu block's title line:\n{s}");
+}
+
+#[test]
 fn help_lists_song_menu_and_track_info_groups() {
     let mut app = snap_app(items());
     app.overlay = Overlay::Help { scroll: 0 };

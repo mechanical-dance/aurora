@@ -384,11 +384,12 @@ impl App {
         s.len()
     }
 
-    /// Reset the marquee clock when the selected row or the current track
-    /// changes. Called at the top of `draw`.
+    /// Reset the marquee clock when the selected row, the current track or
+    /// the context menu opens/closes. Called at the top of `draw`.
     pub(super) fn ensure_marquee(&mut self) {
         let track = self.current.as_ref().map(|c| c.item.id.clone());
-        let key = (self.selected, track);
+        let menu_open = matches!(self.overlay, Overlay::Menu { .. });
+        let key = (self.selected, track, menu_open);
         if self.marquee_key.as_ref() != Some(&key) {
             self.marquee_key = Some(key);
             self.marquee_since = std::time::Instant::now();
@@ -399,7 +400,7 @@ impl App {
     /// ms until the end is visible, hold 1s, jump back, repeat. Returns the
     /// visible window and whether it is currently scrolling (so the caller
     /// can request another frame).
-    pub(super) fn marquee_title(&self, text: &str, width: u16) -> (String, bool) {
+    pub(crate) fn marquee_title(&self, text: &str, width: u16) -> (String, bool) {
         let w = width as usize;
         if w == 0 || text.is_empty() { return (String::new(), false); }
         let tw = unicode_width::UnicodeWidthStr::width(text);
@@ -480,7 +481,7 @@ impl App {
                         .or_else(|| row.queue_idx.and_then(|qi| queue_items.and_then(|qs| qs.get(qi))));
                     let (title, artist, album, dur) = match item {
                         Some(it) => {
-                            let title = if is_selected {
+                            let title = if is_selected && !matches!(self.overlay, Overlay::Menu { .. }) {
                                 let (t, scrolling) = self.marquee_title(&it.title, cols.title);
                                 if scrolling { self.needs_draw = true; }
                                 t
@@ -624,7 +625,12 @@ impl App {
         let mut title_scrolling = false;
         if let Some(cur) = &self.current {
             let i = &cur.item;
-            let (title, scrolling) = self.marquee_title(&i.title, details_w);
+            let menu_open = matches!(self.overlay, Overlay::Menu { .. });
+            let (title, scrolling) = if menu_open {
+                (truncate_to_width(&i.title, details_w), false)
+            } else {
+                self.marquee_title(&i.title, details_w)
+            };
             title_scrolling = scrolling;
             let title = truncate_to_width(&title, details_w);
             lines.push(Line::from(Span::styled(title, Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD))));
