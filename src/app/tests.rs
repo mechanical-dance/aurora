@@ -730,3 +730,175 @@ fn album_done_lands_in_items_and_db() {
         let out = fit_hints(parts, Some(2), " · ", 100);
         assert_eq!(out.len(), 4);
     }
+
+    fn multi_app(items: Vec<MediaItem>) -> App {
+        let dir = std::env::temp_dir().join(format!(
+            "aurora-app-test-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::SeqCst)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.db");
+        let _ = std::fs::remove_file(&path);
+        let db = Db::open(&path).unwrap();
+        let mut app = App::new(db, items, path);
+        let (cmd_tx, _cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app
+    }
+
+    fn alpha_items() -> Vec<MediaItem> {
+        let mk = |t: &str, a: &str, al: &str, d: i64| MediaItem::new(
+            t.to_string(), a.to_string(), al.to_string(), d, SourceType::Local, None);
+        vec![mk("Alpha Song", "Ada Artist", "Album A", 100), mk("Bravo Tune", "Bo Band", "Album B", 200), mk("Charlie Track", "Ada Artist", "Album A", 300)]
+    }
+
+    #[test]
+    fn fresh_start_has_empty_queue_and_empty_view() {
+        let mut app = multi_app(alpha_items());
+        assert!(app.queue.is_none(), "fresh start must start with an empty queue");
+        app.restore_session();
+        assert!(app.queue.is_none(), "restore with no saved session must not invent a queue");
+        app.nav.section = Section::Queue;
+        app.rebuild_view();
+        assert_eq!(app.view.len(), 1);
+        assert!(app.view[0].label.contains("queue is empty"), "queue view must show the empty state, got {:?}", app.view[0].label);
+    }
+
+    #[test]
+    fn restore_session_preserves_saved_queue() {
+        let items = alpha_items();
+        let (db, dbf) = test_db();
+        let mut app = App::new(db, items.clone(), dbf);
+        let state = crate::session::SessionState {
+            item_id: items[1].id.clone(),
+            position: 42.0,
+            duration: 200.0,
+            queue_ids: vec![items[0].id.clone(), items[1].id.clone(), items[2].id.clone()],
+            original_ids: None,
+            pos: 1,
+            shuffle: false,
+            repeat: "off".to_string(),
+            volume: 70,
+            muted: false,
+            locked: false,
+        };
+        crate::session::save(&mut app.db, &state).unwrap();
+        app.restore_session();
+        let q = app.queue.as_ref().expect("queue must be restored from the session");
+        let ids: Vec<&str> = q.items.iter().map(|i| i.id.as_str()).collect();
+        let saved_ids: Vec<&str> = vec![items[0].id.as_str(), items[1].id.as_str(), items[2].id.as_str()];
+        assert_eq!(ids, saved_ids, "restore must keep the saved queue");
+        assert_eq!(q.pos, 1, "restore must keep the saved position");
+    }
+
+    #[test]
+    fn fresh_start_does_not_build_whole_library_queue() {
+        // A fresh start whose user plays a song from the songs view must
+        // not leave a stale whole-library queue behind — building happens
+        // only at play time from the visible rows.
+        let app = multi_app(alpha_items());
+        assert!(app.queue.is_none());
+    }
+
+    #[test]
+    fn play_selected_from_filtered_search_replaces_queue_with_filtered_rows() {
+        let items = alpha_items();
+        let mut app = multi_app(items);
+        app.current = None;
+        // A whole-library/stale queue already sits in the app: playing a
+        // song from the filtered search must replace it.
+        app.queue = Some(crate::queue::Queue::new(alpha_items(), 0));
+        app.nav.search = "ada".to_string();
+        app.rebuild_view();
+        let idx = app.view.iter().position(|r| r.kind == RowKind::Song && r.label == "Charlie Track").expect("filtered song row");
+        app.selected = idx;
+        let filtered_ids: Vec<String> = app.view.iter()
+            .filter(|r| r.kind == RowKind::Song)
+            .filter_map(|r| r.item_idx.map(|i| app.items[i].id.clone()))
+            .collect();
+        assert!(!filtered_ids.is_empty(), "search view must show song rows");
+        let chosen_id = app.items[app.view[idx].item_idx.unwrap()].id.clone();
+        app.play_selected();
+        let q = app.queue.as_ref().expect("queue must be rebuilt from the filtered rows");
+        let ids: Vec<String> = q.items.iter().map(|i| i.id.clone()).collect();
+        assert_eq!(ids, filtered_ids, "queue must hold the filtered rows, got {ids:?}");
+        let pos = ids.iter().position(|id| id == &chosen_id).unwrap();
+        assert_eq!(pos, q.pos, "queue must start at the chosen song");
+    }
+
+    #[test]
+    fn play_selected_from_drilled_album_replaces_queue() {
+        let items = alpha_items();
+        let mut app = multi_app(items);
+        app.queue = Some(crate::queue::Queue::new(alpha_items(), 0));
+        app.nav.drill = Some(Drill::Album("album a".to_string()));
+        app.rebuild_view();
+        let filtered_ids: Vec<String> = app.view.iter()
+            .filter(|r| r.kind == RowKind::Song)
+            .filter_map(|r| r.item_idx.map(|i| app.items[i].id.clone()))
+            .collect();
+        assert_eq!(filtered_ids.len(), 2, "drill must filter the view to the album: {filtered_ids:?}");
+        let idx = app.view.iter().position(|r| r.kind == RowKind::Song && r.label == "Charlie Track").expect("drilled song row");
+        app.selected = idx;
+        let chosen_id = app.items[app.view[idx].item_idx.unwrap()].id.clone();
+        app.play_selected();
+        let q = app.queue.as_ref().expect("queue must be rebuilt from the drilled rows");
+        let ids: Vec<String> = q.items.iter().map(|i| i.id.clone()).collect();
+        assert_eq!(ids, filtered_ids, "queue must hold the drilled rows, got {ids:?}");
+        let pos = ids.iter().position(|id| id == &chosen_id).unwrap();
+        assert_eq!(pos, q.pos, "queue must start at the chosen song");
+    }
+
+    #[test]
+    fn clear_queue_opens_confirm_then_empties_keeping_current_track() {
+        let items = alpha_items();
+        let mut app = multi_app(items);
+        app.queue = Some(crate::queue::Queue::new(alpha_items(), 1));
+        app.current = Some(CurrentPlay { item: alpha_items()[1].clone(), paused: false, resume_from: None });
+        let (cmd_tx, _cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.dispatch(Action::ClearQueue);
+        assert!(matches!(app.overlay, crate::overlay::Overlay::ClearQueueConfirm), "clear-queue must open a confirmation");
+        app.confirm_clear_queue();
+        assert!(app.queue.is_none(), "queue must be empty after the confirm");
+        assert!(app.current.is_some(), "current track must keep playing");
+        assert_eq!(app.status, "queue cleared");
+    }
+
+    #[test]
+    fn clear_queue_sends_empty_mirror_sync_once_playback_started() {
+        let item = apple_item();
+        let (db, dbf) = test_db();
+        let mut app = App::new(db, vec![item.clone()], dbf);
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(vec![item.clone()], 0));
+        app.current = Some(CurrentPlay { item, paused: false, resume_from: None });
+        app.dispatch(Action::ClearQueue);
+        app.confirm_clear_queue();
+        assert!(app.queue.is_none());
+        let mut syncs = Vec::new();
+        while let Ok(cmd) = cmd_rx.try_recv() {
+            if let crate::player::Command::QueueSync(pids) = cmd { syncs.push(pids); }
+        }
+        assert_eq!(syncs, vec![Vec::<String>::new()], "clear-queue must empty the Music.app mirror playlist");
+    }
+
+    #[test]
+    fn clear_queue_noop_when_already_empty() {
+        let mut app = multi_app(alpha_items());
+        app.dispatch(Action::ClearQueue);
+        assert!(matches!(app.overlay, crate::overlay::Overlay::None), "no confirmation when the queue is empty");
+        assert_eq!(app.status, "queue is empty");
+    }
+
+    #[test]
+    fn clear_queue_is_palette_only_with_no_key_binding() {
+        assert!(crate::action::key_labels(&default_keymap_for_test(), crate::action::Action::ClearQueue).is_empty(),
+            "clear-queue must never be bound to a single keypress");
+    }
+
+    fn default_keymap_for_test() -> crate::action::Keymap {
+        crate::action::default_keymap()
+    }

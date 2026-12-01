@@ -95,6 +95,7 @@ impl App {
                 Overlay::Help { .. } => { let p = overlay::draw_help(f, area, self); self.help_page = p; }
                 Overlay::Palette { .. } => overlay::draw_palette(f, area, self),
                 Overlay::Quit => overlay::draw_quit(f, area, self),
+                Overlay::ClearQueueConfirm => overlay::draw_clear_queue_confirm(f, area, self),
                 Overlay::Prompt { .. } => {}
                 Overlay::Menu { .. } => overlay::draw_menu(f, area, self),
                 Overlay::TrackInfo { .. } => { let p = overlay::draw_track_info(f, area, self); self.info_page = p; }
@@ -137,6 +138,7 @@ impl App {
             Overlay::Help { .. } => { let p = overlay::draw_help(f, area, self); self.help_page = p; }
             Overlay::Palette { .. } => overlay::draw_palette(f, area, self),
             Overlay::Quit => overlay::draw_quit(f, area, self),
+            Overlay::ClearQueueConfirm => overlay::draw_clear_queue_confirm(f, area, self),
             Overlay::Prompt { .. } => {}
             Overlay::Menu { .. } => overlay::draw_menu(f, area, self),
             Overlay::TrackInfo { .. } => { let p = overlay::draw_track_info(f, area, self); self.info_page = p; }

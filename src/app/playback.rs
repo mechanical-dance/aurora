@@ -248,6 +248,10 @@ impl App {
                     }
                 } else if let Some(idx) = row.item_idx {
                     if let Some(item) = self.items.get(idx).cloned() {
+                        // Views other than the queue: replace the queue with
+                        // the visible (filtered) rows, starting at the chosen
+                        // song.
+                        self.build_queue_for(&item.id);
                         self.play_item(&item);
                         self.sync_selection_to_current();
                     }

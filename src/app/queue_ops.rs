@@ -175,6 +175,37 @@ impl App {
         };
     }
 
+    /// Open the confirmation for the `clear-queue` action (destructive).
+    /// No confirmation is shown when the queue is already empty.
+    pub(super) fn open_confirm_clear_queue(&mut self) {
+        if self.queue.as_ref().map(|q| q.items.is_empty()).unwrap_or(true) {
+            self.status = "queue is empty".to_string();
+            return;
+        }
+        self.overlay = crate::overlay::Overlay::ClearQueueConfirm;
+    }
+
+    /// Confirm `clear-queue`: empty the queue without interrupting the
+    /// current track (it keeps playing). The Music.app mirror playlist is
+    /// emptied once playback has started.
+    pub(super) fn confirm_clear_queue(&mut self) {
+        self.overlay = crate::overlay::Overlay::None;
+        if self.queue.as_ref().map(|q| q.items.is_empty()).unwrap_or(true) {
+            self.status = "queue is empty".to_string();
+            return;
+        }
+        let started = self.current.as_ref()
+            .map(|c| c.item.source_type == SourceType::AppleMusic)
+            .unwrap_or(false);
+        self.queue = None;
+        if started {
+            self.mirror_sync_key = None;
+            let _ = self.players.tx.send(crate::player::Command::QueueSync(Vec::new()));
+        }
+        self.rebuild_view();
+        self.status = "queue cleared".to_string();
+    }
+
     /// Open the masked "apple token:" prompt (palette-only).
     pub(super) fn open_prompt_set_apple_token(&mut self) {
         self.overlay = crate::overlay::Overlay::Prompt {

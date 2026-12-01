@@ -100,6 +100,7 @@ impl App {
             MenuEntry::GoAlbum => self.go_to(&item, MenuEntry::GoAlbum),
             MenuEntry::PlayNext => self.play_next(),
             MenuEntry::AddToQueue => self.add_to_queue(),
+            MenuEntry::ClearQueue => self.open_confirm_clear_queue(),
             MenuEntry::Lyrics => self.lyrics_mode = crate::app::LyricsMode::Full,
             MenuEntry::TrackInfo => self.open_track_info(item),
             MenuEntry::Playlist { id, name } => {

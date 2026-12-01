@@ -104,6 +104,15 @@ impl App {
                     _ => { self.restore_theme_preview(); self.overlay = Overlay::None; }
                 }
             }
+            Overlay::ClearQueueConfirm => {
+                match key.code {
+                    crossterm::event::KeyCode::Enter
+                    | crossterm::event::KeyCode::Char('y')
+                    | crossterm::event::KeyCode::Char('Y')
+                        => self.confirm_clear_queue(),
+                    _ => { self.restore_theme_preview(); self.overlay = Overlay::None; }
+                }
+            }
             Overlay::Menu { .. } => self.handle_menu_key(key),
             Overlay::TrackInfo { .. } => self.handle_track_info_key(key),
             Overlay::Prompt { label: _, text, on_enter } => {
@@ -366,6 +375,7 @@ impl App {
             Action::QueueRemove => {
                 if self.nav.section == Section::Playlists { self.playlist_remove(); } else { self.queue_remove(); }
             }
+            Action::ClearQueue => { self.open_confirm_clear_queue(); }
             Action::QueueMoveUp => { self.queue_move(-1); }
             Action::QueueMoveDown => { self.queue_move(1); }
             Action::SaveQueue => {

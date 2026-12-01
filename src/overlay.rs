@@ -29,6 +29,8 @@ pub enum Overlay {
     Palette { query: String, selected: usize },
     /// Yes/no confirmation before tearing the app down.
     Quit,
+    /// Yes/no confirmation before the queue is emptied (destructive).
+    ClearQueueConfirm,
     /// One-line text prompt (e.g. "save queue as: <text>▍").
     Prompt { label: String, text: String, on_enter: PromptAction },
     /// Song context menu (M2). `parent_selected` restores the root
@@ -45,7 +47,7 @@ pub enum MenuLevel { Root, GoTo, AddToPlaylist }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuEntry {
     GoTo, GoSong, GoArtist, GoAlbum,
-    PlayNext, AddToQueue,
+    PlayNext, AddToQueue, ClearQueue,
     AddToPlaylist, Playlist { id: String, name: String }, NewPlaylist,
     Lyrics, TrackInfo,
 }
@@ -66,6 +68,7 @@ pub fn menu_entries(app: &App, item_id: &str, level: MenuLevel) -> Vec<(MenuEntr
                 v.push(s(MenuEntry::Lyrics, "lyrics"));
             }
             v.push(s(MenuEntry::TrackInfo, "track info"));
+            v.push(s(MenuEntry::ClearQueue, "clear queue"));
             v
         }
         MenuLevel::GoTo => vec![
@@ -409,6 +412,38 @@ fn truncate_to_width(s: &str, max_w: usize) -> String {
     }
     out.push('…');
     out
+}
+
+/// Draw the clear-queue confirmation dialog (centered, like the quit dialog).
+pub fn draw_clear_queue_confirm(f: &mut Frame, area: Rect, app: &App) {
+    let w = area.width.saturating_sub(20).max(30);
+    let h = 7;
+    let x = area.x + area.width.saturating_sub(w) / 2;
+    let y = area.y + area.height.saturating_sub(h) / 3;
+    let box_area = Rect::new(x, y, w, h);
+
+    clear_themed(f, box_area, &app.theme);
+    let block = Block::default()
+        .title(Line::styled(" clear queue? ", Style::default().fg(crate::theme::color(app.theme.section_header))))
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(crate::theme::color(app.theme.overlay_border)));
+    f.render_widget(block.clone(), box_area);
+    let inner = block.inner(box_area);
+
+    let count = app.queue.as_ref().map(|q| q.items.len()).unwrap_or(0);
+    let msg = Line::from(Span::styled(
+        format!("remove {} songs? the current track keeps playing.", count),
+        Style::default().fg(crate::theme::color(app.theme.panel_fg)),
+    ));
+    f.render_widget(Paragraph::new(msg), Rect::new(inner.x, inner.y + 1, inner.width, 1));
+
+    let keys = Line::from(vec![
+        Span::styled(" y ", Style::default().fg(crate::theme::color(app.theme.overlay_playing))),
+        Span::styled("yes   ", Style::default().fg(crate::theme::color(app.theme.dim))),
+        Span::styled(" n/esc ", Style::default().fg(crate::theme::color(app.theme.overlay_key))),
+        Span::styled("no", Style::default().fg(crate::theme::color(app.theme.dim))),
+    ]);
+    f.render_widget(Paragraph::new(keys), Rect::new(inner.x, inner.y + 3, inner.width, 1));
 }
 
 /// Draw the quit confirmation dialog (centered, dim backdrop).
