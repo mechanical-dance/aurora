@@ -180,13 +180,14 @@ impl App {
 
     /// Track info overlay for the given item (M3c).
     pub(super) fn open_track_info(&mut self, item: MediaItem) {
+        let cached = self.credits_cache.contains_key(&item.id);
         let credits = self.credits_cache.get(&item.id).cloned().map(Ok::<_, String>);
         self.track_info = Some(TrackInfo {
             item: item.clone(),
             props: None,
             credits,
         });
-        self.track_info_rx = Some(crate::trackinfo::spawn(item, self.db_path.clone()));
+        self.track_info_rx = Some(crate::trackinfo::spawn(item, self.db_path.clone(), cached));
         self.overlay = Overlay::TrackInfo { scroll: 0 };
     }
 }

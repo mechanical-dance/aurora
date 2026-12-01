@@ -471,6 +471,32 @@ fn track_info_apple_no_catalog_match() {
     assert!(text.contains("no apple catalog match"), "lines should report no apple catalog match:\n{text}");
 }
 
+#[test]
+fn track_info_apple_cached_credits() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    let mut item = its[1].clone();
+    item.source_type = SourceType::AppleMusic;
+    item.music_id = None;
+    item.catalog_id = Some("123".to_string());
+    let id = item.id.clone();
+    app.credits_cache.insert(id, vec![crate::trackinfo::CreditGroup {
+        title: "cached group title".to_string(),
+        credits: vec![("some artist".to_string(), "writer".to_string())],
+    }]);
+    app.open_track_info(item);
+    let mut waited = 0;
+    while app.track_info_rx.is_some() && waited < 500 {
+        app.poll_messages();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        waited += 10;
+    }
+    let lines = overlay::track_info_lines(&app);
+    let text: String = lines.iter().map(|(_, v)| v.clone()).collect::<Vec<_>>().join("\n");
+    assert!(text.contains("cached group title"), "cached group title should be shown:\n{text}");
+    assert!(!text.contains("fetching credits…"), "cached path must not show fetching credits:\n{text}");
+}
+
 // --- Y1b / Y2: lyrics modes ---
 
 /// Scene for lyrics mini/full mode tests: local item playing, lyrics loaded.

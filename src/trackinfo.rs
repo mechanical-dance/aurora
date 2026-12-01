@@ -308,7 +308,7 @@ pub fn fetch_credits(catalog_id: &str, db_path: &Path) -> Result<Vec<CreditGroup
 
 /// Spawn the background track-info load. Sends `Props` for the item, then
 /// (for Apple items with a non-empty catalog id) `Credits`.
-pub fn spawn(item: MediaItem, db_path: PathBuf) -> std::sync::mpsc::Receiver<TrackInfoMsg> {
+pub fn spawn(item: MediaItem, db_path: PathBuf, skip_credits: bool) -> std::sync::mpsc::Receiver<TrackInfoMsg> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let id = item.id.clone();
@@ -323,7 +323,7 @@ pub fn spawn(item: MediaItem, db_path: PathBuf) -> std::sync::mpsc::Receiver<Tra
             },
         };
         let _ = tx.send(TrackInfoMsg::Props(id.clone(), props));
-        if item.source_type == SourceType::AppleMusic {
+        if item.source_type == SourceType::AppleMusic && !skip_credits {
             if let Some(cid) = item.catalog_id.as_ref().filter(|s| !s.is_empty()) {
                 let credits = fetch_credits(cid, &db_path);
                 let _ = tx.send(TrackInfoMsg::Credits(id, credits));
