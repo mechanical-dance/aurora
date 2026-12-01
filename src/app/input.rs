@@ -110,7 +110,7 @@ impl App {
                     | crossterm::event::KeyCode::Char('y')
                     | crossterm::event::KeyCode::Char('Y')
                         => self.confirm_clear_queue(),
-                    _ => { self.restore_theme_preview(); self.overlay = Overlay::None; }
+                    _ => { self.overlay = Overlay::None; }
                 }
             }
             Overlay::Menu { .. } => self.handle_menu_key(key),
