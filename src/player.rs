@@ -326,12 +326,29 @@ fn query_state<A: Driver>(
 type SpawnWatcher = fn(Sender<Event>) -> anyhow::Result<(Arc<AtomicBool>, std::process::Child, JoinHandle<()>)>;
 
 fn run_player(rx: Receiver<Command>, tx: Sender<Event>) {
-    run_player_with(rx, tx, MpvDriver::new(), AppleDriver::new(), spawn_apple_watcher)
+    run_player_with(rx, tx, MpvDriver::new(), AppleDriver::new(), AppleDriver::new(), spawn_apple_watcher)
+}
+
+/// Mirrors Music.app's `aurora queue` on its own thread and its own
+/// driver (own JXA process), so a slow sync never delays a load, seek
+/// or pause. Only the newest pending window is synced.
+fn spawn_sync_worker<S: Driver + Send + 'static>(mut drv: S, tx: Sender<Event>) -> Sender<Vec<String>> {
+    let (sync_tx, sync_rx) = std::sync::mpsc::channel::<Vec<String>>();
+    std::thread::spawn(move || {
+        while let Ok(mut pids) = sync_rx.recv() {
+            while let Ok(newer) = sync_rx.try_recv() { pids = newer; }
+            if let Err(e) = drv.queue_sync(&pids) {
+                let _ = tx.send(Event::Error { message: e.to_string(), context: "queue_sync" });
+            }
+        }
+    });
+    sync_tx
 }
 
 struct PlayerCtx<'a, A: Driver> {
     mpv: MpvDriver,
     apple: A,
+    sync_tx: Sender<Vec<String>>,
     current_source: Option<SourceType>,
     reader_stop: Option<Arc<AtomicBool>>,
     reader_handle: Option<JoinHandle<()>>,
@@ -464,9 +481,7 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
                 }
             }
             Command::QueueSync(pids) => {
-                if let Err(e) = self.apple.queue_sync(&pids) {
-                    let _ = self.tx.send(Event::Error { message: e.to_string(), context: "queue_sync" });
-                }
+                let _ = self.sync_tx.send(pids);
             }
             Command::LoadInQueue(item) => {
                 self.kill_reader();
@@ -556,11 +571,13 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
     }
 }
 
-fn run_player_with<A: Driver>(rx: Receiver<Command>, tx: Sender<Event>, mpv: MpvDriver, apple: A, watcher_spawn: SpawnWatcher) {
+fn run_player_with<A: Driver, S: Driver + Send + 'static>(rx: Receiver<Command>, tx: Sender<Event>, mpv: MpvDriver, apple: A, sync: S, watcher_spawn: SpawnWatcher) {
+    let sync_tx = spawn_sync_worker(sync, tx.clone());
     let mut ctx = PlayerCtx {
         last_gen: mpv.generation(),
         mpv,
         apple,
+        sync_tx,
         watcher_spawn,
         tx: &tx,
         current_source: None,
@@ -780,7 +797,7 @@ mod apple_command_tests {
     }
 
     #[test]
-    fn queue_sync_replaces_older_syncs_and_runs_after_pending_loads() {
+    fn queue_sync_keeps_only_newest_and_does_not_block_loads() {
         let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let (started_tx, started_rx) = mpsc::channel::<()>();
         let (release_tx, release_rx) = mpsc::channel::<()>();
@@ -791,8 +808,9 @@ mod apple_command_tests {
         };
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (evt_tx, _evt_rx) = mpsc::channel();
+        let sync_calls = calls.clone();
         let handle = std::thread::spawn(move || {
-            run_player_with(cmd_rx, evt_tx, MpvDriver::new(), fake, stub_watcher);
+            run_player_with(cmd_rx, evt_tx, MpvDriver::new(), fake, GatedApple { calls: sync_calls, gate: None, n_loads: 1 }, stub_watcher);
         });
 
         let item = MediaItem::new("T".into(), "A".into(), "AL".into(), 60, SourceType::AppleMusic, None);
@@ -809,14 +827,18 @@ mod apple_command_tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let snapshot = calls.lock().unwrap().clone();
-            if snapshot.len() >= 3 { break; }
+            let loads = snapshot.iter().filter(|c| c.as_str() == "load").count();
+            if loads >= 2 { break; }
             if Instant::now() > deadline { panic!("timed out waiting for commands; got {:?}", snapshot); }
             std::thread::sleep(Duration::from_millis(50));
         }
+        // The sync runs on its own thread; give it a moment to land.
+        std::thread::sleep(Duration::from_millis(200));
         let final_calls = calls.lock().unwrap().clone();
-        // Loads run in order, then the newest sync only.
-        assert_eq!(final_calls[..2], ["load".to_string(), "load".to_string()], "loads must run in order: {:?}", final_calls);
-        assert_eq!(final_calls[2], "sync:[\"b\"]", "only the newest QueueSync reaches the driver: {:?}", final_calls);
+        let loads: Vec<_> = final_calls.iter().filter(|c| c.as_str() == "load").collect();
+        assert_eq!(loads.len(), 2, "exactly two loads: {:?}", final_calls);
+        let syncs: Vec<_> = final_calls.iter().filter(|c| c.starts_with("sync:")).collect();
+        assert_eq!(syncs, ["sync:[\"b\"]"], "only the newest QueueSync reaches the sync driver: {:?}", final_calls);
 
         cmd_tx.send(Command::Shutdown).unwrap();
         let _ = handle.join();
@@ -834,6 +856,7 @@ mod apple_command_tests {
                 evt_tx,
                 MpvDriver::new(),
                 FakeAppleDriver { pauses: p },
+                FakeAppleDriver { pauses: Arc::new(AtomicUsize::new(0)) },
                 stub_watcher,
             );
         });

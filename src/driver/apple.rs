@@ -12,6 +12,7 @@ use super::Driver;
 /// One-shot osascript invocations (instrumentation; not used by the
 /// persistent JXA process).
 pub static APPLE_OSASCRIPT_CALLS: AtomicUsize = AtomicUsize::new(0);
+static JXA_SEQ: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) fn apple_osascript_call_count() -> usize {
     APPLE_OSASCRIPT_CALLS.load(Ordering::Relaxed)
@@ -224,7 +225,7 @@ fn read_replies(stdout: ChildStdout, tx: Sender<String>) {
 
 impl PersistentJxa {
     fn spawn() -> Result<Self> {
-        let script_path = std::env::temp_dir().join(format!("aurora-jxa-{}.js", std::process::id()));
+        let script_path = std::env::temp_dir().join(format!("aurora-jxa-{}-{}.js", std::process::id(), JXA_SEQ.fetch_add(1, Ordering::Relaxed)));
         std::fs::write(&script_path, JXA_SCRIPT).context("writing persistent JXA script")?;
         let mut child = Command::new("osascript")
             .args(["-l", "JavaScript"])
