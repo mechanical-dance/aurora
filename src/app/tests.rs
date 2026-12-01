@@ -544,6 +544,32 @@ fn album_done_lands_in_items_and_db() {
     }
 
     #[test]
+    fn switching_sections_clears_drill() {
+        let item = local_item("t", 60);
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, item);
+        app.nav.section = Section::Artists;
+        app.nav.drill = Some(Drill::Artist("ada artist".to_string()));
+        app.rebuild_view();
+        app.dispatch(Action::Right);
+        assert!(app.nav.drill.is_none(), "section change must clear the drill");
+        assert_ne!(app.nav.section, Section::Artists, "section should advance");
+    }
+
+    #[test]
+    fn back_out_of_drill_via_left_keeps_section_and_clears_drill() {
+        let item = local_item("t", 60);
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, item);
+        app.nav.section = Section::Artists;
+        app.nav.drill = Some(Drill::Artist("ada artist".to_string()));
+        app.rebuild_view();
+        app.dispatch(Action::Left);
+        assert!(app.nav.drill.is_none(), "backing out of drill must clear it");
+        assert_eq!(app.nav.section, Section::Artists, "backing out stays in the section");
+    }
+
+    #[test]
     fn fit_hints_drops_from_the_end_never_the_kept_one() {
         let parts = vec!["j move".to_string(), "enter play".to_string(), "? help".to_string(), "q quit".to_string()];
         let out = fit_hints(parts.clone(), Some(2), " · ", 15);

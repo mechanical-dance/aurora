@@ -237,6 +237,17 @@ impl App {
         );
     }
 
+    /// The label for the active drill (artist/album stored name, or playlist
+    /// name). Mirrors the sidebar's drill label.
+    pub(super) fn drill_label(&self) -> Option<String> {
+        let drill = self.nav.drill.as_ref()?;
+        let label = match drill {
+            Drill::Artist(a) | Drill::Album(a) => a.to_string(),
+            Drill::Playlist(id) => self.playlists.iter().find(|p| p.id == *id).map(|p| p.name.clone()).unwrap_or_else(|| id.clone()),
+        };
+        Some(label)
+    }
+
     pub(super) fn sort_label(&self) -> String {
         match self.nav.section {
             Section::Songs => self.nav.song_sort.label().to_string(),
@@ -519,6 +530,10 @@ impl App {
             Section::Queue => format!(" — queue, {} tracks", self.queue.as_ref().map(|q| q.items.len()).unwrap_or(0)),
             Section::Playlists => " — playlists".to_string(),
             _ => format!(" — {} tracks", total),
+        };
+        let rest = match self.drill_label() {
+            Some(label) => truncate_to_width(&format!("{rest} · {label}"), area.width.saturating_sub(12)),
+            None => rest,
         };
         let (border, focused) = self.pane_chrome(Pane::List);
         let widget = Paragraph::new(lines)

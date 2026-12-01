@@ -262,6 +262,7 @@ impl App {
                     self.rebuild_view();
                 } else {
                     self.nav.section = self.nav.section.prev();
+                    self.nav.drill = None;
                     self.rebuild_view();
                     self.selected = 0;
                     if self.nav.section == Section::Queue { self.sync_selection_to_current(); }

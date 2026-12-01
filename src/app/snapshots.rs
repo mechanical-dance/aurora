@@ -263,6 +263,17 @@ fn help_shows_everything_at_200x60() {
 }
 
 #[test]
+fn list_title_shows_active_drill() {
+    let mut app = snap_app(items());
+    app.nav.section = Section::Artists;
+    app.nav.drill = Some(Drill::Artist("ada artist".to_string()));
+    app.rebuild_view();
+    let s = render(&mut app, 100, 30);
+    let title_line = s.lines().nth(1).unwrap_or("");
+    assert!(title_line.contains("ada artist"), "list title should show the active drill name:\n{s}");
+}
+
+#[test]
 fn focused_pane_border_differs_from_sidebar_and_right() {
     let mut app = snap_app(items());
     let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
