@@ -4,14 +4,14 @@
 │·│  :              command palette (all actions)   navigation                                   │ │
 │·│  ctrl+l         lock / unlock the UI            h left   back / clear search / previous sect…│ │
 │·│  ?              open help screen                g home   jump to first row                   │ │
-│·│  q              quit aurora                     G end    jump to last row                    │▀│
-│ │  : set-apple-token set apple lyrics token       j down   move selection down                 │▀│
-│ │  playback                                       pagedown move selection down a page          │▀│
-│ │  a             add selected song to queue       k up     move selection up                   │▀│
-│ │  R             cycle repeat mode                pageup   move selection up a page            │▀│
-│ │  -             decrease volume                  l right  next section / drill in             │▀│
-│ │  + =           increase volume                  library                                      │▀│
-│ │  y             lyrics: off → mini → full        s cycle sort order                           │▀│
+│·│  q              quit aurora                     G end    jump to last row                    │ │
+│ │  : set-apple-token set apple lyrics token       j down   move selection down                 │ │
+│ │  playback                                       pagedown move selection down a page          │ │
+│ │  a             add selected song to queue       k up     move selection up                   │ │
+│ │  R             cycle repeat mode                pageup   move selection up a page            │ │
+│ │  -             decrease volume                  l right  next section / drill in             │ │
+│ │  + =           increase volume                  library                                      │ │
+│ │  y             lyrics: off → mini → full        s cycle sort order                           │ │
 │ │  J             move selected queue row down     I full re-index                              │ │
 │ │  K             move selected queue row up       i incremental re-index                       │ │
 │ │  N n           next track                       r refresh library                            │ │

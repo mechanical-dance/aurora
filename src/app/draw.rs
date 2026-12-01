@@ -602,12 +602,24 @@ impl App {
         };
         // Cover when available; otherwise the visualizer in the media space.
         let show_visualizer = show_vis || !cover_available;
+        // Cover art is hidden under an open overlay; the visualizer reads the
+        // same rule so Help stays readable either way.
+        let overlay_open = self.overlay != Overlay::None;
 
         if show_visualizer && is_highres {
-            self.draw_highres_visualizer(f, art_area, is_playing);
+            if overlay_open {
+                self.aurora_want = None;
+                crate::overlay::clear_themed(f, art_area, &self.theme);
+            } else {
+                self.draw_highres_visualizer(f, art_area, is_playing);
+            }
             self.kitty_want = None;
         } else if show_visualizer {
-            self.draw_visualizer(f, art_area, is_playing);
+            if overlay_open {
+                crate::overlay::clear_themed(f, art_area, &self.theme);
+            } else {
+                self.draw_visualizer(f, art_area, is_playing);
+            }
             self.kitty_want = None;
             self.aurora_want = None;
         } else {

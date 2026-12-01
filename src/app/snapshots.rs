@@ -414,6 +414,70 @@ fn help_shows_everything_at_200x60() {
 }
 
 #[test]
+fn highres_visualizer_stays_hidden_behind_help_and_returns_on_close() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.visualizer_style = "highres".to_string();
+    app.art_backend = ArtBackend::KittyClassic;
+    app.show_visualizer = true;
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: false, resume_from: None });
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    // Open Help while the visualizer is playing: the media space must be
+    // hidden (no aurora placement, no image re-request) and the frame must
+    // still redraw without panicking.
+    app.overlay = Overlay::Help { scroll: 0 };
+    terminal.draw(|f| app.draw(f, "")).unwrap();
+    assert_eq!(app.aurora_want, None, "highres visualizer must be hidden while Help is open");
+    assert_eq!(app.kitty_want, None, "no kitty placement while Help is open");
+    let mut out = Vec::new();
+    app.flush_kitty(&mut out).unwrap();
+    let s = String::from_utf8(out).unwrap();
+    assert!(!s.contains("a=p"), "no aurora placement must be transmitted while Help is open: {:?}", &s[..s.len().min(200)]);
+    // Close Help: the visualizer comes back without a resize or another toggle.
+    app.overlay = Overlay::None;
+    terminal.draw(|f| app.draw(f, "")).unwrap();
+    let want = app.aurora_want.expect("highres visualizer returns on Help close");
+    let mut out = Vec::new();
+    app.flush_kitty(&mut out).unwrap();
+    let s = String::from_utf8(out).unwrap();
+    assert!(s.contains("a=p"), "aurora placement must come back after Help closes: {:?}", &s[..s.len().min(200)]);
+    assert!(s.contains(&format!("c={}", want.width)), "aurora re-placement must target the art pane: {:?}", &s[..s.len().min(200)]);
+}
+
+#[test]
+fn cell_visualizer_is_hidden_behind_help_and_returns_on_close() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.visualizer_style = "aurora".to_string();
+    app.show_visualizer = true;
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: false, resume_from: None });
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    app.overlay = Overlay::Help { scroll: 0 };
+    terminal.draw(|f| app.draw(f, "")).unwrap();
+    let buf = terminal.backend().buffer().clone();
+    let mut halves = 0;
+    for row in buf.content().chunks(80) {
+        for cell in row {
+            let s = cell.symbol();
+            if s.contains('\u{2580}') || s.contains('\u{2584}') { halves += 1; }
+        }
+    }
+    assert_eq!(halves, 0, "cell visualizer must not leak visualizer cells through the Help sliver");
+    // Closing Help redraws the visualizer back.
+    app.overlay = Overlay::None;
+    terminal.draw(|f| app.draw(f, "")).unwrap();
+    let buf = terminal.backend().buffer().clone();
+    let mut halves = 0;
+    for row in buf.content().chunks(80) {
+        for cell in row {
+            let s = cell.symbol();
+            if s.contains('\u{2580}') || s.contains('\u{2584}') { halves += 1; }
+        }
+    }
+    assert!(halves > 0, "cell visualizer must return after Help closes");
+}
+
+#[test]
 fn list_title_shows_active_drill() {
     let mut app = snap_app(items());
     app.nav.section = Section::Artists;
