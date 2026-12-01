@@ -900,3 +900,26 @@ fn art_takes_priority_over_up_next() {
     let row = s.lines().position(|l| l.contains("❚❚ 1:01")).expect(&s);
     assert!(row >= 30, "progress at row {row}:\n{s}");
 }
+
+/// Line-timed TTML parses into single-word WordLines: each line sweeps
+/// bright→dim from its begin to its end.
+#[test]
+fn line_timed_ttml_sweeps() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: false, resume_from: None });
+    app.clock.on_load(0.5, 100.0);
+    app.clock.set_running(false);
+    let line = crate::lyrics::Lyrics::Words(vec![crate::lyrics::WordLine {
+        begin: 0.0,
+        words: vec![crate::lyrics::Word { begin: 0.0, end: 1.0, text: "first line".to_string() }],
+    }]);
+    app.lyrics = Some(line.clone());
+    app.lyrics_cache.insert(its[0].id.clone(), Some(line));
+    app.lyrics_mode = crate::app::LyricsMode::Full;
+    let s = render(&mut app, 100, 30);
+
+    let current_present = s.lines().any(|l| l.contains("f i r s t   l i n e"));
+    assert!(current_present, "current line should be letter-spaced:\n{s}");
+}

@@ -307,13 +307,11 @@ fn parse_words(body: &str) -> Vec<Word> {
 }
 
 /// Parse TTML `<p begin="..." end="...">line</p>` elements into
-/// [`Lyrics::Synced`] — or [`Lyrics::Words`] when any `<p>` carries timed
-/// spans (syllable lyrics). Returns an untimed [`Lyrics::Plain`] when no
-/// timestamped `<p>` elements parse.
+/// [`Lyrics::Words`] — one single-word `WordLine` per timed line, or
+/// per-syllable words when any `<p>` carries timed spans. Returns an
+/// empty [`Lyrics::Plain`] when no timestamped `<p>` elements parse.
 pub fn parse_ttml(ttml: &str) -> Lyrics {
-    let mut out: Vec<(f64, String)> = Vec::new();
     let mut word_lines: Vec<WordLine> = Vec::new();
-    let mut any_words = false;
     let mut rest = ttml;
     while let Some(p_start) = rest.find("<p ") {
         let after_p = &rest[p_start + 2..];
@@ -344,18 +342,13 @@ pub fn parse_ttml(ttml: &str) -> Lyrics {
         }
         let time = parse_begin(head);
         let line = text.trim().to_string();
-        if let Some(t) = time {
-            if !line.is_empty() {
-                out.push((t, line.clone()));
-            }
-        }
         // Word-level timing for syllable TTML.
         let words = parse_words(body);
         if !words.is_empty() {
-            any_words = true;
             let begin = words.first().map(|w| w.begin).unwrap_or(0.0);
             word_lines.push(WordLine { begin, words });
         } else if let Some(t) = time {
+            // Line-timed TTML: one word per line, same sweep.
             let end = extract_attr(head, "end").and_then(|v| parse_time_token(&v)).unwrap_or(t);
             if !line.is_empty() {
                 word_lines.push(WordLine {
@@ -367,27 +360,11 @@ pub fn parse_ttml(ttml: &str) -> Lyrics {
         // Advance past the closing tag.
         rest = &rest[body_start + p_close + 4..];
     }
-    out.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    if any_words {
-        word_lines.sort_by(|a, b| a.begin.partial_cmp(&b.begin).unwrap_or(std::cmp::Ordering::Equal));
-        Lyrics::Words(word_lines)
-    } else if !out.is_empty() {
-        Lyrics::Synced(out)
-    } else {
-        // No timed lines: fall back to plain text (tags stripped).
-        let plain = ttml
-            .chars()
-            .filter(|c| *c != '<' && *c != '>')
-            .collect::<String>()
-            .trim()
-            .to_string();
-        let plain = plain.split("  ").collect::<Vec<_>>().join("\n");
-        if plain.is_empty() {
-            Lyrics::Plain(String::new())
-        } else {
-            Lyrics::Plain(plain)
-        }
+    if word_lines.is_empty() {
+        return Lyrics::Plain(String::new());
     }
+    word_lines.sort_by(|a, b| a.begin.partial_cmp(&b.begin).unwrap_or(std::cmp::Ordering::Equal));
+    Lyrics::Words(word_lines)
 }
 
 /// Parse a `begin` attribute: `ss.fff`, `m:ss.fff`, or `h:mm:ss.fff`.
@@ -407,7 +384,7 @@ fn extract_attr(head: &str, attr: &str) -> Option<String> {
 
 /// Parse `ss.fff` / `m:ss.fff` / `h:mm:ss.fff` into seconds.
 fn parse_time_token(s: &str) -> Option<f64> {
-    let s = s.trim();
+    let s = s.trim().trim_end_matches(['s', 'S']).trim();
     let parts: Vec<&str> = s.split(':').collect();
     match parts.len() {
         1 => parse_seconds_frac(parts[0]),
@@ -435,7 +412,7 @@ fn parse_seconds_frac(s: &str) -> Option<f64> {
 }
 
 fn parse_frac(frac: &str) -> Option<f64> {
-    let frac = frac.trim();
+    let frac = frac.trim().trim_end_matches(['s', 'S']).trim();
     if frac.is_empty() || frac.len() > 3 || !frac.chars().all(|c| c.is_ascii_digit()) {
         return None;
     }
@@ -555,29 +532,30 @@ mod tests {
     #[test]
     fn parse_ttml_simple() {
         let ttml = r#"<tt><body><p begin="0.5" end="2.0">First line</p><p begin="2.1" end="4.0">Second line</p></body></tt>"#;
-        let Lyrics::Synced(lines) = parse_ttml(ttml) else { panic!("expected Synced") };
+        let Lyrics::Words(lines) = parse_ttml(ttml) else { panic!("expected Words") };
         assert_eq!(lines.len(), 2);
-        assert!((lines[0].0 - 0.5).abs() < 1e-9);
-        assert_eq!(lines[0].1, "First line");
-        assert!((lines[1].0 - 2.1).abs() < 1e-9);
-        assert_eq!(lines[1].1, "Second line");
+        assert!((lines[0].begin - 0.5).abs() < 1e-9);
+        assert_eq!(lines[0].text(), "First line");
+        assert!((lines[1].begin - 2.1).abs() < 1e-9);
+        assert_eq!(lines[1].text(), "Second line");
+        assert!((lines[0].words[0].end - 2.0).abs() < 1e-9);
     }
 
     #[test]
     fn parse_ttml_strips_inner_tags() {
         let ttml = r#"<tt><p begin="10.00" end="12.00"><span>hello</span> <span>world</span></p></tt>"#;
-        let Lyrics::Synced(lines) = parse_ttml(ttml) else { panic!("expected Synced") };
+        let Lyrics::Words(lines) = parse_ttml(ttml) else { panic!("expected Words") };
         assert_eq!(lines.len(), 1);
-        assert_eq!(lines[0].1.trim(), "hello world");
+        assert_eq!(lines[0].text().trim(), "hello world");
     }
 
     #[test]
     fn parse_ttml_minutes_and_hours() {
         let ttml = r#"<tt><p begin="1:23.45" end="1:24.00">min line</p><p begin="1:02:03.10" end="1:02:05.00">hour line</p></tt>"#;
-        let Lyrics::Synced(lines) = parse_ttml(ttml) else { panic!("expected Synced") };
+        let Lyrics::Words(lines) = parse_ttml(ttml) else { panic!("expected Words") };
         assert_eq!(lines.len(), 2);
-        assert!((lines[0].0 - (60.0 + 23.45)).abs() < 1e-9);
-        assert!((lines[1].0 - (3600.0 + 120.0 + 3.10)).abs() < 1e-9);
+        assert!((lines[0].begin - (60.0 + 23.45)).abs() < 1e-9);
+        assert!((lines[1].begin - (3600.0 + 120.0 + 3.10)).abs() < 1e-9);
     }
 
     #[test]
@@ -607,9 +585,9 @@ mod tests {
     #[test]
     fn parse_ttml_plain_spans_stay_synced() {
         let ttml = r#"<tt><p begin="10.00" end="12.00"><span>hello</span> <span>world</span></p></tt>"#;
-        let Lyrics::Synced(lines) = parse_ttml(ttml) else { panic!("expected Synced") };
+        let Lyrics::Words(lines) = parse_ttml(ttml) else { panic!("expected Words") };
         assert_eq!(lines.len(), 1);
-        assert_eq!(lines[0].1.trim(), "hello world");
+        assert_eq!(lines[0].text().trim(), "hello world");
     }
 
     #[test]
@@ -639,6 +617,23 @@ mod tests {
     #[test]
     fn parse_ttml_empty_falls_back_to_plain() {
         let lyrics = parse_ttml("no elements at all");
-        assert!(matches!(lyrics, Lyrics::Plain(_)));
+        let Lyrics::Plain(text) = lyrics else { panic!("expected Plain") };
+        assert!(text.is_empty(), "empty parse must not return raw TTML: {text:?}");
+    }
+
+    #[test]
+    fn parse_ttml_never_returns_raw_ttml() {
+        // Apple's line-timed TTML uses begin="2.255s" — accepted.
+        let lyrics = parse_ttml(r#"<tt><body><p begin="2.255s" end="4.000s">hello</p></body></tt>"#);
+        let Lyrics::Words(lines) = lyrics else { panic!("expected Words") };
+        assert!((lines[0].begin - 2.255).abs() < 1e-9);
+        assert!((lines[0].words[0].end - 4.000).abs() < 1e-9);
+        assert_eq!(lines[0].text(), "hello");
+
+        // Garbage that no <p> parses must be empty, never raw TTML.
+        let lyrics = parse_ttml(r#"<tt><body><p bad="x">not a timed line</p></body></tt>"#);
+        let Lyrics::Plain(text) = lyrics else { panic!("expected Plain") };
+        assert!(text.is_empty());
+        assert!(!text.contains("<tt>"), "raw TTML leaked into the plain fallback: {text:?}");
     }
 }
