@@ -327,7 +327,6 @@ impl App {
     /// Volume up/down ±5, clamp 0–100. Sends SetVolume to the driver,
     /// persists to meta.
     pub fn adjust_volume(&mut self, delta: i32) {
-
         let cur = self.volume as i32;
         self.volume = (cur + delta).clamp(0, 100) as u8;
         let _ = self.db.set_meta("volume", &self.volume.to_string());
