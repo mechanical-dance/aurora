@@ -223,9 +223,14 @@ impl App {
                 if let Some(img) = self.aurora_image.as_ref() {
                     // kitty replaces the data for an existing id — no free
                     // needed on a re-render (the release paths keep free_id).
+                    // Re-transmitting deletes all placements of the id (per
+                    // the kitty graphics protocol), so the image must be
+                    // re-placed in the same flush — mark the placement stale.
                     write!(out, "{}", crate::kitty::transmit_id(img, crate::kitty::ID_AURORA))?;
                     self.aurora_sent_key = Some(format!("{}x{}", img.width(), img.height()));
                     self.aurora_dirty = false;
+                    self.aurora_placed = None;
+                    self.aurora_last_place = None;
                 }
             }
             if self.aurora_want != self.aurora_placed {

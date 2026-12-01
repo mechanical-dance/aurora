@@ -248,6 +248,35 @@ fn highres_visualizer_transmits_aurora_image() {
 }
 
 #[test]
+fn highres_visualizer_replaces_placement_after_re_transmit() {
+    // Re-transmitting image data for an id deletes all of its placements (kitty
+    // graphics protocol), so a re-transmit must be followed by a re-place in the
+    // same flush or the aurora image vanishes.
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.visualizer_style = "highres".to_string();
+    app.art_backend = ArtBackend::KittyClassic;
+    app.show_visualizer = true;
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: false, resume_from: None });
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    terminal.draw(|f| app.draw(f, "")).unwrap();
+    let mut out = Vec::new();
+    app.flush_kitty(&mut out).unwrap();
+    assert!(!app.aurora_dirty, "first frame should flush");
+    // Force the next frame past the 90 ms cadence window.
+    app.aurora_last_render = Some(std::time::Instant::now() - std::time::Duration::from_millis(120));
+    terminal.draw(|f| app.draw(f, "")).unwrap();
+    assert!(app.aurora_dirty, "re-render should be dirty");
+    let mut out = Vec::new();
+    app.flush_kitty(&mut out).unwrap();
+    let s = String::from_utf8(out).unwrap();
+    let transmits = s.matches("a=t").count();
+    let placements = s.matches("a=p").count();
+    assert!(transmits > 0, "re-render should re-transmit: {:?}", &s[..s.len().min(200)]);
+    assert!(placements > 0, "re-transmit must re-place the aurora image in the same flush: {:?}", &s[..s.len().min(200)]);
+}
+
+#[test]
 fn highres_visualizer_dims_image_when_paused() {
     let its = items();
     let mut app = snap_app(its.clone());
