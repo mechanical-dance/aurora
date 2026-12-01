@@ -53,6 +53,17 @@ impl App {
                     let _ = self.players.tx.send(crate::player::Command::Seek(pos));
                     self.clock.hard_sync(pos, duration);
                 }
+                // Mirror the window once the load is confirmed: keep
+                // Music.app's aurora queue starting at the (now loaded) pos.
+                let start = self.queue.as_ref()
+                    .and_then(|q| q.items.iter().position(|it| it.id == item.id));
+                if let Some(start) = start {
+                    let pids = self.mirrored_window_from(start);
+                    if !pids.is_empty() {
+                        self.mirror_sync_key = Some(pids.clone());
+                        let _ = self.players.tx.send(crate::player::Command::QueueSync(pids));
+                    }
+                }
             } else {
                 // Unknown state while Music.app starts the track is not a
                 // real mismatch — don't count it toward the give-up limit.

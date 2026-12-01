@@ -32,24 +32,11 @@ impl App {
             return;
         }
         self.status = format!("loading {}", item.title);
-        if item.source_type == SourceType::AppleMusic {
-            // Rebuild the window starting at the target track: drop every pid
-            // before it so Music.app's playlist starts at the target.
-            let start = self.queue.as_ref()
-                .and_then(|q| q.items.iter().position(|it| it.id == item.id));
-            let pids: Vec<String> = start
-                .map(|i| self.mirrored_window_from(i))
-                .unwrap_or_default();
-            if !pids.is_empty() {
-                self.mirror_sync_key = Some(pids.clone());
-                let _ = self.players.tx.send(crate::player::Command::QueueSync(pids));
-            }
-            let _ = self.players.tx.send(crate::player::Command::LoadInQueue(item.clone()));
-            self.record("cmd-load-in-queue", &format!("{} ({})", item.title, item.source_type));
-        } else {
-            self.record("cmd-load-play", &format!("{} ({})", item.title, item.source_type));
-            let _ = self.players.tx.send(crate::player::Command::LoadAndPlay(item.clone()));
-        }
+        // Direct load: start playing the item now. For Apple items the
+        // mirrored queue sync happens after the load is confirmed (see
+        // handle_apple_state); for local items no sync is needed.
+        self.record("cmd-load-play", &format!("{} ({})", item.title, item.source_type));
+        let _ = self.players.tx.send(crate::player::Command::LoadAndPlay(item.clone()));
         self.pending_load = Some(item.clone());
         self.pending_eof = false;
         self.apple_end_since = None;

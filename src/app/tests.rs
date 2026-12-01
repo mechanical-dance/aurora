@@ -192,6 +192,33 @@
     }
 
     #[test]
+    fn apple_confirm_sends_one_queue_sync_with_window_from_pos() {
+        let current = apple_item();
+        let mut next_item = apple_item();
+        next_item.id = "next-id".to_string();
+        next_item.title = "next".to_string();
+        next_item.music_id = Some("NEXT-PID".to_string());
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, current.clone());
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(vec![current.clone(), next_item.clone()], 0));
+        app.pending_load = Some(current.clone());
+        app.handle_apple_state(2.0, 180.0, "playing".to_string(), false, "5818CD3F0E2640D4".to_string());
+        assert!(app.current.is_some(), "expected a confirmed Apple load");
+        let cmds: Vec<_> = cmd_rx.try_iter().collect();
+        let syncs: Vec<_> = cmds.iter().filter(|c| matches!(c, crate::player::Command::QueueSync(_))).collect();
+        assert_eq!(syncs.len(), 1, "expected exactly one QueueSync, sent: {:?}", cmds);
+        match syncs[0] {
+            crate::player::Command::QueueSync(pids) => assert_eq!(pids, &vec!["5818CD3F0E2640D4".to_string(), "NEXT-PID".to_string()]),
+            _ => unreachable!(),
+        }
+        assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::LoadInQueue(_))),
+            "expected no LoadInQueue after confirm, sent: {:?}", cmds);
+    }
+
+    #[test]
     fn apple_second_tick_updates_pause_state() {
         let item = apple_item();
         let (db, dbf) = test_db();
@@ -278,19 +305,18 @@
         app.current = Some(CurrentPlay { item: current.clone(), paused: false, resume_from: None });
         app.clock.hard_sync(179.9, 180.0);
         // Apple current at its end, Apple next in the mirrored window: no
-        // QueueSync/LoadInQueue — Music.app advances on its own.
+        // commands — Music.app advances on its own.
         app.auto_advance_if_needed();
         let cmds: Vec<_> = cmd_rx.try_iter().collect();
-        assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::QueueSync(_) | crate::player::Command::LoadInQueue(_))),
-            "expected no QueueSync/LoadInQueue, sent: {:?}", cmds);
+        assert!(cmds.is_empty(), "expected no commands, sent: {:?}", cmds);
         // Watcher reports stopped: aurora must play the next track.
         app.last_watcher_state = Some("stopped".to_string());
         app.auto_advance_if_needed();
         let cmds: Vec<_> = cmd_rx.try_iter().collect();
-        assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::QueueSync(_))),
-            "expected QueueSync, sent: {:?}", cmds);
-        assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::LoadInQueue(_))),
-            "expected LoadInQueue, sent: {:?}", cmds);
+        assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::LoadAndPlay(_))),
+            "expected LoadAndPlay, sent: {:?}", cmds);
+        assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::QueueSync(_) | crate::player::Command::LoadInQueue(_))),
+            "expected no QueueSync/LoadInQueue before the load confirms, sent: {:?}", cmds);
     }
 
     #[test]
@@ -311,8 +337,8 @@
         app.apple_end_since = Some(std::time::Instant::now() - std::time::Duration::from_secs(3));
         app.auto_advance_if_needed();
         let cmds: Vec<_> = cmd_rx.try_iter().collect();
-        assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::LoadInQueue(_))),
-            "expected LoadInQueue, sent: {:?}", cmds);
+        assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::LoadAndPlay(_))),
+            "expected LoadAndPlay, sent: {:?}", cmds);
     }
 
     #[test]
@@ -338,8 +364,7 @@
         app.clock.hard_sync(179.9, 180.0);
         app.auto_advance_if_needed();
         let cmds: Vec<_> = cmd_rx.try_iter().collect();
-        assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::QueueSync(_) | crate::player::Command::LoadInQueue(_))),
-            "expected no QueueSync/LoadInQueue (timer restarted, not stuck), sent: {:?}", cmds);
+        assert!(cmds.is_empty(), "expected no commands (timer restarted, not stuck), sent: {:?}", cmds);
     }
 
     #[test]
