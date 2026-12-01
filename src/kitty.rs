@@ -9,14 +9,16 @@ use ratatui::layout::Rect;
 
 /// Kitty image id reserved for the art pane.
 pub const ID: u32 = 7;
+/// Kitty image id reserved for the animated aurora (visualizer).
+pub const ID_AURORA: u32 = 8;
 
 /// Chunk size for the base64 payload sent in a single kitty escape.
 const CHUNK: usize = 4096;
 
-/// Transmit the image to the terminal, returning the escape-sequence string.
+/// Transmit an image to the terminal, returning the escape-sequence string.
 /// The image is downscaled so its longest side is at most 600 px before
 /// PNG-encoding — larger than a terminal cell anyway.
-pub fn transmit(img: &DynamicImage) -> String {
+pub fn transmit_id(img: &DynamicImage, id: u32) -> String {
     let mut img = img.clone();
     let (w, h) = (img.width(), img.height());
     let max = w.max(h);
@@ -37,7 +39,7 @@ pub fn transmit(img: &DynamicImage) -> String {
         let end = (i + CHUNK).min(b64.len());
         let m = if end >= b64.len() { "0" } else { "1" };
         if first {
-            out.push_str(&format!("\x1b_Ga=t,f=100,i={ID},q=2,m={m};{chunk}\x1b\\", chunk = &b64[i..end]));
+            out.push_str(&format!("\x1b_Ga=t,f=100,i={id},q=2,m={m};{chunk}\x1b\\", chunk = &b64[i..end]));
             first = false;
         } else {
             out.push_str(&format!("\x1b_Gm={m};{chunk}\x1b\\", chunk = &b64[i..end]));
@@ -47,10 +49,15 @@ pub fn transmit(img: &DynamicImage) -> String {
     out
 }
 
-/// Place the image at (x, y) — 1-based cell coordinates, width/height in cells.
-pub fn place(r: Rect) -> String {
+/// Transmit the art image (id 7). See [`transmit_id`].
+pub fn transmit(img: &DynamicImage) -> String {
+    transmit_id(img, ID)
+}
+
+/// Place an image at (x, y) — 1-based cell coordinates, width/height in cells.
+pub fn place_id(r: Rect, id: u32) -> String {
     format!(
-        "\x1b7\x1b[{};{}H\x1b_Ga=p,i={ID},p=1,c={},r={},C=1,q=2\x1b\\\x1b8",
+        "\x1b7\x1b[{};{}H\x1b_Ga=p,i={id},p=1,c={},r={},C=1,q=2\x1b\\\x1b8",
         r.y + 1,
         r.x + 1,
         r.width,
@@ -58,14 +65,29 @@ pub fn place(r: Rect) -> String {
     )
 }
 
-/// Hide the placed image (keeps the transmitted data).
-pub fn hide() -> String {
-    format!("\x1b_Ga=d,d=i,i={ID},q=2\x1b\\")
+/// Place the art image (id 7). See [`place_id`].
+pub fn place(r: Rect) -> String {
+    place_id(r, ID)
 }
 
-/// Free the transmitted data (and hide it).
+/// Hide a placed image (keeps the transmitted data).
+pub fn hide_id(id: u32) -> String {
+    format!("\x1b_Ga=d,d=i,i={id},q=2\x1b\\")
+}
+
+/// Hide the art image (id 7). See [`hide_id`].
+pub fn hide() -> String {
+    hide_id(ID)
+}
+
+/// Free a transmitted image (and hide it).
+pub fn free_id(id: u32) -> String {
+    format!("\x1b_Ga=d,d=I,i={id},q=2\x1b\\")
+}
+
+/// Free the art image (id 7). See [`free_id`].
 pub fn free() -> String {
-    format!("\x1b_Ga=d,d=I,i={ID},q=2\x1b\\")
+    free_id(ID)
 }
 
 #[cfg(test)]
@@ -85,6 +107,12 @@ mod tests {
     }
 
     #[test]
+    fn transmit_aurora_uses_id_8() {
+        let s = transmit_id(&dummy_image(), ID_AURORA);
+        assert!(s.starts_with("\x1b_Ga=t,f=100,i=8,q=2,m=0;"), "got: {:?}", &s[..60]);
+    }
+
+    #[test]
     fn place_format() {
         let r = Rect::new(2, 3, 10, 20);
         assert_eq!(
@@ -94,8 +122,19 @@ mod tests {
     }
 
     #[test]
+    fn place_aurora_uses_id_8() {
+        let r = Rect::new(1, 2, 3, 4);
+        assert_eq!(
+            place_id(r, ID_AURORA),
+            "\x1b7\x1b[3;2H\x1b_Ga=p,i=8,p=1,c=3,r=4,C=1,q=2\x1b\\\x1b8"
+        );
+    }
+
+    #[test]
     fn hide_and_free() {
         assert_eq!(hide(), "\x1b_Ga=d,d=i,i=7,q=2\x1b\\");
         assert_eq!(free(), "\x1b_Ga=d,d=I,i=7,q=2\x1b\\");
+        assert_eq!(hide_id(ID_AURORA), "\x1b_Ga=d,d=i,i=8,q=2\x1b\\");
+        assert_eq!(free_id(ID_AURORA), "\x1b_Ga=d,d=I,i=8,q=2\x1b\\");
     }
 }

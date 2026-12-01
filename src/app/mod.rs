@@ -253,6 +253,19 @@ pub struct App {
     /// Visualizer toggle: false = show artwork; true = aurora waves.
     /// Defaults to on while playing.
     pub show_visualizer: bool,
+    /// Visualizer style from config: "highres" | "aurora" | "waves".
+    /// Unknown values are normalized to "highres" at load time.
+    pub visualizer_style: String,
+    /// High-resolution aurora frame state (kitty backend only): the last
+    /// rendered image, the last-transmitted cache key, and the last rect.
+    pub aurora_image: Option<image::DynamicImage>,
+    pub aurora_sent_key: Option<String>,
+    pub aurora_placed: Option<ratatui::layout::Rect>,
+    pub aurora_want: Option<ratatui::layout::Rect>,
+    /// Last time the high-res aurora image was rendered (cadence gate).
+    pub aurora_last_render: Option<std::time::Instant>,
+    /// Set when the aurora image was re-rendered and needs a kitty re-transmit.
+    pub aurora_dirty: bool,
     /// Lyrics display mode (off → mini → full).
     pub lyrics_mode: LyricsMode,
     /// Output volume 0–100. Loaded from meta at startup, saved on change.
@@ -407,6 +420,13 @@ impl App {
             playlist_items: std::collections::HashMap::new(),
             apple_import_rx: None,
             show_visualizer: false,
+            visualizer_style: "highres".to_string(),
+            aurora_image: None,
+            aurora_sent_key: None,
+            aurora_placed: None,
+            aurora_want: None,
+            aurora_last_render: None,
+            aurora_dirty: false,
             lyrics_mode: LyricsMode::Off,
             list_height: 0,
             volume: 100,

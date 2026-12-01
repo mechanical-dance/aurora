@@ -130,13 +130,19 @@ impl App {
     /// `terminal.draw` in the interactive loop. No-op for Ratatui backend.
     pub fn flush_kitty(&mut self, out: &mut dyn std::io::Write) -> std::io::Result<()> {
         if self.art_backend != ArtBackend::KittyClassic { return Ok(()); }
-        // Overlay up: hide the image instead (it would flash behind the box).
+        // Overlay up: hide everything instead (it would flash behind the box).
         if self.fade_overlay.is_some() {
             self.kitty_want = None;
             if self.kitty_placed.is_some() {
                 write!(out, "{}", crate::kitty::hide())?;
                 self.kitty_placed = None;
             }
+            self.aurora_want = None;
+            if self.aurora_placed.is_some() {
+                write!(out, "{}", crate::kitty::hide_id(crate::kitty::ID_AURORA))?;
+                self.aurora_placed = None;
+            }
+            out.flush()?;
             return Ok(());
         }
         // Image gone (track cleared / art dropped)? Release the transmission.
@@ -145,12 +151,14 @@ impl App {
             self.kitty_sent_key = None;
             self.kitty_placed = None;
         }
-        if let Some(img) = self.art_image.as_ref() {
-            if self.kitty_sent_key.as_deref() != self.art_key.as_deref() {
-                write!(out, "{}", crate::kitty::free())?;
-                write!(out, "{}", crate::kitty::transmit(img))?;
-                self.kitty_sent_key = self.art_key.clone();
-                self.kitty_placed = None; // force re-place
+        if self.kitty_want.is_some() {
+            if let Some(img) = self.art_image.as_ref() {
+                if self.kitty_sent_key.as_deref() != self.art_key.as_deref() {
+                    write!(out, "{}", crate::kitty::free())?;
+                    write!(out, "{}", crate::kitty::transmit(img))?;
+                    self.kitty_sent_key = self.art_key.clone();
+                    self.kitty_placed = None; // force re-place
+                }
             }
         }
         if self.kitty_want != self.kitty_placed {
@@ -164,6 +172,45 @@ impl App {
             }
             self.kitty_placed = self.kitty_want;
         }
+
+        // ---- high-resolution aurora (image id 8) ----
+        if self.visualizer_style != "highres" {
+            // Style switched away: release the aurora image entirely.
+            if self.aurora_placed.is_some() || self.aurora_sent_key.is_some() {
+                write!(out, "{}", crate::kitty::free_id(crate::kitty::ID_AURORA))?;
+                self.aurora_placed = None;
+                self.aurora_sent_key = None;
+                self.aurora_image = None;
+                self.aurora_dirty = false;
+            }
+        } else {
+            // Aurora image gone (visualizer off / art dropped)? Release.
+            if self.aurora_image.is_none() && self.aurora_sent_key.is_some() {
+                write!(out, "{}", crate::kitty::free_id(crate::kitty::ID_AURORA))?;
+                self.aurora_sent_key = None;
+                self.aurora_placed = None;
+            }
+            // (Re)transmit when fresh.
+            if self.aurora_dirty {
+                if let Some(img) = self.aurora_image.as_ref() {
+                    write!(out, "{}", crate::kitty::free_id(crate::kitty::ID_AURORA))?;
+                    write!(out, "{}", crate::kitty::transmit_id(img, crate::kitty::ID_AURORA))?;
+                    self.aurora_sent_key = Some(format!("{}x{}", img.width(), img.height()));
+                    self.aurora_dirty = false;
+                }
+            }
+            if self.aurora_want != self.aurora_placed {
+                match self.aurora_want {
+                    Some(r) => write!(out, "{}", crate::kitty::place_id(r, crate::kitty::ID_AURORA))?,
+                    None => {
+                        if self.aurora_placed.is_some() {
+                            write!(out, "{}", crate::kitty::hide_id(crate::kitty::ID_AURORA))?;
+                        }
+                    }
+                }
+                self.aurora_placed = self.aurora_want;
+            }
+        }
         out.flush()?;
         Ok(())
     }
@@ -173,10 +220,15 @@ impl App {
         if self.art_backend != ArtBackend::KittyClassic { return Ok(()); }
         if self.kitty_sent_key.is_some() {
             write!(out, "{}", crate::kitty::free())?;
-            out.flush()?;
             self.kitty_sent_key = None;
             self.kitty_placed = None;
         }
+        if self.aurora_sent_key.is_some() || self.aurora_placed.is_some() {
+            write!(out, "{}", crate::kitty::free_id(crate::kitty::ID_AURORA))?;
+            self.aurora_sent_key = None;
+            self.aurora_placed = None;
+        }
+        out.flush()?;
         Ok(())
     }
 
@@ -186,6 +238,8 @@ impl App {
         // Zellij drops the image on resize — force re-transmit (not just
         // re-place) on the next flush_kitty.
         self.kitty_sent_key = None;
+        self.aurora_placed = None;
+        self.aurora_dirty = true;
         self.needs_draw = true;
     }
 

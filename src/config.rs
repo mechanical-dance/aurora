@@ -30,6 +30,9 @@ pub struct Config {
     pub art_protocol: String,
     /// Lock the UI after this many seconds without input (0 = off).
     pub auto_lock_secs: u64,
+    /// Visualizer style: "highres" | "aurora" | "waves".
+    /// Unknown values warn and fall back to "highres".
+    pub visualizer: String,
 }
 
 fn home() -> PathBuf {
@@ -49,6 +52,7 @@ impl Default for Config {
             telemetry_path: h.join(".local/share/aurora/telemetry.log"),
             art_protocol: "auto".to_string(),
             auto_lock_secs: 0,
+            visualizer: "highres".to_string(),
             keymap: action::default_keymap(),
             theme: crate::theme::Theme::default(),
             theme_overrides: PartialTheme::default(),
@@ -122,6 +126,7 @@ struct Partial {
     #[serde(default)] telemetry_path: Option<PathBuf>,
     #[serde(default)] art_protocol: Option<String>,
     #[serde(default)] auto_lock_secs: Option<u64>,
+    #[serde(default)] visualizer: Option<String>,
 }
 
 impl Partial {
@@ -141,6 +146,13 @@ impl Partial {
             }
         }
         if let Some(v) = self.auto_lock_secs { cfg.auto_lock_secs = v; }
+        if let Some(v) = self.visualizer {
+            if matches!(v.as_str(), "highres" | "aurora" | "waves") {
+                cfg.visualizer = v;
+            } else {
+                cfg.warnings.push(format!("unknown visualizer '{}' — using 'highres'", v));
+            }
+        }
     }
 }
 
@@ -156,6 +168,7 @@ struct PartialToml {
     #[serde(default)] telemetry_path: Option<PathBuf>,
     #[serde(default)] art_protocol: Option<String>,
     #[serde(default)] auto_lock_secs: Option<u64>,
+    #[serde(default)] visualizer: Option<String>,
     #[serde(default)] keys: Option<HashMap<String, Vec<String>>>,
     #[serde(default)] theme: Option<PartialTheme>,
 }
@@ -224,6 +237,13 @@ impl PartialToml {
         }
 
         if let Some(v) = self.auto_lock_secs { cfg.auto_lock_secs = v; }
+        if let Some(v) = self.visualizer {
+            if matches!(v.as_str(), "highres" | "aurora" | "waves") {
+                cfg.visualizer = v;
+            } else {
+                cfg.warnings.push(format!("unknown visualizer '{}' — using 'highres'", v));
+            }
+        }
 
         if let Some(t) = self.theme {
             apply_theme(cfg, &t);
@@ -471,6 +491,39 @@ mod art_protocol_tests {
         over.apply(&mut cfg).unwrap();
         assert_eq!(cfg.art_protocol, "auto");
         assert!(cfg.warnings.iter().any(|w| w.contains("unknown art_protocol")));
+    }
+}
+
+#[cfg(test)]
+mod visualizer_tests {
+    use super::*;
+
+    #[test]
+    fn visualizer_known_values_accepted() {
+        for v in ["highres", "aurora", "waves"] {
+            let toml_str = format!("visualizer = \"{}\"\n", v);
+            let over: PartialToml = toml::from_str(&toml_str).unwrap();
+            let mut cfg = Config::default();
+            over.apply(&mut cfg).unwrap();
+            assert_eq!(cfg.visualizer, v, "expected {v}");
+            assert!(cfg.warnings.is_empty(), "{:?}", cfg.warnings);
+        }
+    }
+
+    #[test]
+    fn visualizer_unknown_warns_and_falls_back_to_highres() {
+        let toml_str = "visualizer = \"bogus\"\n";
+        let over: PartialToml = toml::from_str(toml_str).unwrap();
+        let mut cfg = Config::default();
+        over.apply(&mut cfg).unwrap();
+        assert_eq!(cfg.visualizer, "highres");
+        assert!(cfg.warnings.iter().any(|w| w.contains("unknown visualizer")));
+    }
+
+    #[test]
+    fn visualizer_default_is_highres() {
+        let cfg = Config::default();
+        assert_eq!(cfg.visualizer, "highres");
     }
 }
 

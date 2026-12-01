@@ -118,6 +118,7 @@ fn print_config(cfg: &Config) {
     println!("log_path = \"{}\"", cfg.log_path.display());
     println!("telemetry_path = \"{}\"", cfg.telemetry_path.display());
     println!("art_protocol = \"{}\"", cfg.art_protocol);
+    println!("visualizer = \"{}\"", cfg.visualizer);
     println!();
     println!("[keys]");
     for (name, keys) in by_action {
@@ -283,6 +284,7 @@ fn run_shot(cfg: &Config) -> Result<()> {
     app.theme_name = theme_name;
     app.theme_overrides = cfg.theme_overrides.clone();
     app.auto_lock_secs = cfg.auto_lock_secs;
+    app.visualizer_style = cfg.visualizer.clone();
     let pick = app.items.iter().find(|it| it.art_path.is_some()).cloned()
         .or_else(|| app.items.first().cloned());
     if let Some(item) = pick {
@@ -584,6 +586,7 @@ fn main() -> Result<()> {
         let mut app = App::new(db, items, cfg.db_path.clone());
         app.art_cache_dir = cfg.art_cache_dir.clone();
         app.picker = picker;
+        app.visualizer_style = cfg.visualizer.clone();
         // Simulate selection so the art pipeline has something to render
         app.ensure_art();
         app.poll_messages();
@@ -622,6 +625,7 @@ fn main() -> Result<()> {
     app.theme_name = theme_name;
     app.theme_overrides = cfg.theme_overrides.clone();
     app.auto_lock_secs = cfg.auto_lock_secs;
+    app.visualizer_style = cfg.visualizer.clone();
     if !cfg.warnings.is_empty() {
         app.status = format!("config warnings: {}", cfg.warnings.join("; "));
     }

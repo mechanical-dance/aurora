@@ -1,7 +1,7 @@
-//! Visualizer: aurora curtains in the art pane — vertical bands of green
-//! light that sway slowly, fading to violet at the top, over a dark navy sky
-//! with twinkling stars. The curtains are bright green at the bottom (the
-//! classic aurora colour) and cool violet at the top. Frozen and dim
+//! Visualizer: aurora curtains in the art pane — vertical bands of swaying
+//! light over a dark navy sky with twinkling stars. The curtains are violet
+//! at the top, teal through the middle and bright green at the bottom, with
+//! magenta streaks drifting slowly across the width. Frozen and dim
 //! while paused.
 use super::*;
 
@@ -11,8 +11,12 @@ const SKY: (u8, u8, u8) = (7, 11, 26);
 const GREEN: (u8, u8, u8) = (74, 236, 138);
 /// Cool violet at the top of a curtain.
 const VIOLET: (u8, u8, u8) = (152, 92, 224);
+/// Teal-cyan through the middle band of a curtain.
+const CYAN: (u8, u8, u8) = (70, 214, 200);
+/// Magenta streaks drifting slowly across the width.
+const MAGENTA: (u8, u8, u8) = (226, 96, 240);
 /// Extra bright core mixed into the middle of a curtain.
-const CORE: (u8, u8, u8) = (120, 255, 170);
+const CORE: (u8, u8, u8) = (170, 255, 200);
 
 fn mix_rgb(a: (u8, u8, u8), b: (u8, u8, u8), t: f64) -> (u8, u8, u8) {
     let t = t.clamp(0.0, 1.0);
@@ -73,10 +77,20 @@ pub(super) fn star_color(x: usize, y: usize, t: f64) -> Option<(u8, u8, u8)> {
 }
 
 impl App {
-    /// Aurora curtains in the art pane: four layered vertical bands of green
-    /// light fading to violet at the top, over a dark navy sky with twinkling
-    /// stars. Frozen and dim while paused.
+    /// Visualizer dispatch on `visualizer_style`: the original ribbon
+    /// visualizer ("waves", pre-rework) or the aurora curtains ("aurora",
+    /// the current default). "highres" is handled by the kitty graphics
+    /// path in draw.rs, not here.
     pub(super) fn draw_visualizer(&self, f: &mut Frame, area: Rect, playing: bool) {
+        match self.visualizer_style.as_str() {
+            "waves" => self.draw_waves(f, area, playing),
+            _ => self.draw_aurora(f, area, playing),
+        }
+    }
+
+    /// Aurora curtains in the art pane: four layered vertical bands over a
+    /// dark navy sky with twinkling stars. Frozen and dim while paused.
+    fn draw_aurora(&self, f: &mut Frame, area: Rect, playing: bool) {
         let cols = area.width as usize;
         let rows = area.height as usize;
         if cols == 0 || rows == 0 { return; }
@@ -127,18 +141,270 @@ impl App {
         let inner_widget = Paragraph::new(lines);
         f.render_widget(inner_widget, inner);
     }
+
+
+    /// The original ribbon visualizer (pre-rework): three sweeping bands of
+    /// theme-gradient light with faint twinkling stars. Frozen and dim
+    /// while paused.
+    fn draw_waves(&self, f: &mut Frame, area: Rect, playing: bool) {
+        let cols = area.width as usize;
+        let rows = area.height as usize;
+        if cols == 0 || rows == 0 { return; }
+
+        let t = if playing {
+            self.anim_start.elapsed().as_secs_f64() * 1.4
+        } else {
+            1.8 // frozen phase
+        };
+        let dim: f64 = if playing { 1.0 } else { 0.45 };
+
+        let bg_opt = self.theme.visualizer_bg;
+        let inner = area;
+        f.render_widget(ratatui::widgets::Clear, inner);
+
+        let prows = rows * 2;
+        let stars: HashSet<(usize, usize)> = {
+            let mut v = HashSet::new();
+            let n = (cols * prows / 12).max(1);
+            for i in 0..n as u64 {
+                let seed = i.wrapping_mul(2_654_435_761).wrapping_add(123_456_789);
+                let xx = (seed % cols as u64) as usize;
+                let yy = ((seed / 7) % prows as u64) as usize;
+                v.insert((xx, yy));
+            }
+            v
+        };
+
+        let rgb = |c: (u8, u8, u8)| Color::Rgb(c.0, c.1, c.2);
+        let bg = bg_opt.map(|(r, g, b)| Color::Rgb(r, g, b));
+
+        let mut lines: Vec<Line> = Vec::new();
+        for y in 0..rows {
+            let mut spans: Vec<Span> = Vec::with_capacity(cols);
+            for x in 0..cols {
+                let top = aurora_pixel(x, 2 * y, prows, t, dim, stars.contains(&(x, 2 * y)), &self.theme);
+                let bottom = aurora_pixel(x, 2 * y + 1, prows, t, dim, stars.contains(&(x, 2 * y + 1)), &self.theme);
+                let span = match (top, bottom) {
+                    (None, None) => match bg {
+                        Some(g) => Span::styled(" ", Style::default().bg(g)),
+                        None => Span::raw(" "),
+                    },
+                    (Some(a), None) => match bg {
+                        Some(g) => Span::styled("▀", Style::default().fg(rgb(a)).bg(g)),
+                        None => Span::styled("▀", Style::default().fg(rgb(a))),
+                    },
+                    (None, Some(b)) => match bg {
+                        Some(g) => Span::styled("▄", Style::default().fg(rgb(b)).bg(g)),
+                        None => Span::styled("▄", Style::default().fg(rgb(b))),
+                    },
+                    (Some(a), Some(b)) => Span::styled("▀", Style::default().fg(rgb(a)).bg(rgb(b))),
+                };
+                spans.push(span);
+            }
+            lines.push(Line::from(spans));
+        }
+        let inner_widget = Paragraph::new(lines);
+        f.render_widget(inner_widget, inner);
+    }
+
+    /// One-row aurora ribbon (spans) drawn into the title-bar pad region.
+    /// Always visible, regardless of the visualizer style or art backend.
+    /// Each cell shows 2 half-block pixels; caller renders the spans in a
+    /// single line across `cols` columns.
+    pub(super) fn aurora_ribbon_spans(&self, cols: usize) -> Vec<Span<'static>> {
+        if cols == 0 { return Vec::new(); }
+        let is_playing = self.current.as_ref().map(|c| !c.paused).unwrap_or(false);
+        let t = if is_playing {
+            self.anim_start.elapsed().as_secs_f64() * 1.4
+        } else {
+            1.8
+        };
+        let dim = if is_playing { 1.0 } else { 0.45 };
+        let grid = aurora_grid(cols, 2, t);
+        let bg = self.theme.visualizer_bg;
+        let rgb = |c: (u8, u8, u8)| Color::Rgb(c.0, c.1, c.2);
+        let bg_c = bg.map(|(r, g, b)| Color::Rgb(r, g, b));
+        let mut spans: Vec<Span<'static>> = Vec::with_capacity(cols);
+        for x in 0..cols {
+            let top = pixel_color(grid[x] as f64, 0, 2, x, t, dim);
+            let bottom = pixel_color(grid[cols + x] as f64, 1, 2, x, t, dim);
+            let span = match (top, bottom) {
+                (None, None) => match bg_c {
+                    Some(g) => Span::styled(" ", Style::default().bg(g)),
+                    None => Span::raw(" "),
+                },
+                (Some(a), None) => match bg_c {
+                    Some(g) => Span::styled("▀", Style::default().fg(rgb(a)).bg(g)),
+                    None => Span::styled("▀", Style::default().fg(rgb(a))),
+                },
+                (None, Some(b)) => match bg_c {
+                    Some(g) => Span::styled("▄", Style::default().fg(rgb(b)).bg(g)),
+                    None => Span::styled("▄", Style::default().fg(rgb(b))),
+                },
+                (Some(a), Some(b)) => Span::styled("▀", Style::default().fg(rgb(a)).bg(rgb(b))),
+            };
+            spans.push(span);
+        }
+        spans
+    }
+
+    /// High-resolution aurora: render a real-pixel image of the aurora into
+    /// the art pane (kitty graphics backend only). Sets `aurora_image` /
+    /// `aurora_want` / `aurora_dirty`; flush_kitty transmits it.
+    ///
+    /// Re-renders at most every 90 ms while playing (the animation should
+    /// track the heartbeat throttle), or immediately on size change.
+    pub(super) fn draw_highres_visualizer(&mut self, f: &mut Frame, area: Rect, playing: bool) {
+        f.render_widget(ratatui::widgets::Clear, area);
+        let (cw, ch) = self.picker.font_size();
+        let pw = (area.width as usize).saturating_mul(cw.max(1) as usize).max(1);
+        let ph = (area.height as usize).saturating_mul(ch.max(1) as usize).max(1);
+        let t = if playing {
+            self.anim_start.elapsed().as_secs_f64() * 1.4
+        } else {
+            1.8
+        };
+        let size_key = format!("{pw}x{ph}");
+        let size_changed = self.aurora_sent_key.as_deref() != Some(size_key.as_str());
+        let cadence_due = self.aurora_last_render
+            .map(|ts| ts.elapsed() >= std::time::Duration::from_millis(90))
+            .unwrap_or(true);
+        if size_changed || (playing && cadence_due) {
+            self.aurora_image = Some(render_aurora_image(pw, ph, t));
+            self.aurora_last_render = Some(std::time::Instant::now());
+            self.aurora_dirty = true;
+        }
+        self.aurora_want = Some(area);
+    }
 }
 
-/// Color for one half-block pixel. Curtains: coloured haze of green toward
-/// the bottom, violet toward the top, mixed with the sky. Elsewhere: a star
-/// if one lives here. None = dark empty sky (the bg fills it).
+/// Aurora color at column x, half-row py; None = empty sky. (Waves style.)
+fn aurora_pixel(x: usize, py: usize, prows: usize, t: f64, dim: f64, star: bool, theme: &crate::theme::Theme) -> Option<(u8, u8, u8)> {
+    // aurora ribbons: 3 bands
+    let mut intensity = 0.0f64;
+    for band in 0..3i32 {
+        let phase = t * (0.5 + band as f64 * 0.33) + band as f64 * 1.7;
+        let amp = prows as f64 * (0.18 + band as f64 * 0.12);
+        let freq = 0.16 + band as f64 * 0.05;
+        let center = prows as f64 / 2.0 + (band as f64 - 1.0) * 4.0;
+        let wave = center - amp * (x as f64 * freq + phase).sin();
+        let d = (py as f64 - wave).abs();
+        let sigma = (1.6 + band as f64 * 0.8) * 2.0;
+        intensity += (-(d * d) / (2.0 * sigma * sigma)).exp();
+    }
+    if intensity > 0.08 {
+        // Colour by pixel row height: rows at the bottom run low → mid →
+        // high up the pane.
+        let row_ratio = py as f32 / prows.max(1) as f32;
+        let grad = crate::theme::gradient(theme, row_ratio);
+        let (gr, gg, gb) = match grad {
+            ratatui::style::Color::Rgb(r, g, b) => (r, g, b),
+            _ => (0, 0, 0),
+        };
+        let norm = (intensity.min(1.4) / 1.4) * dim;
+        let cr = (gr as f64 * norm * 1.4).min(255.0) as u8;
+        let cg = (gg as f64 * norm * 1.4).min(255.0) as u8;
+        let cb = (gb as f64 * norm * 1.4).min(255.0) as u8;
+        return Some((cr, cg, cb));
+    }
+    if star {
+        let tw = (t * 0.7 + x as f64 * 0.3 + py as f64 * 0.075).sin().abs();
+        let bright = (35.0 + tw * 75.0) * dim;
+        let r = bright.min(255.0) as u8;
+        let g = (bright * 1.1).min(255.0) as u8;
+        let b = (bright * 1.4).min(255.0) as u8;
+        return Some((r, g, b));
+    }
+    None
+}
+
+/// Render the aurora at pixel resolution (the "highres" style, shown via
+/// kitty graphics). Pure function of (width, height, t).
+///
+/// Same curtain math as `aurora_grid`, scaled to pixels: four gaussian
+/// bands drifting in x, a height gradient strongest at the bottom,
+/// magenta streaks drifting across width, core glow, and ~3% twinkle stars.
+pub(super) fn render_aurora_image(w: usize, h: usize, t: f64) -> image::DynamicImage {
+    let mut img = image::RgbaImage::new(w.max(1) as u32, h.max(1) as u32);
+    if w == 0 || h == 0 { return image::DynamicImage::ImageRgba8(img); }
+    for y in 0..h {
+        let frac = (y as f64 + 0.5) / h as f64;
+        let height_fade = frac.powf(1.35);
+        for x in 0..w {
+            let mut intensity = 0.0f64;
+            for layer in 0..4i32 {
+                let li = layer as f64;
+                let speed = 0.13 + li * 0.09;
+                let drift = (t * speed * 0.6 + li * 1.9).sin() * w as f64 * 0.14;
+                let wobble = (y as f64 * 0.012 + t * 0.45 + li * 2.0).sin() * w as f64 * 0.045;
+                let center = w as f64 * (0.18 + li * 0.21) + drift + wobble;
+                let d = x as f64 - center;
+                // Sigma scales with image size so curtains look the same at
+                // any resolution (half-block grid used cols*0.045+1.6).
+                let sigma = w as f64 * (0.045 + li * 0.012) + 1.6 * (w as f64 / 50.0);
+                intensity += (-(d * d) / (2.0 * sigma * sigma)).exp();
+            }
+            let ray = (x as f64 * 0.05 + t * 0.7).sin() * 0.5 + 0.5;
+            intensity *= 0.72 + 0.28 * ray;
+            let v = (intensity * height_fade).clamp(0.0, 1.0);
+            let col = if v > 0.05 {
+                let h_ratio = y as f64 / h.max(1) as f64;
+                // violet -> teal -> green base by height
+                let base = if h_ratio < 0.5 {
+                    mix_rgb(VIOLET, CYAN, h_ratio * 2.0)
+                } else {
+                    mix_rgb(CYAN, GREEN, (h_ratio - 0.5) * 2.0)
+                };
+                let wave = (x as f64 * 0.012 + t * 0.22).sin().abs();
+                let mut c = mix_rgb(base, MAGENTA, wave * 0.30 * (1.0 - h_ratio * 0.6));
+                c = mix_rgb(c, CORE, v.min(1.0) * 0.40);
+                mix_rgb(SKY, c, v.min(1.0))
+            } else {
+                star_pixel(x, y, t).unwrap_or(SKY)
+            };
+            img.put_pixel(x as u32, y as u32, image::Rgba([col.0, col.1, col.2, 255]));
+        }
+    }
+    image::DynamicImage::ImageRgba8(img)
+}
+
+/// Star color at pixel (x, y); None = not a star location. Same twinkle as
+/// the half-block style, computed at pixel scale.
+fn star_pixel(x: usize, y: usize, t: f64) -> Option<(u8, u8, u8)> {
+    let bx = x / 3;
+    let by = y / 3;
+    let hash = (bx as u64).wrapping_mul(1_103_515_245)
+        .wrapping_add((by as u64).wrapping_mul(2_364_713_761));
+    if !hash.is_multiple_of(32) {
+        return None;
+    }
+    let tw = (t * 0.7 + x as f64 * 0.3 + y as f64 * 0.075).sin().abs();
+    let bright = 35.0 + tw * 75.0;
+    let r = bright.min(255.0) as u8;
+    let g = (bright * 1.1).min(255.0) as u8;
+    let b = (bright * 1.4).min(255.0) as u8;
+    Some((r, g, b))
+}
+
+// Color for one half-block pixel. Curtains: violet up top, teal through the
+/// middle, green at the bottom, with magenta streaks drifting across the
+/// width, mixed with the sky. Elsewhere: a star if one lives here.
+/// None = dark empty sky (the bg fills it).
 fn pixel_color(v: f64, py: usize, prows: usize, x: usize, t: f64, dim: f64) -> Option<(u8, u8, u8)> {
     let v = v * dim;
     if v > 0.06 {
-        let h_from_bottom = py as f64 / prows.max(1) as f64; // 0 at top, 1 at bottom
-        let col = mix_rgb(VIOLET, GREEN, h_from_bottom.powf(0.85));
+        let h = py as f64 / prows.max(1) as f64; // 0 at top, 1 at bottom
+        // Base gradient: violet -> teal -> green, bright at the bottom.
+        let base = if h < 0.5 {
+            mix_rgb(VIOLET, CYAN, h * 2.0)
+        } else {
+            mix_rgb(CYAN, GREEN, (h - 0.5) * 2.0)
+        };
+        // Magenta wave slowly drifting across the width (stronger near the top).
+        let wave = (x as f64 * 0.09 + t * 0.22).sin().abs();
+        let col = mix_rgb(base, MAGENTA, wave * 0.30 * (1.0 - h * 0.6));
         // Core of the curtain gets brighter and whiter.
-        let col = mix_rgb(col, CORE, v.min(1.0) * 0.45);
+        let col = mix_rgb(col, CORE, v.min(1.0) * 0.40);
         return Some(mix_rgb(SKY, col, v.min(1.0)));
     }
     star_color(x, py, t)
@@ -206,6 +472,42 @@ mod tests {
         }
         let rate = stars as f64 / total as f64;
         assert!(rate > 0.01 && rate < 0.08, "expected ~3% stars, got {rate} ({stars}/{total})");
+    }
+
+    #[test]
+    fn render_aurora_image_shape_and_pixels() {
+        use image::GenericImageView;
+        let img = render_aurora_image(48, 24, 1.0);
+        assert_eq!((img.width(), img.height()), (48, 24));
+        // aurora content somewhere in the lower half (not pure sky)
+        let mut bright = 0u32;
+        for y in 16..24 {
+            for x in 0..48 {
+                let px = img.get_pixel(x, y);
+                if px.0[1] > 60 { bright += 1; }
+            }
+        }
+        assert!(bright > 0, "expected green-ish curtain pixels in the lower half");
+    }
+
+    #[test]
+    fn render_aurora_image_differs_between_times() {
+        let a = render_aurora_image(32, 16, 0.0);
+        let b = render_aurora_image(32, 16, 3.0);
+        assert_ne!(a.as_bytes(), b.as_bytes());
+    }
+
+    #[test]
+    fn render_aurora_image_empty_size_ok() {
+        let img = render_aurora_image(0, 0, 0.0);
+        assert_eq!((img.width(), img.height()), (1, 1));
+    }
+
+    #[test]
+    fn star_pixel_is_deterministic() {
+        let a = star_pixel(9, 9, 1.2);
+        let b = star_pixel(9, 9, 1.2);
+        assert_eq!(a, b);
     }
 
     #[test]

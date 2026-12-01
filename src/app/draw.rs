@@ -225,7 +225,11 @@ impl App {
             if i > 0 { spans.push(Span::raw("   ".to_string())); }
             spans.push(Span::styled(t.to_string(), *style));
         }
-        if !kept.is_empty() && pad + status_w as usize > 0 {
+        let ribbon_width = pad.saturating_sub(1);
+        if ribbon_width >= 6 {
+            // A bit of aurora in the title bar: ribbon in the pad region.
+            for s in self.aurora_ribbon_spans(ribbon_width) { spans.push(s); }
+        } else if !kept.is_empty() && pad + status_w as usize > 0 {
             spans.push(Span::raw(" ".repeat(pad)));
         }
         spans.push(Span::styled(status_seg, status_style));
@@ -561,11 +565,18 @@ impl App {
         let is_playing = self.current.as_ref().map(|c| !c.paused).unwrap_or(false);
         let show_vis = self.show_visualizer
             && self.current.is_some();
+        let is_highres = self.visualizer_style == "highres"
+            && self.art_backend == ArtBackend::KittyClassic;
 
-        if show_vis {
+        if show_vis && is_highres {
+            self.draw_highres_visualizer(f, art_area, is_playing);
+            self.kitty_want = None;
+        } else if show_vis {
             self.draw_visualizer(f, art_area, is_playing);
             self.kitty_want = None;
+            self.aurora_want = None;
         } else {
+            self.aurora_want = None;
             self.ensure_art();
             if self.art_backend == ArtBackend::KittyClassic {
                 f.render_widget(ratatui::widgets::Clear, art_area);

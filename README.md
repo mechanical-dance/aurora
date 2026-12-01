@@ -49,10 +49,17 @@ Helper flags:
 | Shift+Enter / o | song menu (go to, queue, playlists, lyrics, track info) |
 | : | command palette (all actions) |
 | : set-apple-token | store the Apple lyrics token (palette only) |
-| : theme <name> | apply a theme (preset or user file: `nord`, `gruvbox-dark`, `tokyo-night`, `matcha-dark-sea`, or a name in `~/.config/aurora/themes/<name>.toml`) |
+| : theme <name> | apply a theme (preset or user file: `default`, `nord`, `gruvbox-dark`, `tokyo-night`, `matcha-dark-sea`, or a name in `~/.config/aurora/themes/<name>.toml`) |
 | w | save queue as a playlist |
 | 1 / 2 / 3 | collapse / expand sidebar / library / now playing |
 | Q or Ctrl-C | quit |
+
+The `visualizer` option in config has three styles: `"highres"` (default) —
+the aurora rendered as a real-pixel image via kitty graphics (falls back to
+the half-block aurora in tmux/halfblocks terminals); `"aurora"` — the
+half-block aurora curtains in the art pane; `"waves"` — the original
+pre-rework ribbon visualizer. A thin aurora ribbon is always drawn under the
+title bar regardless of style or backend.
 
 Media keys — next/previous are handled for local playback (mpv IPC) and
 Apple Music (via Music.app's `aurora queue` mirror). Previous restarts the
@@ -71,6 +78,9 @@ All bindings are configurable in `~/.config/aurora/config.toml` under
 local_dirs = ["~/Music"]        # local scan dirs
 exclude_dirs = ["~/Music/Samples"]  # excluded sub-dirs (any "Samples" segment is skipped too)
 index_apple_music = true        # scan Apple Music too
+
+visualizer = "highres"         # "highres" (kitty graphics) | "aurora" (half-blocks) | "waves" (original ribbons)
+art_protocol = "auto"          # "auto" | "kitty-classic" | "halfblocks" | "ratatui"
 
 [keys]                          # override any binding; see `aurora --print-config`
 "q" = ["q"]                     # keep / change keys
@@ -116,9 +126,15 @@ Regenerate snapshot goldens after an intended UI change: `AURORA_BLESS=1 cargo t
   + quantized palette (8 levels/channel) + full-block `█` cells (NOT a
   half-block renderer). Rendering happens on a background thread; the
   last-good grid stays on screen until the new one lands. The visualizer —
-  animated aurora ribbons + twinkling stars in the art pane — is drawn
+  animated aurora curtains + twinkling stars in the art pane — is drawn
   directly with ratatui cells (no image pipeline) while audio plays; `v`
-  toggles to the artwork.
+  toggles to the artwork. It has three styles (`visualizer` in config, default
+  `"highres"`): `"highres"` renders a real-pixel RGBA image of the aurora and
+  shows it through the kitty graphics pipeline (its own image id, id 8 — the
+  art pane uses id 7); `"aurora"` is the current half-block aurora curtains
+  in the art pane; `"waves"` is the original pre-rework ribbon visualizer.
+  Either way, a thin aurora ribbon is drawn in the title bar at all times;
+  while paused or idle it freezes and dims (like the art-pane aurora).
 - **Data layer** (`src/db.rs`) — SQLite (bundled, no external dependency) with
   the spec schema: `media_items` / `playlists` / `playlist_items`.
 - **TUI** (`src/app/`) — ratatui/crossterm, three-pane layout: library list,

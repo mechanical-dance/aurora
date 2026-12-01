@@ -226,6 +226,40 @@ fn fade_overlay_renders_over_the_list() {
 }
 
 #[test]
+fn highres_visualizer_transmits_aurora_image() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.visualizer_style = "highres".to_string();
+    app.art_backend = ArtBackend::KittyClassic;
+    app.show_visualizer = true;
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: false, resume_from: None });
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    terminal.draw(|f| app.draw(f, "")).unwrap();
+    assert!(app.aurora_image.is_some(), "highres draw should render the aurora image");
+    assert!(app.aurora_want.is_some(), "art pane should want the aurora image");
+    assert_eq!(app.kitty_want, None, "art kitty image stays untouched while the aurora shows");
+    let mut out = Vec::new();
+    app.flush_kitty(&mut out).unwrap();
+    let s = String::from_utf8(out).unwrap();
+    assert!(s.contains("i=8"), "kitty transmission should target image id 8: {:?}", &s[..s.len().min(120)]);
+    assert!(!s.contains("i=7"), "art image (id 7) must not be transmitted in the aurora pane");
+}
+
+#[test]
+fn highres_visualizer_falls_back_to_half_block_when_not_kitty() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.visualizer_style = "highres".to_string();
+    // keep default Ratatui backend (tmux/halfblocks) — the half-block aurora shows instead
+    app.show_visualizer = true;
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: false, resume_from: None });
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    terminal.draw(|f| app.draw(f, "")).unwrap();
+    assert!(app.aurora_image.is_none(), "no highres image when backend is not kitty");
+    assert_eq!(app.aurora_want, None, "no aurora placement when backend is not kitty");
+}
+
+#[test]
 fn snap_visualizer_half_blocks() {
     let app = snap_app(items());
     let mut term = Terminal::new(TestBackend::new(30, 12)).unwrap();
@@ -610,6 +644,7 @@ fn palette_theme_lists_at_least_five_names() {
     let s = render(&mut app, 100, 30);
     assert!(s.contains("nord"), "palette should list nord:\n{s}");
     assert!(s.contains("matcha-dark-sea"), "palette should list matcha-dark-sea:\n{s}");
+    assert!(s.contains("default"), "palette should list the default theme:\n{s}");
 }
 
 // --- Y1b / Y2: lyrics modes ---
