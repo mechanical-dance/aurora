@@ -138,7 +138,10 @@ impl App {
     pub(super) fn draw_fade_overlay(&mut self, f: &mut Frame, area: Rect) {
         const STEP_SECS: f32 = 0.1;
         const SCALES: [f32; 4] = [1.0, 0.66, 0.4, 0.2];
-        if !self.fade_overlay_active() { return; }
+        if !self.fade_overlay_active() {
+            self.fade_overlay_rect = None;
+            return;
+        }
         self.needs_draw = true;
         let secs = self.fade_overlay.as_ref().unwrap().secs;
         let fade_secs = if secs >= 2.0 { 1.0 } else { 0.3 };
@@ -159,6 +162,7 @@ impl App {
             w,
             3,
         );
+        self.fade_overlay_rect = Some(box_area);
         f.render_widget(ratatui::widgets::Clear, box_area);
         let block = Block::default()
             .borders(Borders::ALL)

@@ -201,6 +201,8 @@ pub struct App {
     pub kitty_sent_key: Option<String>,
     pub kitty_placed: Option<ratatui::layout::Rect>,
     pub kitty_want: Option<ratatui::layout::Rect>,
+    /// When the art was last placed (for the 1 s periodic re-place safety net).
+    pub kitty_last_place: Option<std::time::Instant>,
     /// Cached lyrics for the current track (None while loading or if absent).
     pub lyrics: Option<Lyrics>,
     /// Per-item-id lyrics cache (None = no lyrics).
@@ -263,6 +265,8 @@ pub struct App {
     pub aurora_sent_key: Option<String>,
     pub aurora_placed: Option<ratatui::layout::Rect>,
     pub aurora_want: Option<ratatui::layout::Rect>,
+    /// When the aurora image was last placed (periodic re-place safety net).
+    pub aurora_last_place: Option<std::time::Instant>,
     /// Last time the high-res aurora image was rendered (cadence gate).
     pub aurora_last_render: Option<std::time::Instant>,
     /// Playing state at the last render — flipping it forces a re-render
@@ -334,6 +338,10 @@ pub struct App {
     /// feedback. Drawn last, over everything (including the Kitty image).
     /// None when the overlay has faded out.
     pub fade_overlay: Option<FadeOverlay>,
+    /// Rect the fade overlay box was drawn at (stored by draw_fade_overlay);
+    /// used by flush_kitty to decide whether to hide the art behind it.
+    /// None when no overlay is drawn this frame.
+    pub fade_overlay_rect: Option<ratatui::layout::Rect>,
 }
 
 /// A small fading message box (volume, mute, token feedback).
@@ -401,6 +409,7 @@ impl App {
             kitty_sent_key: None,
             kitty_placed: None,
             kitty_want: None,
+            kitty_last_place: None,
             lyrics: None,
             lyrics_cache: std::collections::HashMap::new(),
             lyrics_scroll: 0,
@@ -431,6 +440,7 @@ impl App {
             aurora_sent_key: None,
             aurora_placed: None,
             aurora_want: None,
+            aurora_last_place: None,
             aurora_last_render: None,
             aurora_last_playing: None,
             aurora_dirty: false,
@@ -462,6 +472,7 @@ impl App {
             marquee_key: None,
             has_apple_token: false,
             fade_overlay: None,
+            fade_overlay_rect: None,
         };
         // Load persisted volume (default 100). Mute is not persisted —
         // it starts off each launch.

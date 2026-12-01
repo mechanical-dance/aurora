@@ -530,7 +530,10 @@ fn art_hidden_while_fade_overlay_is_up() {
     let item = local_item("song", 100);
     let mut app = test_app(db, path, item);
     app.art_backend = ArtBackend::KittyClassic;
-    app.kitty_placed = Some(Rect::new(1, 1, 10, 10));
+    // Overlay box (stored by draw_fade_overlay) covering the art rect.
+    app.kitty_want = Some(Rect::new(12, 10, 40, 20));
+    app.kitty_placed = Some(Rect::new(12, 10, 40, 20));
+    app.fade_overlay_rect = Some(Rect::new(0, 6, 100, 13));
     app.show_fade("vol 50".to_string());
     let mut out = Vec::new();
     app.flush_kitty(&mut out).unwrap();
@@ -538,6 +541,25 @@ fn art_hidden_while_fade_overlay_is_up() {
     assert!(text.contains("\x1b_Ga=d,d=i"), "overlay up should emit the kitty hide escape:\n{text:?}");
     assert!(!text.contains("\x1b_Ga=p"), "overlay up must not re-place the image:\n{text:?}");
     assert!(app.kitty_placed.is_none(), "placed image is dropped while the overlay is up");
+}
+
+#[test]
+fn art_kept_placed_when_overlay_box_misses_it() {
+    use crate::app::ArtBackend;
+    let (db, path) = test_db();
+    let item = local_item("song", 100);
+    let mut app = test_app(db, path, item);
+    app.art_backend = ArtBackend::KittyClassic;
+    // Overlay box in a corner that does not intersect the art rect.
+    app.kitty_want = Some(Rect::new(40, 12, 40, 16));
+    app.kitty_placed = Some(Rect::new(40, 12, 40, 16));
+    app.fade_overlay_rect = Some(Rect::new(0, 0, 20, 3));
+    app.show_fade("lyrics unavailable".to_string());
+    let mut out = Vec::new();
+    app.flush_kitty(&mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert!(!text.contains("\x1b_Ga=d,d=i"), "overlay box missing the art must not hide it:\n{text:?}");
+    assert!(app.kitty_placed.is_some(), "placed art stays placed when the overlay misses it");
 }
 
 #[test]

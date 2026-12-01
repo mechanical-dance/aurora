@@ -130,25 +130,43 @@ impl App {
     /// `terminal.draw` in the interactive loop. No-op for Ratatui backend.
     pub fn flush_kitty(&mut self, out: &mut dyn std::io::Write) -> std::io::Result<()> {
         if self.art_backend != ArtBackend::KittyClassic { return Ok(()); }
-        // Overlay up: hide everything instead (it would flash behind the box).
-        if self.fade_overlay.is_some() {
-            self.kitty_want = None;
-            if self.kitty_placed.is_some() {
-                write!(out, "{}", crate::kitty::hide())?;
-                self.kitty_placed = None;
+        // Overlay up: hide everything only when the overlay box actually
+        // intersects the art (it would flash behind the box). The box rect is
+        // stored by draw_fade_overlay; when unknown, keep the art placed.
+        if let Some(box_area) = self.fade_overlay_rect {
+            let intersects = self.kitty_want.map(|r| r.intersects(box_area)).unwrap_or(false)
+                || self.aurora_want.map(|r| r.intersects(box_area)).unwrap_or(false);
+            if intersects {
+                self.kitty_want = None;
+                if self.kitty_placed.is_some() {
+                    write!(out, "{}", crate::kitty::hide())?;
+                    self.kitty_placed = None;
+                }
+                self.aurora_want = None;
+                if self.aurora_placed.is_some() {
+                    write!(out, "{}", crate::kitty::hide_id(crate::kitty::ID_AURORA))?;
+                    self.aurora_placed = None;
+                }
+                self.aurora_last_place = None;
+                out.flush()?;
+                return Ok(());
             }
-            self.aurora_want = None;
-            if self.aurora_placed.is_some() {
-                write!(out, "{}", crate::kitty::hide_id(crate::kitty::ID_AURORA))?;
-                self.aurora_placed = None;
-            }
-            out.flush()?;
-            return Ok(());
         }
-        // Track change / full redraw: terminals can silently drop the image
-        // without firing a resize (e.g. Zellij) — re-place every frame.
-        self.kitty_placed = None;
-        self.aurora_placed = None;
+        // Periodic re-place safety net: Ghostty/Zellij are known to drop the
+        // image without firing a resize (phase 6e item 15). The image is
+        // re-placed (not re-transmitted) at most once per second; other
+        // events (art key change, resize, full redraw) force an immediate
+        // re-place via kitty_placed = None above.
+        if self.kitty_sent_key.is_some() && self.kitty_placed.is_some()
+            && self.kitty_last_place.map(|t| t.elapsed() >= std::time::Duration::from_secs(1)).unwrap_or(true)
+        {
+            self.kitty_placed = None;
+        }
+        if self.aurora_sent_key.is_some() && self.aurora_placed.is_some()
+            && self.aurora_last_place.map(|t| t.elapsed() >= std::time::Duration::from_secs(1)).unwrap_or(true)
+        {
+            self.aurora_placed = None;
+        }
         // Image gone (track cleared / art dropped)? Release the transmission.
         if self.art_image.is_none() && self.kitty_sent_key.is_some() {
             write!(out, "{}", crate::kitty::free())?;
@@ -167,11 +185,15 @@ impl App {
         }
         if self.kitty_want != self.kitty_placed {
             match self.kitty_want {
-                Some(r) => write!(out, "{}", crate::kitty::place(r))?,
+                Some(r) => {
+                    write!(out, "{}", crate::kitty::place(r))?;
+                    self.kitty_last_place = Some(std::time::Instant::now());
+                }
                 None => {
                     if self.kitty_placed.is_some() {
                         write!(out, "{}", crate::kitty::hide())?;
                     }
+                    self.kitty_last_place = None;
                 }
             }
             self.kitty_placed = self.kitty_want;
@@ -183,6 +205,7 @@ impl App {
             if self.aurora_placed.is_some() || self.aurora_sent_key.is_some() {
                 write!(out, "{}", crate::kitty::free_id(crate::kitty::ID_AURORA))?;
                 self.aurora_placed = None;
+                self.aurora_last_place = None;
                 self.aurora_sent_key = None;
                 self.aurora_image = None;
                 self.aurora_dirty = false;
@@ -193,6 +216,7 @@ impl App {
                 write!(out, "{}", crate::kitty::free_id(crate::kitty::ID_AURORA))?;
                 self.aurora_sent_key = None;
                 self.aurora_placed = None;
+                self.aurora_last_place = None;
             }
             // (Re)transmit when fresh.
             if self.aurora_dirty {
@@ -206,11 +230,15 @@ impl App {
             }
             if self.aurora_want != self.aurora_placed {
                 match self.aurora_want {
-                    Some(r) => write!(out, "{}", crate::kitty::place_id(r, crate::kitty::ID_AURORA))?,
+                    Some(r) => {
+                        write!(out, "{}", crate::kitty::place_id(r, crate::kitty::ID_AURORA))?;
+                        self.aurora_last_place = Some(std::time::Instant::now());
+                    }
                     None => {
                         if self.aurora_placed.is_some() {
                             write!(out, "{}", crate::kitty::hide_id(crate::kitty::ID_AURORA))?;
                         }
+                        self.aurora_last_place = None;
                     }
                 }
                 self.aurora_placed = self.aurora_want;
@@ -240,10 +268,12 @@ impl App {
     /// Force the next flush to re-place the image (terminal resized).
     pub fn note_resize(&mut self) {
         self.kitty_placed = None;
+        self.kitty_last_place = None;
         // Zellij drops the image on resize — force re-transmit (not just
         // re-place) on the next flush_kitty.
         self.kitty_sent_key = None;
         self.aurora_placed = None;
+        self.aurora_last_place = None;
         self.aurora_dirty = true;
         self.needs_draw = true;
     }
