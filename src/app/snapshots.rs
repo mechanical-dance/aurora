@@ -604,6 +604,17 @@ fn palette_no_match_renders_no_match_and_stays_open() {
 }
 
 #[test]
+fn palette_enter_with_no_match_stays_open() {
+    let mut app = snap_app(items());
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));
+    for c in "zzzz".chars() {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Char(c)));
+    }
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    assert!(matches!(app.overlay, Overlay::Palette { .. }), "palette should stay open on no match");
+}
+
+#[test]
 fn palette_lyrics_query_shows_both_matches() {
     let mut app = snap_app(items());
     app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));

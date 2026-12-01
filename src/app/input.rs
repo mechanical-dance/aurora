@@ -55,8 +55,8 @@ impl App {
                             // must not leak the previewed theme.
                             let idx = *selected;
                             self.restore_theme_preview();
-                            self.overlay = Overlay::None;
                             if let Some((a, _)) = rows.get(idx) {
+                                self.overlay = Overlay::None;
                                 self.dispatch(*a);
                             }
                         }
