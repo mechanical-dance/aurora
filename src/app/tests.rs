@@ -219,6 +219,51 @@
     }
 
     #[test]
+    fn apple_pause_intent_ignores_stale_state_and_resends() {
+        let item = apple_item();
+
+        let fresh_app = || {
+            let (db, dbf) = test_db();
+            let mut app = test_app(db, dbf, item.clone());
+            let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+            let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+            app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+            app.current = Some(CurrentPlay { item: item.clone(), paused: false, resume_from: None });
+            (app, cmd_rx)
+        };
+
+        // 1) Fresh intent (< 1 s): a stale paused:false must not flip it back.
+        let (mut app, cmd_rx) = fresh_app();
+        app.toggle_pause();
+        assert!(app.current.as_ref().unwrap().paused, "toggle should pause");
+        assert!(app.pause_intent.is_some(), "intent should be set after the toggle");
+        while let Ok(_) = cmd_rx.try_recv() {}
+        app.handle_apple_state(2.0, 180.0, "playing".to_string(), false, "5818CD3F0E2640D4".to_string());
+        assert!(app.current.as_ref().unwrap().paused, "fresh intent must ignore Music.app's stale paused");
+        assert!(app.pause_intent.is_some(), "intent should remain while Music.app disagrees");
+
+        // 2) Music.app agrees → the intent clears.
+        let (mut app, _cmd_rx) = fresh_app();
+        app.toggle_pause();
+        app.handle_apple_state(2.0, 180.0, "paused".to_string(), true, "5818CD3F0E2640D4".to_string());
+        assert!(app.pause_intent.is_none(), "intent should clear when Music.app agrees");
+        assert!(app.current.as_ref().unwrap().paused, "paused stays true when Music.app agrees");
+
+        // 3) Stale past 1 s → exactly one Command::Pause is resent.
+        let (mut app, cmd_rx) = fresh_app();
+        app.toggle_pause();
+        while let Ok(_) = cmd_rx.try_recv() {}
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        app.handle_apple_state(3.0, 180.0, "playing".to_string(), false, "5818CD3F0E2640D4".to_string());
+        let mut resent = 0;
+        while let Ok(cmd) = cmd_rx.try_recv() {
+            if matches!(cmd, crate::player::Command::Pause) { resent += 1; }
+        }
+        assert_eq!(resent, 1, "expected exactly one resent Pause, got {resent}");
+        assert!(app.current.as_ref().unwrap().paused, "paused must stay true during the resend window");
+    }
+
+    #[test]
     fn apple_second_tick_updates_pause_state() {
         let item = apple_item();
         let (db, dbf) = test_db();

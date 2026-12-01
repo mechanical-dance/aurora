@@ -95,6 +95,18 @@ pub(crate) struct CurrentPlay {
     pub resume_from: Option<f64>,
 }
 
+/// Pause/play intent from a toggle (item 13). Fresh while younger than 2 s:
+/// the Apple watcher's stale `paused` is ignored (unless it matches the intent).
+#[derive(Clone)]
+pub(crate) struct PauseIntent {
+    /// The paused state we want (after the toggle).
+    pub paused: bool,
+    pub since: std::time::Instant,
+    /// How many times Pause/Resume has been re-sent.
+    pub resent: u8,
+    pub last_resend_at: Option<std::time::Instant>,
+}
+
 /// How the art pane renders. KittyClassic sends kitty graphics escapes
 /// out-of-band and the pane interior stays blank; Ratatui renders in-buffer
 /// via ratatui-image (optionally forced to half-blocks).
@@ -278,6 +290,9 @@ pub struct App {
     /// distinguish "stuck at the end" from "at the end" (estimated_position
     /// is capped at the duration).
     apple_end_since: Option<std::time::Instant>,
+    /// Pause/play intent from a toggle (item 13); cleared when Music.app agrees
+    /// or when the intent is older than 2 s (or its resend budget is exhausted).
+    pub(crate) pause_intent: Option<PauseIntent>,
     /// Pid list of the queue window last mirrored into Music.app's
     /// `aurora queue` playlist. Re-sync only when the current item's pid
     /// is missing or near the window's end, or the window itself changed.
@@ -411,6 +426,7 @@ impl App {
             pending_confirm_attempts: 0,
             last_watcher_state: None,
             apple_end_since: None,
+            pause_intent: None,
             mirror_sync_key: None,
             locked: false,
             last_input: std::time::Instant::now(),

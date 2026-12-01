@@ -161,15 +161,62 @@ impl App {
         }
         if self.current.is_none() { return; }
         self.clock.hard_sync(position, duration);
+        // Pause/play intent (item 13): a fresh intent beats Music.app's
+        // stale paused; past 1 s of disagreement, re-send Pause/Resume
+        // (max 3, once per second), then accept Music.app's state.
+        let effective_paused = self.effective_paused(paused);
         if let Some(c) = self.current.as_mut() {
-            c.paused = paused;
+            c.paused = effective_paused;
         }
-        self.clock.set_running(!paused);
+        self.clock.set_running(!effective_paused);
         let sec = self.clock.estimated_position() as u64;
         if self.last_drawn_second != Some(sec) {
             self.last_drawn_second = Some(sec);
             self.needs_draw = true;
         }
+    }
+
+    /// Resolve the paused value to apply after an Apple watcher tick.
+    ///
+    /// Returns the intent's paused state while it is fresh (< 2 s, unresolved,
+    /// Music.app disagrees); otherwise returns Music.app's value. A resend is
+    /// sent when the intent is older than 1 s and Music.app still disagrees
+    /// (max 3, once per second); after the budget is exhausted the intent is
+    /// cleared and Music.app's state is accepted.
+    fn effective_paused(&mut self, stale: bool) -> bool {
+        let Some(intent) = self.pause_intent.clone() else {
+            return stale;
+        };
+        let age = intent.since.elapsed();
+        if age >= std::time::Duration::from_secs(2) || intent.resent >= 3 {
+            // Window passed or resend budget exhausted — accept Music.app's state.
+            self.pause_intent = None;
+            return stale;
+        }
+        if stale == intent.paused {
+            // Music.app agrees — clear the intent.
+            self.pause_intent = None;
+            return stale;
+        }
+        // Disagreement while fresh — ignore Music.app's value, and re-send
+        // Pause/Resume once a second past 1 s.
+        let can_resend = age >= std::time::Duration::from_secs(1)
+            && intent.last_resend_at.map(|t| t.elapsed() >= std::time::Duration::from_secs(1)).unwrap_or(true);
+        if can_resend {
+            let cmd = if intent.paused {
+                crate::player::Command::Pause
+            } else {
+                crate::player::Command::Resume
+            };
+            let _ = self.players.tx.send(cmd);
+            self.record("pause-intent-resend", &format!("resend {}/3", intent.resent + 1));
+            self.pause_intent = Some(crate::app::PauseIntent {
+                resent: intent.resent + 1,
+                last_resend_at: Some(std::time::Instant::now()),
+                ..intent
+            });
+        }
+        intent.paused
     }
 
     // ---------- shared messages ----------

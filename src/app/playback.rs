@@ -404,6 +404,12 @@ impl App {
             self.status = "player thread stopped".to_string();
             return;
         }
+        self.pause_intent = Some(crate::app::PauseIntent {
+            paused: !paused,
+            since: std::time::Instant::now(),
+            resent: 0,
+            last_resend_at: None,
+        });
         self.record("cmd-pause", &format!("paused={}", paused));
         let _ = self.players.tx.send(if paused {
             crate::player::Command::Resume
