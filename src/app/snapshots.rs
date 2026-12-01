@@ -792,7 +792,7 @@ fn lyrics_full_places_line_on_middle_row() {
     assert!(s.contains(" lyrics "), "full mode should draw the lyrics box:\n{s}");
     assert!(s.contains("songs"), "the sidebar should still be drawn:\n{s}");
     let rows: Vec<&str> = s.lines().collect();
-    let line4_row = rows.iter().position(|l| l.contains("line 4")).unwrap();
+    let line4_row = rows.iter().position(|l| l.contains("l i n e   4")).unwrap();
     // main area occupies rows 1..=28 (top bar row 0, gauge 3 rows from row 27)
     // list box starts at row 1; inner row for the current line is the middle.
     // 25-row main area: list box y=1..=25, inner y=2..=24, mid = 2 + 11 = 13.

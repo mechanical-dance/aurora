@@ -738,7 +738,8 @@ impl App {
                     if y < inner.y as i32 || y >= (inner.y + inner.height) as i32 { continue; }
                     let rect = Rect { x: inner.x, y: y as u16, width: inner.width, height: 1 };
                     let para = if i == idx {
-                        Paragraph::new(self.truncate_line(self.lyric_spans(&lyrics_owned, idx, pos), inner.width as usize))
+                        let line = self.letter_spaced_line(self.lyric_spans(&lyrics_owned, idx, pos));
+                        Paragraph::new(self.truncate_line(line, inner.width as usize))
                             .alignment(ratatui::layout::Alignment::Center)
                     } else {
                         let style = if i < idx {
@@ -765,6 +766,25 @@ impl App {
                 f.render_widget(para, inner);
             }
         }
+    }
+
+    /// Letter-space a line (for the full-screen current line): one space between
+    /// every character, and bold on every span.
+    fn letter_spaced_line(&self, line: Line<'static>) -> Line<'static> {
+        let mut spans = Vec::new();
+        for s in line.spans {
+            let mut out = String::new();
+            let mut first = true;
+            for c in s.content.chars() {
+                if !first {
+                    out.push(' ');
+                }
+                out.push(c);
+                first = false;
+            }
+            spans.push(Span::styled(out, s.style.add_modifier(Modifier::BOLD)));
+        }
+        Line::from(spans)
     }
 
     /// Truncate plain text to the width (centered rendering happens later).
@@ -796,7 +816,7 @@ impl App {
                 let mut spans = Vec::new();
                 for w in &wl.words {
                     let level = crate::lyrics::word_level(pos, w.begin, w.end);
-                    let fg = crate::theme::mix(self.theme.dim, self.theme.accent, level);
+                    let fg = crate::theme::mix(self.theme.dim, self.theme.bright, level);
                     spans.push(Span::styled(w.text.clone(), Style::default().fg(fg)));
                 }
                 Line::from(spans)
