@@ -145,6 +145,10 @@ impl App {
             out.flush()?;
             return Ok(());
         }
+        // Track change / full redraw: terminals can silently drop the image
+        // without firing a resize (e.g. Zellij) — re-place every frame.
+        self.kitty_placed = None;
+        self.aurora_placed = None;
         // Image gone (track cleared / art dropped)? Release the transmission.
         if self.art_image.is_none() && self.kitty_sent_key.is_some() {
             write!(out, "{}", crate::kitty::free())?;
