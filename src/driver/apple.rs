@@ -122,7 +122,7 @@ while (true) {
           break;
         }
         case 'queue_sync': {
-          const pids = Array.isArray(cmd.pids) ? cmd.pids : [];
+          const pids = Array.isArray(cmd.pids) ? cmd.pids.map(String) : [];
           let playlist = null;
           try { playlist = Music.playlists.whose({ name: 'aurora queue' })()[0]; } catch (e) {}
           if (!playlist) {
@@ -131,15 +131,22 @@ while (true) {
           let cur = null;
           try {
             if (Music.playerState() !== 'stopped' && Music.currentPlaylist.name() === 'aurora queue')
-              cur = Music.currentTrack.persistentID();
+              cur = String(Music.currentTrack.persistentID());
           } catch (e) {}
-          const at = cur === null ? -1 : pids.indexOf(cur);
-          if (at >= 0) {
-            for (let i = playlist.tracks.length - 1; i >= 0; i--) {
+          if (cur !== null && pids.indexOf(cur) >= 0) {
+            // Current track is already in the window: keep it, only delete
+            // tracks not in the window, and only duplicate missing ones.
+            const have = {};
+            const toDelete = [];
+            for (let i = 0; i < playlist.tracks.length; i++) {
               const t = playlist.tracks[i];
-              if (t.persistentID() !== cur) t.delete();
+              const tp = String(t.persistentID());
+              have[tp] = true;
+              if (pids.indexOf(tp) < 0) toDelete.push(t);
             }
-            for (const pid of pids.slice(at + 1)) {
+            for (const t of toDelete) t.delete();
+            for (const pid of pids) {
+              if (have[pid]) continue;
               const t = findTrack(String(pid));
               if (t !== null) Music.duplicate(t, { to: playlist });
             }
@@ -311,7 +318,10 @@ impl AppleDriver {
                 // must not be loaded by a retried call).
                 let msg = format!("{}", e);
                 let ok_false = msg.starts_with("persistent JXA: ");
-                if ok_false || cmd == "next" || cmd == "previous" {
+                // queue_sync is best-effort: a timeout must never kill or
+                // respawn the JXA process (that was the skip-storm root
+                // cause) and must never be retried — the queue is cosmetic.
+                if ok_false || cmd == "next" || cmd == "previous" || cmd == "queue_sync" {
                     return Err(e);
                 }
                 if let Some(mut p) = self.persistent.take() {
