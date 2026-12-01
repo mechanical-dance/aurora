@@ -105,12 +105,15 @@ impl App {
         let Some(current) = self.current.as_ref() else {
             self.lyrics = None;
             self.lyrics_rx = None;
+            self.lyrics_request_id = None;
             return;
         };
         let id = current.item.id.clone();
         if self.lyrics_last_id.as_deref() != Some(id.as_str()) {
             self.lyrics_scroll = 0;
             self.lyrics_last_id = Some(id.clone());
+            // A pending explicit request was for the previous track — stale.
+            self.lyrics_request_id = None;
         }
         if self.lyrics_cache.contains_key(&id) {
             self.lyrics = self.lyrics_cache.get(&id).cloned().unwrap_or(None);

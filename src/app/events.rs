@@ -398,15 +398,20 @@ impl App {
                 self.lyrics_rx = None;
                 self.lyrics_cache.insert(id.clone(), lyrics.clone());
                 self.record("lyrics", &format!("{}: {:?}", id, status));
+                let explicit = self.lyrics_request_id.as_deref() == Some(id.as_str());
+                let is_current = self.current.as_ref().map(|c| c.item.id.as_str()) == Some(id.as_str());
+                // Consume the explicit request exactly once, whichever way
+                // the result lands.
+                if explicit { self.lyrics_request_id = None; }
                 match status {
                     Some(line) => {
                         if line == "lyrics unavailable" {
-                            let current_id = self.current.as_ref().map(|c| c.item.id.clone());
-                            if current_id.as_deref() == Some(id.as_str()) {
-                                // Show it as a transient overlay (~5 s); the pane falls
-                                // back to the default empty-state message.
+                            // Show it as a transient overlay (~5 s) only after an
+                            // explicit `y` press for this track, while it is playing.
+                            if explicit && is_current {
+                                // the pane falls back to the default empty-state message.
                                 self.lyrics_status.remove(&id);
-                                self.show_fade_long("lyrics unavailable".to_string(), 5.0);
+                                self.show_lyrics_unavailable();
                             }
                         } else {
                             self.lyrics_status.insert(id.clone(), line.clone());
@@ -419,7 +424,7 @@ impl App {
                     }
                     None => { self.lyrics_status.remove(&id); }
                 }
-                if self.current.as_ref().map(|c| c.item.id.clone()).as_deref() == Some(id.as_str()) {
+                if is_current {
                     self.lyrics = lyrics;
                     self.needs_draw = true;
                 }

@@ -351,16 +351,33 @@ impl App {
             Action::CycleRepeat => self.cycle_repeat(),
             Action::ToggleVisualizer => { self.show_visualizer = !self.show_visualizer; }
             Action::ToggleLyrics => {
-                if self.lyrics.is_none() && self.lyrics_rx.is_none() {
-                    // Nothing to show: say why instead of opening an empty pane.
-                    let msg = match self.current.as_ref() {
-                        Some(c) => self.lyrics_empty_message(&c.item, false),
-                        None => "nothing playing".to_string(),
-                    };
-                    self.show_fade(msg);
-                } else {
+                let Some(current) = self.current.clone() else {
+                    self.show_fade("nothing playing".to_string());
+                    return;
+                };
+                let id = current.item.id.clone();
+                let has_lyrics = self.lyrics.is_some()
+                    || self.lyrics_cache.get(&id).map(|l| l.is_some()).unwrap_or(false);
+                if has_lyrics {
+                    // Tracks with lyrics: existing controls.
                     self.lyrics_mode = self.lyrics_mode.next();
+                    return;
                 }
+                // Tracks without lyrics: an explicit request — show the
+                // notice once for this request, whether the result is
+                // cached or arrives later.
+                self.lyrics_request_id = Some(id.clone());
+                if self.lyrics_cache.contains_key(&id) {
+                    // Result already known (no lyrics) — nothing in flight;
+                    // show the notice right away.
+                    self.lyrics_request_id = None;
+                    self.show_lyrics_unavailable();
+                    return;
+                }
+                if self.lyrics_rx.is_none() {
+                    self.lyrics_rx = Some(crate::lyrics::spawn_load(current.item.clone(), self.db_path.clone()));
+                }
+                // If a fetch is already in flight, its reply will show the notice.
             }
             Action::ToggleLock => {
                 self.locked = !self.locked;

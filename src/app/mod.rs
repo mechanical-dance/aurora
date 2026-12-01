@@ -215,6 +215,11 @@ pub struct App {
     pub lyrics_last_id: Option<String>,
     /// In-flight lyrics load.
     pub lyrics_rx: Option<Receiver<LyricsMsg>>,
+    /// Explicit `y` request for a track with no lyrics: the transient
+    /// "lyrics unavailable" notice shows once for this request, when the
+    /// result arrives (or is already cached). Cleared once the reply is
+    /// handled.
+    pub lyrics_request_id: Option<String>,
     /// Per-item-id status from the last fetch (e.g. "no lyrics for this
     /// song" or ": set-apple-token"). Rendered in the lyrics pane when the
     /// track has no lyrics. The ~5 s "lyrics unavailable" message is a
@@ -416,6 +421,7 @@ impl App {
             lyrics_scroll_max: 0,
             lyrics_last_id: None,
             lyrics_rx: None,
+            lyrics_request_id: None,
             lyrics_status: std::collections::HashMap::new(),
             catalog_progress: None,
             prefetch_rx: None,
@@ -580,6 +586,12 @@ impl App {
         self.needs_draw = true;
     }
 
+    /// The transient "lyrics unavailable" overlay (~5 s), shown only after an
+    /// explicit `y` request for a track without lyrics.
+    pub fn show_lyrics_unavailable(&mut self) {
+        self.show_fade_long("lyrics unavailable".to_string(), 5.0);
+    }
+
     /// Start the volume overlay (`vol N  ███████░░░` bar) or `muted`.
     pub fn show_volume_overlay(&mut self) {
         let text = if self.muted {
@@ -608,6 +620,7 @@ impl App {
         self.kitty_want = None;
         self.lyrics = None;
         self.lyrics_rx = None;
+        self.lyrics_request_id = None;
         self.lyrics_scroll = 0;
         self.lyrics_scroll_max = 0;
         self.lyrics_last_id = None;

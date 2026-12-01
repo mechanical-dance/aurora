@@ -200,21 +200,80 @@ fn help_lists_palette_only_actions_with_their_palette_name() {
     assert!(s.contains("command palette (all actions)"), "help should list the palette itself:\n{s}");
 }
 
+/// Like snap_app, but keeps the fake player's event sender alive so
+/// poll_messages does not report a player-thread disconnect (which would
+/// clear current belief and any in-flight lyrics request).
+fn snap_app_live(items: Vec<MediaItem>) -> (App, std::sync::mpsc::Sender<crate::player::Event>) {
+    let mut app = snap_app(items);
+    let (evt_tx, evt_rx) = std::sync::mpsc::channel();
+    app.players.rx = evt_rx;
+    (app, evt_tx)
+}
+
 #[test]
 fn lyrics_hidden_when_none_and_y_says_why() {
+    // Press y for a track with no lyrics: no notice before the fetch lands.
     let mut item = MediaItem::new(
         "Song 1".to_string(), "Artist".to_string(), "Album".to_string(), 180, SourceType::AppleMusic, None);
     item.music_id = Some("pid1".to_string());
-    let mut app = snap_app(vec![item.clone()]);
+    let id = item.id.clone();
+    let (mut app, _evt) = snap_app_live(vec![item.clone()]);
     app.current = Some(CurrentPlay { item: item.clone(), paused: false, resume_from: None });
     app.has_apple_token = false;
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.lyrics_rx = Some(rx);
     app.dispatch(Action::ToggleLyrics);
     assert_eq!(app.lyrics_mode, crate::app::LyricsMode::Off, "no lyrics: y must not cycle");
+    assert!(app.fade_overlay.is_none(), "no notice before the reply arrives");
+    assert_eq!(app.lyrics_request_id.as_deref(), Some(id.as_str()), "the request is recorded");
+    // The reply lands: the notice shows once for that request.
+    let _ = tx.send((id.clone(), None, Some("lyrics unavailable".to_string())));
+    app.poll_messages();
     let fade = app.fade_overlay.as_ref().map(|f| f.text.clone()).unwrap_or_default();
-    assert!(fade.contains("no apple lyrics token"), "{fade}");
+    assert!(fade.contains("lyrics unavailable"), "{fade}");
+    assert!(app.lyrics_request_id.is_none(), "the request is consumed once");
     app.lyrics_mode = crate::app::LyricsMode::Full;
     let s = render(&mut app, 100, 30);
     assert!(s.contains("library"), "full mode with no lyrics shows the list, not an empty pane:\n{s}");
+}
+
+#[test]
+fn lyrics_unavailable_notice_shows_once_for_cached_result() {
+    // Press y on a track whose result is already cached (no fetch in flight):
+    // the notice shows right away, once.
+    let item = MediaItem::new(
+        "Song 1".to_string(), "Artist".to_string(), "Album".to_string(), 180, SourceType::Local, None);
+    let id = item.id.clone();
+    let mut app = snap_app(vec![item.clone()]);
+    app.current = Some(CurrentPlay { item: item.clone(), paused: false, resume_from: None });
+    app.lyrics_cache.insert(id.clone(), None);
+    app.dispatch(Action::ToggleLyrics);
+    let fade = app.fade_overlay.as_ref().map(|f| f.text.clone()).unwrap_or_default();
+    assert!(fade.contains("lyrics unavailable"), "{fade}");
+    assert!(app.lyrics_request_id.is_none(), "nothing left pending after the immediate notice");
+}
+
+#[test]
+fn lyrics_unavailable_late_reply_for_previous_track_does_not_pop_up() {
+    // y for track A, then move to track B before the reply lands.
+    let mut item_a = MediaItem::new(
+        "Track A".to_string(), "Artist".to_string(), "Album".to_string(), 180, SourceType::Local, None);
+    item_a.music_id = None;
+    let item_b = MediaItem::new(
+        "Track B".to_string(), "Artist".to_string(), "Album".to_string(), 180, SourceType::Local, None);
+    let id_a = item_a.id.clone();
+    let (mut app, _evt) = snap_app_live(vec![item_a.clone(), item_b.clone()]);
+    app.current = Some(CurrentPlay { item: item_a.clone(), paused: false, resume_from: None });
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.lyrics_rx = Some(rx);
+    app.dispatch(Action::ToggleLyrics);
+    assert_eq!(app.lyrics_request_id.as_deref(), Some(id_a.as_str()));
+    // Move to track B.
+    app.current = Some(CurrentPlay { item: item_b.clone(), paused: false, resume_from: None });
+    let _ = tx.send((id_a, None, Some("lyrics unavailable".to_string())));
+    app.poll_messages();
+    assert!(app.fade_overlay.is_none(), "late reply must not pop up on the next track");
+    assert!(app.lyrics_request_id.is_none(), "the request is consumed even though it never fired");
 }
 
 #[test]
