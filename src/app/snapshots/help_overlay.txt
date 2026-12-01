@@ -1,4 +1,4 @@
- aurora vX.Y.Z   3 tracks, 2 artists, 2 albums, 0 art   vol 100   songs [title]▀▄▄▄▄▄▄▄▄▄▄▀▄▄▄ idle
+ aurora vX.Y.Z   3 tracks, 2 artists, 2 albums, 0 art   vol 100   songs [title]▀▄▄▄▄▄▄▄▄▄▄▀▄▄ idle
 ┌ ┌ help ────────────────────────────────────────────────────────────────────────────────────────┐─┐
 │▶│  app                                            navigation                                   │ │
 │·│  :              command palette (all actions)   h left   back / clear search / previous sect…│ │
