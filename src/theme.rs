@@ -9,10 +9,9 @@ use ratatui::style::Color;
 /// Named palette for the UI. Keep in sync with docs/colours.md if present.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Theme {
-    // Core surfaces + borders
-    pub panel_bg: Option<(u8, u8, u8)>,   // None = terminal default
-    pub top_bg: Option<(u8, u8, u8)>,   // None = terminal default
-    pub search_bg: Option<(u8, u8, u8)>,  // None = terminal default
+    // Solid background for the whole UI (top bar, panels, search).
+    // None = the terminal's own background.
+    pub background: Option<(u8, u8, u8)>,
     pub border: (u8, u8, u8),     // 60, 60, 70
 
     // Text
@@ -55,9 +54,7 @@ pub struct Theme {
 impl Default for Theme {
     fn default() -> Self {
         Self {
-            panel_bg: None,
-            top_bg: None,
-            search_bg: None,
+            background: None,
             border: (100, 120, 130),
             panel_fg: (230, 230, 240),
             bright: (200, 220, 255),
@@ -95,9 +92,7 @@ impl Theme {
     /// "name" → "#rrggbb". Used by `--print-config` and tests.
     pub fn to_hex(&self) -> Vec<(String, String)> {
         vec![
-            ("panel_bg".into(), hex_opt(self.panel_bg)),
-            ("top_bg".into(), hex_opt(self.top_bg)),
-            ("search_bg".into(), hex_opt(self.search_bg)),
+            ("background".into(), hex_opt(self.background)),
             ("border".into(), hex(self.border)),
             ("panel_fg".into(), hex(self.panel_fg)),
             ("bright".into(), hex(self.bright)),
@@ -172,12 +167,78 @@ pub fn gradient(t: &Theme, x: f32) -> Color {
     }
 }
 
+/// Input for building a preset from a handful of semantic colours.
+/// The remaining fields are derived (section headers, labels, overlay
+/// variants, meter ramp, hint text) so each palette only spells out what
+/// makes it distinctive.
+struct Mk {
+    bg: Option<(u8, u8, u8)>,
+    fg: (u8, u8, u8),
+    bright: (u8, u8, u8),
+    dim: (u8, u8, u8),
+    muted: (u8, u8, u8),
+    border: (u8, u8, u8),
+    accent: (u8, u8, u8),
+    playing: (u8, u8, u8),
+    error: (u8, u8, u8),
+    title: (u8, u8, u8),
+    hover: (u8, u8, u8),
+    paused: (u8, u8, u8),
+    selected_row_bg: (u8, u8, u8),
+    white: (u8, u8, u8),
+    outline_dim: (u8, u8, u8),
+    meter_mid: (u8, u8, u8),
+}
+
+/// Derive the full theme from the semantic inputs — hues that aren't
+/// worth spelling out in each palette (section headers, label dimming,
+/// overlay variants, hint text) mirror the fg/accent/dim values.
+fn mk(m: Mk) -> Theme {
+    Theme {
+        background: m.bg,
+        border: m.border,
+        panel_fg: m.fg,
+        bright: m.bright,
+        dim: m.dim,
+        muted: m.muted,
+        accent: m.accent,
+        playing: m.playing,
+        error: m.error,
+        title: m.title,
+        section_header: m.fg,
+        label_dim: m.dim,
+        hover: m.hover,
+        outline_dim: m.outline_dim,
+        selected_row_bg: m.selected_row_bg,
+        white: m.white,
+        paused: m.paused,
+        visualizer_bg: None,
+        meter_low: m.playing,
+        meter_mid: m.meter_mid,
+        meter_high: m.error,
+        search_hint: m.muted,
+        art_bg: None,
+        overlay_border: m.border,
+        overlay_key: m.fg,
+        overlay_selected: m.accent,
+        overlay_unselected: m.dim,
+        overlay_desc: m.muted,
+        overlay_playing: m.playing,
+        overlay_outline: m.outline_dim,
+    }
+}
+
 /// Built-in presets, listed after the `default` one. User files in
 /// `~/.config/aurora/themes/` share this namespace and win over a preset of
-/// the same name.
-pub fn presets() -> Vec<(&'static str, Theme)> {
+/// the same name. Every preset also ships a `<name>_transparent` variant —
+/// identical colours with the background removed, so the terminal's own
+/// shows through.
+pub fn presets() -> Vec<(String, Theme)> {
     let t = Theme::default();
+    let mut default_t = t.clone();
+    default_t.background = Some((0x10, 0x10, 0x14));
     let mut nord_t = t.clone();
+    nord_t.background = Some((0x2e, 0x34, 0x40));
     nord_t.border = (94, 129, 172);
     nord_t.panel_fg = (216, 222, 233);
     nord_t.bright = (236, 239, 244);
@@ -207,6 +268,7 @@ pub fn presets() -> Vec<(&'static str, Theme)> {
     nord_t.overlay_outline = (94, 104, 122);
 
     let mut gruvbox = t.clone();
+    gruvbox.background = Some((0x28, 0x28, 0x28));
     gruvbox.border = (102, 92, 84);
     gruvbox.panel_fg = (235, 219, 178);
     gruvbox.bright = (251, 241, 199);
@@ -236,6 +298,7 @@ pub fn presets() -> Vec<(&'static str, Theme)> {
     gruvbox.overlay_outline = (102, 92, 84);
 
     let mut tokyo = t.clone();
+    tokyo.background = Some((0x1a, 0x1b, 0x26));
     tokyo.border = (86, 95, 137);
     tokyo.panel_fg = (192, 202, 245);
     tokyo.bright = (220, 222, 245);
@@ -265,6 +328,7 @@ pub fn presets() -> Vec<(&'static str, Theme)> {
     tokyo.overlay_outline = (54, 61, 100);
 
     let mut matcha = t.clone();
+    matcha.background = Some((0x10, 0x1a, 0x16));
     matcha.border = (120, 150, 130);
     matcha.panel_fg = (200, 235, 210);
     matcha.bright = (225, 245, 230);
@@ -293,13 +357,129 @@ pub fn presets() -> Vec<(&'static str, Theme)> {
     matcha.overlay_playing = (140, 230, 170);
     matcha.overlay_outline = (70, 95, 80);
 
-    vec![
-        ("default", Theme::default()),
+    let base: Vec<(&'static str, Theme)> = vec![
+        ("default", default_t),
         ("nord", nord_t),
         ("gruvbox-dark", gruvbox),
         ("tokyo-night", tokyo),
         ("matcha-dark-sea", matcha),
-    ]
+        ("dracula", mk(Mk {
+            bg: Some((0x28, 0x2a, 0x36)), fg: (0xf8, 0xf8, 0xf2), bright: (0xff, 0xff, 0xff),
+            dim: (0x62, 0x72, 0xa4), muted: (0x62, 0x72, 0xa4), border: (0x44, 0x47, 0x5a),
+            accent: (0xbd, 0x93, 0xf9), playing: (0x50, 0xfa, 0x7b), error: (0xff, 0x55, 0x55),
+            title: (0x8b, 0xe9, 0xfd), hover: (0x8b, 0xe9, 0xfd), paused: (0xff, 0xb8, 0x6c),
+            selected_row_bg: (0xf1, 0xfa, 0x8c), white: (0xff, 0xff, 0xff),
+            outline_dim: (0x44, 0x47, 0x5a), meter_mid: (0xf1, 0xfa, 0x8c),
+        })),
+        ("solarized-dark", mk(Mk {
+            bg: Some((0x00, 0x2b, 0x36)), fg: (0x83, 0x94, 0x96), bright: (0xee, 0xee, 0xe8),
+            dim: (0x58, 0x6e, 0x75), muted: (0x58, 0x6e, 0x75), border: (0x07, 0x36, 0x42),
+            accent: (0xb5, 0x89, 0x00), playing: (0x85, 0x99, 0x00), error: (0xdc, 0x32, 0x2f),
+            title: (0x2a, 0xa1, 0x98), hover: (0x2a, 0xa1, 0x98), paused: (0xcb, 0x4b, 0x16),
+            selected_row_bg: (0xb5, 0x89, 0x00), white: (0xee, 0xe8, 0xd5),
+            outline_dim: (0x07, 0x36, 0x42), meter_mid: (0xb5, 0x89, 0x00),
+        })),
+        ("catppuccin-mocha", mk(Mk {
+            bg: Some((0x1e, 0x1e, 0x2e)), fg: (0xcd, 0xd6, 0xf4), bright: (0xf5, 0xf5, 0xfa),
+            dim: (0xa6, 0xad, 0xc8), muted: (0x6c, 0x70, 0x86), border: (0x45, 0x47, 0x5a),
+            accent: (0xf9, 0xe2, 0xaf), playing: (0xa6, 0xe3, 0xa1), error: (0xf3, 0x8b, 0xa8),
+            title: (0x89, 0xb4, 0xfa), hover: (0x94, 0xe2, 0xd5), paused: (0xfa, 0xb3, 0x87),
+            selected_row_bg: (0xf9, 0xe2, 0xaf), white: (0xf5, 0xf5, 0xfa),
+            outline_dim: (0x31, 0x32, 0x44), meter_mid: (0xf9, 0xe2, 0xaf),
+        })),
+        ("one-dark", mk(Mk {
+            bg: Some((0x28, 0x2c, 0x34)), fg: (0xab, 0xb2, 0xbf), bright: (0xff, 0xff, 0xff),
+            dim: (0x5c, 0x63, 0x70), muted: (0x5c, 0x63, 0x70), border: (0x3e, 0x44, 0x51),
+            accent: (0xe5, 0xc0, 0x7b), playing: (0x98, 0xc3, 0x79), error: (0xe0, 0x6c, 0x75),
+            title: (0x61, 0xaf, 0xef), hover: (0x56, 0xb6, 0xc2), paused: (0xd1, 0x9a, 0x66),
+            selected_row_bg: (0xe5, 0xc0, 0x7b), white: (0xff, 0xff, 0xff),
+            outline_dim: (0x2c, 0x31, 0x3a), meter_mid: (0xe5, 0xc0, 0x7b),
+        })),
+        ("kanagawa", mk(Mk {
+            bg: Some((0x1f, 0x1f, 0x28)), fg: (0xdc, 0xd7, 0xba), bright: (0xdc, 0xd7, 0xba),
+            dim: (0x8f, 0x8f, 0x83), muted: (0x6a, 0x6a, 0x78), border: (0x2d, 0x2d, 0x3a),
+            accent: (0x7f, 0xb4, 0xca), playing: (0x98, 0xbb, 0x6c), error: (0xe4, 0x68, 0x76),
+            title: (0x7e, 0x9c, 0xd8), hover: (0x7f, 0xb4, 0xca), paused: (0xff, 0xa0, 0x66),
+            selected_row_bg: (0x7f, 0xb4, 0xca), white: (0xdc, 0xd7, 0xba),
+            outline_dim: (0x2d, 0x2d, 0x3a), meter_mid: (0xe6, 0xc3, 0x84),
+        })),
+        ("everforest-dark", mk(Mk {
+            bg: Some((0x2d, 0x35, 0x3b)), fg: (0xd3, 0xc6, 0xaa), bright: (0xe0, 0xd9, 0xc8),
+            dim: (0x85, 0x92, 0x89), muted: (0x7a, 0x84, 0x78), border: (0x42, 0x4a, 0x52),
+            accent: (0xdb, 0xbc, 0x7f), playing: (0xa7, 0xc0, 0x80), error: (0xe6, 0x7e, 0x80),
+            title: (0x83, 0xc1, 0x92), hover: (0x83, 0xc1, 0x92), paused: (0xe6, 0x98, 0x75),
+            selected_row_bg: (0xa7, 0xc0, 0x80), white: (0xd3, 0xc6, 0xaa),
+            outline_dim: (0x3c, 0x47, 0x50), meter_mid: (0xdb, 0xbc, 0x7f),
+        })),
+        ("btop", mk(Mk {
+            bg: Some((0x16, 0x18, 0x1d)), fg: (0xc9, 0xcd, 0xd3), bright: (0xf5, 0xf6, 0xf8),
+            dim: (0x7c, 0x80, 0x89), muted: (0x54, 0x57, 0x5f), border: (0x2c, 0x2f, 0x36),
+            accent: (0x4f, 0xd8, 0xc4), playing: (0x6e, 0xe8, 0x7f), error: (0xff, 0x6b, 0x6b),
+            title: (0x4f, 0xd8, 0xc4), hover: (0x4f, 0xd8, 0xc4), paused: (0xf2, 0xc9, 0x4c),
+            selected_row_bg: (0xf2, 0xc9, 0x4c), white: (0xf5, 0xf6, 0xf8),
+            outline_dim: (0x23, 0x25, 0x2b), meter_mid: (0xf2, 0xc9, 0x4c),
+        })),
+        ("btop-highcontrast", mk(Mk {
+            bg: Some((0x00, 0x00, 0x00)), fg: (0xff, 0xff, 0xff), bright: (0xff, 0xff, 0xff),
+            dim: (0xb3, 0xb3, 0xb3), muted: (0x80, 0x80, 0x80), border: (0xe5, 0xe5, 0xe5),
+            accent: (0x00, 0xff, 0xff), playing: (0x00, 0xff, 0x00), error: (0xff, 0x00, 0x00),
+            title: (0x00, 0xff, 0xff), hover: (0x00, 0xff, 0xff), paused: (0xff, 0xff, 0x00),
+            selected_row_bg: (0x00, 0xff, 0xff), white: (0xff, 0xff, 0xff),
+            outline_dim: (0x33, 0x33, 0x33), meter_mid: (0xff, 0xff, 0x00),
+        })),
+        ("github-light", mk(Mk {
+            bg: Some((0xff, 0xff, 0xff)), fg: (0x24, 0x29, 0x2f), bright: (0x0d, 0x11, 0x17),
+            dim: (0x57, 0x60, 0x6a), muted: (0x6e, 0x77, 0x81), border: (0xd0, 0xd7, 0xde),
+            accent: (0x09, 0x69, 0xda), playing: (0x1a, 0x7f, 0x37), error: (0xcf, 0x22, 0x2e),
+            title: (0x82, 0x50, 0xdf), hover: (0x09, 0x69, 0xda), paused: (0x9a, 0x67, 0x00),
+            selected_row_bg: (0xb1, 0xd4, 0xff), white: (0x0d, 0x11, 0x17),
+            outline_dim: (0xd0, 0xd7, 0xde), meter_mid: (0x9a, 0x67, 0x00),
+        })),
+        ("solarized-light", mk(Mk {
+            bg: Some((0xfd, 0xf6, 0xe3)), fg: (0x65, 0x7b, 0x83), bright: (0x07, 0x36, 0x42),
+            dim: (0x93, 0xa1, 0xa1), muted: (0x93, 0xa1, 0xa1), border: (0xdd, 0xd6, 0xc3),
+            accent: (0xb5, 0x89, 0x00), playing: (0x85, 0x99, 0x00), error: (0xdc, 0x32, 0x2f),
+            title: (0x26, 0x8b, 0xd2), hover: (0x26, 0x8b, 0xd2), paused: (0xcb, 0x4b, 0x16),
+            selected_row_bg: (0xb5, 0x89, 0x00), white: (0x07, 0x36, 0x42),
+            outline_dim: (0xdd, 0xd6, 0xc3), meter_mid: (0xb5, 0x89, 0x00),
+        })),
+        ("one-light", mk(Mk {
+            bg: Some((0xfa, 0xfa, 0xfa)), fg: (0x38, 0x3a, 0x42), bright: (0x18, 0x18, 0x22),
+            dim: (0x89, 0x89, 0x92), muted: (0xa0, 0xa1, 0xa7), border: (0xe6, 0xe6, 0xe8),
+            accent: (0x40, 0x78, 0xf2), playing: (0x50, 0xa1, 0x4f), error: (0xe4, 0x56, 0x49),
+            title: (0x40, 0x78, 0xf2), hover: (0x40, 0x78, 0xf2), paused: (0x98, 0x68, 0x01),
+            selected_row_bg: (0xd3, 0xdf, 0xff), white: (0x18, 0x18, 0x22),
+            outline_dim: (0xe6, 0xe6, 0xe8), meter_mid: (0x98, 0x68, 0x01),
+        })),
+        ("gruvbox-light", mk(Mk {
+            bg: Some((0xfb, 0xf1, 0xc7)), fg: (0x3c, 0x38, 0x36), bright: (0x1d, 0x20, 0x21),
+            dim: (0x7c, 0x6f, 0x64), muted: (0x7c, 0x72, 0x65), border: (0xbd, 0xae, 0x93),
+            accent: (0xb5, 0x76, 0x14), playing: (0x79, 0x74, 0x0e), error: (0xcc, 0x24, 0x1d),
+            title: (0x07, 0x66, 0x78), hover: (0x07, 0x66, 0x78), paused: (0x9d, 0x5a, 0x00),
+            selected_row_bg: (0xfa, 0xbc, 0x2f), white: (0x1d, 0x20, 0x21),
+            outline_dim: (0xbd, 0xae, 0x93), meter_mid: (0xb5, 0x76, 0x14),
+        })),
+        ("catppuccin-latte", mk(Mk {
+            bg: Some((0xef, 0xf1, 0xf5)), fg: (0x4c, 0x4f, 0x69), bright: (0x20, 0x21, 0x2e),
+            dim: (0x5c, 0x5f, 0x77), muted: (0x8c, 0x8f, 0xa3), border: (0xcc, 0xd0, 0xda),
+            accent: (0x1e, 0x66, 0xf5), playing: (0x40, 0xa0, 0x2b), error: (0xd2, 0x0f, 0x39),
+            title: (0x1e, 0x66, 0xf5), hover: (0x1e, 0x66, 0xf5), paused: (0xdf, 0x8e, 0x1d),
+            selected_row_bg: (0xcd, 0xd6, 0xf4), white: (0x20, 0x21, 0x2e),
+            outline_dim: (0xcc, 0xd0, 0xda), meter_mid: (0xdf, 0x8e, 0x1d),
+        })),
+    ];
+
+    // Each theme also ships a `<name>_transparent` variant — identical
+    // colours with the background removed, so the terminal's own shows
+    // through.
+    let mut out: Vec<(String, Theme)> = Vec::new();
+    for (name, theme) in base {
+        out.push((name.to_string(), theme.clone()));
+        let mut transparent = theme;
+        transparent.background = None;
+        out.push((format!("{name}_transparent"), transparent));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -309,8 +489,7 @@ mod tests {
     #[test]
     fn default_theme_has_expected_values() {
         let t = Theme::default();
-        assert_eq!(t.panel_bg, None);
-        assert_eq!(t.top_bg, None);
+        assert_eq!(t.background, None);
         assert_eq!(t.border, (100, 120, 130));
         assert_eq!(t.playing, (80, 230, 160));
         assert_eq!(t.accent, (255, 235, 180));
@@ -335,7 +514,7 @@ mod tests {
         let pairs = t.to_hex();
         let names: Vec<&str> = pairs.iter().map(|(n, _)| n.as_str()).collect();
         for f in [
-            "panel_bg","top_bg","search_bg","border","panel_fg","bright","dim","muted",
+            "background","border","panel_fg","bright","dim","muted",
             "accent","playing","error","title","section_header","label_dim","hover",
             "outline_dim","selected_row_bg","white","paused","visualizer_bg","search_hint",
             "art_bg","overlay_border","overlay_key","overlay_selected","overlay_unselected",
@@ -374,6 +553,27 @@ mod tests {
             let keys: Vec<String> = theme.to_hex().into_iter().map(|(k, _)| k).collect();
             assert_eq!(keys, default_keys, "preset '{name}' has different to_hex keys");
         }
+    }
+
+    #[test]
+    fn every_theme_ships_a_transparent_twin() {
+        let all = presets();
+        let bases: Vec<&String> = all.iter().map(|(n, _)| n).collect();
+        for (name, theme) in &all {
+            if let Some(base) = name.strip_suffix("_transparent") {
+                // Transparent variant: no background, everything else identical.
+                let twin = all.iter().find(|(n, _)| n == base);
+                assert!(twin.is_some(), "no base preset for {}", name);
+                let mut expected = twin.unwrap().1.clone();
+                expected.background = None;
+                assert_eq!(theme, &expected, "transparent variant of {} must match its base", base);
+            } else {
+                // Base preset: solid background.
+                assert!(theme.background.is_some(), "base preset '{}' has no background", name);
+            }
+        }
+        // 18 base themes + 18 transparent twins, each named exactly once.
+        assert_eq!(bases.len(), 36, "expected 18 base themes + 18 transparent twins");
     }
 
     #[test]

@@ -48,6 +48,18 @@ impl App {
         let area = f.area();
         if area.width == 0 || area.height == 0 { return; }
 
+        // Solid background: painted first so the whole UI sits on it.
+        // Surface widgets (top bar, sidebar, search) paint the same value;
+        // the kitty art/aurora panes Clear their cells back to the terminal
+        // (the image shows through).
+        if let Some(bg) = self.theme.background {
+            f.render_widget(
+                ratatui::widgets::Block::default()
+                    .style(ratatui::style::Style::default().bg(crate::theme::bg(Some(bg)))),
+                area,
+            );
+        }
+
         self.frame_h = area.height;
 
         self.ensure_marquee();
@@ -247,7 +259,7 @@ impl App {
         let line = Line::from(spans);
         f.render_widget(
             Paragraph::new(line)
-                .style(Style::default().bg(crate::theme::bg(self.theme.top_bg))),
+                .style(Style::default().bg(crate::theme::bg(self.theme.background))),
             area,
         );
     }
@@ -373,7 +385,7 @@ impl App {
         let (border, focused) = self.pane_chrome(Pane::Sidebar);
         let widget = Paragraph::new(lines)
             .block(Block::default().borders(Borders::ALL).title(self.hot_title(Some('1'), "sidebar", "", focused)).border_style(border))
-            .style(Style::default().bg(crate::theme::bg(self.theme.panel_bg)));
+            .style(Style::default().bg(crate::theme::bg(self.theme.background)));
         f.render_widget(widget, area);
     }
 
@@ -993,7 +1005,7 @@ impl App {
                 Style::default().fg(crate::theme::color(self.theme.playing)),
             ));
             f.render_widget(
-                Paragraph::new(prompt).style(Style::default().bg(crate::theme::bg(self.theme.search_bg))),
+                Paragraph::new(prompt).style(Style::default().bg(crate::theme::bg(self.theme.background))),
                 area,
             );
             return;

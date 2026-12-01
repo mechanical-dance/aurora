@@ -176,9 +176,7 @@ struct PartialToml {
 /// `[theme]` overrides. Every field optional, values `"#rrggbb"`.
 #[derive(Debug, Default, Clone, Deserialize)]
 pub struct PartialTheme {
-    #[serde(default)] panel_bg: Option<String>,
-    #[serde(default)] top_bg: Option<String>,
-    #[serde(default)] search_bg: Option<String>,
+    #[serde(default)] background: Option<String>,
     #[serde(default)] border: Option<String>,
     #[serde(default)] panel_fg: Option<String>,
     #[serde(default)] bright: Option<String>,
@@ -288,10 +286,8 @@ fn apply_theme_to(theme: &mut crate::theme::Theme, t: &PartialTheme, warnings: &
     // bg fields accept "default" or "#rrggbb"; handle them before the
     // `tgt` borrow below (two closures can't both borrow cfg).
     type BgSlot = fn(&mut crate::theme::Theme, Option<(u8, u8, u8)>);
-    let bgs: [(&str, &Option<String>, BgSlot); 5] = [
-        ("panel_bg", &t.panel_bg, |th, c| th.panel_bg = c),
-        ("top_bg", &t.top_bg, |th, c| th.top_bg = c),
-        ("search_bg", &t.search_bg, |th, c| th.search_bg = c),
+    let bgs: [(&str, &Option<String>, BgSlot); 3] = [
+        ("background", &t.background, |th, c| th.background = c),
         ("visualizer_bg", &t.visualizer_bg, |th, c| th.visualizer_bg = c),
         ("art_bg", &t.art_bg, |th, c| th.art_bg = c),
     ];
@@ -399,7 +395,7 @@ pub fn theme_by_name(name: &str) -> Option<crate::theme::Theme> {
     }
     crate::theme::presets()
         .into_iter()
-        .find(|(n, _)| *n == name)
+        .find(|(n, _)| n.as_str() == name)
         .map(|(_, t)| t)
 }
 
@@ -407,7 +403,7 @@ pub fn theme_by_name(name: &str) -> Option<crate::theme::Theme> {
 /// sorted, user files winning over a preset of the same name (a single
 /// name in the list means the user file wins).
 pub fn available_theme_names() -> Vec<String> {
-    let mut v: Vec<String> = crate::theme::presets().into_iter().map(|(n, _)| n.to_string()).collect();
+    let mut v: Vec<String> = crate::theme::presets().into_iter().map(|(n, _)| n).collect();
     for name in list_themes(&theme_dir()) {
         if !v.contains(&name) {
             v.push(name);
@@ -447,12 +443,12 @@ mod tests {
 
     #[test]
     fn theme_bg_fields_accept_default_and_hex() {
-        let toml_str = "[theme]\ntop_bg = \"default\"\npanel_bg = \"#112233\"\n";
+        let toml_str = "[theme]\nbackground = \"default\"\nvisualizer_bg = \"#112233\"\n";
         let over: PartialToml = toml::from_str(toml_str).unwrap();
         let mut cfg = Config::default();
         over.apply(&mut cfg).unwrap();
-        assert_eq!(cfg.theme.top_bg, None);
-        assert_eq!(cfg.theme.panel_bg, Some((0x11, 0x22, 0x33)));
+        assert_eq!(cfg.theme.background, None);
+        assert_eq!(cfg.theme.visualizer_bg, Some((0x11, 0x22, 0x33)));
         assert!(cfg.warnings.is_empty(), "{:?}", cfg.warnings);
     }
 
@@ -543,10 +539,10 @@ mod theme_file_tests {
     fn load_theme_file_applies_overrides_from_default() {
         let dir = temp_dir("load");
         let path = dir.join("test-theme.toml");
-        std::fs::write(&path, "border = \"#112233\"\npanel_bg = \"#112233\"\n").unwrap();
+        std::fs::write(&path, "border = \"#112233\"\nbackground = \"#112233\"\n").unwrap();
         let theme = load_theme_file(&path).unwrap();
         assert_eq!(theme.border, (0x11, 0x22, 0x33));
-        assert_eq!(theme.panel_bg, Some((0x11, 0x22, 0x33)));
+        assert_eq!(theme.background, Some((0x11, 0x22, 0x33)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

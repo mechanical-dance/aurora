@@ -469,21 +469,21 @@ pub fn draw_prompt(f: &mut Frame, area: Rect, app: &App) {
             label_part_cut,
             Style::default()
                 .fg(crate::theme::color(app.theme.hover))
-                .bg(crate::theme::bg(app.theme.search_bg))
+                .bg(crate::theme::bg(app.theme.background))
                 .add_modifier(ratatui::style::Modifier::BOLD),
         ),
         Span::styled(
             text_part,
             Style::default()
                 .fg(crate::theme::color(app.theme.panel_fg))
-                .bg(crate::theme::bg(app.theme.search_bg))
+                .bg(crate::theme::bg(app.theme.background))
                 .add_modifier(ratatui::style::Modifier::BOLD),
         ),
     ];
     let prompt = Line::from(spans);
     let row = Rect::new(area.x, area.y, area.width, 1);
     f.render_widget(
-        Paragraph::new(prompt).style(Style::default().bg(crate::theme::bg(app.theme.search_bg))),
+        Paragraph::new(prompt).style(Style::default().bg(crate::theme::bg(app.theme.background))),
         row,
     );
 }

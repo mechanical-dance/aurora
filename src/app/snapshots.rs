@@ -691,7 +691,7 @@ fn palette_theme_enter_applies_nord() {
     }
     app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
     assert!(matches!(app.overlay, Overlay::None), "palette closes after apply");
-    let nord = crate::theme::presets().into_iter().find(|(n, _)| *n == "nord").unwrap().1;
+    let nord = crate::theme::presets().into_iter().find(|(n, _)| n.as_str() == "nord").unwrap().1;
     assert_eq!(app.theme.border, nord.border, "theme should switch to nord");
     assert_eq!(app.theme_name, "nord");
     assert_eq!(app.db.get_meta("theme").as_deref(), Some("nord"));
