@@ -35,6 +35,10 @@ const CMD_TIMEOUT: Duration = Duration::from_secs(3);
 const JXA_SCRIPT: &str = r#"
 ObjC.import('Foundation');
 const Music = Application('Music');
+// Mute is volume-based: never touch Music.mute (it doesn't reliably restore
+// sound) — mute sets soundVolume=0, unmute restores the saved volume.
+let auroraMuted = false;
+let auroraSavedVol = 100;
 const inp = $.NSFileHandle.fileHandleWithStandardInput;
 const out = $.NSFileHandle.fileHandleWithStandardOutput;
 
@@ -107,12 +111,25 @@ while (true) {
           reply(cmd.id, { duration: dur });
           break;
         }
-        case 'volume':
-          Music.soundVolume = Number(cmd.v);
+        case 'volume': {
+          const v = Number(cmd.v);
+          if (auroraMuted) {
+            // While muted, only the saved value moves — never the sound.
+            auroraSavedVol = v;
+          } else {
+            Music.soundVolume = v;
+            auroraSavedVol = v;
+          }
           reply(cmd.id, {});
           break;
+        }
         case 'mute':
-          Music.mute = Boolean(cmd.m);
+          auroraMuted = Boolean(cmd.m);
+          if (auroraMuted) {
+            Music.soundVolume = 0;
+          } else {
+            Music.soundVolume = auroraSavedVol;
+          }
           reply(cmd.id, {});
           break;
         case 'state': {

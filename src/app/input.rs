@@ -366,6 +366,11 @@ impl App {
     pub fn toggle_mute(&mut self) {
         self.muted = !self.muted;
         let _ = self.players.tx.send(crate::player::Command::SetMute(self.muted));
+        if !self.muted {
+            // The unmute is followed by a volume restore to the current
+            // volume (the driver's mute is volume-based for Apple Music).
+            let _ = self.players.tx.send(crate::player::Command::SetVolume(self.volume));
+        }
         self.show_volume_overlay();
         self.needs_draw = true;
     }

@@ -439,6 +439,41 @@ fn volume_key_starts_fading_overlay() {
 }
 
 #[test]
+fn unmute_is_always_followed_by_set_volume() {
+    let (db, path) = test_db();
+    let item = apple_item();
+    let mut app = test_app(db, path, item);
+    let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+    let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+    app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+    app.volume = 73;
+
+    // Mute: only SetMute(true) is sent.
+    app.toggle_mute();
+    assert!(app.muted);
+    let mut cmds: Vec<_> = cmd_rx.try_iter().collect();
+    assert_eq!(cmds.len(), 1, "expected a single SetMute(true), got {:?}", cmds);
+    assert!(matches!(cmds[0], crate::player::Command::SetMute(true)), "got {:?}", cmds[0]);
+
+    // Unmute: SetMute(false) is always followed by SetVolume(current volume).
+    app.toggle_mute();
+    assert!(!app.muted);
+    let mut cmds: Vec<_> = cmd_rx.try_iter().collect();
+    assert_eq!(cmds.len(), 2, "expected SetMute(false) + SetVolume, got {:?}", cmds);
+    assert!(matches!(cmds[0], crate::player::Command::SetMute(false)), "got {:?}", cmds[0]);
+    assert!(matches!(cmds[1], crate::player::Command::SetVolume(73)), "got {:?}", cmds[1]);
+
+    // Mute again and restore: same pattern.
+    app.toggle_mute();
+    app.toggle_mute();
+    let mut cmds: Vec<_> = cmd_rx.try_iter().collect();
+    assert_eq!(cmds.len(), 3, "expected SetMute(true) + SetMute(false) + SetVolume, got {:?}", cmds);
+    assert!(matches!(cmds[0], crate::player::Command::SetMute(true)));
+    assert!(matches!(cmds[1], crate::player::Command::SetMute(false)));
+    assert!(matches!(cmds[2], crate::player::Command::SetVolume(73)));
+}
+
+#[test]
 fn mute_key_shows_muted_overlay() {
     let (db, path) = test_db();
     let item = local_item("song", 100);
