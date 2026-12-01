@@ -718,6 +718,7 @@ impl App {
         };
         if self.lyrics.is_none() {
             let msg = self.lyrics_empty_message(&cur.item, self.lyrics_rx.is_some());
+            let msg = truncate_to_width(&msg, inner.width);
             let para = Paragraph::new(msg)
                 .style(Style::default().fg(crate::theme::color(self.theme.dim)))
                 .alignment(ratatui::layout::Alignment::Center);
