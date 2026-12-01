@@ -42,10 +42,11 @@ Helper flags:
 | S | shuffle (off by default) |
 | R | cycle repeat (off → all → one) |
 | v | toggle visualizer |
-| y | toggle lyrics |
+| y | lyrics: off → mini → full |
 | i / I | incremental / full re-index |
 | r | refresh library view |
 | ? | help overlay |
+| Shift+Enter / o | song menu (go to, queue, playlists, lyrics, track info) |
 | : | command palette (all actions) |
 | : set-apple-token | store the Apple lyrics token (palette only) |
 | w | save queue as a playlist |
