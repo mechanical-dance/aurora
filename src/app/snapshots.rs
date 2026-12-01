@@ -564,6 +564,22 @@ fn lyrics_full_places_line_on_middle_row() {
 }
 
 #[test]
+fn lyrics_full_truncates_long_line() {
+    let long = "x".repeat(200);
+    let mut app = lyrics_scene(vec![(0.0, long)], crate::app::LyricsMode::Full);
+    app.clock.on_load(0.0, 100.0);
+    app.clock.set_running(false);
+    let s = render(&mut app, 60, 20);
+    let rows: Vec<&str> = s.lines().collect();
+    for row in &rows {
+        assert!(row.chars().count() <= 60, "row longer than 60 cols:\n{s}");
+    }
+    let middle_row = rows.iter().position(|l| l.contains("…") || l.contains("xxx"))
+        .expect("truncated lyric line should appear");
+    assert!(rows[middle_row].chars().count() <= 60);
+}
+
+#[test]
 fn snap_lyrics_full() {
     let mut app = lyrics_scene((0..10).map(|i| (i as f64 * 10.0, format!("line {}", i))).collect(), crate::app::LyricsMode::Full);
     app.clock.on_load(45.0, 200.0);

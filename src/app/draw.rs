@@ -682,7 +682,7 @@ impl App {
                     if y < inner.y as i32 || y >= (inner.y + inner.height) as i32 { continue; }
                     let rect = Rect { x: inner.x, y: y as u16, width: inner.width, height: 1 };
                     let para = if i == idx {
-                        Paragraph::new(self.lyric_spans(&lyrics_owned, idx, pos))
+                        Paragraph::new(self.truncate_line(self.lyric_spans(&lyrics_owned, idx, pos), inner.width as usize))
                             .alignment(ratatui::layout::Alignment::Center)
                     } else {
                         let style = if i < idx {
