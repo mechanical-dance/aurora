@@ -186,6 +186,13 @@ impl App {
         if self.kitty_want != self.kitty_placed {
             match self.kitty_want {
                 Some(r) => {
+                    // A prior placement must not linger: some terminals
+                    // (Ghostty + Zellij) keep the old copy when a same-id
+                    // placement is replaced, so hide it first — one placement
+                    // must remain at the new position.
+                    if self.kitty_placed.is_some() {
+                        write!(out, "{}", crate::kitty::hide())?;
+                    }
                     write!(out, "{}", crate::kitty::place(r))?;
                     self.kitty_last_place = Some(std::time::Instant::now());
                 }
@@ -236,6 +243,10 @@ impl App {
             if self.aurora_want != self.aurora_placed {
                 match self.aurora_want {
                     Some(r) => {
+                        // A prior placement must not linger (see above).
+                        if self.aurora_placed.is_some() {
+                            write!(out, "{}", crate::kitty::hide_id(crate::kitty::ID_AURORA))?;
+                        }
                         write!(out, "{}", crate::kitty::place_id(r, crate::kitty::ID_AURORA))?;
                         self.aurora_last_place = Some(std::time::Instant::now());
                     }

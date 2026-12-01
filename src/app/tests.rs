@@ -563,6 +563,94 @@ fn art_kept_placed_when_overlay_box_misses_it() {
 }
 
 #[test]
+fn art_placement_moves_and_leaves_one_placement() {
+    use crate::app::ArtBackend;
+    let (db, path) = test_db();
+    let item = local_item("song", 100);
+    let mut app = test_app(db, path, item);
+    app.art_backend = ArtBackend::KittyClassic;
+    app.art_image = Some(image::DynamicImage::ImageRgba8(image::RgbaImage::new(10, 10)));
+    app.art_key = Some("k".to_string());
+    app.kitty_sent_key = Some("k".to_string()); // skip the re-transmit path
+    let rect_a = Rect::new(0, 0, 20, 8);
+    let rect_b = Rect::new(30, 10, 20, 8);
+
+    app.kitty_want = Some(rect_a);
+    let mut out = Vec::new();
+    app.flush_kitty(&mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert_eq!(text.matches("a=p").count(), 1, "first flush must place one copy: {:?}", &text[..text.len().min(120)]);
+    assert!(!text.contains("\x1b_Ga=d,d=i"), "first flush must not hide (nothing placed yet): {:?}", &text[..text.len().min(120)]);
+
+    // Move: the old placement is hidden and exactly one copy remains at the
+    // new position.
+    app.kitty_want = Some(rect_b);
+    let mut out = Vec::new();
+    app.flush_kitty(&mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert_eq!(text.matches("\x1b_Ga=d,d=i").count(), 1, "move must hide the old copy: {:?}", &text[..text.len().min(120)]);
+    assert_eq!(text.matches("a=p").count(), 1, "move must place exactly one copy: {:?}", &text[..text.len().min(120)]);
+    assert!(text.contains("11;31H"), "placement must target the new rect: {:?}", &text[..text.len().min(120)]);
+    assert!(!text.contains("1;1H"), "old placement must not be re-placed: {:?}", &text[..text.len().min(120)]);
+    assert_eq!(app.kitty_placed, Some(rect_b));
+
+    // Repeated moves must not accumulate copies.
+    for (i, x) in [(0, 40), (1, 50), (2, 60)].iter() {
+        let rect = Rect::new((*x) as u16, 10, 20, 8);
+        app.kitty_want = Some(rect);
+        let mut out = Vec::new();
+        app.flush_kitty(&mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(text.matches("\x1b_Ga=d,d=i").count(), 1, "move {} must hide the old copy", i);
+        assert_eq!(text.matches("a=p").count(), 1, "move {} must place exactly one copy", i);
+        assert!(text.contains(&format!("11;{}H", *x + 1)), "move {} must target the new rect: {:?}", i, &text[..text.len().min(120)]);
+        assert_eq!(app.kitty_placed, Some(rect), "placed rect must track the newest target");
+    }
+
+    // Hiding the panel leaves no placement.
+    app.kitty_want = None;
+    let mut out = Vec::new();
+    app.flush_kitty(&mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert_eq!(text.matches("\x1b_Ga=d,d=i").count(), 1, "hiding must hide the old placement");
+    assert_eq!(text.matches("a=p").count(), 0, "hiding must not place");
+    assert_eq!(app.kitty_placed, None);
+}
+
+#[test]
+fn art_placement_hidden_then_shown_leaves_one_copy() {
+    use crate::app::ArtBackend;
+    let (db, path) = test_db();
+    let item = local_item("song", 100);
+    let mut app = test_app(db, path, item);
+    app.art_backend = ArtBackend::KittyClassic;
+    app.art_image = Some(image::DynamicImage::ImageRgba8(image::RgbaImage::new(10, 10)));
+    app.art_key = Some("k".to_string());
+    app.kitty_sent_key = Some("k".to_string());
+
+    app.kitty_want = Some(Rect::new(0, 0, 20, 8));
+    let mut out = Vec::new();
+    app.flush_kitty(&mut out).unwrap();
+    assert_eq!(app.kitty_placed, Some(Rect::new(0, 0, 20, 8)));
+
+    // Hide the panel.
+    app.kitty_want = None;
+    let mut out = Vec::new();
+    app.flush_kitty(&mut out).unwrap();
+    assert!(String::from_utf8(out).unwrap().contains("\x1b_Ga=d,d=i"), "hide must run before leaving None");
+    assert_eq!(app.kitty_placed, None);
+
+    // Show it again — exactly one placement, no lingering hide.
+    app.kitty_want = Some(Rect::new(0, 0, 20, 8));
+    let mut out = Vec::new();
+    app.flush_kitty(&mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert_eq!(text.matches("a=p").count(), 1, "re-show must place exactly one copy: {:?}", &text[..text.len().min(120)]);
+    assert!(!text.contains("\x1b_Ga=d,d=i"), "re-show after a hide must not hide (nothing placed yet): {:?}", &text[..text.len().min(120)]);
+    assert_eq!(app.kitty_placed, Some(Rect::new(0, 0, 20, 8)));
+}
+
+#[test]
 fn album_done_lands_in_items_and_db() {
     use crate::catalog::CatalogMsg;
     let (mut db, path) = test_db();
