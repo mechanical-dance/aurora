@@ -689,7 +689,8 @@ fn main() -> Result<()> {
 fn init_terminal() -> Result<Terminal<CrosstermBackend<std::io::Stdout>>> {
     enable_raw_mode()?;
     let mut out = std::io::stdout();
-    execute!(out, crossterm::terminal::EnterAlternateScreen, crossterm::event::EnableMouseCapture, crossterm::event::PushKeyboardEnhancementFlags(crossterm::event::KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))?;
+    // Wheel only: no drag/motion reports, which flood in when a drag crosses the pane.
+    execute!(out, crossterm::terminal::EnterAlternateScreen, crossterm::style::Print("\x1b[?1000h\x1b[?1006h"), crossterm::event::EnableBracketedPaste, crossterm::event::PushKeyboardEnhancementFlags(crossterm::event::KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))?;
     Ok(Terminal::new(CrosstermBackend::new(out))?)
 }
 
@@ -732,7 +733,7 @@ fn install_panic_hook(log_path: &std::path::Path) {
             let _ = disable_raw_mode();
             let mut out = std::io::stdout();
             let _ = write!(out, "{}", crate::kitty::free());
-            let _ = execute!(out, crossterm::event::PopKeyboardEnhancementFlags, crossterm::terminal::LeaveAlternateScreen, crossterm::event::DisableMouseCapture);
+            let _ = execute!(out, crossterm::event::PopKeyboardEnhancementFlags, crossterm::event::DisableBracketedPaste, crossterm::terminal::LeaveAlternateScreen, crossterm::event::DisableMouseCapture);
             let _ = execute!(out, crossterm::cursor::Show);
             MAIN_CLEANUP_RAN.store(true, std::sync::atomic::Ordering::SeqCst);
             prev(info);
@@ -814,7 +815,7 @@ fn pid_alive(pid: u32) -> bool {
 
 fn restore_terminal(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>) -> Result<()> {
     disable_raw_mode()?;
-    execute!(terminal.backend_mut(), crossterm::event::PopKeyboardEnhancementFlags, crossterm::terminal::LeaveAlternateScreen, crossterm::event::DisableMouseCapture)?;
+    execute!(terminal.backend_mut(), crossterm::event::PopKeyboardEnhancementFlags, crossterm::event::DisableBracketedPaste, crossterm::terminal::LeaveAlternateScreen, crossterm::event::DisableMouseCapture)?;
     terminal.show_cursor()?;
     Ok(())
 }
@@ -826,7 +827,7 @@ fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App
     let heartbeat = |app: &App| {
         let playing = app.current.as_ref().is_some_and(|c| !c.paused);
         let visualizer = app.show_visualizer && playing;
-        let lyrics = app.lyrics_mode != crate::app::LyricsMode::Off && playing;
+        let lyrics = app.lyrics_view() != crate::app::LyricsMode::Off && playing;
         if visualizer || lyrics {
             Duration::from_millis(66)
         } else {
@@ -851,6 +852,7 @@ fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App
                 Event::Key(k) if k.kind == KeyEventKind::Press => app.handle_key(k),
                 Event::Mouse(m) => app.handle_mouse(m),
                 Event::Resize(_, _) => app.note_resize(),
+                Event::Paste(s) => app.handle_paste(s),
                 _ => {}
             }
             // Drain any pending events (burst of keys/scroll) before drawing.
@@ -858,6 +860,7 @@ fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App
                 match event::read()? {
                     Event::Key(k) if k.kind == KeyEventKind::Press => app.handle_key(k),
                     Event::Mouse(m) => app.handle_mouse(m),
+                    Event::Paste(s) => app.handle_paste(s),
                     _ => {}
                 }
             }

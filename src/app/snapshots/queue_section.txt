@@ -11,6 +11,7 @@
 │ queue: 2/3         ││                                                  ││                        │
 │                    ││                                                  ││                        │
 │                    ││                                                  ││                        │
+│                    ││                                                  ││                        │
 │                    ││                                                  ││Bravo Tune              │
 │                    ││                                                  ││Bo Band                 │
 │                    ││                                                  ││Second Album 󰆼          │
@@ -18,7 +19,6 @@
 │                    ││                                                  ││                        │
 │                    ││                                                  ││up next                 │
 │                    ││                                                  ││Charlie Track · Ada Art…│
-│                    ││                                                  ││                        │
 │                    ││                                                  ││                        │
 │                    ││                                                  ││                        │
 │                    ││                                                  ││                        │

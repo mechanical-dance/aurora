@@ -201,19 +201,20 @@ fn help_lists_palette_only_actions_with_their_palette_name() {
 }
 
 #[test]
-fn lyrics_pane_shows_no_token_hint() {
+fn lyrics_hidden_when_none_and_y_says_why() {
     let mut item = MediaItem::new(
         "Song 1".to_string(), "Artist".to_string(), "Album".to_string(), 180, SourceType::AppleMusic, None);
     item.music_id = Some("pid1".to_string());
     let mut app = snap_app(vec![item.clone()]);
-    app.lyrics_mode = crate::app::LyricsMode::Full;
     app.current = Some(CurrentPlay { item: item.clone(), paused: false, resume_from: None });
     app.has_apple_token = false;
+    app.dispatch(Action::ToggleLyrics);
+    assert_eq!(app.lyrics_mode, crate::app::LyricsMode::Off, "no lyrics: y must not cycle");
+    let fade = app.fade_overlay.as_ref().map(|f| f.text.clone()).unwrap_or_default();
+    assert!(fade.contains("no apple lyrics token"), "{fade}");
+    app.lyrics_mode = crate::app::LyricsMode::Full;
     let s = render(&mut app, 100, 30);
-    assert!(s.contains("no apple lyrics token"), "pane should show the no-token hint:\n{s}");
-    app.has_apple_token = true;
-    let s = render(&mut app, 100, 30);
-    assert!(!s.contains("no apple lyrics token"), "pane should not show the hint with a token stored:\n{s}");
+    assert!(s.contains("library"), "full mode with no lyrics shows the list, not an empty pane:\n{s}");
 }
 
 #[test]
@@ -332,7 +333,8 @@ fn list_title_shows_active_drill() {
     app.rebuild_view();
     let s = render(&mut app, 100, 30);
     let title_line = s.lines().nth(1).unwrap_or("");
-    assert!(title_line.contains("ada artist"), "list title should show the active drill name:\n{s}");
+    assert!(title_line.contains("Ada Artist"), "list title should show the active drill name:\n{s}");
+    assert!(!title_line.contains("library"), "list title should not say library while drilled:\n{s}");
 }
 
 #[test]
@@ -841,4 +843,60 @@ fn list_keeps_selection_centred() {
     app.selected = n - 1;
     render(&mut app, 100, 30);
     assert_eq!(app.list_start, n - h, "clamped at the bottom");
+}
+
+#[test]
+fn paste_never_runs_as_commands() {
+    let mut app = snap_app(items());
+    let sel = app.selected;
+    let queue_len = app.queue.as_ref().map(|q| q.items.len());
+    app.handle_paste("q n x 2 /Users/me/Desktop/shot.png".to_string());
+    assert!(matches!(app.overlay, Overlay::None), "paste must not open the quit dialog");
+    assert_eq!(app.selected, sel);
+    assert_eq!(app.queue.as_ref().map(|q| q.items.len()), queue_len);
+    assert!(!app.collapsed.library, "a pasted digit must not collapse a pane");
+    app.search_mode = true;
+    app.handle_paste("bra\n".to_string());
+    assert_eq!(app.nav.search, "bra");
+}
+
+#[test]
+fn search_enter_in_albums_opens_the_album() {
+    let key = |c| crossterm::event::KeyEvent::new(c, crossterm::event::KeyModifiers::NONE);
+    let mut app = snap_app(items());
+    app.nav.section = Section::Albums;
+    app.rebuild_view();
+    app.dispatch(Action::Search);
+    for c in "second".chars() { app.handle_key(key(crossterm::event::KeyCode::Char(c))); }
+    app.handle_key(key(crossterm::event::KeyCode::Enter));
+    assert_eq!(app.nav.drill, Some(Drill::Album("second album".to_string())));
+    assert!(app.nav.search.is_empty());
+    assert!(app.current.is_none(), "enter must open the album, not play a song");
+}
+
+#[test]
+fn library_title_shows_the_drill_name_and_scope_count() {
+    let mut app = snap_app(items());
+    app.nav.section = Section::Artists;
+    app.nav.drill = Some(Drill::Artist("ada artist".to_string()));
+    app.rebuild_view();
+    let s = render(&mut app, 100, 30);
+    let title = s.lines().nth(1).unwrap();
+    assert!(title.contains("Ada Artist — 2 tracks"), "{title}");
+    assert!(!title.contains("library"), "{title}");
+}
+
+#[test]
+fn art_takes_priority_over_up_next() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    // 200x40: right column inner width 57 → art wants 28 rows (8x16 cells).
+    // The old cap (half the pane) put the progress line at row 21.
+    let s = render(&mut app, 200, 40);
+    let row = s.lines().position(|l| l.contains("❚❚ 1:01")).expect(&s);
+    assert!(row >= 30, "progress at row {row}:\n{s}");
 }

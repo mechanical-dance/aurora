@@ -211,6 +211,24 @@ fn group_by_album(items: &[MediaItem], needle: &str) -> Vec<Grouped> {
     out
 }
 
+/// Rows for a section-scoped search: only artists or only albums, best
+/// match first; one header row when nothing matches.
+fn group_rows(groups: Vec<Grouped>, kind: RowKind) -> Vec<ViewRow> {
+    if groups.is_empty() {
+        let what = if kind == RowKind::Artist { "artists" } else { "albums" };
+        return vec![ViewRow { kind: RowKind::Header, label: format!("no matching {what}"),
+            detail: String::new(), item_idx: None, queue_idx: None, drill: None }];
+    }
+    groups.into_iter().map(|g| ViewRow {
+        kind,
+        label: g.label,
+        detail: format!("{} tracks", g.count),
+        item_idx: None,
+        queue_idx: None,
+        drill: Some(if kind == RowKind::Artist { Drill::Artist(g.canonical) } else { Drill::Album(g.canonical) }),
+    }).collect()
+}
+
 fn queue_view(queue: Option<&crate::queue::Queue>) -> Vec<ViewRow> {
     let Some(q) = queue else {
         return vec![ViewRow {
@@ -265,6 +283,15 @@ pub fn view(
         return playlist_view(items, nav, playlists, playlist_items);
     }
     let needle = nav.search.trim().to_lowercase();
+    // The search runs inside the current section (not drilled): artists
+    // or albums only, so Enter opens the match instead of playing a song.
+    if !needle.is_empty() && nav.drill.is_none() {
+        match nav.section {
+            Section::Artists => return group_rows(group_by_artist(items, &needle), RowKind::Artist),
+            Section::Albums => return group_rows(group_by_album(items, &needle), RowKind::Album),
+            _ => {}
+        }
+    }
     if !needle.is_empty() {
         return search_view(items, &needle);
     }
@@ -550,6 +577,23 @@ mod tests {
         assert_eq!(rows[0].kind, RowKind::Header);
         assert_eq!(rows[1].label, "b");
         assert_eq!(rows.len(), 2);
+    }
+
+    #[test]
+    fn search_in_a_group_section_lists_only_that_kind() {
+        let items = vec![
+            item("Hello World", "Some Artist", "Album X", 1),
+            item("Other", "Hello Artist", "Y", 1),
+            item("Third", "Z", "Hello Album", 1),
+        ];
+        let hm = std::collections::HashMap::new();
+        let nav = Nav { section: Section::Albums, search: "hello".to_string(), ..Nav::default() };
+        let rows = view(&items, &nav, None, &[], &hm);
+        assert_eq!(rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), vec!["Hello Album"]);
+        assert_eq!(rows[0].kind, RowKind::Album);
+        let nav = Nav { section: Section::Artists, search: "hello".to_string(), ..Nav::default() };
+        let rows = view(&items, &nav, None, &[], &hm);
+        assert_eq!(rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), vec!["Hello Artist"]);
     }
 
     #[test]

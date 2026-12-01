@@ -58,7 +58,7 @@ impl Collapsed {
     }
 }
 
-/// Lyrics display mode: `y` cycles off → mini → full.
+/// Lyrics display mode: `y` cycles off → mini → full (only when the song has lyrics).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LyricsMode {
     #[default]

@@ -52,7 +52,7 @@ pub fn menu_entries(app: &App, item_id: &str, level: MenuLevel) -> Vec<(MenuEntr
                 s(MenuEntry::AddToPlaylist, "add to playlist ▸"),
             ];
             // Lyrics follow the playing song, so offer them only for it.
-            if app.current.as_ref().is_some_and(|c| c.item.id == item_id) {
+            if app.current.as_ref().is_some_and(|c| c.item.id == item_id) && app.lyrics.is_some() {
                 v.push(s(MenuEntry::Lyrics, "lyrics"));
             }
             v.push(s(MenuEntry::TrackInfo, "track info"));

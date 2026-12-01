@@ -156,10 +156,10 @@ impl App {
         if self.overlay.is_open() { return; }
         let pane = self.panes.contains(m.column, m.row);
         match (m.kind, pane) {
-            (crossterm::event::MouseEventKind::ScrollUp, Some(Pane::List)) if self.lyrics_mode == crate::app::LyricsMode::Full => {
+            (crossterm::event::MouseEventKind::ScrollUp, Some(Pane::List)) if self.lyrics_view() == crate::app::LyricsMode::Full => {
                 self.lyrics_scroll = self.lyrics_scroll.saturating_sub(3);
             }
-            (crossterm::event::MouseEventKind::ScrollDown, Some(Pane::List)) if self.lyrics_mode == crate::app::LyricsMode::Full => {
+            (crossterm::event::MouseEventKind::ScrollDown, Some(Pane::List)) if self.lyrics_view() == crate::app::LyricsMode::Full => {
                 self.lyrics_scroll = self.lyrics_scroll.saturating_add(3).min(self.lyrics_scroll_max);
             }
             (crossterm::event::MouseEventKind::ScrollUp, Some(Pane::List)) => {
@@ -171,6 +171,27 @@ impl App {
             _ => {}
         }
         self.needs_draw = true;
+    }
+
+    /// Bracketed paste (a file dropped on the terminal arrives as its path).
+    /// The text goes into the open prompt, palette or search box; anywhere
+    /// else it is ignored, so pasted characters never run as commands.
+    pub fn handle_paste(&mut self, text: String) {
+        self.needs_draw = true;
+        if self.locked { return; }
+        let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+        if matches!(self.overlay, Overlay::Prompt { .. } | Overlay::Palette { .. }) {
+            for c in clean.chars() {
+                self.handle_overlay_key(crossterm::event::KeyEvent::new(
+                    crossterm::event::KeyCode::Char(c), crossterm::event::KeyModifiers::NONE));
+            }
+        } else if self.search_mode && !self.overlay.is_open() {
+            self.nav.search.push_str(&clean);
+            self.rebuild_view();
+            if self.search_scoped() { self.selected = 0; }
+        } else {
+            self.record("input-paste-ignored", &format!("{} chars", text.chars().count()));
+        }
     }
 
     pub fn handle_key(&mut self, key: crossterm::event::KeyEvent) {
@@ -233,10 +254,10 @@ impl App {
                     self.nav.search.clear();
                     self.rebuild_view();
                 }
-                crossterm::event::KeyCode::Enter => { self.search_mode = false; }
+                crossterm::event::KeyCode::Enter => { self.search_mode = false; if self.search_scoped() && !self.nav.search.is_empty() { self.play_selected(); } }
                 crossterm::event::KeyCode::Char('/') => { self.search_mode = false; }
-                crossterm::event::KeyCode::Backspace => { self.nav.search.pop(); self.rebuild_view(); }
-                crossterm::event::KeyCode::Char(c) => { self.nav.search.push(c); self.rebuild_view(); }
+                crossterm::event::KeyCode::Backspace => { self.nav.search.pop(); self.rebuild_view(); if self.search_scoped() { self.selected = 0; } }
+                crossterm::event::KeyCode::Char(c) => { self.nav.search.push(c); self.rebuild_view(); if self.search_scoped() { self.selected = 0; } }
                 _ => {}
             }
             return;
@@ -320,7 +341,18 @@ impl App {
             Action::ToggleShuffle => self.toggle_shuffle(),
             Action::CycleRepeat => self.cycle_repeat(),
             Action::ToggleVisualizer => { self.show_visualizer = !self.show_visualizer; }
-            Action::ToggleLyrics => { self.lyrics_mode = self.lyrics_mode.next(); }
+            Action::ToggleLyrics => {
+                if self.lyrics.is_none() && self.lyrics_rx.is_none() {
+                    // Nothing to show: say why instead of opening an empty pane.
+                    let msg = match self.current.as_ref() {
+                        Some(c) => self.lyrics_empty_message(&c.item, false),
+                        None => "nothing playing".to_string(),
+                    };
+                    self.show_fade(msg);
+                } else {
+                    self.lyrics_mode = self.lyrics_mode.next();
+                }
+            }
             Action::ToggleLock => {
                 self.locked = !self.locked;
                 self.last_input = std::time::Instant::now();
@@ -440,6 +472,13 @@ impl App {
         }
     }
 
+
+    /// Search inside the artists/albums/playlists list (not drilled): the
+    /// result rows are groups, the best match is row 0, Enter opens it.
+    fn search_scoped(&self) -> bool {
+        self.nav.drill.is_none()
+            && matches!(self.nav.section, Section::Artists | Section::Albums | Section::Playlists)
+    }
 
     /// Library and now playing can't both be collapsed.
     pub(super) fn toggle_collapsed(&mut self, a: Action) {

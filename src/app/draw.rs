@@ -241,12 +241,14 @@ impl App {
         );
     }
 
-    /// The label for the active drill (artist/album stored name, or playlist
+    /// The label for the active drill (artist/album display name, or playlist
     /// name). Mirrors the sidebar's drill label.
     pub(super) fn drill_label(&self) -> Option<String> {
         let drill = self.nav.drill.as_ref()?;
+        let first = self.view.iter().find_map(|r| r.item_idx).and_then(|i| self.items.get(i));
         let label = match drill {
-            Drill::Artist(a) | Drill::Album(a) => a.to_string(),
+            Drill::Artist(a) => first.map(|it| it.artist.trim().to_string()).unwrap_or_else(|| a.clone()),
+            Drill::Album(a) => first.map(|it| it.album.trim().to_string()).unwrap_or_else(|| a.clone()),
             Drill::Playlist(id) => self.playlists.iter().find(|p| p.id == *id).map(|p| p.name.clone()).unwrap_or_else(|| id.clone()),
         };
         Some(label)
@@ -267,7 +269,7 @@ impl App {
         let compact = area.width < 64;
         let mut c = if compact { Collapsed::default() } else { self.collapsed };
         // Full lyrics mode: the list column becomes the lyrics pane.
-        if self.lyrics_mode == crate::app::LyricsMode::Full {
+        if self.lyrics_view() == crate::app::LyricsMode::Full {
             c = Collapsed { library: false, ..c };
         }
         let sidebar_w = if compact || c.sidebar { 0 } else { 22u16.min(area.width.saturating_sub(40)) };
@@ -285,7 +287,7 @@ impl App {
             .split(area);
         if sidebar_w > 0 { self.draw_sidebar(f, cols[0]); }
         if list_w > 0 {
-            if self.lyrics_mode == crate::app::LyricsMode::Full {
+            if self.lyrics_view() == crate::app::LyricsMode::Full {
                 self.draw_lyrics_full(f, cols[1]);
             } else {
                 self.draw_list(f, cols[1]);
@@ -340,18 +342,15 @@ impl App {
                 Style::default().fg(crate::theme::color(self.theme.hover)),
             )));
         }
-        if let Some(drill) = &self.nav.drill {
+        if self.nav.drill.is_some() {
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
                 truncate_to_width("drill:", inner_w),
                 Style::default().fg(crate::theme::color(self.theme.dim)),
             )));
-            let label = match drill {
-                Drill::Artist(a) => a.as_str(),
-                Drill::Album(a) => a.as_str(),
-                Drill::Playlist(id) => self.playlists.iter().find(|p| p.id == *id).map(|p| p.name.as_str()).unwrap_or(id.as_str()),
-            };
-            lines.push(Line::from(Span::styled(truncate_to_width(label, inner_w), Style::default().fg(crate::theme::color(self.theme.bright)))));
+            if let Some(label) = self.drill_label() {
+                lines.push(Line::from(Span::styled(truncate_to_width(&label, inner_w), Style::default().fg(crate::theme::color(self.theme.bright)))));
+            }
         }
         if !self.nav.search.is_empty() {
             lines.push(Line::from(""));
@@ -526,19 +525,21 @@ impl App {
             let row_text = truncate_to_width(&text, area.width.saturating_sub(2));
             lines.push(Line::from(Span::styled(row_text, style)));
         }
-        let total = self.items.len();
-        let rest = match self.nav.section {
-            Section::Queue => format!(" — queue, {} tracks", self.queue.as_ref().map(|q| q.items.len()).unwrap_or(0)),
-            Section::Playlists => " — playlists".to_string(),
-            _ => format!(" — {} tracks", total),
-        };
-        let rest = match self.drill_label() {
-            Some(label) => truncate_to_width(&format!("{rest} · {label}"), area.width.saturating_sub(12)),
-            None => rest,
+        let (word, rest) = match self.drill_label() {
+            // Inside an artist/album/playlist: its name and its own track count.
+            Some(label) => {
+                let n = self.view.iter().filter(|r| r.kind == RowKind::Song).count();
+                (truncate_to_width(&label, area.width.saturating_sub(20)), format!(" — {n} tracks"))
+            }
+            None => ("library".to_string(), match self.nav.section {
+                Section::Queue => format!(" — queue, {} tracks", self.queue.as_ref().map(|q| q.items.len()).unwrap_or(0)),
+                Section::Playlists => " — playlists".to_string(),
+                _ => format!(" — {} tracks", self.items.len()),
+            }),
         };
         let (border, focused) = self.pane_chrome(Pane::List);
         let widget = Paragraph::new(lines)
-            .block(Block::default().borders(Borders::ALL).title(self.hot_title(Some('2'), "library", &rest, focused)).border_style(border));
+            .block(Block::default().borders(Borders::ALL).title(self.hot_title(Some('2'), &word, &rest, focused)).border_style(border));
         f.render_widget(widget, area);
     }
 
@@ -553,7 +554,10 @@ impl App {
         let (cw, ch) = self.picker.font_size();
         let art_h = if self.current.is_none() { 0 } else {
             let want = (inner.width as u32 * cw.max(1) as u32 / ch.max(1) as u32) as u16;
-            want.min(inner.height / 2)
+            // Art first: the info block keeps its lines (title, artist, album,
+            // progress, + file path) and up next gets whatever is left.
+            let info_min: u16 = if self.current.as_ref().is_some_and(|c| c.item.file_path.is_some()) { 5 } else { 4 };
+            want.min(inner.height.saturating_sub(info_min))
         };
         let art_area = Rect { x: inner.x, y: inner.y, width: inner.width, height: art_h };
         let info_area = Rect { x: inner.x, y: inner.y + art_h, width: inner.width, height: inner.height.saturating_sub(art_h) };
@@ -663,7 +667,7 @@ impl App {
 
     /// The empty-state line for the lyrics pane. The pane never stays
     /// silent: every state says why the lyrics are missing.
-    fn lyrics_empty_message(&self, item: &MediaItem, fetching: bool) -> String {
+    pub(super) fn lyrics_empty_message(&self, item: &MediaItem, fetching: bool) -> String {
         // In-flight fetch.
         if fetching {
             return "fetching lyrics…".to_string();
@@ -768,9 +772,15 @@ impl App {
         truncate_to_width(s, max_w as u16)
     }
 
+    /// The lyrics mode to draw: the user's mode while the playing song has
+    /// lyrics (or they are still loading), else Off.
+    pub fn lyrics_view(&self) -> crate::app::LyricsMode {
+        if self.lyrics.is_none() && self.lyrics_rx.is_none() { crate::app::LyricsMode::Off } else { self.lyrics_mode }
+    }
+
     /// Rows added above the bottom bar for mini-mode lyrics (0 when off).
     fn mini_rows(&self, area_h: u16) -> u16 {
-        if self.lyrics_mode != crate::app::LyricsMode::Mini || self.current.is_none() {
+        if self.lyrics_view() != crate::app::LyricsMode::Mini || self.current.is_none() {
             return 0;
         }
         let timed = self.lyrics.as_ref().map(|l| !l.timed_lines().is_empty()).unwrap_or(false);
