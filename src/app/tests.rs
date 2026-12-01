@@ -849,6 +849,24 @@ fn album_done_lands_in_items_and_db() {
     }
 
     #[test]
+    fn play_selected_with_duplicate_song_in_view_starts_at_pressed_row() {
+        let mk = |t: &str, d: i64| MediaItem::new(t.to_string(), "Ada Artist".to_string(), "Album A".to_string(), d, SourceType::Local, None);
+        // Two rows reference items with the same id ("Song" appears twice).
+        let items = vec![mk("Song", 100), mk("Other", 100), mk("Song", 100)];
+        assert_eq!(items[0].id, items[2].id, "fixture must have the same song twice");
+        let mut app = multi_app(items);
+        app.view = vec![
+            nav::ViewRow { kind: RowKind::Song, label: "Song".to_string(), detail: String::new(), item_idx: Some(0), queue_idx: None, drill: None },
+            nav::ViewRow { kind: RowKind::Song, label: "Other".to_string(), detail: String::new(), item_idx: Some(1), queue_idx: None, drill: None },
+            nav::ViewRow { kind: RowKind::Song, label: "Song".to_string(), detail: String::new(), item_idx: Some(2), queue_idx: None, drill: None },
+        ];
+        app.selected = 0;
+        app.play_selected();
+        let q = app.queue.as_ref().expect("queue must be rebuilt");
+        assert_eq!(q.pos, 0, "queue must start at the pressed (first) row, got pos {}", q.pos);
+    }
+
+    #[test]
     fn clear_queue_opens_confirm_then_empties_keeping_current_track() {
         let items = alpha_items();
         let mut app = multi_app(items);

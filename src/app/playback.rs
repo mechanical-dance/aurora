@@ -11,7 +11,7 @@ impl App {
             .map(|q| q.items.iter().any(|it| it.id == item.id))
             .unwrap_or(false);
         if !in_queue {
-            self.build_queue_for(&item.id);
+            self.build_queue_for(&item.id, None);
         } else if let Some(q) = self.queue.as_mut() {
             if q.current().map(|c| c.id.as_str()) != Some(item.id.as_str()) {
                 if let Some(p) = q.items.iter().position(|it| it.id == item.id) {
@@ -251,7 +251,7 @@ impl App {
                         // Views other than the queue: replace the queue with
                         // the visible (filtered) rows, starting at the chosen
                         // song.
-                        self.build_queue_for(&item.id);
+                        self.build_queue_for(&item.id, Some(idx));
                         self.play_item(&item);
                         self.sync_selection_to_current();
                     }

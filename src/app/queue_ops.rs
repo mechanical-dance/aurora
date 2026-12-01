@@ -4,19 +4,23 @@ use super::*;
 impl App {
     /// Used by --shot to exercise the playing pipeline without playing sound.
     pub fn play_item_for_shot(&mut self, item: &MediaItem) {
-        self.build_queue_for(&item.id);
+        self.build_queue_for(&item.id, None);
     }
 
     /// Build a queue from the currently visible song rows. `current_item_id`
     /// is the track that was just pressed.
-    pub(super) fn build_queue_for(&mut self, current_item_id: &str) {
+    pub(super) fn build_queue_for(&mut self, current_item_id: &str, start_item_idx: Option<usize>) {
         let mut rows: Vec<MediaItem> = Vec::new();
         let mut start = 0usize;
         for row in self.view.iter() {
             if row.kind != RowKind::Song { continue; }
             if let Some(idx) = row.item_idx {
                 if let Some(it) = self.items.get(idx).cloned() {
-                    if it.id == current_item_id { start = rows.len(); }
+                    let matches = match start_item_idx {
+                        Some(si) => idx == si,
+                        None => it.id == current_item_id,
+                    };
+                    if matches { start = rows.len(); }
                     rows.push(it);
                 }
             }
