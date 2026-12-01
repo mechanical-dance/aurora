@@ -913,6 +913,71 @@ fn palette_theme_preview_does_not_leak_on_enter_action() {
 }
 
 #[test]
+fn palette_selected_row_stays_visible_in_short_pane() {
+    // Short pane: fewer rows than the theme list. Scroll to the last row —
+    // the highlighted row must still be on screen.
+    let mut app = snap_app(items());
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));
+    for c in "theme".chars() {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Char(c)));
+    }
+    let names = overlay::theme_rows("");
+    let last = names.len() - 1;
+    for _ in 0..last {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Down));
+    }
+    assert!(matches!(&app.overlay, Overlay::Palette { selected: s, .. } if *s == last),
+        "selection should be the last row: {:?}", app.overlay);
+    let s = render(&mut app, 100, 12);
+    assert!(s.contains(&names[last]), "last theme row must stay visible:\n{s}");
+
+    // Reversing direction brings the view back to the first row.
+    for _ in 0..last {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Up));
+    }
+    assert!(matches!(&app.overlay, Overlay::Palette { selected: s, .. } if *s == 0));
+    let s = render(&mut app, 100, 12);
+    assert!(s.contains(&names[0]), "first theme row must stay visible:\n{s}");
+}
+
+#[test]
+fn palette_last_row_enter_applies_that_theme() {
+    // The highlighted row is the one Enter applies.
+    let mut app = snap_app(items());
+    let original = app.theme.clone();
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));
+    for c in "theme".chars() {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Char(c)));
+    }
+    let names = overlay::theme_rows("");
+    let last = names.len() - 1;
+    for _ in 0..last {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Down));
+    }
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    assert_eq!(app.theme_name, names[last], "Enter must apply the highlighted row");
+    assert_ne!(app.theme, original, "the highlighted row must be applied, not some other one");
+}
+
+#[test]
+fn palette_filtered_last_row_stays_visible() {
+    // A filtered theme list (subset of rows) must also keep the selected row visible.
+    let mut app = snap_app(items());
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));
+    for c in "theme s".chars() {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Char(c)));
+    }
+    let names = overlay::theme_rows("s");
+    assert!(!names.is_empty());
+    let last = names.len() - 1;
+    for _ in 0..last {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Down));
+    }
+    let s = render(&mut app, 100, 12);
+    assert!(s.contains(&names[last]), "filtered last row must stay visible:\n{s}");
+}
+
+#[test]
 fn palette_theme_command_row_opens_theme_picker() {
     let mut app = snap_app(items());
     app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));

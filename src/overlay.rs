@@ -382,8 +382,10 @@ pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
         }
     }
     let inner_h = inner.height as usize;
-    let offset = selected.saturating_sub(inner_h.saturating_sub(1));
     let take = inner_h.saturating_sub(1); // reserve bottom row for the prompt
+    // Keep the highlighted row inside the visible slice: show the rows from
+    // the bottom up so the selected row is the last visible row at most.
+    let offset = if selected < take { 0 } else { selected + 1 - take };
     let rendered: Vec<Line> = lines.into_iter().skip(offset).take(take).collect();
     let para = Paragraph::new(rendered);
     f.render_widget(para, Rect::new(inner.x, inner.y, inner.width, inner.height.saturating_sub(1)));
