@@ -1,10 +1,38 @@
-//! Visualizer: animated ribbons in the art pane.
+//! Visualizer: evolving aurora curtains in the art pane.
 use super::*;
-use std::collections::HashSet;
+
+/// Pure pixel grid: brightness in 0..=1 for each (x, y) half-block pixel.
+/// t is the animation clock. Curtains are layered vertical bands (slow sines
+/// over x) with per-layer phase/speed/amp, brightness falling off toward the
+/// top, so it is a pure function of (cols, prows, t).
+pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64) -> Vec<f32> {
+    let mut out = Vec::with_capacity(cols * prows);
+    if cols == 0 || prows == 0 { return out; }
+    for y in 0..prows {
+        let height_fade = 1.0 - (y as f64 / prows.max(1) as f64) * 0.75;
+        for x in 0..cols {
+            let mut intensity = 0.0f64;
+            for layer in 0..4i32 {
+                let speed = 0.16 + layer as f64 * 0.11;
+                let phase = t * speed + layer as f64 * 1.9;
+                let freq = 0.16 + layer as f64 * 0.015;
+                let amp = cols as f64 * 0.07;
+                let center = cols as f64 * (0.20 + layer as f64 * 0.20) + amp * (y as f64 * freq + phase).sin();
+                let d = x as f64 - center;
+                let sigma = 2.2 + layer as f64 * 0.9;
+                intensity += (-(d * d) / (2.0 * sigma * sigma)).exp();
+            }
+            let v = (intensity * height_fade).clamp(0.0, 1.0);
+            out.push(v as f32);
+        }
+    }
+    out
+}
 
 impl App {
-    /// Animated aurora ribbons in the art pane: a living gradient sweep with
-    /// faint twinkling stars. Frozen and dim while paused.
+    /// Evolving aurora curtains in the art pane: layered vertical bands whose
+    /// x-position drifts with slow sines, brightness falling off with height,
+    /// colors from `gradient` shifted slowly over time. Frozen and dim while paused.
     pub(super) fn draw_visualizer(&self, f: &mut Frame, area: Rect, playing: bool) {
         let cols = area.width as usize;
         let rows = area.height as usize;
@@ -22,17 +50,9 @@ impl App {
         f.render_widget(ratatui::widgets::Clear, inner);
 
         let prows = rows * 2;
-        let stars: HashSet<(usize, usize)> = {
-            let mut v = HashSet::new();
-            let n = (cols * prows / 12).max(1);
-            for i in 0..n as u64 {
-                let seed = i.wrapping_mul(2_654_435_761).wrapping_add(123_456_789);
-                let xx = (seed % cols as u64) as usize;
-                let yy = ((seed / 7) % prows as u64) as usize;
-                v.insert((xx, yy));
-            }
-            v
-        };
+        let grid = aurora_grid(cols, prows, t);
+        // Colour from the gradient, shifted slowly over time.
+        let grad_shift = (t * 0.01).rem_euclid(1.0);
 
         let rgb = |c: (u8, u8, u8)| Color::Rgb(c.0, c.1, c.2);
         let bg = bg_opt.map(|(r, g, b)| Color::Rgb(r, g, b));
@@ -41,8 +61,16 @@ impl App {
         for y in 0..rows {
             let mut spans: Vec<Span> = Vec::with_capacity(cols);
             for x in 0..cols {
-                let top = aurora_pixel(x, 2 * y, prows, t, dim, stars.contains(&(x, 2 * y)), &self.theme);
-                let bottom = aurora_pixel(x, 2 * y + 1, prows, t, dim, stars.contains(&(x, 2 * y + 1)), &self.theme);
+                let py_top = 2 * y;
+                let py_bot = 2 * y + 1;
+                let top = {
+                    let v = grid[py_top * cols + x] as f64;
+                    pixel_color(v, py_top, prows, grad_shift, dim, &self.theme)
+                };
+                let bottom = {
+                    let v = grid[py_bot * cols + x] as f64;
+                    pixel_color(v, py_bot, prows, grad_shift, dim, &self.theme)
+                };
                 let span = match (top, bottom) {
                     (None, None) => match bg {
                         Some(g) => Span::styled(" ", Style::default().bg(g)),
@@ -67,42 +95,47 @@ impl App {
     }
 }
 
-/// Aurora color at column x, half-row py; None = empty sky.
-fn aurora_pixel(x: usize, py: usize, prows: usize, t: f64, dim: f64, star: bool, theme: &crate::theme::Theme) -> Option<(u8, u8, u8)> {
-    // aurora ribbons: 3 bands
-    let mut intensity = 0.0f64;
-    for band in 0..3i32 {
-        let phase = t * (0.5 + band as f64 * 0.33) + band as f64 * 1.7;
-        let amp = prows as f64 * (0.18 + band as f64 * 0.12);
-        let freq = 0.16 + band as f64 * 0.05;
-        let center = prows as f64 / 2.0 + (band as f64 - 1.0) * 4.0;
-        let wave = center - amp * (x as f64 * freq + phase).sin();
-        let d = (py as f64 - wave).abs();
-        let sigma = (1.6 + band as f64 * 0.8) * 2.0;
-        intensity += (-(d * d) / (2.0 * sigma * sigma)).exp();
+/// Color for one pixel: gradient shifted slowly over time, brightness by the
+/// grid value and the dim factor. None = empty sky.
+fn pixel_color(v: f64, py: usize, prows: usize, grad_shift: f64, dim: f64, theme: &crate::theme::Theme) -> Option<(u8, u8, u8)> {
+    if v <= 0.08 { return None; }
+    let row_ratio = ((py as f32 / prows.max(1) as f32) + grad_shift as f32).rem_euclid(1.0);
+    let grad = crate::theme::gradient(theme, row_ratio);
+    let (gr, gg, gb) = match grad {
+        ratatui::style::Color::Rgb(r, g, b) => (r, g, b),
+        _ => (0, 0, 0),
+    };
+    let norm = (v * dim * 1.4).min(1.4);
+    let cr = (gr as f64 * norm).min(255.0) as u8;
+    let cg = (gg as f64 * norm).min(255.0) as u8;
+    let cb = (gb as f64 * norm).min(255.0) as u8;
+    Some((cr, cg, cb))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aurora_grid_has_cols_prows_entries_in_range() {
+        let g = aurora_grid(32, 24, 1.0);
+        assert_eq!(g.len(), 32 * 24);
+        assert!(g.iter().all(|v| *v >= 0.0 && *v <= 1.0));
     }
-    if intensity > 0.08 {
-        // Colour by pixel row height: rows at the bottom run low → mid →
-        // high up the pane.
-        let row_ratio = py as f32 / prows.max(1) as f32;
-        let grad = crate::theme::gradient(theme, row_ratio);
-        let (gr, gg, gb) = match grad {
-            ratatui::style::Color::Rgb(r, g, b) => (r, g, b),
-            _ => (0, 0, 0),
-        };
-        let norm = (intensity.min(1.4) / 1.4) * dim;
-        let cr = (gr as f64 * norm * 1.4).min(255.0) as u8;
-        let cg = (gg as f64 * norm * 1.4).min(255.0) as u8;
-        let cb = (gb as f64 * norm * 1.4).min(255.0) as u8;
-        return Some((cr, cg, cb));
+
+    #[test]
+    fn aurora_grid_differs_between_times() {
+        let a = aurora_grid(32, 24, 0.0);
+        let b = aurora_grid(32, 24, 5.0);
+        assert_ne!(a, b, "t=0 and t=5 should produce different grids");
+        assert!(a.iter().zip(b.iter()).any(|(x, y)| (x - y).abs() > 1e-3));
     }
-    if star {
-        let tw = (t * 0.7 + x as f64 * 0.3 + py as f64 * 0.075).sin().abs();
-        let bright = (35.0 + tw * 75.0) * dim;
-        let r = bright.min(255.0) as u8;
-        let g = (bright * 1.1).min(255.0) as u8;
-        let b = (bright * 1.4).min(255.0) as u8;
-        return Some((r, g, b));
+
+    #[test]
+    fn aurora_grid_never_panics_on_extreme_sizes() {
+        for (cols, prows) in [(1usize, 1usize), (3, 2), (200, 60)] {
+            let g = aurora_grid(cols, prows, 0.7);
+            assert_eq!(g.len(), cols * prows);
+        }
     }
-    None
 }
