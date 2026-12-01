@@ -559,7 +559,7 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
 fn run_player_with<A: Driver>(rx: Receiver<Command>, tx: Sender<Event>, mpv: MpvDriver, apple: A, watcher_spawn: SpawnWatcher) {
     let mut ctx = PlayerCtx {
         last_gen: mpv.generation(),
-        mpv: mpv,
+        mpv,
         apple,
         watcher_spawn,
         tx: &tx,

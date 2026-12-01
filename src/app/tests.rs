@@ -237,7 +237,7 @@
         app.toggle_pause();
         assert!(app.current.as_ref().unwrap().paused, "toggle should pause");
         assert!(app.pause_intent.is_some(), "intent should be set after the toggle");
-        while let Ok(_) = cmd_rx.try_recv() {}
+        while cmd_rx.try_recv().is_ok() {}
         app.handle_apple_state(2.0, 180.0, "playing".to_string(), false, "5818CD3F0E2640D4".to_string());
         assert!(app.current.as_ref().unwrap().paused, "fresh intent must ignore Music.app's stale paused");
         assert!(app.pause_intent.is_some(), "intent should remain while Music.app disagrees");
@@ -252,7 +252,7 @@
         // 3) Stale past 1 s → exactly one Command::Pause is resent.
         let (mut app, cmd_rx) = fresh_app();
         app.toggle_pause();
-        while let Ok(_) = cmd_rx.try_recv() {}
+        while cmd_rx.try_recv().is_ok() {}
         std::thread::sleep(std::time::Duration::from_millis(1200));
         app.handle_apple_state(3.0, 180.0, "playing".to_string(), false, "5818CD3F0E2640D4".to_string());
         let mut resent = 0;
@@ -451,14 +451,14 @@ fn unmute_is_always_followed_by_set_volume() {
     // Mute: only SetMute(true) is sent.
     app.toggle_mute();
     assert!(app.muted);
-    let mut cmds: Vec<_> = cmd_rx.try_iter().collect();
+    let cmds: Vec<_> = cmd_rx.try_iter().collect();
     assert_eq!(cmds.len(), 1, "expected a single SetMute(true), got {:?}", cmds);
     assert!(matches!(cmds[0], crate::player::Command::SetMute(true)), "got {:?}", cmds[0]);
 
     // Unmute: SetMute(false) is always followed by SetVolume(current volume).
     app.toggle_mute();
     assert!(!app.muted);
-    let mut cmds: Vec<_> = cmd_rx.try_iter().collect();
+    let cmds: Vec<_> = cmd_rx.try_iter().collect();
     assert_eq!(cmds.len(), 2, "expected SetMute(false) + SetVolume, got {:?}", cmds);
     assert!(matches!(cmds[0], crate::player::Command::SetMute(false)), "got {:?}", cmds[0]);
     assert!(matches!(cmds[1], crate::player::Command::SetVolume(73)), "got {:?}", cmds[1]);
@@ -466,7 +466,7 @@ fn unmute_is_always_followed_by_set_volume() {
     // Mute again and restore: same pattern.
     app.toggle_mute();
     app.toggle_mute();
-    let mut cmds: Vec<_> = cmd_rx.try_iter().collect();
+    let cmds: Vec<_> = cmd_rx.try_iter().collect();
     assert_eq!(cmds.len(), 3, "expected SetMute(true) + SetMute(false) + SetVolume, got {:?}", cmds);
     assert!(matches!(cmds[0], crate::player::Command::SetMute(true)));
     assert!(matches!(cmds[1], crate::player::Command::SetMute(false)));
