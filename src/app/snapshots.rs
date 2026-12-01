@@ -1036,3 +1036,28 @@ fn footer_hints_are_centred() {
     let leading = last.chars().take_while(|c| *c == ' ').count();
     assert!(leading > 0, "footer hints should be centred:\n{s}");
 }
+
+#[test]
+fn overlay_box_paints_theme_background() {
+    let mut app = snap_app(items());
+    app.theme = crate::theme::presets().into_iter()
+        .find(|(n, _)| n.as_str() == "dracula").unwrap().1;
+    app.overlay = Overlay::Help { scroll: 0 };
+    let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| app.draw(f, "")).unwrap();
+    let buf = term.backend().buffer().clone();
+    let bg = app.theme.background.unwrap();
+    let cell = &buf[(3, 2)];
+    assert_eq!(cell.bg, ratatui::style::Color::Rgb(bg.0, bg.1, bg.2),
+        "cell inside the help box should keep the theme background");
+
+    let mut app2 = snap_app(items());
+    app2.theme = crate::theme::presets().into_iter()
+        .find(|(n, _)| n.as_str() == "dracula_transparent").unwrap().1;
+    app2.overlay = Overlay::Help { scroll: 0 };
+    let mut term2 = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    term2.draw(|f| app2.draw(f, "")).unwrap();
+    let buf2 = term2.backend().buffer().clone();
+    assert_eq!(buf2[(3, 2)].bg, ratatui::style::Color::Reset,
+        "transparent variant should leave the cell untouched");
+}

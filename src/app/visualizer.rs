@@ -158,9 +158,11 @@ impl App {
         };
         let dim: f64 = if playing { 1.0 } else { 0.45 };
 
-        let bg_opt = self.theme.visualizer_bg;
         let inner = area;
-        f.render_widget(ratatui::widgets::Clear, inner);
+        let mut themed_theme = self.theme.clone();
+        themed_theme.background = self.theme.visualizer_bg.or(self.theme.background);
+        crate::overlay::clear_themed(f, inner, &themed_theme);
+        let bg_opt = self.theme.visualizer_bg;
 
         let prows = rows * 2;
         let stars: HashSet<(usize, usize)> = {
@@ -214,7 +216,7 @@ impl App {
     /// Re-renders at most every 90 ms while playing (the animation should
     /// track the heartbeat throttle), or immediately on size change.
     pub(super) fn draw_highres_visualizer(&mut self, f: &mut Frame, area: Rect, playing: bool) {
-        f.render_widget(ratatui::widgets::Clear, area);
+        crate::overlay::clear_themed(f, area, &self.theme);
         let (cw, ch) = self.picker.font_size();
         let pw = (area.width as usize).saturating_mul(cw.max(1) as usize).max(1);
         let ph = (area.height as usize).saturating_mul(ch.max(1) as usize).max(1);

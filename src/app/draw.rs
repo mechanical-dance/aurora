@@ -50,8 +50,8 @@ impl App {
 
         // Solid background: painted first so the whole UI sits on it.
         // Surface widgets (top bar, sidebar, search) paint the same value;
-        // the kitty art/aurora panes Clear their cells back to the terminal
-        // (the image shows through).
+        // the kitty art/aurora panes also repaint the theme background under
+        // the image/aurora (the image shows through).
         if let Some(bg) = self.theme.background {
             f.render_widget(
                 ratatui::widgets::Block::default()
@@ -175,7 +175,7 @@ impl App {
             3,
         );
         self.fade_overlay_rect = Some(box_area);
-        f.render_widget(ratatui::widgets::Clear, box_area);
+        crate::overlay::clear_themed(f, box_area, &self.theme);
         let block = Block::default()
             .borders(Borders::ALL)
             .border_style(Style::default().fg(crate::theme::color(scale(self.theme.overlay_border))));
@@ -604,7 +604,7 @@ impl App {
             self.aurora_want = None;
             self.ensure_art();
             if self.art_backend == ArtBackend::KittyClassic {
-                f.render_widget(ratatui::widgets::Clear, art_area);
+                crate::overlay::clear_themed(f, art_area, &self.theme);
                 self.kitty_want = if let Some(img) = self.art_image.as_ref() {
                     if self.overlay == Overlay::None && img.width() > 0 && img.height() > 0 {
                         let (cw, ch) = self.picker.font_size();

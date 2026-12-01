@@ -11,6 +11,16 @@ use crate::action::Action;
 use unicode_width::UnicodeWidthStr;
 use crate::app::App;
 
+/// Clear `area` and repaint it with the theme background (if any), so
+/// overlay boxes sit on the theme colour instead of the terminal default.
+pub fn clear_themed(f: &mut Frame, area: Rect, theme: &crate::theme::Theme) {
+    f.render_widget(Clear, area);
+    f.render_widget(
+        Block::default().style(Style::default().bg(crate::theme::bg(theme.background))),
+        area,
+    );
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Overlay {
     None,
@@ -169,7 +179,7 @@ pub fn draw_help(f: &mut Frame, area: Rect, app: &App) -> usize {
         area.height.saturating_sub(2),
     );
 
-    f.render_widget(Clear, box_area);
+    clear_themed(f, box_area, &app.theme);
     let block = Block::default()
         .title(Line::styled(" help ", Style::default().fg(crate::theme::color(app.theme.section_header))))
         .borders(Borders::ALL)
@@ -324,7 +334,7 @@ pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
     let box_width = area.width.saturating_sub(4).min(60);
     let box_height = (n_rows.max(1) + 3) as u16;
     let box_area = Rect::new(area.x + 2, area.y + area.height.saturating_sub(box_height + 1), box_width, box_height.min(area.height.saturating_sub(1)));
-    f.render_widget(Clear, box_area);
+    clear_themed(f, box_area, &app.theme);
 
     let block = Block::default()
         .borders(Borders::ALL)
@@ -409,7 +419,7 @@ pub fn draw_quit(f: &mut Frame, area: Rect, app: &App) {
     let y = area.y + area.height.saturating_sub(h) / 3;
     let box_area = Rect::new(x, y, w, h);
 
-    f.render_widget(Clear, box_area);
+    clear_themed(f, box_area, &app.theme);
     let block = Block::default()
         .title(Line::styled(" quit aurora? ", Style::default().fg(crate::theme::color(app.theme.section_header))))
         .borders(Borders::ALL)
@@ -526,7 +536,7 @@ pub fn draw_menu(f: &mut Frame, area: Rect, app: &mut App) {
     let x = (list.x + 3).min(area.x + area.width.saturating_sub(w));
 
     let box_area = Rect::new(x, y, w, h);
-    f.render_widget(Clear, box_area);
+    clear_themed(f, box_area, &app.theme);
     let block = Block::default()
         .title(Line::styled(
             title,
@@ -618,7 +628,7 @@ pub fn draw_track_info(f: &mut Frame, area: Rect, app: &App) -> usize {
         area.width.saturating_sub(4),
         area.height.saturating_sub(2),
     );
-    f.render_widget(Clear, box_area);
+    clear_themed(f, box_area, &app.theme);
     let block = Block::default()
         .title(Line::styled(" track info ", Style::default().fg(crate::theme::color(app.theme.section_header))))
         .borders(Borders::ALL)
