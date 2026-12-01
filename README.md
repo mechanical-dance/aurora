@@ -36,13 +36,14 @@ Helper flags:
 | Enter | play selected track (first track for album/artist) |
 | s | cycle sort order |
 | / | search |
+| / in artists, albums, playlists | search that list; enter opens the match |
 | Space | pause / resume |
 | [ / ] | seek ∓10s |
 | n/N, b/p | next / previous track |
 | S | shuffle (off by default) |
 | R | cycle repeat (off → all → one) |
 | v | toggle visualizer |
-| y | lyrics: off → mini → full |
+| y | lyrics: off → mini → full (only when the song has lyrics) |
 | i / I | incremental / full re-index |
 | r | refresh library view |
 | ? | help overlay |
