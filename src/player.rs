@@ -30,8 +30,9 @@ pub enum Command {
     Attach(MediaItem),
     /// Mirror a queue window into Music.app's `aurora queue` playlist.
     QueueSync(Vec<String>),
-    /// Start an item from Music.app's `aurora queue` playlist.
-    LoadInQueue(MediaItem),
+    /// Start an item from Music.app's `aurora queue` playlist. `pids` is the
+    /// forward window from the item to the end of the queue.
+    LoadInQueue(MediaItem, Vec<String>),
     /// Set output volume (0–100).
     SetVolume(u8),
     /// Mute/unmute output.
@@ -483,7 +484,7 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
             Command::QueueSync(pids) => {
                 let _ = self.sync_tx.send(pids);
             }
-            Command::LoadInQueue(item) => {
+            Command::LoadInQueue(item, pids) => {
                 self.kill_reader();
                 self.kill_watcher();
                 if let Some(s) = self.current_source.clone() {
@@ -492,7 +493,7 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
                     }
                 }
                 self.current_source = Some(item.source_type.clone());
-                let result = self.apple.load_in_queue(&item);
+                let result = self.apple.load_in_queue(&item, &pids);
                 match result {
                     Ok(()) => {
                         if item.source_type == SourceType::AppleMusic {

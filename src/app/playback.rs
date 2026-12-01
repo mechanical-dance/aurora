@@ -33,10 +33,20 @@ impl App {
         }
         self.status = format!("loading {}", item.title);
         // Direct load: start playing the item now. For Apple items the
-        // mirrored queue sync happens after the load is confirmed (see
-        // handle_apple_state); for local items no sync is needed.
+        // mirrored queue is synced to the window from the target inside
+        // LoadInQueue, then the playlist is played — the native hardware
+        // keys advance within the mirrored window (spec M3). Local items
+        // keep the direct load path.
         self.record("cmd-load-play", &format!("{} ({})", item.title, item.source_type));
-        let _ = self.players.tx.send(crate::player::Command::LoadAndPlay(item.clone()));
+        if item.source_type == SourceType::AppleMusic {
+            let start = self.queue.as_ref()
+                .and_then(|q| q.items.iter().position(|it| it.id == item.id))
+                .unwrap_or(0);
+            let window = self.mirrored_window_from(start);
+            let _ = self.players.tx.send(crate::player::Command::LoadInQueue(item.clone(), window));
+        } else {
+            let _ = self.players.tx.send(crate::player::Command::LoadAndPlay(item.clone()));
+        }
         self.pending_load = Some(item.clone());
         self.pending_eof = false;
         self.apple_end_since = None;

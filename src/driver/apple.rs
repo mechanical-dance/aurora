@@ -58,6 +58,44 @@ function findTrack(pid) {
   return list.length ? list[0] : null;
 }
 
+// Mirror the window into the aurora queue playlist. Diff first: only delete
+// tracks not in the window and duplicate only tracks missing from it. The
+// full rebuild is reserved for the first sync / a playlist that shares
+// nothing with the window.
+function mirrorWindow(pids) {
+  let playlist = null;
+  try { playlist = Music.playlists.whose({ name: 'aurora queue' })()[0]; } catch (e) {}
+  if (!playlist) {
+    playlist = Music.make({ new: 'userPlaylist', withProperties: { name: 'aurora queue' } });
+  }
+  const have = {};
+  for (let i = 0; i < playlist.tracks.length; i++) {
+    have[String(playlist.tracks[i].persistentID())] = true;
+  }
+  const shares = pids.some(pid => have[String(pid)]);
+  if (shares) {
+    const toDelete = [];
+    for (let i = 0; i < playlist.tracks.length; i++) {
+      const t = playlist.tracks[i];
+      const tp = String(t.persistentID());
+      if (pids.indexOf(tp) < 0) toDelete.push(t);
+    }
+    for (const t of toDelete) t.delete();
+    for (const pid of pids) {
+      if (have[String(pid)]) continue;
+      const t = findTrack(String(pid));
+      if (t !== null) Music.duplicate(t, { to: playlist });
+    }
+  } else {
+    while (playlist.tracks.length > 0) playlist.tracks[0].delete();
+    for (const pid of pids) {
+      const t = findTrack(String(pid));
+      if (t !== null) Music.duplicate(t, { to: playlist });
+    }
+  }
+  try { Music.shuffleEnabled = false; } catch (e) {}
+}
+
 let buf = '';
 while (true) {
   const d = inp.availableData;
@@ -141,48 +179,21 @@ while (true) {
         }
         case 'queue_sync': {
           const pids = Array.isArray(cmd.pids) ? cmd.pids.map(String) : [];
-          let playlist = null;
-          try { playlist = Music.playlists.whose({ name: 'aurora queue' })()[0]; } catch (e) {}
-          if (!playlist) {
-            playlist = Music.make({ new: 'userPlaylist', withProperties: { name: 'aurora queue' } });
-          }
-          // Diff first: only delete tracks not in the window and duplicate
-          // only tracks missing from it. The full rebuild is reserved for
-          // the first sync / a playlist that shares nothing with the window.
-          const have = {};
-          for (let i = 0; i < playlist.tracks.length; i++) {
-            have[String(playlist.tracks[i].persistentID())] = true;
-          }
-          const shares = pids.some(pid => have[String(pid)]);
-          if (shares) {
-            const toDelete = [];
-            for (let i = 0; i < playlist.tracks.length; i++) {
-              const t = playlist.tracks[i];
-              const tp = String(t.persistentID());
-              if (pids.indexOf(tp) < 0) toDelete.push(t);
-            }
-            for (const t of toDelete) t.delete();
-            for (const pid of pids) {
-              if (have[String(pid)]) continue;
-              const t = findTrack(String(pid));
-              if (t !== null) Music.duplicate(t, { to: playlist });
-            }
-          } else {
-            while (playlist.tracks.length > 0) playlist.tracks[0].delete();
-            for (const pid of pids) {
-              const t = findTrack(String(pid));
-              if (t !== null) Music.duplicate(t, { to: playlist });
-            }
-          }
-          try { Music.shuffleEnabled = false; } catch (e) {}
+          mirrorWindow(pids);
           reply(cmd.id, { count: pids.length });
           break;
         }
         case 'load_in_queue': {
+          // Mirror the window (from the target track forward) into the
+          // playlist BEFORE playing it, then play the whole playlist —
+          // Music.app starts from its first track, which is the target.
+          const pids = Array.isArray(cmd.pids) ? cmd.pids.map(String) : [];
+          const pid = String(cmd.pid);
+          mirrorWindow(pids);
           const playlist = Music.playlists.whose({ name: 'aurora queue' })()[0];
           if (!playlist) throw new Error('aurora queue not found');
-          const t = playlist.tracks.whose({ persistentID: String(cmd.pid) })()[0];
-          if (!t) throw new Error('no track with persistent id ' + cmd.pid + ' in aurora queue');
+          const t = playlist.tracks.whose({ persistentID: String(pid) })()[0];
+          if (!t) throw new Error('no track with persistent id ' + pid + ' in aurora queue');
           Music.play(playlist);
           reply(cmd.id, { name: t.name() });
           break;
@@ -249,12 +260,16 @@ impl PersistentJxa {
         })
     }
 
-    fn send(&mut self, cmd: &str, extra: Option<(&str, serde_json::Value)>) -> Result<serde_json::Value> {
+    fn send(&mut self, cmd: &str, extra: Option<serde_json::Value>) -> Result<serde_json::Value> {
         self.next_id += 1;
         let id = self.next_id;
         let mut obj = serde_json::json!({"id": id, "cmd": cmd});
-        if let Some((k, v)) = extra {
-            obj[k] = v;
+        if let Some(v) = extra {
+            if let (Some(obj_map), Some(extra_map)) = (obj.as_object_mut(), v.as_object()) {
+                for (k, val) in extra_map {
+                    obj_map.insert(k.clone(), val.clone());
+                }
+            }
         }
         let line = serde_json::to_string(&obj)? + "\n";
         let stdin = self.stdin.as_mut().context("persistent JXA stdin gone")?;
@@ -321,7 +336,7 @@ impl AppleDriver {
         AppleDriver { last_path: None, persistent: None }
     }
 
-    fn call(&mut self, cmd: &str, extra: Option<(&str, serde_json::Value)>) -> Result<serde_json::Value> {
+    fn call(&mut self, cmd: &str, extra: Option<serde_json::Value>) -> Result<serde_json::Value> {
         if self.persistent.is_none() {
             self.persistent = Some(PersistentJxa::spawn()?);
         }
@@ -338,7 +353,7 @@ impl AppleDriver {
                 // queue_sync is best-effort: a timeout must never kill or
                 // respawn the JXA process (that was the skip-storm root
                 // cause) and must never be retried — the queue is cosmetic.
-                if ok_false || cmd == "next" || cmd == "previous" || cmd == "queue_sync" {
+                if ok_false || cmd == "next" || cmd == "previous" || cmd == "queue_sync" || cmd == "load_in_queue" {
                     return Err(e);
                 }
                 if let Some(mut p) = self.persistent.take() {
@@ -360,22 +375,22 @@ impl Driver for AppleDriver {
         if id.is_empty() {
             anyhow::bail!("no Music.app ID for {} — re-index with I", item.title);
         }
-        self.call("load", Some(("pid", serde_json::Value::String(id))))?;
+        self.call("load", Some(serde_json::json!({"pid": id})))?;
         self.last_path = item.file_path.clone();
         Ok(())
     }
 
     fn queue_sync(&mut self, pids: &[String]) -> Result<()> {
-        self.call("queue_sync", Some(("pids", serde_json::json!(pids))))?;
+        self.call("queue_sync", Some(serde_json::json!({"pids": pids})))?;
         Ok(())
     }
 
-    fn load_in_queue(&mut self, item: &crate::models::MediaItem) -> Result<()> {
+    fn load_in_queue(&mut self, item: &crate::models::MediaItem, window: &[String]) -> Result<()> {
         let id = item.music_id.as_deref().unwrap_or("").trim().to_string();
         if id.is_empty() {
             anyhow::bail!("no Music.app ID for {} — re-index with I", item.title);
         }
-        self.call("load_in_queue", Some(("pid", serde_json::Value::String(id))))?;
+        self.call("load_in_queue", Some(serde_json::json!({"pid": id, "pids": window})))?;
         self.last_path = item.file_path.clone();
         Ok(())
     }
@@ -406,7 +421,7 @@ impl Driver for AppleDriver {
     }
 
     fn seek(&mut self, secs: f64) -> Result<()> {
-        self.call("seek", Some(("secs", serde_json::json!(secs))))?;
+        self.call("seek", Some(serde_json::json!({"secs": secs})))?;
         Ok(())
     }
 
@@ -445,12 +460,12 @@ impl Driver for AppleDriver {
     }
 
     fn set_volume(&mut self, v: u8) -> Result<()> {
-        self.call("volume", Some(("v", serde_json::json!(v))))?;
+        self.call("volume", Some(serde_json::json!({"v": v})))?;
         Ok(())
     }
 
     fn set_mute(&mut self, m: bool) -> Result<()> {
-        self.call("mute", Some(("m", serde_json::json!(m))))?;
+        self.call("mute", Some(serde_json::json!({"m": m})))?;
         Ok(())
     }
 }

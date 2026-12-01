@@ -214,7 +214,7 @@
             crate::player::Command::QueueSync(pids) => assert_eq!(pids, &vec!["5818CD3F0E2640D4".to_string(), "NEXT-PID".to_string()]),
             _ => unreachable!(),
         }
-        assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::LoadInQueue(_))),
+        assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::LoadInQueue(..))),
             "expected no LoadInQueue after confirm, sent: {:?}", cmds);
     }
 
@@ -384,10 +384,10 @@
         app.last_watcher_state = Some("stopped".to_string());
         app.auto_advance_if_needed();
         let cmds: Vec<_> = cmd_rx.try_iter().collect();
-        assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::LoadAndPlay(_))),
-            "expected LoadAndPlay, sent: {:?}", cmds);
-        assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::QueueSync(_) | crate::player::Command::LoadInQueue(_))),
-            "expected no QueueSync/LoadInQueue before the load confirms, sent: {:?}", cmds);
+        assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::LoadInQueue(..))),
+            "expected LoadInQueue, sent: {:?}", cmds);
+        assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::QueueSync(_))),
+            "expected no QueueSync before the load confirms, sent: {:?}", cmds);
     }
 
     #[test]
@@ -408,8 +408,44 @@
         app.apple_end_since = Some(std::time::Instant::now() - std::time::Duration::from_secs(3));
         app.auto_advance_if_needed();
         let cmds: Vec<_> = cmd_rx.try_iter().collect();
-        assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::LoadAndPlay(_))),
-            "expected LoadAndPlay, sent: {:?}", cmds);
+        assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::LoadInQueue(..))),
+            "expected LoadInQueue, sent: {:?}", cmds);
+    }
+
+    /// Playing an Apple item must start the aurora queue playlist (M3): the
+    /// forward window from the target is synced inline and the playlist is
+    /// played; no QueueSync is sent before the load confirms.
+    #[test]
+    fn apple_play_item_starts_playlist_with_forward_window() {
+        let current = apple_item();
+        let mut next_item = apple_item();
+        next_item.id = "next-id".to_string();
+        next_item.title = "next".to_string();
+        next_item.music_id = Some("NEXT-PID".to_string());
+        let mut third_item = apple_item();
+        third_item.id = "third-id".to_string();
+        third_item.title = "third".to_string();
+        third_item.music_id = Some("THIRD-PID".to_string());
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, current.clone());
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(vec![current.clone(), next_item.clone(), third_item.clone()], 0));
+        app.current = Some(CurrentPlay { item: current.clone(), paused: false, resume_from: None });
+        app.play_item(&next_item);
+        let cmds: Vec<_> = cmd_rx.try_iter().collect();
+        assert_eq!(cmds.len(), 1, "expected a single LoadInQueue, sent: {:?}", cmds);
+        match &cmds[0] {
+            crate::player::Command::LoadInQueue(item, window) => {
+                assert_eq!(item.id, "next-id");
+                assert_eq!(window, &vec!["NEXT-PID".to_string(), "THIRD-PID".to_string()]);
+            }
+            _ => panic!("expected LoadInQueue, sent: {:?}", cmds),
+        }
+        assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::QueueSync(_))),
+            "expected no QueueSync before the load confirms, sent: {:?}", cmds);
+        assert_eq!(app.pending_load.as_ref().map(|i| i.id.as_str()), Some("next-id"));
     }
 
     #[test]

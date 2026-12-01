@@ -32,7 +32,10 @@ pub trait Driver {
         Ok(())
     }
     /// Start an item from Music.app's `aurora queue` playlist.
-    fn load_in_queue(&mut self, item: &crate::models::MediaItem) -> Result<()> {
+    /// `window` is the Apple window from the item to the end of the queue
+    /// (forward, max 50) — the playlist is synced to that window before the
+    /// playlist is played.
+    fn load_in_queue(&mut self, item: &crate::models::MediaItem, _window: &[String]) -> Result<()> {
         self.load_and_play(item)
     }
 }
