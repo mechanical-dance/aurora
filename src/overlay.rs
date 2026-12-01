@@ -95,7 +95,7 @@ impl Overlay {
     }
 }
 
-/// Mode keys shown in the help overlay as extra groups.
+/// Mode-key groups shown in the help overlay after the action groups.
 const MODE_KEYS: &[(&str, &[(&str, &str)])] = &[
     ("search box", &[("enter /", "keep the search"), ("esc", "clear the search"), ("backspace", "delete a character")]),
     ("palette", &[("type", "filter actions"), ("theme <name>", "apply a theme"), ("up down", "select"), ("enter", "run"), ("esc", "close")]),
@@ -106,8 +106,16 @@ const MODE_KEYS: &[(&str, &[(&str, &str)])] = &[
     ("help", &[("j k up down", "scroll"), ("pageup pagedown", "scroll a page"), ("esc ?", "close")]),
 ];
 
-/// Build the help lines grouped by [`Action::group`].
-pub fn help_lines(app: &App) -> Vec<(String, String)> {
+/// The help layout: a group per action group + each mode group, with a
+/// fixed-width key column (widest key in the group, max 14) and a truncated
+/// description (max 40 chars).
+pub struct HelpSection {
+    pub name: &'static str,
+    pub rows: Vec<(String, String)>,
+}
+
+/// The help body grouped by [`Action::group`].
+pub fn help_sections(app: &App) -> Vec<HelpSection> {
     let mut groups: Vec<(&'static str, Vec<(String, String)>)> = Vec::new();
     for a in crate::action::ALL {
         let g = a.group();
@@ -127,17 +135,27 @@ pub fn help_lines(app: &App) -> Vec<(String, String)> {
         };
         groups.iter_mut().find(|(name, _)| *name == g).unwrap().1.push((keys, desc));
     }
-    let mut out: Vec<(String, String)> = Vec::new();
+    let mut out: Vec<HelpSection> = Vec::new();
     for (g, mut actions) in groups {
-        out.push(("".to_string(), g.to_string()));
         actions.sort_by(|a, b| a.1.cmp(&b.1));
-        out.extend(actions);
+        out.push(HelpSection { name: g, rows: actions });
     }
     for (name, mode_rows) in MODE_KEYS {
-        out.push(("".to_string(), name.to_string()));
-        for (k, d) in *mode_rows {
-            out.push((k.to_string(), d.to_string()));
-        }
+        out.push(HelpSection {
+            name,
+            rows: mode_rows.iter().map(|(k, d)| (k.to_string(), d.to_string())).collect(),
+        });
+    }
+    out
+}
+
+/// Flattened rows (header rows first, one per group). Kept for the
+/// page-size math in input.
+pub fn help_lines(app: &App) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for s in help_sections(app) {
+        out.push(("".to_string(), s.name.to_string()));
+        out.extend(s.rows);
     }
     out
 }
@@ -165,14 +183,23 @@ pub fn draw_help(f: &mut Frame, area: Rect, app: &App) -> usize {
         box_area.height.saturating_sub(2),
     );
     let body_h = inner.height as usize;
-    let lines = help_lines(app);
-    let total = lines.len();
 
-    let key_w = lines.iter()
-        .filter(|(k, _)| !k.is_empty() && !k.starts_with(':'))
-        .map(|(k, _)| UnicodeWidthStr::width(k.as_str()))
-        .max().unwrap_or(0).min(18);
-    let ncols = (inner.width as usize / 44).max(1);
+    let sections = help_sections(app);
+    let mut flat: Vec<(String, String, usize)> = Vec::new();
+    for (i, s) in sections.iter().enumerate() {
+        flat.push(("".to_string(), s.name.to_string(), i));
+        for (k, d) in &s.rows {
+            flat.push((k.clone(), d.clone(), i));
+        }
+    }
+    let total = flat.len();
+    // Per-group key column: widest key in the group, max 14.
+    let key_w: Vec<usize> = sections.iter()
+        .map(|s| s.rows.iter()
+            .map(|(k, _)| UnicodeWidthStr::width(k.as_str()).min(14))
+            .max().unwrap_or(0))
+        .collect();
+    let ncols = if inner.width as usize >= 140 { 3 } else if inner.width as usize >= 60 { 2 } else { 1 };
     let col_w = (inner.width as usize / ncols).max(1);
     let page = ncols * body_h;
 
@@ -193,22 +220,24 @@ pub fn draw_help(f: &mut Frame, area: Rect, app: &App) -> usize {
             col_w as u16
         };
         let mut col_lines: Vec<Line> = Vec::new();
-        for (keys, desc) in lines.iter().enumerate().skip(start).take(body_h).map(|(_, item)| item) {
+        for (keys, desc, sec) in flat.iter().enumerate().skip(start).take(body_h).map(|(_, item)| item) {
             if keys.is_empty() {
                 col_lines.push(Line::from(Span::styled(
                     truncate_to_width(&format!("  {}", desc), col_width as usize),
-                    Style::default().fg(crate::theme::color(app.theme.overlay_playing)).add_modifier(ratatui::style::Modifier::BOLD),
+                    Style::default().fg(crate::theme::color(app.theme.section_header)).add_modifier(ratatui::style::Modifier::BOLD),
                 )));
             } else {
-                let keys_str = format!("  {:<w$} ", keys, w = key_w);
+                let w = key_w[*sec];
+                let keys_str = format!("  {:<w$} ", keys, w = w);
                 let avail = col_width.saturating_sub(UnicodeWidthStr::width(keys_str.as_str()) as u16) as usize;
-                let desc_trunc = truncate_to_width(desc, avail);
+                let desc_trunc = truncate_to_width(desc, avail.min(40));
                 col_lines.push(Line::from(vec![
                     Span::styled(keys_str, Style::default().fg(crate::theme::color(app.theme.overlay_key))),
                     Span::styled(desc_trunc, Style::default().fg(crate::theme::color(app.theme.dim))),
                 ]));
             }
         }
+
         let para = Paragraph::new(col_lines);
         f.render_widget(para, Rect::new(col_x, inner.y, col_width, body_h as u16));
     }

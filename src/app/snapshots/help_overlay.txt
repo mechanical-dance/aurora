@@ -1,30 +1,30 @@
  aurora vX.Y.Z   3 tracks, 2 artists, 2 albums, 0 art   vol 100   songs [title]                 idle
 ┌ ┌ help ────────────────────────────────────────────────────────────────────────────────────────┐─┐
 │▶│  app                                            navigation                                   │ │
-│·│  :               command palette (all actions)  h left          back / clear search / previo…│ │
-│·│  ctrl+l          lock / unlock the UI           g home          jump to first row            │ │
-│·│  ?               open help screen               G end           jump to last row             │ │
-│·│  q               quit aurora                    j down          move selection down          │ │
-│ │  : set-apple-token set apple lyrics token       pagedown        move selection down a page   │ │
-│ │  playback                                       k up            move selection up            │ │
-│ │  a               add selected song to queue     pageup          move selection up a page     │ │
-│ │  R               cycle repeat mode              l right         next section / drill in      │ │
-│ │  -               decrease volume                library                                      │ │
-│ │  + =             increase volume                s               cycle sort order             │ │
-│ │  y               lyrics: off → mini → full      I               full re-index                │ │
-│ │  J               move selected queue row down   i               incremental re-index         │ │
-│ │  K               move selected queue row up     r               refresh library              │ │
-│ │  N n             next track                     o               song menu (go to, queue, pla…│ │
-│ │  space           pause or resume playback       /               toggle search                │ │
-│ │  A               play selected song next        view                                         │ │
-│ │  enter           play selected track            3               collapse / expand now playing│ │
-│ │  b p             previous track                 2               collapse / expand the library│ │
-│ │  x               remove selected queue row      1               collapse / expand the sidebar│ │
-│ │  w               save queue as playlist         search box                                   │ │
-│ │  [               seek back 10 seconds           enter /         keep the search              │ │
-│ │  ]               seek forward 10 seconds        esc             clear the search             │ │
-└─│  m               toggle mute                    backspace       delete a character           │─┘
-┌─│  S               toggle shuffle                 palette                                      │─┐
-│░│  v               toggle visualizer              type            filter actions               │0│
+│·│  :              command palette (all actions)   h left   back / clear search / previous sect…│ │
+│·│  ctrl+l         lock / unlock the UI            g home   jump to first row                   │ │
+│·│  ?              open help screen                G end    jump to last row                    │ │
+│·│  q              quit aurora                     j down   move selection down                 │ │
+│ │  : set-apple-token set apple lyrics token       pagedown move selection down a page          │ │
+│ │  playback                                       k up     move selection up                   │ │
+│ │  a     add selected song to queue               pageup   move selection up a page            │ │
+│ │  R     cycle repeat mode                        l right  next section / drill in             │ │
+│ │  -     decrease volume                          library                                      │ │
+│ │  + =   increase volume                          s cycle sort order                           │ │
+│ │  y     lyrics: off → mini → full                I full re-index                              │ │
+│ │  J     move selected queue row down             i incremental re-index                       │ │
+│ │  K     move selected queue row up               r refresh library                            │ │
+│ │  N n   next track                               o song menu (go to, queue, playlists, inf…   │ │
+│ │  space pause or resume playback                 / toggle search                              │ │
+│ │  A     play selected song next                  view                                         │ │
+│ │  enter play selected track                      3 collapse / expand now playing              │ │
+│ │  b p   previous track                           2 collapse / expand the library              │ │
+│ │  x     remove selected queue row                1 collapse / expand the sidebar              │ │
+│ │  w     save queue as playlist                   search box                                   │ │
+│ │  [     seek back 10 seconds                     enter /   keep the search                    │ │
+│ │  ]     seek forward 10 seconds                  esc       clear the search                   │ │
+└─│  m     toggle mute                              backspace delete a character                 │─┘
+┌─│  S     toggle shuffle                           palette                                      │─┐
+│░│  v     toggle visualizer                        type         filter actions                  │0│
 └─└↓ more (j/k) · esc close──────────────────────────────────────────────────────────────────────┘─┘
 / j move · enter play · / search · space pause · N next · b prev · s sort · S shuffle · ? help
