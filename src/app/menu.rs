@@ -100,7 +100,7 @@ impl App {
             MenuEntry::GoAlbum => self.go_to(&item, MenuEntry::GoAlbum),
             MenuEntry::PlayNext => self.play_next(),
             MenuEntry::AddToQueue => self.add_to_queue(),
-            MenuEntry::Lyrics => self.show_lyrics = true, // Y0 replaces this with lyrics_mode
+            MenuEntry::Lyrics => self.lyrics_mode = crate::app::LyricsMode::Full,
             MenuEntry::TrackInfo => self.open_track_info(item),
             MenuEntry::Playlist { id, name } => {
                 match self.db.append_to_playlist(&id, &item.id) {

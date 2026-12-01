@@ -138,14 +138,40 @@ fn snap_compact() {
 #[test]
 fn snap_narrow_widths_never_panics() {
     let its = items();
-    for (w, h) in [(1, 1), (20, 5), (40, 10), (63, 13), (64, 14), (80, 24), (200, 60)] {
-        let mut app = snap_app(its.clone());
-        app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
-        app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-        app.clock.on_load(61.0, 185.0);
-        app.clock.set_running(false);
-        let _ = render(&mut app, w, h);
+    for mode in [crate::app::LyricsMode::Off, crate::app::LyricsMode::Mini, crate::app::LyricsMode::Full] {
+        for (w, h) in [(1, 1), (20, 5), (40, 10), (63, 13), (64, 14), (80, 24), (100, 12), (200, 60)] {
+            let mut app = snap_app(its.clone());
+            app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+            app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+            app.clock.on_load(61.0, 185.0);
+            app.clock.set_running(false);
+            app.lyrics = Some(crate::lyrics::Lyrics::Synced(vec![
+                (0.0, "first line".to_string()),
+                (100.0, "second line".to_string()),
+            ]));
+            app.lyrics_cache.insert(its[0].id.clone(), app.lyrics.clone());
+            app.lyrics_mode = mode;
+            let _ = render(&mut app, w, h);
+        }
     }
+}
+
+#[test]
+fn lyrics_mini_compact_shows_current_line() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    app.lyrics = Some(crate::lyrics::Lyrics::Synced(vec![
+        (0.0, "first line".to_string()),
+        (100.0, "second line".to_string()),
+    ]));
+    app.lyrics_cache.insert(its[0].id.clone(), app.lyrics.clone());
+    app.lyrics_mode = crate::app::LyricsMode::Mini;
+    let s = render(&mut app, 60, 20);
+    assert!(s.contains("first line"), "Mini mode in a small window shows the current line:\n{s}");
 }
 
 #[test]
@@ -180,7 +206,7 @@ fn lyrics_pane_shows_no_token_hint() {
         "Song 1".to_string(), "Artist".to_string(), "Album".to_string(), 180, SourceType::AppleMusic, None);
     item.music_id = Some("pid1".to_string());
     let mut app = snap_app(vec![item.clone()]);
-    app.show_lyrics = true;
+    app.lyrics_mode = crate::app::LyricsMode::Full;
     app.current = Some(CurrentPlay { item: item.clone(), paused: false, resume_from: None });
     app.has_apple_token = false;
     let s = render(&mut app, 100, 30);
@@ -443,4 +469,79 @@ fn track_info_apple_no_catalog_match() {
     let lines = overlay::track_info_lines(&app);
     let text: String = lines.iter().map(|(_, v)| v.clone()).collect::<Vec<_>>().join("\n");
     assert!(text.contains("no apple catalog match"), "lines should report no apple catalog match:\n{text}");
+}
+
+// --- Y1b / Y2: lyrics modes ---
+
+/// Scene for lyrics mini/full mode tests: local item playing, lyrics loaded.
+fn lyrics_scene(lines: Vec<(f64, String)>, mode: crate::app::LyricsMode) -> App {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: false, resume_from: None });
+    app.lyrics = Some(crate::lyrics::Lyrics::Synced(lines));
+    app.lyrics_cache.insert(its[0].id.clone(), app.lyrics.clone());
+    app.lyrics_mode = mode;
+    app
+}
+
+#[test]
+fn lyrics_mini_renders_lines_above_bar() {
+    let mut app = lyrics_scene(vec![
+        (0.0, "first line".to_string()),
+        (100.0, "second line".to_string()),
+    ], crate::app::LyricsMode::Mini);
+    let s = render(&mut app, 100, 30);
+    assert!(s.contains("first line"), "mini should show the current line:\n{s}");
+    assert!(s.contains("second line"), "mini should show the next line:\n{s}");
+    let rows: Vec<&str> = s.lines().collect();
+    let first_row = rows.iter().position(|l| l.contains("first line")).unwrap();
+    let bar_row = rows.iter().rposition(|l| l.contains('░')).unwrap();
+    assert_eq!(bar_row - first_row, 1, "first line should sit directly above the bar:\n{s}");
+}
+
+#[test]
+fn lyrics_mini_narrow_height_shows_only_current() {
+    let mut app = lyrics_scene(vec![
+        (0.0, "first line".to_string()),
+        (100.0, "second line".to_string()),
+    ], crate::app::LyricsMode::Mini);
+    let s = render(&mut app, 100, 20);
+    assert!(s.contains("first line"), "mini should show the current line:\n{s}");
+    assert!(!s.contains("second line"), "only the current line should fit:\n{s}");
+}
+
+#[test]
+fn snap_lyrics_mini() {
+    let mut app = lyrics_scene(vec![
+        (0.0, "first line".to_string()),
+        (100.0, "second line".to_string()),
+    ], crate::app::LyricsMode::Mini);
+    let s = render(&mut app, 100, 30);
+    check("lyrics_mini", &s);
+}
+
+#[test]
+fn lyrics_full_places_line_on_middle_row() {
+    let mut app = lyrics_scene((0..10).map(|i| (i as f64 * 10.0, format!("line {}", i))).collect(), crate::app::LyricsMode::Full);
+    app.clock.on_load(45.0, 200.0);
+    app.clock.set_running(false);
+    let s = render(&mut app, 100, 30);
+    assert!(s.contains(" lyrics "), "full mode should draw the lyrics box:\n{s}");
+    assert!(s.contains("songs"), "the sidebar should still be drawn:\n{s}");
+    let rows: Vec<&str> = s.lines().collect();
+    let line4_row = rows.iter().position(|l| l.contains("line 4")).unwrap();
+    // main area occupies rows 1..=28 (top bar row 0, gauge 3 rows from row 27)
+    // list box starts at row 1; inner row for the current line is the middle.
+    // 25-row main area: list box y=1..=25, inner y=2..=24, mid = 2 + 11 = 13.
+    assert_eq!(line4_row, 13, "line 4 should sit on the middle row of the list box:\n{s}");
+}
+
+#[test]
+fn snap_lyrics_full() {
+    let mut app = lyrics_scene((0..10).map(|i| (i as f64 * 10.0, format!("line {}", i))).collect(), crate::app::LyricsMode::Full);
+    app.clock.on_load(45.0, 200.0);
+    app.clock.set_running(false);
+    let s = render(&mut app, 100, 30);
+    check("lyrics_full", &s);
 }

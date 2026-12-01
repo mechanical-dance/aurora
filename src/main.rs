@@ -812,7 +812,10 @@ fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App
     // 66 ms heartbeat while the visualizer is on screen and playing;
     // 250 ms otherwise.
     let heartbeat = |app: &App| {
-        if app.show_visualizer && app.current.as_ref().is_some_and(|c| !c.paused) {
+        let playing = app.current.as_ref().is_some_and(|c| !c.paused);
+        let visualizer = app.show_visualizer && playing;
+        let lyrics = app.lyrics_mode != crate::app::LyricsMode::Off && playing;
+        if visualizer || lyrics {
             Duration::from_millis(66)
         } else {
             Duration::from_millis(250)

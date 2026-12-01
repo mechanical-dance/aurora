@@ -31,22 +31,27 @@ impl App {
 
         if compact {
             // Narrow/short pane: top bar, single column list, hints. No art, no gauge.
+            let mini_h = if self.mini_rows(area.height) > 0 { 1 } else { 0 };
             let layout = Layout::default()
                 .direction(Direction::Vertical)
                 .constraints([
                     Constraint::Length(1),
                     Constraint::Min(1),
+                    Constraint::Length(mini_h),
                     Constraint::Length(1),
                 ])
                 .split(area);
             self.draw_top(f, layout[0]);
             self.draw_main(f, layout[1]);
-            if matches!(self.overlay, Overlay::Prompt { .. }) {
-                overlay::draw_prompt(f, layout[2], self);
-            } else {
-                self.draw_hints(f, layout[2]);
+            if mini_h > 0 {
+                self.draw_mini_lyrics(f, layout[2]);
             }
-            self.panes.hints = layout[2];
+            if matches!(self.overlay, Overlay::Prompt { .. }) {
+                overlay::draw_prompt(f, layout[3], self);
+            } else {
+                self.draw_hints(f, layout[3]);
+            }
+            self.panes.hints = layout[3];
             self.kitty_want = None;
             match self.overlay {
                 Overlay::None => {}
@@ -63,7 +68,7 @@ impl App {
 
         // Explicit fixed heights so the bottom row is never cut off.
         let top_h: u16 = 1;
-        let gauge_h: u16 = 3;      // bordered gauge (1 content row)
+        let gauge_h: u16 = 3 + self.mini_rows(area.height);      // bordered gauge + mini lyrics rows
         let hints_h: u16 = 1;
         let fixed = top_h + gauge_h + hints_h;
         let main_h = area.height.saturating_sub(fixed).max(1);
@@ -220,7 +225,11 @@ impl App {
         // Hand layout: compact mode shows list only; otherwise a sidebar
         // (sections) followed by the list, then the art/details column.
         let compact = area.width < 64;
-        let c = if compact { Collapsed::default() } else { self.collapsed };
+        let mut c = if compact { Collapsed::default() } else { self.collapsed };
+        // Full lyrics mode: the list column becomes the lyrics pane.
+        if self.lyrics_mode == crate::app::LyricsMode::Full {
+            c = Collapsed { library: false, ..c };
+        }
         let sidebar_w = if compact || c.sidebar { 0 } else { 22u16.min(area.width.saturating_sub(40)) };
         let rest = area.width.saturating_sub(sidebar_w);
         let right_w = if compact || c.now_playing { 0 } else if c.library { rest } else { rest / 3 };
@@ -235,7 +244,13 @@ impl App {
             ])
             .split(area);
         if sidebar_w > 0 { self.draw_sidebar(f, cols[0]); }
-        if list_w > 0 { self.draw_list(f, cols[1]); } else { self.panes.list = Rect::default(); }
+        if list_w > 0 {
+            if self.lyrics_mode == crate::app::LyricsMode::Full {
+                self.draw_lyrics_full(f, cols[1]);
+            } else {
+                self.draw_list(f, cols[1]);
+            }
+        } else { self.panes.list = Rect::default(); }
         if right_w > 0 { self.draw_right(f, cols[2]); } else { self.kitty_want = None; }
         self.panes.list = cols[1];
         self.panes.sidebar = cols[0];
@@ -504,10 +519,7 @@ impl App {
         let show_vis = self.show_visualizer
             && self.current.is_some();
 
-        if self.show_lyrics {
-            self.draw_lyrics(f, art_area);
-            self.kitty_want = None;
-        } else if show_vis {
+        if show_vis {
             self.draw_visualizer(f, art_area, is_playing);
             self.kitty_want = None;
         } else {
@@ -629,61 +641,67 @@ impl App {
         "no lyrics for this song".to_string()
     }
 
-    /// Lyrics pane: synced lines follow the clock, plain text scrolls.
-    pub(super) fn draw_lyrics(&mut self, f: &mut Frame, area: Rect) {
-        let inner = area;
+    /// Full lyrics mode in the list column. Current line sits in the middle
+    /// row; lines above dim, lines below bright. Plain lyrics scroll.
+    fn draw_lyrics_full(&mut self, f: &mut Frame, area: Rect) {
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .title(self.hot_title("lyrics", 'y', ""))
+            .border_style(Style::default().fg(crate::theme::color(self.theme.border)));
+        f.render_widget(block.clone(), area);
+        let inner = block.inner(area);
+        if inner.width == 0 || inner.height == 0 { return; }
+
         let Some(cur) = self.current.as_ref() else {
-            let msg = if !self.has_apple_token {
-                "no apple lyrics token — : set-apple-token"
-            } else {
-                "no lyrics"
-            };
-            let msg = Paragraph::new(msg).style(Style::default().fg(crate::theme::color(self.theme.dim)));
-            f.render_widget(msg, inner);
+            let rect = Rect { x: inner.x, y: inner.y + inner.height / 2, width: inner.width, height: 1 };
+            let para = Paragraph::new("nothing playing")
+                .style(Style::default().fg(crate::theme::color(self.theme.dim)))
+                .alignment(ratatui::layout::Alignment::Center);
+            f.render_widget(para, rect);
             return;
         };
         if self.lyrics.is_none() {
-            let line = self.lyrics_empty_message(&cur.item, self.lyrics_rx.is_some());
-            let msg = Paragraph::new(line).style(Style::default().fg(crate::theme::color(self.theme.dim)));
-            f.render_widget(msg, inner);
+            let msg = self.lyrics_empty_message(&cur.item, self.lyrics_rx.is_some());
+            let para = Paragraph::new(msg)
+                .style(Style::default().fg(crate::theme::color(self.theme.dim)))
+                .alignment(ratatui::layout::Alignment::Center);
+            let rect = Rect { x: inner.x, y: inner.y + inner.height / 2, width: inner.width, height: 1 };
+            f.render_widget(para, rect);
             return;
         }
         let Some(lyrics) = self.lyrics.as_ref() else { return; };
         match lyrics {
-            Lyrics::Synced(lines) => {
-                if lines.is_empty() {
-                    let msg = Paragraph::new("no lyrics for this song").style(Style::default().fg(crate::theme::color(self.theme.dim)));
-                    f.render_widget(msg, inner);
-                    return;
-                }
+            Lyrics::Synced(_) | Lyrics::Words(_) => {
+                let lines = lyrics.timed_lines();
+                let lyrics_owned = lyrics.clone();
                 let pos = self.clock.estimated_position();
-                let mut line_idx = 0usize;
-                for (i, (t, _)) in lines.iter().enumerate() {
-                    if *t <= pos { line_idx = i; } else { break; }
+                let idx = crate::lyrics::current_line(&lines, pos).unwrap_or(0);
+                let mid = inner.y + inner.height / 2;
+                for (i, (_, text)) in lines.iter().enumerate() {
+                    let y = mid as i32 + (i as i32 - idx as i32);
+                    if y < inner.y as i32 || y >= (inner.y + inner.height) as i32 { continue; }
+                    let rect = Rect { x: inner.x, y: y as u16, width: inner.width, height: 1 };
+                    let para = if i == idx {
+                        Paragraph::new(self.lyric_spans(&lyrics_owned, idx, pos))
+                            .alignment(ratatui::layout::Alignment::Center)
+                    } else {
+                        let style = if i < idx {
+                            Style::default().fg(crate::theme::color(self.theme.dim))
+                        } else {
+                            Style::default().fg(crate::theme::color(self.theme.bright))
+                        };
+                        Paragraph::new(vec![Line::from(Span::styled(self.truncate_line_text(text, inner.width as usize), style))])
+                            .alignment(ratatui::layout::Alignment::Center)
+                    };
+                    f.render_widget(para, rect);
                 }
-                let (_, text) = &lines[line_idx];
-                let style = Style::default()
-                    .fg(crate::theme::color(self.theme.accent))
-                    .add_modifier(Modifier::BOLD);
-                let lines_vec = vec![Line::from(Span::styled(text.clone(), style))];
-                // Vertically centered single-line display (no scroll — it
-                // would skip the single line).
-                let total = inner.height as usize;
-                let avail = lines_vec.len();
-                let y_offset = if total > avail { ((total - avail) / 2) as u16 } else { 0 };
-                let rect = Rect {
-                    y: inner.y + y_offset,
-                    height: 1,
-                    ..inner
-                };
-                let para = Paragraph::new(lines_vec)
-                    .wrap(ratatui::widgets::Wrap { trim: false });
-                f.render_widget(para, rect);
             }
             Lyrics::Plain(text) => {
+                // Wrap + scroll, same as before.
+                let text = text.clone();
                 let lines: Vec<Line> = text.lines().map(|l| Line::from(Span::styled(l.to_string(), Style::default().fg(crate::theme::color(self.theme.dim))))).collect();
                 let total = inner.height as usize;
-                let wrapped = wrapped_line_count(text, inner.width);
+                let wrapped = wrapped_line_count(&text, inner.width);
                 self.lyrics_scroll_max = wrapped.saturating_sub(total) as u16;
                 let para = Paragraph::new(lines)
                     .scroll((self.lyrics_scroll.min(self.lyrics_scroll_max), 0))
@@ -693,18 +711,130 @@ impl App {
         }
     }
 
+    /// Truncate plain text to the width (centered rendering happens later).
+    fn truncate_line_text(&self, s: &str, max_w: usize) -> String {
+        truncate_to_width(s, max_w as u16)
+    }
+
+    /// Rows added above the bottom bar for mini-mode lyrics (0 when off).
+    fn mini_rows(&self, area_h: u16) -> u16 {
+        if self.lyrics_mode != crate::app::LyricsMode::Mini || self.current.is_none() {
+            return 0;
+        }
+        let timed = self.lyrics.as_ref().map(|l| !l.timed_lines().is_empty()).unwrap_or(false);
+        if timed && area_h >= 24 { 2 } else { 1 }
+    }
+
+    /// One line for the current lyrics line (mini mode). Words brighten
+    /// with the clock; plain synced lines stay bold accent.
+    fn lyric_spans(&self, lyrics: &Lyrics, idx: usize, pos: f64) -> Line<'static> {
+        match lyrics {
+            Lyrics::Words(lines) => {
+                let Some(wl) = lines.get(idx) else { return Line::from(Span::styled(String::new(), Style::default())) };
+                let mut spans = Vec::new();
+                for w in &wl.words {
+                    let level = crate::lyrics::word_level(pos, w.begin, w.end);
+                    let fg = crate::theme::mix(self.theme.dim, self.theme.accent, level);
+                    spans.push(Span::styled(w.text.clone(), Style::default().fg(fg)));
+                }
+                Line::from(spans)
+            }
+            Lyrics::Synced(lines) => {
+                let text = lines.get(idx).map(|(_, t)| t.clone()).unwrap_or_default();
+                Line::from(Span::styled(text, Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)))
+            }
+            Lyrics::Plain(_) => Line::from(Span::styled(String::new(), Style::default())),
+        }
+    }
+
+    /// Truncate a Line's spans so the whole line fits `max_w` columns.
+    fn truncate_line(&self, line: Line<'static>, max_w: usize) -> Line<'static> {
+        let mut used = 0usize;
+        let mut spans: Vec<Span> = Vec::new();
+        for span in line.spans {
+            if used >= max_w { break; }
+            let sw = unicode_width::UnicodeWidthStr::width(span.content.as_ref());
+            if used + sw > max_w {
+                let remaining = max_w.saturating_sub(used);
+                if remaining > 0 {
+                    spans.push(Span::styled(truncate_to_width(span.content.as_ref(), remaining as u16), span.style));
+                }
+                break;
+            }
+            used += sw;
+            spans.push(span);
+        }
+        Line::from(spans)
+    }
+
+    fn draw_mini_lyrics(&mut self, f: &mut Frame, area: Rect) {
+        if area.width == 0 || area.height == 0 { return; }
+        let Some(cur) = self.current.as_ref() else { return };
+        let timed = self.lyrics.as_ref().map(|l| !l.timed_lines().is_empty()).unwrap_or(false);
+        let mut rows: Vec<Line<'static>> = Vec::new();
+        if timed {
+            let lyrics = self.lyrics.as_ref().unwrap().clone();
+            let lines = lyrics.timed_lines();
+            let pos = self.clock.estimated_position();
+            let idx = crate::lyrics::current_line(&lines, pos);
+            match idx {
+                Some(i) => {
+                    // Row 0 = current line. Pushed first so the current line
+                    // can sit at the bottom of the mini area.
+                    rows.push(self.lyric_spans(&lyrics, i, pos));
+                    if i + 1 < lines.len() {
+                        let next = lines[i + 1].1.clone();
+                        rows.push(
+                            Line::from(Span::styled(next, Style::default().fg(crate::theme::color(self.theme.dim)))));
+                    }
+                }
+                None => {
+                    // Before the first line: the first line in dim.
+                    let first = lines[0].1.clone();
+                    rows.push(Line::from(Span::styled(first, Style::default().fg(crate::theme::color(self.theme.dim)))));
+                }
+            }
+        } else if matches!(self.lyrics, Some(Lyrics::Plain(_))) {
+            let line = "untimed lyrics — y for full view".to_string();
+            rows.push(Line::from(Span::styled(line, Style::default().fg(crate::theme::color(self.theme.dim)))));
+        } else {
+            let msg = self.lyrics_empty_message(&cur.item, self.lyrics_rx.is_some());
+            rows.push(Line::from(Span::styled(msg, Style::default().fg(crate::theme::color(self.theme.dim)))));
+        }
+        // Bottom-anchor (the current line sits directly above the bar), keep
+        // only as many rows as fit, each centered and truncated.
+        let n = rows.len().min(area.height as usize);
+        for (i, row) in rows[..n].iter().enumerate() {
+            // Invert the push order so the current line (pushed first) is the
+            // lowest row — row 0 of the mini area, directly above the bar.
+            let y = area.y + area.height - 1 - i as u16;
+            if y < area.y { break; }
+            let row = self.truncate_line(row.clone(), area.width as usize);
+            let para = Paragraph::new(vec![row]).alignment(ratatui::layout::Alignment::Center);
+            let rect = Rect { x: area.x, y, width: area.width, height: 1 };
+            f.render_widget(para, rect);
+        }
+    }
+
     pub(super) fn draw_bottom_gauge(&mut self, f: &mut Frame, area: Rect) {
         let pos = self.clock.estimated_position();
         let dur = self.clock.duration();
         let ratio = if dur > 0.0 { (pos / dur).clamp(0.0, 1.0) } else { 0.0 };
-        // bordered outer box; center row carries the block bar and times.
+        // bordered outer box; the bar row is the last inner row, with mini
+        // mode lyrics stacked above it.
         let outer = Block::default()
             .borders(Borders::ALL)
             .border_style(Style::default().fg(crate::theme::color(self.theme.border)));
         let inner = outer.inner(area);
         f.render_widget(outer, area);
 
+        if inner.height > 1 {
+            let mini_area = Rect { x: inner.x, y: inner.y, width: inner.width, height: inner.height - 1 };
+            self.draw_mini_lyrics(f, mini_area);
+        }
+
         // inner content: bar followed by the times; bar takes remaining width
+        let bar_y = inner.y + inner.height.saturating_sub(1);
         let times = format!(" {} / {}", fmt_secs(pos), fmt_secs(dur));
         let tw = unicode_width::UnicodeWidthStr::width(times.as_str());
         let bar_w = (inner.width as usize).saturating_sub(tw);
@@ -718,10 +848,7 @@ impl App {
         spans.push(Span::styled(bar, Style::default().fg(crate::theme::color(self.theme.playing))));
         spans.push(Span::styled(times, Style::default().fg(crate::theme::color(self.theme.dim))));
         let line = Line::from(spans);
-        let mut line_area = Rect { x: inner.x, y: inner.y, width: inner.width, height: 1 };
-        // vertical center in the bordered box
-        let cy = inner.y + (inner.height.saturating_sub(1) / 2);
-        line_area.y = cy;
+        let line_area = Rect { x: inner.x, y: bar_y, width: inner.width, height: 1 };
         f.render_widget(Paragraph::new(line), line_area);
     }
 

@@ -11,18 +11,18 @@
 │ │  R               cycle repeat mode              l right         next section / drill in      │ │
 │ │  -               decrease volume                library                                      │ │
 │ │  + =             increase volume                s               cycle sort order             │ │
-│ │  J               move selected queue row down   I               full re-index                │ │
-│ │  K               move selected queue row up     i               incremental re-index         │ │
-│ │  N n             next track                     r               refresh library              │ │
-│ │  space           pause or resume playback       o               song menu (go to, queue, pla…│ │
-│ │  A               play selected song next        /               toggle search                │ │
-│ │  enter           play selected track            view                                         │ │
-│ │  b p             previous track                 P               collapse / expand now playing│ │
-│ │  x               remove selected queue row      L               collapse / expand the library│ │
-│ │  w               save queue as playlist         B               collapse / expand the sidebar│ │
-│ │  [               seek back 10 seconds           search box                                   │ │
-│ │  ]               seek forward 10 seconds        enter /         keep the search              │ │
-│ │  y               toggle lyrics                  esc             clear the search             │ │
+│ │  y               lyrics: off → mini → full      I               full re-index                │ │
+│ │  J               move selected queue row down   i               incremental re-index         │ │
+│ │  K               move selected queue row up     r               refresh library              │ │
+│ │  N n             next track                     o               song menu (go to, queue, pla…│ │
+│ │  space           pause or resume playback       /               toggle search                │ │
+│ │  A               play selected song next        view                                         │ │
+│ │  enter           play selected track            P               collapse / expand now playing│ │
+│ │  b p             previous track                 L               collapse / expand the library│ │
+│ │  x               remove selected queue row      B               collapse / expand the sidebar│ │
+│ │  w               save queue as playlist         search box                                   │ │
+│ │  [               seek back 10 seconds           enter /         keep the search              │ │
+│ │  ]               seek forward 10 seconds        esc             clear the search             │ │
 └─│  m               toggle mute                    backspace       delete a character           │─┘
 ┌─│  S               toggle shuffle                 palette                                      │─┐
 │░│  v               toggle visualizer              type            filter actions               │0│

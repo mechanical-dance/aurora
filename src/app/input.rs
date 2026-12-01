@@ -109,17 +109,17 @@ impl App {
         if self.overlay.is_open() { return; }
         let pane = self.panes.contains(m.column, m.row);
         match (m.kind, pane) {
+            (crossterm::event::MouseEventKind::ScrollUp, Some(Pane::List)) if self.lyrics_mode == crate::app::LyricsMode::Full => {
+                self.lyrics_scroll = self.lyrics_scroll.saturating_sub(3);
+            }
+            (crossterm::event::MouseEventKind::ScrollDown, Some(Pane::List)) if self.lyrics_mode == crate::app::LyricsMode::Full => {
+                self.lyrics_scroll = self.lyrics_scroll.saturating_add(3).min(self.lyrics_scroll_max);
+            }
             (crossterm::event::MouseEventKind::ScrollUp, Some(Pane::List)) => {
                 for _ in 0..3 { self.dispatch(Action::MoveUp); }
             }
             (crossterm::event::MouseEventKind::ScrollDown, Some(Pane::List)) => {
                 for _ in 0..3 { self.dispatch(Action::MoveDown); }
-            }
-            (crossterm::event::MouseEventKind::ScrollUp, Some(Pane::Right)) if self.show_lyrics => {
-                self.lyrics_scroll = self.lyrics_scroll.saturating_sub(3);
-            }
-            (crossterm::event::MouseEventKind::ScrollDown, Some(Pane::Right)) if self.show_lyrics => {
-                self.lyrics_scroll = self.lyrics_scroll.saturating_add(3).min(self.lyrics_scroll_max);
             }
             _ => {}
         }
@@ -271,7 +271,7 @@ impl App {
             Action::ToggleShuffle => self.toggle_shuffle(),
             Action::CycleRepeat => self.cycle_repeat(),
             Action::ToggleVisualizer => { self.show_visualizer = !self.show_visualizer; }
-            Action::ToggleLyrics => { self.show_lyrics = !self.show_lyrics; }
+            Action::ToggleLyrics => { self.lyrics_mode = self.lyrics_mode.next(); }
             Action::ToggleLock => {
                 self.locked = !self.locked;
                 self.last_input = std::time::Instant::now();

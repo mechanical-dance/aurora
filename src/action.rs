@@ -167,7 +167,7 @@ impl Action {
             Action::ToggleShuffle => "toggle shuffle",
             Action::CycleRepeat => "cycle repeat mode",
             Action::ToggleVisualizer => "toggle visualizer",
-            Action::ToggleLyrics => "toggle lyrics",
+            Action::ToggleLyrics => "lyrics: off → mini → full",
             Action::ToggleLock => "lock / unlock the UI",
             Action::Search => "toggle search",
             Action::Index => "incremental re-index",

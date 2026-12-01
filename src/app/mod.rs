@@ -58,6 +58,25 @@ impl Collapsed {
     }
 }
 
+/// Lyrics display mode: `y` cycles off → mini → full.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LyricsMode {
+    #[default]
+    Off,
+    Mini,
+    Full,
+}
+
+impl LyricsMode {
+    pub fn next(self) -> Self {
+        match self {
+            LyricsMode::Off => LyricsMode::Mini,
+            LyricsMode::Mini => LyricsMode::Full,
+            LyricsMode::Full => LyricsMode::Off,
+        }
+    }
+}
+
 pub enum IndexMsg {
     Status(String),
     Batch(Vec<MediaItem>),
@@ -222,8 +241,8 @@ pub struct App {
     /// Visualizer toggle: false = show artwork; true = aurora waves.
     /// Defaults to on while playing.
     pub show_visualizer: bool,
-    /// Show lyrics instead of art/visualizer.
-    pub show_lyrics: bool,
+    /// Lyrics display mode (off → mini → full).
+    pub lyrics_mode: LyricsMode,
     /// Output volume 0–100. Loaded from meta at startup, saved on change.
     pub volume: u8,
     /// Muted state, saved alongside volume.
@@ -367,7 +386,7 @@ impl App {
             playlist_items: std::collections::HashMap::new(),
             apple_import_rx: None,
             show_visualizer: false,
-            show_lyrics: false,
+            lyrics_mode: LyricsMode::Off,
             list_height: 0,
             volume: 100,
             muted: false,

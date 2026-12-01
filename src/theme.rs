@@ -135,6 +135,13 @@ pub fn color(c: (u8, u8, u8)) -> Color {
     Color::Rgb(c.0, c.1, c.2)
 }
 
+/// Linear interpolation between two RGB triples. `t` is clamped to 0..=1.
+pub fn mix(a: (u8,u8,u8), b: (u8,u8,u8), t: f32) -> Color {
+    let t = t.clamp(0.0, 1.0);
+    let c = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color::Rgb(c(a.0, b.0), c(a.1, b.1), c(a.2, b.2))
+}
+
 /// Background: None = the terminal's own background.
 pub fn bg(c: Option<(u8, u8, u8)>) -> Color {
     c.map(color).unwrap_or(Color::Reset)
@@ -186,6 +193,14 @@ mod tests {
         ] {
             assert!(names.contains(&f), "missing {}", f);
         }
+    }
+
+    #[test]
+    fn mix_interpolates_endpoints() {
+        let a = (10u8, 20u8, 30u8);
+        let b = (200u8, 150u8, 60u8);
+        assert_eq!(mix(a, b, 0.0), Color::Rgb(10, 20, 30));
+        assert_eq!(mix(a, b, 1.0), Color::Rgb(200, 150, 60));
     }
 
     #[test]

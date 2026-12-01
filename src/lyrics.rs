@@ -10,6 +10,21 @@ use crate::models::{MediaItem, SourceType};
 use crate::catalog;
 use std::path::PathBuf;
 
+/// One sung word (or syllable) with its time span. `text` keeps a
+/// trailing space when whitespace followed it in the TTML.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Word { pub begin: f64, pub end: f64, pub text: String }
+
+/// One line with per-word timing (syllable lyrics).
+#[derive(Clone, Debug, PartialEq)]
+pub struct WordLine { pub begin: f64, pub words: Vec<Word> }
+
+impl WordLine {
+    pub fn text(&self) -> String {
+        self.words.iter().map(|w| w.text.as_str()).collect::<String>().trim().to_string()
+    }
+}
+
 /// Result of loading lyrics for an item.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Lyrics {
@@ -17,6 +32,29 @@ pub enum Lyrics {
     Synced(Vec<(f64, String)>),
     /// Untimed text.
     Plain(String),
+    /// Per-word timing (syllable lyrics).
+    Words(Vec<WordLine>),
+}
+
+impl Lyrics {
+    /// (begin, text) per timed line; empty for Plain.
+    pub fn timed_lines(&self) -> Vec<(f64, String)> {
+        match self {
+            Lyrics::Synced(l) => l.clone(),
+            Lyrics::Words(l) => l.iter().map(|w| (w.begin, w.text())).collect(),
+            Lyrics::Plain(_) => Vec::new(),
+        }
+    }
+}
+
+/// Index of the last line that has started (None before the first).
+pub fn current_line(lines: &[(f64, String)], pos: f64) -> Option<usize> {
+    lines.iter().rposition(|(t, _)| *t <= pos)
+}
+
+/// Word brightness: 0 before `begin`, ramps to 1 at `end`, 1 after.
+pub fn word_level(pos: f64, begin: f64, end: f64) -> f32 {
+    if pos <= begin { 0.0 } else if pos >= end { 1.0 } else { ((pos - begin) / (end - begin)) as f32 }
 }
 
 /// Result of loading lyrics for an item: (item_id, lyrics, status_line).
@@ -239,11 +277,43 @@ fn extract_ttml(body: &str) -> String {
         .to_string()
 }
 
-/// Parse TTML `<p begin="..." end="...">line</p>` elements (inner tags are
-/// stripped) into [`Lyrics::Synced`]. Returns an untimed [`Lyrics::Plain`]
-/// when no timestamped `<p>` elements parse.
+/// Timed `<span begin=… end=…>word</span>` elements inside one `<p>`
+/// body. Spans without timing (e.g. a background-vocal wrapper) are
+/// stepped into, not taken.
+fn parse_words(body: &str) -> Vec<Word> {
+    let mut out = Vec::new();
+    let mut rest = body;
+    while let Some(s) = rest.find("<span") {
+        let after = &rest[s + 5..];
+        let Some(gt) = after.find('>') else { break };
+        let head = &after[..gt];
+        let inner_start = s + 5 + gt + 1;
+        let timed = extract_attr(head, "begin").and_then(|v| parse_time_token(&v))
+            .zip(extract_attr(head, "end").and_then(|v| parse_time_token(&v)));
+        if let (Some((b, e)), Some(close)) = (timed, rest[inner_start..].find("</span>")) {
+            let inner = &rest[inner_start..inner_start + close];
+            if !inner.contains('<') {
+                let tail = &rest[inner_start + close + 7..];
+                let mut text = inner.to_string();
+                if tail.starts_with(char::is_whitespace) { text.push(' '); }
+                if !text.trim().is_empty() { out.push(Word { begin: b, end: e, text }); }
+                rest = tail;
+                continue;
+            }
+        }
+        rest = &rest[inner_start..];
+    }
+    out
+}
+
+/// Parse TTML `<p begin="..." end="...">line</p>` elements into
+/// [`Lyrics::Synced`] — or [`Lyrics::Words`] when any `<p>` carries timed
+/// spans (syllable lyrics). Returns an untimed [`Lyrics::Plain`] when no
+/// timestamped `<p>` elements parse.
 pub fn parse_ttml(ttml: &str) -> Lyrics {
     let mut out: Vec<(f64, String)> = Vec::new();
+    let mut word_lines: Vec<WordLine> = Vec::new();
+    let mut any_words = false;
     let mut rest = ttml;
     while let Some(p_start) = rest.find("<p ") {
         let after_p = &rest[p_start + 2..];
@@ -276,14 +346,32 @@ pub fn parse_ttml(ttml: &str) -> Lyrics {
         let line = text.trim().to_string();
         if let Some(t) = time {
             if !line.is_empty() {
-                out.push((t, line));
+                out.push((t, line.clone()));
+            }
+        }
+        // Word-level timing for syllable TTML.
+        let words = parse_words(body);
+        if !words.is_empty() {
+            any_words = true;
+            let begin = words.first().map(|w| w.begin).unwrap_or(0.0);
+            word_lines.push(WordLine { begin, words });
+        } else if let Some(t) = time {
+            let end = extract_attr(head, "end").and_then(|v| parse_time_token(&v)).unwrap_or(t);
+            if !line.is_empty() {
+                word_lines.push(WordLine {
+                    begin: t,
+                    words: vec![Word { begin: t, end, text: line.clone() }],
+                });
             }
         }
         // Advance past the closing tag.
         rest = &rest[body_start + p_close + 4..];
     }
     out.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    if !out.is_empty() {
+    if any_words {
+        word_lines.sort_by(|a, b| a.begin.partial_cmp(&b.begin).unwrap_or(std::cmp::Ordering::Equal));
+        Lyrics::Words(word_lines)
+    } else if !out.is_empty() {
         Lyrics::Synced(out)
     } else {
         // No timed lines: fall back to plain text (tags stripped).
@@ -496,6 +584,56 @@ mod tests {
     fn extract_ttml_reads_unicode_and_escapes() {
         let body = r#"{"data":[{"attributes":{"ttml":"é日本\u00e9"}}]}"#;
         assert_eq!(extract_ttml(body), "é日本é");
+    }
+
+    #[test]
+    fn parse_ttml_words_from_syllables() {
+        let ttml = r#"<tt><body><p begin="0.000" end="2.906"><span begin="0.000" end="0.458">Is</span> <span begin="0.458" end="0.806">this</span> <span begin="0.806" end="1.2">the</span></p></body></tt>"#;
+        let Lyrics::Words(lines) = parse_ttml(ttml) else { panic!("expected Words") };
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].words.len(), 3);
+        assert_eq!(lines[0].text(), "Is this the");
+        assert!((lines[0].words[1].begin - 0.458).abs() < 1e-9);
+    }
+
+    #[test]
+    fn parse_ttml_words_split_word() {
+        let ttml = r#"<tt><body><p begin="1.0" end="1.5"><span begin="1.0" end="1.2">beau</span><span begin="1.2" end="1.5">tiful</span></p></body></tt>"#;
+        let Lyrics::Words(lines) = parse_ttml(ttml) else { panic!("expected Words") };
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text(), "beautiful");
+    }
+
+    #[test]
+    fn parse_ttml_plain_spans_stay_synced() {
+        let ttml = r#"<tt><p begin="10.00" end="12.00"><span>hello</span> <span>world</span></p></tt>"#;
+        let Lyrics::Synced(lines) = parse_ttml(ttml) else { panic!("expected Synced") };
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].1.trim(), "hello world");
+    }
+
+    #[test]
+    fn word_level_ramps_from_zero_to_one() {
+        assert_eq!(word_level(0.5, 1.0, 2.0), 0.0);
+        assert!((word_level(1.5, 1.0, 2.0) - 0.5).abs() < 1e-6);
+        assert_eq!(word_level(3.0, 1.0, 2.0), 1.0);
+    }
+
+    #[test]
+    fn current_line_finds_last_started_line() {
+        let lines = vec![(1.0, "a".to_string()), (2.0, "b".to_string())];
+        assert_eq!(current_line(&lines, 0.5), None);
+        assert_eq!(current_line(&lines, 1.5), Some(0));
+        assert_eq!(current_line(&lines, 2.0), Some(1));
+    }
+
+    #[test]
+    fn lyrics_timed_lines_words_passthrough() {
+        let l = Lyrics::Words(vec![WordLine {
+            begin: 1.5,
+            words: vec![Word { begin: 1.5, end: 2.0, text: "hello ".to_string() }],
+        }]);
+        assert_eq!(l.timed_lines(), vec![(1.5, "hello".to_string())]);
     }
 
     #[test]
