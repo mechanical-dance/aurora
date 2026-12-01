@@ -1,4 +1,4 @@
- aurora vX.Y.Z   3 tracks, 2 artists, 2 albums, 0 art   vol 100   songs [title]▀▄▄▄▄▄▄▄▄ ▶ playing
+       aurora vX.Y.Z   3 tracks, 2 artists, 2 albums, 0 art   vol 100   library    ▶ playing
 ┌ ¹ sidebar ─────────┐┌ lyrics ──────────────────────────────────────────┐┌ ³ now playing ─────────┐
 │▶ songs   3         ││                                                  ││ (artwork omitted · noth│
 │· artists   2       ││                                                  ││                        │
@@ -27,4 +27,4 @@
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
 │███████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ 0:45 / 3:20│
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
-/ j move · enter play · / search · space pause · N next · b prev · s sort · S shuffle · ? help
+   / j move · enter play · / search · space pause · N next · b prev · s sort · S shuffle · ? help

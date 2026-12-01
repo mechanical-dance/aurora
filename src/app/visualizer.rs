@@ -207,47 +207,6 @@ impl App {
         f.render_widget(inner_widget, inner);
     }
 
-    /// One-row aurora ribbon (spans) drawn into the title-bar pad region.
-    /// Always visible, regardless of the visualizer style or art backend.
-    /// Each cell shows 2 half-block pixels; caller renders the spans in a
-    /// single line across `cols` columns.
-    pub(super) fn aurora_ribbon_spans(&self, cols: usize) -> Vec<Span<'static>> {
-        if cols == 0 { return Vec::new(); }
-        let is_playing = self.current.as_ref().map(|c| !c.paused).unwrap_or(false);
-        let t = if is_playing {
-            self.anim_start.elapsed().as_secs_f64() * 1.4
-        } else {
-            1.8
-        };
-        let dim = if is_playing { 1.0 } else { 0.45 };
-        let grid = aurora_grid(cols, 2, t);
-        let bg = self.theme.visualizer_bg;
-        let rgb = |c: (u8, u8, u8)| Color::Rgb(c.0, c.1, c.2);
-        let bg_c = bg.map(|(r, g, b)| Color::Rgb(r, g, b));
-        let mut spans: Vec<Span<'static>> = Vec::with_capacity(cols);
-        for x in 0..cols {
-            let top = pixel_color(grid[x] as f64, 0, 2, x, t, dim);
-            let bottom = pixel_color(grid[cols + x] as f64, 1, 2, x, t, dim);
-            let span = match (top, bottom) {
-                (None, None) => match bg_c {
-                    Some(g) => Span::styled(" ", Style::default().bg(g)),
-                    None => Span::raw(" "),
-                },
-                (Some(a), None) => match bg_c {
-                    Some(g) => Span::styled("▀", Style::default().fg(rgb(a)).bg(g)),
-                    None => Span::styled("▀", Style::default().fg(rgb(a))),
-                },
-                (None, Some(b)) => match bg_c {
-                    Some(g) => Span::styled("▄", Style::default().fg(rgb(b)).bg(g)),
-                    None => Span::styled("▄", Style::default().fg(rgb(b))),
-                },
-                (Some(a), Some(b)) => Span::styled("▀", Style::default().fg(rgb(a)).bg(rgb(b))),
-            };
-            spans.push(span);
-        }
-        spans
-    }
-
     /// High-resolution aurora: render a real-pixel image of the aurora into
     /// the art pane (kitty graphics backend only). Sets `aurora_image` /
     /// `aurora_want` / `aurora_dirty`; flush_kitty transmits it.

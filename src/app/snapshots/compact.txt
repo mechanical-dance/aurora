@@ -1,4 +1,4 @@
- aurora vX.Y.Z   songs [title]▀ ▄▄▄▄▄▄▄▄▄▀▄▄▄▄▄▄▄▄▄▄▄ idle
+              aurora vX.Y.Z   library    idle
 ┌ ² library — 3 tracks ────────────────────────────────────┐
 │  Alpha Song         Ada Artist   First Album       3:05  │
 │  Bravo Tune         Bo Band      Second Album      4:02  │
@@ -9,4 +9,4 @@
 │                                                          │
 │                                                          │
 └──────────────────────────────────────────────────────────┘
-/ j move · enter play · / search · space pause · ? help
+  / j move · enter play · / search · space pause · ? help

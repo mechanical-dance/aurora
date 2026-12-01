@@ -984,3 +984,26 @@ fn line_timed_ttml_sweeps() {
     let text: String = spaced.spans.iter().map(|s| s.content.as_ref()).collect();
     assert_eq!(text, "f i r s t   l i n e");
 }
+
+#[test]
+fn top_bar_is_centred_and_shows_the_focus_name() {
+    let mut app = snap_app(items());
+    let s = render(&mut app, 100, 30);
+    let top = s.lines().next().unwrap();
+    let leading = top.chars().take_while(|c| *c == ' ').count();
+    assert!(leading > 0, "top bar should be centred (leading pad):\n{s}");
+    assert!(top.contains("library"), "focus name (drill label) should appear:\n{s}");
+    assert!(!top.contains("songs [title]"), "view/sort segment should be gone:\n{s}");
+    let status_pos = top.find("idle").expect("status in the bar");
+    let library_pos = top.find("library").unwrap();
+    assert!(status_pos > library_pos, "status follows the segments:\n{s}");
+}
+
+#[test]
+fn footer_hints_are_centred() {
+    let mut app = snap_app(items());
+    let s = render(&mut app, 100, 30);
+    let last = s.lines().last().unwrap();
+    let leading = last.chars().take_while(|c| *c == ' ').count();
+    assert!(leading > 0, "footer hints should be centred:\n{s}");
+}

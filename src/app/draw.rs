@@ -188,15 +188,17 @@ impl App {
         let artist_count = self.cached_artist_count;
         let album_count = self.cached_album_count;
         let art_count = self.cached_art_count;
+        // Focus name (the drill, or the library) instead of the view/sort
+        // pair: the `queue [queue]` segment duplicated the sidebar.
         let section_bit = if self.nav.search.is_empty() {
-            format!("{} [{}]", self.nav.section.label(), self.sort_label())
+            self.drill_label().unwrap_or_else(|| "library".to_string())
         } else {
             "search".to_string()
         };
         let status_seg = if self.locked { format!("{} locked", status) } else { status.to_string() };
-        // Left segments, left to right, priorities (higher = kept longer).
+        // Segments, left to right, priorities (higher = kept longer).
         let left: Vec<(String, u8, ratatui::style::Style)> = vec![
-            (format!(" aurora v{}", env!("CARGO_PKG_VERSION")), 4,
+            (format!("aurora v{}", env!("CARGO_PKG_VERSION")), 4,
                 Style::default().fg(crate::theme::color(self.theme.title)).add_modifier(Modifier::BOLD)),
             (format!("{} tracks, {} artists, {} albums, {} art", compact(track_count), compact(artist_count), compact(album_count), compact(art_count)), 3,
                 Style::default().fg(crate::theme::color(self.theme.label_dim))),
@@ -206,14 +208,16 @@ impl App {
             (section_bit.clone(), 5,
                 Style::default().fg(crate::theme::color(self.theme.section_header)).add_modifier(Modifier::BOLD)),
         ];
-        let mut segs: Vec<(usize, u8, &str)> = Vec::new();
+        let mut segs: Vec<(usize, u8)> = Vec::new();
         for (text, prio, _) in &left {
             if text.is_empty() { continue; }
-            segs.push((unicode_width::UnicodeWidthStr::width(text.as_str()), *prio, text.as_str()));
+            segs.push((unicode_width::UnicodeWidthStr::width(text.as_str()), *prio));
         }
         let status_w = unicode_width::UnicodeWidthStr::width(status_seg.as_str()) as u16;
-        let left_limit = area.width.saturating_sub(status_w) as usize;
-        let keep = fit_segments(&segs.iter().map(|(w, p, _)| (*w, *p)).collect::<Vec<_>>(), 3, left_limit);
+        // Reserve the 3-col separator that leads into the status, then fit
+        // the segments as a group that leaves room for the status.
+        let limit = area.width.saturating_sub(status_w).saturating_sub(3) as usize;
+        let keep = fit_segments(&segs, 3, limit);
         let mut kept: Vec<(String, ratatui::style::Style)> = Vec::new();
         let mut j = 0;
         for (text, _prio, style) in &left {
@@ -223,20 +227,21 @@ impl App {
             }
             j += 1;
         }
-        let left_w = kept.iter().map(|(t, _)| unicode_width::UnicodeWidthStr::width(t.as_str()) as u16).sum::<u16>()
-            + (kept.len().saturating_sub(1) * 3) as u16;
-        let pad = area.width.saturating_sub(left_w + status_w) as usize;
+        let group_w = kept.iter().map(|(t, _)| unicode_width::UnicodeWidthStr::width(t.as_str()) as u16).sum::<u16>()
+            + (kept.len() * 3) as u16
+            + status_w;
+        let pad = area.width.saturating_sub(group_w) as usize;
+        // The whole bar — segments plus status — centred as one group.
         let mut spans: Vec<Span> = Vec::new();
+        if pad > 0 {
+            spans.push(Span::raw(" ".repeat(pad / 2)));
+        }
         for (i, (t, style)) in kept.iter().enumerate() {
             if i > 0 { spans.push(Span::raw("   ".to_string())); }
             spans.push(Span::styled(t.to_string(), *style));
         }
-        let ribbon_width = pad.saturating_sub(1);
-        if ribbon_width >= 6 {
-            // A bit of aurora in the title bar: ribbon in the pad region.
-            for s in self.aurora_ribbon_spans(ribbon_width) { spans.push(s); }
-        } else if !kept.is_empty() && pad + status_w as usize > 0 {
-            spans.push(Span::raw(" ".repeat(pad)));
+        if !kept.is_empty() {
+            spans.push(Span::raw("   ".to_string()));
         }
         spans.push(Span::styled(status_seg, status_style));
         let line = Line::from(spans);
@@ -1032,14 +1037,17 @@ impl App {
             }
         }
         let parts = fit_hints(parts, help_idx, " · ", area.width.saturating_sub(2) as usize);
-        let hints = Line::from(vec![
-            Span::styled("/ ", Style::default().fg(crate::theme::color(self.theme.search_hint))),
-            Span::styled(
-                parts.join(" · "),
-                Style::default().fg(crate::theme::color(self.theme.dim)),
-            ),
-        ]);
-        f.render_widget(Paragraph::new(hints), area);
+        let hint_text = parts.join(" · ");
+        // Centre the hints as a group.
+        let prefix = "/ ";
+        let hint_line = format!("{}{}", prefix, hint_text);
+        let line_w = unicode_width::UnicodeWidthStr::width(hint_line.as_str()) as u16;
+        let pad = area.width.saturating_sub(line_w) as usize;
+        let mut spans: Vec<Span> = Vec::new();
+        if pad > 0 { spans.push(Span::raw(" ".repeat(pad / 2))); }
+        spans.push(Span::styled(prefix.to_string(), Style::default().fg(crate::theme::color(self.theme.search_hint))));
+        spans.push(Span::styled(hint_text, Style::default().fg(crate::theme::color(self.theme.dim))));
+        f.render_widget(Paragraph::new(Line::from(spans)), area);
     }
 
 }

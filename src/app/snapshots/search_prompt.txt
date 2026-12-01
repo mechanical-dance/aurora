@@ -1,4 +1,4 @@
- aurora vX.Y.Z   3 tracks, 2 artists, 2 albums, 0 art   vol 100   search▀ ▄▄▄▄▄▄▄▄▄▀▄▄▄▄▄▄▄▄▄ idle
+          aurora vX.Y.Z   3 tracks, 2 artists, 2 albums, 0 art   vol 100   search    idle
 ┌ ¹ sidebar ─────────┐┌ ² library — 3 tracks ────────────────────────────┐┌ ³ now playing ─────────┐
 │· songs   3         ││  songs (1)                                       ││nothing playing         │
 │· artists   2       ││  Bravo Tune      Bo Band    Second Album   4:02  ││                        │

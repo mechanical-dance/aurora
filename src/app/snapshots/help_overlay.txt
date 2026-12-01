@@ -1,4 +1,4 @@
- aurora vX.Y.Z   3 tracks, 2 artists, 2 albums, 0 art   vol 100   songs [title]▀▄▄▄▄▄▄▄▄▄▄▀▄▄ idle
+         aurora vX.Y.Z   3 tracks, 2 artists, 2 albums, 0 art   vol 100   library    idle
 ┌ ┌ help ────────────────────────────────────────────────────────────────────────────────────────┐─┐
 │▶│  app                                            navigation                                   │ │
 │·│  :              command palette (all actions)   h left   back / clear search / previous sect…│ │
@@ -27,4 +27,4 @@
 ┌─│  S     toggle shuffle                           palette                                      │─┐
 │░│  v     toggle visualizer                        type         filter actions                  │0│
 └─└↓ more (j/k) · esc close──────────────────────────────────────────────────────────────────────┘─┘
-/ j move · enter play · / search · space pause · N next · b prev · s sort · S shuffle · ? help
+   / j move · enter play · / search · space pause · N next · b prev · s sort · S shuffle · ? help
