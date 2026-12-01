@@ -259,19 +259,36 @@ impl App {
         let (cw, ch) = self.picker.font_size();
         let pw = (area.width as usize).saturating_mul(cw.max(1) as usize).max(1);
         let ph = (area.height as usize).saturating_mul(ch.max(1) as usize).max(1);
-        let t = if playing {
-            self.anim_start.elapsed().as_secs_f64() * 1.4
+        // Cap the render size so its longest side is at most 600 px — kitty
+        // scales the placement to the c=/r= cell rect anyway, so a larger
+        // image is pure wasted work (render + PNG encode + base64).
+        let max_side = pw.max(ph);
+        let (rw, rh) = if max_side > 600 {
+            let scale = 600.0 / max_side as f64;
+            (
+                (pw as f64 * scale).round().max(1.0) as usize,
+                (ph as f64 * scale).round().max(1.0) as usize,
+            )
         } else {
-            1.8
+            (pw, ph)
         };
-        let size_key = format!("{pw}x{ph}");
+        let size_key = format!("{rw}x{rh}");
         let size_changed = self.aurora_sent_key.as_deref() != Some(size_key.as_str());
+        let playing_changed = self.aurora_last_playing != Some(playing);
         let cadence_due = self.aurora_last_render
             .map(|ts| ts.elapsed() >= std::time::Duration::from_millis(90))
             .unwrap_or(true);
-        if size_changed || (playing && cadence_due) {
-            self.aurora_image = Some(render_aurora_image(pw, ph, t));
+        if size_changed || playing_changed || (playing && cadence_due) {
+            let t = if playing {
+                self.anim_start.elapsed().as_secs_f64() * 1.4
+            } else {
+                1.8
+            };
+            // Paused = frozen frame, dimmed (like the half-block styles).
+            let dim = if playing { 1.0 } else { 0.45 };
+            self.aurora_image = Some(render_aurora_image(rw, rh, t, dim));
             self.aurora_last_render = Some(std::time::Instant::now());
+            self.aurora_last_playing = Some(playing);
             self.aurora_dirty = true;
         }
         self.aurora_want = Some(area);
@@ -324,7 +341,9 @@ fn aurora_pixel(x: usize, py: usize, prows: usize, t: f64, dim: f64, star: bool,
 /// Same curtain math as `aurora_grid`, scaled to pixels: four gaussian
 /// bands drifting in x, a height gradient strongest at the bottom,
 /// magenta streaks drifting across width, core glow, and ~3% twinkle stars.
-pub(super) fn render_aurora_image(w: usize, h: usize, t: f64) -> image::DynamicImage {
+/// `dim` scales the curtain intensity toward the sky (1.0 = full, 0.45 =
+/// paused); stars stay bright so the frame does not black out when paused.
+pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64) -> image::DynamicImage {
     let mut img = image::RgbaImage::new(w.max(1) as u32, h.max(1) as u32);
     if w == 0 || h == 0 { return image::DynamicImage::ImageRgba8(img); }
     for y in 0..h {
@@ -346,7 +365,7 @@ pub(super) fn render_aurora_image(w: usize, h: usize, t: f64) -> image::DynamicI
             }
             let ray = (x as f64 * 0.05 + t * 0.7).sin() * 0.5 + 0.5;
             intensity *= 0.72 + 0.28 * ray;
-            let v = (intensity * height_fade).clamp(0.0, 1.0);
+            let v = (intensity * height_fade).clamp(0.0, 1.0) * dim;
             let col = if v > 0.05 {
                 let h_ratio = y as f64 / h.max(1) as f64;
                 // violet -> teal -> green base by height
@@ -477,7 +496,7 @@ mod tests {
     #[test]
     fn render_aurora_image_shape_and_pixels() {
         use image::GenericImageView;
-        let img = render_aurora_image(48, 24, 1.0);
+        let img = render_aurora_image(48, 24, 1.0, 1.0);
         assert_eq!((img.width(), img.height()), (48, 24));
         // aurora content somewhere in the lower half (not pure sky)
         let mut bright = 0u32;
@@ -492,14 +511,14 @@ mod tests {
 
     #[test]
     fn render_aurora_image_differs_between_times() {
-        let a = render_aurora_image(32, 16, 0.0);
-        let b = render_aurora_image(32, 16, 3.0);
+        let a = render_aurora_image(32, 16, 0.0, 1.0);
+        let b = render_aurora_image(32, 16, 3.0, 1.0);
         assert_ne!(a.as_bytes(), b.as_bytes());
     }
 
     #[test]
     fn render_aurora_image_empty_size_ok() {
-        let img = render_aurora_image(0, 0, 0.0);
+        let img = render_aurora_image(0, 0, 0.0, 1.0);
         assert_eq!((img.width(), img.height()), (1, 1));
     }
 

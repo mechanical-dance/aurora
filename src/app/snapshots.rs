@@ -235,7 +235,8 @@ fn highres_visualizer_transmits_aurora_image() {
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: false, resume_from: None });
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     terminal.draw(|f| app.draw(f, "")).unwrap();
-    assert!(app.aurora_image.is_some(), "highres draw should render the aurora image");
+    let img = app.aurora_image.as_ref().expect("highres draw should render the aurora image");
+    assert!(img.width() <= 600 && img.height() <= 600, "image must be capped at 600 px: {}x{}", img.width(), img.height());
     assert!(app.aurora_want.is_some(), "art pane should want the aurora image");
     assert_eq!(app.kitty_want, None, "art kitty image stays untouched while the aurora shows");
     let mut out = Vec::new();
@@ -243,6 +244,33 @@ fn highres_visualizer_transmits_aurora_image() {
     let s = String::from_utf8(out).unwrap();
     assert!(s.contains("i=8"), "kitty transmission should target image id 8: {:?}", &s[..s.len().min(120)]);
     assert!(!s.contains("i=7"), "art image (id 7) must not be transmitted in the aurora pane");
+}
+
+#[test]
+fn highres_visualizer_dims_image_when_paused() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.visualizer_style = "highres".to_string();
+    app.art_backend = ArtBackend::KittyClassic;
+    app.show_visualizer = true;
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: false, resume_from: None });
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    terminal.draw(|f| app.draw(f, "")).unwrap();
+    let playing_img = app.aurora_image.clone().expect("first render");
+    // Flush so the dirty flag clears.
+    let mut out = Vec::new();
+    app.flush_kitty(&mut out).unwrap();
+    assert!(!app.aurora_dirty);
+    // Pause: the next draw must re-render with the dim (0.45), and the frame
+    // must freeze at t=1.8 with the playing state recorded.
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: Some(0.0) });
+    terminal.draw(|f| app.draw(f, "")).unwrap();
+    assert!(app.aurora_dirty, "paused draw should set aurora_dirty");
+    let paused_img = app.aurora_image.clone().expect("re-rendered paused image");
+    assert_eq!(paused_img.width(), playing_img.width(), "same pane size");
+    assert!(paused_img.to_rgba8().as_raw() != playing_img.to_rgba8().as_raw(),
+        "paused frame must differ from the playing frame (dimmed)");
+    assert_eq!(app.aurora_last_playing, Some(false));
 }
 
 #[test]

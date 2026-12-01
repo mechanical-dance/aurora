@@ -264,6 +264,9 @@ pub struct App {
     pub aurora_want: Option<ratatui::layout::Rect>,
     /// Last time the high-res aurora image was rendered (cadence gate).
     pub aurora_last_render: Option<std::time::Instant>,
+    /// Playing state at the last render — flipping it forces a re-render
+    /// (dim the image when paused, restore full brightness when playing).
+    pub aurora_last_playing: Option<bool>,
     /// Set when the aurora image was re-rendered and needs a kitty re-transmit.
     pub aurora_dirty: bool,
     /// Lyrics display mode (off → mini → full).
@@ -426,6 +429,7 @@ impl App {
             aurora_placed: None,
             aurora_want: None,
             aurora_last_render: None,
+            aurora_last_playing: None,
             aurora_dirty: false,
             lyrics_mode: LyricsMode::Off,
             list_height: 0,

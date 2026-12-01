@@ -193,7 +193,8 @@ impl App {
             // (Re)transmit when fresh.
             if self.aurora_dirty {
                 if let Some(img) = self.aurora_image.as_ref() {
-                    write!(out, "{}", crate::kitty::free_id(crate::kitty::ID_AURORA))?;
+                    // kitty replaces the data for an existing id — no free
+                    // needed on a re-render (the release paths keep free_id).
                     write!(out, "{}", crate::kitty::transmit_id(img, crate::kitty::ID_AURORA))?;
                     self.aurora_sent_key = Some(format!("{}x{}", img.width(), img.height()));
                     self.aurora_dirty = false;
