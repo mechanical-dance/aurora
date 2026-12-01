@@ -935,6 +935,10 @@ fn line_timed_ttml_sweeps() {
 
     let s = render(&mut app, 100, 30);
 
-    let current_present = s.lines().any(|l| l.contains("f i r s t"));
+    let current_present = s.lines().any(|l| l.contains("f i r s t   l i n e"));
     assert!(current_present, "current line should be letter-spaced:\n{s}");
+
+    let spaced = app.letter_spaced_line(app.lyric_spans(&line, 0, 0.5));
+    let text: String = spaced.spans.iter().map(|s| s.content.as_ref()).collect();
+    assert_eq!(text, "f i r s t   l i n e");
 }

@@ -777,17 +777,20 @@ impl App {
 
     /// Letter-space a line (for the full-screen current line): one space between
     /// every character, and bold on every span.
-    fn letter_spaced_line(&self, line: Line<'static>) -> Line<'static> {
+    pub(super) fn letter_spaced_line(&self, line: Line<'static>) -> Line<'static> {
         let mut spans = Vec::new();
+        let mut first = true;
         for s in line.spans {
             let mut out = String::new();
-            let mut first = true;
             for c in s.content.chars() {
                 if !first {
                     out.push(' ');
                 }
                 out.push(c);
                 first = false;
+            }
+            if out.is_empty() {
+                continue;
             }
             spans.push(Span::styled(out, s.style.add_modifier(Modifier::BOLD)));
         }
