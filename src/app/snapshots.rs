@@ -791,7 +791,7 @@ fn track_info_apple_cached_credits() {
 fn palette_no_match_renders_no_match_and_stays_open() {
     let mut app = snap_app(items());
     app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));
-    for c in "them".chars() {
+    for c in "zzz".chars() {
         app.handle_key(plain_key(crossterm::event::KeyCode::Char(c)));
     }
     assert!(matches!(app.overlay, Overlay::Palette { .. }), "palette should stay open");
@@ -910,6 +910,30 @@ fn palette_theme_preview_does_not_leak_on_enter_action() {
     assert_eq!(app.theme, before, "Enter must revert the previewed theme");
     assert_eq!(app.theme_name, before_name);
     assert!(app.palette_preview_orig.is_none(), "preview bookkeeping must be cleared");
+}
+
+#[test]
+fn palette_theme_command_row_opens_theme_picker() {
+    let mut app = snap_app(items());
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));
+    for c in "picker".chars() {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Char(c)));
+    }
+    let rows = overlay::palette_matches(&app, "picker", 10);
+    let idx = rows.iter().position(|(a, _)| *a == crate::action::Action::Theme)
+        .expect("theme command should match 'picker' searches");
+    let s = render(&mut app, 100, 30);
+    assert!(s.contains("theme"), "palette should show the theme command:\n{s}");
+    // Move selection to the theme row and activate it: the palette must
+    // switch to the theme picker (query becomes `theme`).
+    for _ in 0..idx {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Down));
+    }
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    assert!(matches!(&app.overlay, Overlay::Palette { query, .. } if query == "theme"),
+        "activating the theme row must open the theme picker: {:?}", app.overlay);
+    let s = render(&mut app, 100, 30);
+    assert!(s.contains("nord"), "theme picker should list theme names:\n{s}");
 }
 
 #[test]

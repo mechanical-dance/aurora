@@ -50,7 +50,7 @@ Helper flags:
 | Shift+Enter / o | song menu (go to, queue, playlists, lyrics, track info) |
 | : | command palette (all actions) |
 | : set-apple-token | store the Apple lyrics token (palette only) |
-| : theme <name> | apply a theme (preset or user file: `default`, `nord`, `gruvbox-dark`, `tokyo-night`, `matcha-dark-sea`, plus `dracula`, `solarized-dark`, `catppuccin-mocha`, `one-dark`, `kanagawa`, `everforest-dark`, `btop`, `btop-highcontrast`, `github-light`, `solarized-light`, `one-light`, `gruvbox-light` and `catppuccin-latte` — every preset also has a `<name>_transparent` variant with no background — or a name in `~/.config/aurora/themes/<name>.toml`) |
+| : theme <name> | apply a theme (preset or user file: `default`, `nord`, `gruvbox-dark`, `tokyo-night`, `matcha-dark-sea`, plus `dracula`, `solarized-dark`, `catppuccin-mocha`, `one-dark`, `kanagawa`, `everforest-dark`, `btop`, `btop-highcontrast`, `github-light`, `solarized-light`, `one-light`, `gruvbox-light` and `catppuccin-latte` — every preset also has a `<name>_transparent` variant with no background — or a name in `~/.config/aurora/themes/<name>.toml`). Note: `btop` and `btop-highcontrast` are btop-style Aurora presets, not official upstream themes — the RGB tables in `src/theme.rs` differ from btop's built-in Default and TTY tables |
 | w | save queue as a playlist |
 | 1 / 2 / 3 | collapse / expand sidebar / library / now playing |
 | Q or Ctrl-C | quit |

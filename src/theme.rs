@@ -411,6 +411,8 @@ pub fn presets() -> Vec<(String, Theme)> {
             selected_row_bg: (0xa7, 0xc0, 0x80), white: (0xd3, 0xc6, 0xaa),
             outline_dim: (0x3c, 0x47, 0x50), meter_mid: (0xdb, 0xbc, 0x7f),
         })),
+        // btop-style Aurora presets, not official upstream themes: the RGB
+        // tables below differ from btop's built-in Default and TTY tables.
         ("btop", mk(Mk {
             bg: Some((0x16, 0x18, 0x1d)), fg: (0xc9, 0xcd, 0xd3), bright: (0xf5, 0xf6, 0xf8),
             dim: (0x7c, 0x80, 0x89), muted: (0x54, 0x57, 0x5f), border: (0x2c, 0x2f, 0x36),
@@ -419,6 +421,8 @@ pub fn presets() -> Vec<(String, Theme)> {
             selected_row_bg: (0xf2, 0xc9, 0x4c), white: (0xf5, 0xf6, 0xf8),
             outline_dim: (0x23, 0x25, 0x2b), meter_mid: (0xf2, 0xc9, 0x4c),
         })),
+        // btop-style Aurora preset, not an official upstream theme: the RGB
+        // table below differs from btop's built-in Default and TTY tables.
         ("btop-highcontrast", mk(Mk {
             bg: Some((0x00, 0x00, 0x00)), fg: (0xff, 0xff, 0xff), bright: (0xff, 0xff, 0xff),
             dim: (0xb3, 0xb3, 0xb3), muted: (0x80, 0x80, 0x80), border: (0xe5, 0xe5, 0xe5),

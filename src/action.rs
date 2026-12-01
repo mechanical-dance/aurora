@@ -39,6 +39,8 @@ pub enum Action {
     Palette,
     /// Set the media-user-token for Apple lyrics (palette-only).
     SetAppleToken,
+    /// Open the theme picker (palette-only). Also reachable via the `:theme` magic word.
+    Theme,
     ToggleSidebar,
     ToggleLibrary,
     ToggleNowPlaying,
@@ -85,6 +87,7 @@ pub const ALL: &[Action] = &[
     Action::Help,
     Action::Palette,
     Action::SetAppleToken,
+    Action::Theme,
     Action::ToggleSidebar,
     Action::ToggleLibrary,
     Action::ToggleNowPlaying,
@@ -133,6 +136,7 @@ impl Action {
             Action::Help => "help",
             Action::Palette => "palette",
             Action::SetAppleToken => "set-apple-token",
+            Action::Theme => "theme",
             Action::ToggleSidebar => "toggle-sidebar",
             Action::ToggleLibrary => "toggle-library",
             Action::ToggleNowPlaying => "toggle-now-playing",
@@ -180,6 +184,7 @@ impl Action {
             Action::Help => "open help screen",
             Action::Palette => "open command palette",
             Action::SetAppleToken => "set apple lyrics token",
+            Action::Theme => "open the theme picker",
             Action::ToggleSidebar => "collapse / expand the sidebar",
             Action::ToggleLibrary => "collapse / expand the library",
             Action::ToggleNowPlaying => "collapse / expand now playing",
@@ -189,7 +194,7 @@ impl Action {
 
     pub const fn group(&self) -> &'static str {
         match self {
-            Action::Quit | Action::Help | Action::Palette | Action::ToggleLock | Action::SetAppleToken => "app",
+            Action::Quit | Action::Help | Action::Palette | Action::ToggleLock | Action::SetAppleToken | Action::Theme => "app",
             Action::VolumeUp | Action::VolumeDown | Action::ToggleMute | Action::AddToQueue | Action::PlayNext | Action::QueueRemove | Action::QueueMoveUp | Action::QueueMoveDown | Action::SaveQueue | Action::ClearQueue => "playback",
             Action::MoveUp | Action::MoveDown | Action::PageUp | Action::PageDown | Action::Top | Action::Bottom | Action::Left | Action::Right => "navigation",
             Action::Play | Action::TogglePause | Action::Next | Action::Prev | Action::SeekBack | Action::SeekForward | Action::ToggleShuffle | Action::CycleRepeat | Action::ToggleVisualizer | Action::ToggleLyrics => "playback",

@@ -403,6 +403,10 @@ impl App {
                 }
             }
             Action::SetAppleToken => { self.open_prompt_set_apple_token(); }
+            // Theme: keep the palette open and switch it to the theme picker.
+            Action::Theme => {
+                self.overlay = Overlay::Palette { query: "theme".to_string(), selected: 0 };
+            }
             Action::VolumeUp => self.adjust_volume(5),
             Action::VolumeDown => self.adjust_volume(-5),
             Action::ToggleMute => self.toggle_mute(),
