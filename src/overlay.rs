@@ -46,10 +46,10 @@ pub fn menu_entries(app: &App, item_id: &str, level: MenuLevel) -> Vec<(MenuEntr
     match level {
         MenuLevel::Root => {
             let mut v = vec![
-                s(MenuEntry::GoTo, "go to ▸"),
+                s(MenuEntry::GoTo, "go to"),
                 s(MenuEntry::PlayNext, "play next"),
                 s(MenuEntry::AddToQueue, "add to queue"),
-                s(MenuEntry::AddToPlaylist, "add to playlist ▸"),
+                s(MenuEntry::AddToPlaylist, "add to playlist"),
             ];
             // Lyrics follow the playing song, so offer them only for it.
             if app.current.as_ref().is_some_and(|c| c.item.id == item_id) && app.lyrics.is_some() {
@@ -500,7 +500,11 @@ pub fn draw_menu(f: &mut Frame, area: Rect, app: &App) {
         MenuLevel::GoTo => " go to ".to_string(),
         MenuLevel::AddToPlaylist => " add to playlist ".to_string(),
     };
-    let w = entries.iter().map(|(_, l)| UnicodeWidthStr::width(l.as_str())).max().unwrap_or(0) as u16 + 4;
+    let w = entries.iter().map(|(e, l)| {
+        // Marker (2) + label + room for a right-edge arrow on submenu rows.
+        let base = UnicodeWidthStr::width(l.as_str()) as u16 + 4;
+        if matches!(e, MenuEntry::GoTo | MenuEntry::AddToPlaylist) { base + 1 } else { base }
+    }).max().unwrap_or(0);
     let w = w.clamp(18, area.width.max(1));
     let h = entries.len() as u16 + 2;
     let list = app.panes.list;
@@ -535,9 +539,17 @@ pub fn draw_menu(f: &mut Frame, area: Rect, app: &App) {
         } else {
             Style::default().fg(crate::theme::color(app.theme.overlay_unselected))
         };
-        let text = if i == *selected { format!("▸ {}", label) } else { format!("  {}", label) };
+        let marker = if i == *selected { "› " } else { "  " };
+        // Submenu entries get a clear arrow at the right edge of the menu.
+        let submenu = matches!(entries[i].0, MenuEntry::GoTo | MenuEntry::AddToPlaylist);
+        let right_arrow = if submenu { "›" } else { "" };
+        let inner_w = w.saturating_sub(2) as usize;
+        let used = UnicodeWidthStr::width(format!("{}{}", marker, label).as_str())
+            + UnicodeWidthStr::width(right_arrow);
+        let pad = inner_w.saturating_sub(used);
+        let text = format!("{}{}{}{}", marker, label, " ".repeat(pad), right_arrow);
         lines.push(Line::from(Span::styled(
-            truncate_to_width(&text, w.saturating_sub(2) as usize),
+            truncate_to_width(&text, inner_w),
             style,
         )));
     }

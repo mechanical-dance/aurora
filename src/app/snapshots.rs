@@ -419,7 +419,7 @@ fn context_menu_go_to_and_esc_restore() {
     let mut app = snap_app(items());
     app.selected = 1;
     app.handle_key(shift_enter());
-    // Enter on "go to ▸" → GoTo level
+    // Enter on "go to" → GoTo level
     app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
     assert!(matches!(app.overlay, Overlay::Menu { level: crate::overlay::MenuLevel::GoTo, .. }));
     // Esc → back to Root, selection restored
@@ -442,7 +442,7 @@ fn context_menu_go_to_artist_drills_and_selects() {
     let mut app = snap_app(items());
     app.selected = 2; // Charlie Track (Ada Artist, First Album)
     app.handle_key(shift_enter());
-    // root → go to ▸ (row 0) → Enter
+    // root → go to (row 0) → Enter
     app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
     // GoTo level: song(0), artist(1), album(2) — j then Enter = artist
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('j')));
@@ -461,7 +461,7 @@ fn context_menu_esc_restores_parent_selection() {
     let mut app = snap_app(items());
     app.selected = 1;
     app.handle_key(shift_enter());
-    // j x3 → add to playlist ▸ (row 3, non-lyrics row)
+    // j x3 → add to playlist (row 3, non-lyrics row)
     for _ in 0..3 { app.handle_key(plain_key(crossterm::event::KeyCode::Char('j'))); }
     app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
     assert!(matches!(app.overlay, Overlay::Menu { level: crate::overlay::MenuLevel::AddToPlaylist, .. }));
@@ -482,7 +482,7 @@ fn context_menu_new_playlist_then_add_to_playlist() {
     for it in items() { app.db.upsert_media(&it).unwrap(); }
     app.selected = 0; // Alpha Song
     app.handle_key(shift_enter());
-    // j x3 → "add to playlist ▸" (row 3)
+    // j x3 → "add to playlist" (row 3)
     for _ in 0..3 { app.handle_key(plain_key(crossterm::event::KeyCode::Char('j'))); }
     app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
     // first entry is "new playlist…" (row 0)
@@ -514,11 +514,29 @@ fn menu_draws_next_to_row() {
     let mut app = snap_app(items());
     app.handle_key(shift_enter());
     let s = render(&mut app, 100, 30);
-    assert!(s.contains("go to ▸"), "menu should list go to ▸:\n{s}");
+    assert!(s.contains("go to"), "menu should list go to:\n{s}");
     assert!(s.contains("track info"), "menu should list track info:\n{s}");
     let a = s.lines().position(|l| l.contains("Alpha Song")).expect("song row visible");
-    let b = s.lines().position(|l| l.contains("go to ▸")).expect("menu visible");
+    let b = s.lines().position(|l| l.contains("go to")).expect("menu visible");
     assert!(b > a, "menu (row {b}) should render below the song row (row {a}):\n{s}");
+}
+
+#[test]
+fn menu_submenu_arrows_sit_at_the_right_edge() {
+    let mut app = snap_app(items());
+    app.handle_key(shift_enter());
+    let s = render(&mut app, 100, 30);
+    assert!(!s.contains("▸"), "no ▸ left in the submenu labels:\n{s}");
+    let go_to = s.lines().find(|l| l.contains("go to")).expect("go to row visible");
+    let label_at = go_to.find("go to").unwrap();
+    let arrow_at = go_to.rfind("›").expect("submenu arrow present");
+    assert!(arrow_at > label_at, "submenu arrow should sit after the label at the right edge:\n{s}");
+    let add_to = s.lines().find(|l| l.contains("add to playlist")).expect("add to playlist row visible");
+    let label_at = add_to.find("add to playlist").unwrap();
+    let arrow_at = add_to.rfind("›").expect("submenu arrow present");
+    assert!(arrow_at > label_at, "submenu arrow should sit after the label at the right edge:\n{s}");
+    let track_info = s.lines().find(|l| l.contains("track info")).expect("track info row visible");
+    assert!(!track_info.contains("›"), "non-submenu rows must not get an arrow:\n{s}");
 }
 
 #[test]
