@@ -972,6 +972,78 @@ fn art_takes_priority_over_up_next() {
     assert!(row >= 30, "progress at row {row}:\n{s}");
 }
 
+/// The media space is reserved the same size no matter what art state
+/// (missing/loading, available, dropped) — details, progress and up-next
+/// never shift. Rendered through the kitty backend: the cover draws as a
+/// kitty placement, so the frame buffer shows the clear + the details.
+#[test]
+fn art_states_keep_details_and_up_next_rows_stable() {
+    use crate::app::ArtBackend;
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.art_backend = ArtBackend::KittyClassic;
+    app.show_visualizer = false;
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+
+    let row_of = |s: &str, needle: &str| {
+        s.lines().position(|l| l.contains(needle))
+            .unwrap_or_else(|| panic!("{needle} should render:\n{s}"))
+    };
+
+    // State A: nothing loading, nothing available → visualizer fallback.
+    let a = render(&mut app, 100, 30);
+    // State B: cover available (kitty).
+    app.art_image = Some(image::DynamicImage::ImageRgba8(image::RgbaImage::new(64, 64)));
+    app.art_key = Some("k".to_string());
+    app.kitty_sent_key = Some("k".to_string());
+    let b = render(&mut app, 100, 30);
+    // State C: image dropped again (loading) → fallback.
+    app.art_image = None;
+    app.kitty_sent_key = None;
+    let c = render(&mut app, 100, 30);
+
+    for (name, s) in &[("A", &a), ("B", &b), ("C", &c)] {
+        assert!(s.contains("Alpha Song"), "{name}: title should render:\n{s}");
+        assert!(s.contains("up next"), "{name}: up-next should render:\n{s}");
+    }
+    assert_eq!(row_of(&a, "Alpha Song"), row_of(&b, "Alpha Song"),
+        "title row must not shift when the cover arrives:\nA:\n{a}\nB:\n{b}");
+    assert_eq!(row_of(&a, "Alpha Song"), row_of(&c, "Alpha Song"),
+        "title row must not shift when the cover goes missing:\nA:\n{a}\nC:\n{c}");
+    assert_eq!(row_of(&a, "up next"), row_of(&b, "up next"),
+        "up-next row must not shift when the cover arrives:\nA:\n{a}\nB:\n{b}");
+    assert_eq!(row_of(&a, "up next"), row_of(&c, "up next"),
+        "up-next row must not shift when the cover goes missing:\nA:\n{a}\nC:\n{c}");
+    assert_eq!(row_of(&a, "Bravo Tune"), row_of(&b, "Bravo Tune"),
+        "up-next item row must not shift when the cover arrives:\nA:\n{a}\nB:\n{b}");
+    assert_eq!(row_of(&a, "❚❚ 1:01"), row_of(&b, "❚❚ 1:01"),
+        "progress row must not shift when the cover arrives:\nA:\n{a}\nB:\n{b}");
+}
+
+/// The fallback visualizer survives repeated redraws — the frame is
+/// deterministic (frozen while paused) and the layout is stable.
+#[test]
+fn visualizer_fallback_survives_repeated_redraws() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(1.0, 185.0);
+    app.clock.set_running(false);
+    let f1 = render(&mut app, 100, 30);
+    let f2 = render(&mut app, 100, 30);
+    let f3 = render(&mut app, 100, 30);
+    assert_eq!(f1, f2, "first two redraws must render the identical frame:\n{f1}\n---\n{f2}");
+    assert_eq!(f2, f3, "repeated redraws must not change the frame:\n{f2}\n---\n{f3}");
+    assert!(f1.lines().count() > 0, "fallback frame must render something");
+    // The details must still render (not blank/garbage).
+    assert!(f1.contains("Alpha Song"), "details must render:\n{f1}");
+    assert!(f1.contains("up next"), "up-next must render:\n{f1}");
+}
+
 /// Line-timed TTML parses into single-word WordLines: each line sweeps
 /// bright→dim from its begin to its end.
 #[test]

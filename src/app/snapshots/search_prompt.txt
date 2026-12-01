@@ -1,18 +1,18 @@
           aurora vX.Y.Z   3 tracks, 2 artists, 2 albums, 0 art   vol 100   search    idle
 ┌ ¹ sidebar ─────────┐┌ ² library — 3 tracks ────────────────────────────┐┌ ³ now playing ─────────┐
-│· songs   3         ││  songs (1)                                       ││nothing playing         │
+│· songs   3         ││  songs (1)                                       ││▀          ▀            │
 │· artists   2       ││  Bravo Tune      Bo Band    Second Album   4:02  ││                        │
-│· albums   2        ││  artists (0)                                     ││                        │
-│· playlists   0     ││  albums (0)                                      ││                        │
-│· queue   0         ││                                                  ││                        │
-│                    ││                                                  ││                        │
-│ sort: title        ││                                                  ││                        │
-│                    ││                                                  ││                        │
-│/bra                ││                                                  ││                        │
-│                    ││                                                  ││                        │
-│                    ││                                                  ││                        │
-│                    ││                                                  ││                        │
-│                    ││                                                  ││                        │
+│· albums   2        ││  artists (0)                                     ││     ▀▄▀▀▀▀▀▀▀▀▄▀       │
+│· playlists   0     ││  albums (0)                                      ││     ▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄▄▀▄ │
+│· queue   0         ││                                                  ││   ▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│                    ││                                                  ││ ▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│ sort: title        ││                                                  ││ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│                    ││                                                  ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│/bra                ││                                                  ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│                    ││                                                  ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│                    ││                                                  ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│                    ││                                                  ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│                    ││                                                  ││     nothing playing    │
 │                    ││                                                  ││                        │
 │                    ││                                                  ││                        │
 │                    ││                                                  ││                        │

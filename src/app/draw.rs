@@ -577,14 +577,13 @@ impl App {
             .border_style(border);
         f.render_widget(block.clone(), area);
         let inner = block.inner(area);
+        // The media space is reserved for a given layout whether art is
+        // loading, available, or absent: the details below never shift as
+        // the art arrives or turns out to be missing.
         let (cw, ch) = self.picker.font_size();
-        let art_h = if self.current.is_none() { 0 } else {
-            let want = (inner.width as u32 * cw.max(1) as u32 / ch.max(1) as u32) as u16;
-            // Art first: the info block keeps its lines (title, artist, album,
-            // progress, + file path) and up next gets whatever is left.
-            let info_min: u16 = if self.current.as_ref().is_some_and(|c| c.item.file_path.is_some()) { 5 } else { 4 };
-            want.min(inner.height.saturating_sub(info_min))
-        };
+        let info_min: u16 = 5; // title, artist, album, progress, file path
+        let want = (inner.width as u32 * cw.max(1) as u32 / ch.max(1) as u32) as u16;
+        let art_h = want.min(inner.height.saturating_sub(info_min));
         let art_area = Rect { x: inner.x, y: inner.y, width: inner.width, height: art_h };
         let info_area = Rect { x: inner.x, y: inner.y + art_h, width: inner.width, height: inner.height.saturating_sub(art_h) };
 
@@ -594,46 +593,50 @@ impl App {
             && self.current.is_some();
         let is_highres = self.visualizer_style == "highres"
             && self.art_backend == ArtBackend::KittyClassic;
+        self.ensure_art();
+        let cover_available = match self.art_backend {
+            ArtBackend::KittyClassic => self.art_image.as_ref()
+                .map(|img| img.width() > 0 && img.height() > 0)
+                .unwrap_or(false),
+            _ => self.art.is_some(),
+        };
+        // Cover when available; otherwise the visualizer in the media space.
+        let show_visualizer = show_vis || !cover_available;
 
-        if show_vis && is_highres {
+        if show_visualizer && is_highres {
             self.draw_highres_visualizer(f, art_area, is_playing);
             self.kitty_want = None;
-        } else if show_vis {
+        } else if show_visualizer {
             self.draw_visualizer(f, art_area, is_playing);
             self.kitty_want = None;
             self.aurora_want = None;
         } else {
             self.aurora_want = None;
-            self.ensure_art();
             if self.art_backend == ArtBackend::KittyClassic {
                 crate::overlay::clear_themed(f, art_area, &self.theme);
-                self.kitty_want = if let Some(img) = self.art_image.as_ref() {
-                    if self.overlay == Overlay::None && img.width() > 0 && img.height() > 0 {
-                        let (cw, ch) = self.picker.font_size();
-                        let iw = img.width() as f64;
-                        let ih = img.height() as f64;
-                        let scale = (art_area.width as f64 * cw as f64 / iw).min(art_area.height as f64 * ch as f64 / ih);
-                        let mut cols = (iw * scale / cw as f64).round().max(1.0) as u16;
-                        let mut rows = (ih * scale / ch as f64).round().max(1.0) as u16;
-                        cols = cols.min(art_area.width);
-                        rows = rows.min(art_area.height);
-                        let x = art_area.x + (art_area.width - cols) / 2;
-                        let y = art_area.y + (art_area.height - rows) / 2;
-                        Some(ratatui::layout::Rect::new(x, y, cols, rows))
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
+                self.kitty_want = self.art_image.as_ref()
+                    .filter(|img| img.width() > 0 && img.height() > 0)
+                    .and_then(|img| {
+                        if self.overlay == Overlay::None {
+                            let (cw, ch) = self.picker.font_size();
+                            let iw = img.width() as f64;
+                            let ih = img.height() as f64;
+                            let scale = (art_area.width as f64 * cw as f64 / iw).min(art_area.height as f64 * ch as f64 / ih);
+                            let mut cols = (iw * scale / cw as f64).round().max(1.0) as u16;
+                            let mut rows = (ih * scale / ch as f64).round().max(1.0) as u16;
+                            cols = cols.min(art_area.width);
+                            rows = rows.min(art_area.height);
+                            let x = art_area.x + (art_area.width - cols) / 2;
+                            let y = art_area.y + (art_area.height - rows) / 2;
+                            Some(ratatui::layout::Rect::new(x, y, cols, rows))
+                        } else {
+                            None
+                        }
+                    });
             } else {
                 self.kitty_want = None;
                 if let Some(art) = &mut self.art {
                     f.render_stateful_widget(ratatui_image::StatefulImage::default(), art_area, art);
-                } else if self.art_rx.is_some() {
-                    f.render_widget(Paragraph::new(" (loading art…)").style(Style::default().fg(crate::theme::color(self.theme.dim))), art_area);
-                } else {
-                    f.render_widget(Paragraph::new(" (artwork omitted · nothing playing)").style(Style::default().fg(crate::theme::color(self.theme.dim))), art_area);
                 }
             }
         }
@@ -691,7 +694,9 @@ impl App {
             }
         }
         if title_scrolling { self.needs_draw = true; }
-        let info_widget = Paragraph::new(lines);
+        // The details are centered horizontally within the now-playing
+        // pane; the pane chrome and labels are unchanged.
+        let info_widget = Paragraph::new(lines).alignment(ratatui::layout::Alignment::Center);
         f.render_widget(info_widget, info_area);
     }
 

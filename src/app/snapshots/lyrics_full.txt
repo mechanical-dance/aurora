@@ -1,24 +1,24 @@
        aurora vX.Y.Z   3 tracks, 2 artists, 2 albums, 0 art   vol 100   library    ▶ playing
 ┌ ¹ sidebar ─────────┐┌ lyrics ──────────────────────────────────────────┐┌ ³ now playing ─────────┐
-│▶ songs   3         ││                                                  ││ (artwork omitted · noth│
-│· artists   2       ││                                                  ││                        │
-│· albums   2        ││                                                  ││                        │
-│· playlists   0     ││                                                  ││                        │
-│· queue   3         ││                                                  ││                        │
-│                    ││                                                  ││                        │
-│ sort: title        ││                                                  ││                        │
-│                    ││                      line 0                      ││                        │
-│ queue: 1/3         ││                      line 1                      ││                        │
-│                    ││                      line 2                      ││                        │
-│                    ││                      line 3                      ││                        │
-│                    ││                    l i n e   4                   ││                        │
-│                    ││                      line 5                      ││Alpha Song              │
-│                    ││                      line 6                      ││Ada Artist              │
-│                    ││                      line 7                      ││First Album 󰆼           │
-│                    ││                      line 8                      ││▶ 0:45 / 3:20           │
+│▶ songs   3         ││                                                  ││▀          ▀            │
+│· artists   2       ││                                                  ││       ▄▄▄▄▀▄▄▀▀▀▄▄     │
+│· albums   2        ││                                                  ││   ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄ │
+│· playlists   0     ││                                                  ││  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│· queue   3         ││                                                  ││ ▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│                    ││                                                  ││ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│ sort: title        ││                                                  ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│                    ││                      line 0                      ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│ queue: 1/3         ││                      line 1                      ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│                    ││                      line 2                      ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│                    ││                      line 3                      ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│                    ││                    l i n e   4                   ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│                    ││                      line 5                      ││       Alpha Song       │
+│                    ││                      line 6                      ││       Ada Artist       │
+│                    ││                      line 7                      ││      First Album 󰆼     │
+│                    ││                      line 8                      ││      ▶ 0:45 / 3:20     │
 │                    ││                      line 9                      ││                        │
-│                    ││                                                  ││up next                 │
-│                    ││                                                  ││Bravo Tune · Bo Band    │
+│                    ││                                                  ││         up next        │
+│                    ││                                                  ││  Bravo Tune · Bo Band  │
 │                    ││                                                  ││Charlie Track · Ada Art…│
 │                    ││                                                  ││                        │
 │                    ││                                                  ││                        │
