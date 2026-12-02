@@ -2006,6 +2006,50 @@ fn p_adds_finished_range_to_new_playlist_in_order() {
 }
 
 #[test]
+fn p_captures_selection_with_mode_on_and_adds_to_new_playlist_in_order() {
+    // t + movement + p — no key release, no second t. The new playlist must
+    // receive every expected track, in order, not just the highlighted row.
+    let mut app = snap_app(items());
+    for it in items() { app.db.upsert_media(&it).unwrap(); }
+    let its = items();
+    app.queue = Some(crate::queue::Queue::new(vec![its[0].clone()], 0));
+    let alpha = its[0].id.clone();
+    let bravo = its[1].id.clone();
+    let charlie = its[2].id.clone();
+    let q_len0 = app.queue.as_ref().unwrap().items.len();
+    let src_len0 = app.items.len();
+    app.selected = 0;
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t'))); // start, no release
+    app.handle_key(plain_key(crossterm::event::KeyCode::Down));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Down));
+    assert!(app.selection.is_some(), "selection mode still on");
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('p')));
+    assert!(matches!(app.overlay, Overlay::Menu { level: crate::overlay::MenuLevel::AddToPlaylist, .. }));
+    let batch = match &app.overlay {
+        Overlay::Menu { batch: Some(b), .. } => b.clone(),
+        _ => panic!("picker must carry the selected batch"),
+    };
+    assert_eq!(batch, vec![alpha.clone(), bravo.clone(), charlie.clone()], "full selection in order");
+    // No existing playlists — the only row is "new playlist…".
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    let label = match &app.overlay {
+        Overlay::Prompt { label, .. } => label.clone(),
+        _ => panic!("new playlist prompt should open"),
+    };
+    assert_eq!(label, "new playlist");
+    for c in ['D', 'e', 'm', 'o'] {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Char(c)));
+    }
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    let sums = app.db.list_playlists().unwrap();
+    let demo = sums.iter().find(|p| p.name == "Demo").map(|p| p.id.clone()).unwrap();
+    let added = app.db.playlist_items(&demo).unwrap();
+    assert_eq!(added, vec![alpha, bravo, charlie], "all tracks in order");
+    assert_eq!(app.queue.as_ref().unwrap().items.len(), q_len0, "queue unchanged");
+    assert_eq!(app.items.len(), src_len0, "source unchanged");
+}
+
+#[test]
 fn o_adds_nonadjacent_marks_via_context_menu() {
     let mut app = snap_app(items());
     for it in items() { app.db.upsert_media(&it).unwrap(); }
