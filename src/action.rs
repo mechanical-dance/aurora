@@ -240,7 +240,7 @@ impl Action {
             Action::RangeMarkUp => "select the current track and move up",
             Action::RangeMarkDown => "select the current track and move down",
             Action::CopyTracks => "copy selected tracks (or cursor track)",
-            Action::ClearMarks => "clear all selected",
+            Action::ClearMarks => "clear the selection",
             Action::AddToPlaylist => "add selected tracks (or the cursor track) to a playlist",
             Action::PasteCopy => "add the copied batch to a playlist",
             Action::JumpToLetter => "jump to the first row starting with the letter (modifier+letter)",
