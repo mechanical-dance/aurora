@@ -2355,3 +2355,100 @@ fn jump_to_letter_is_not_triggered_by_menu_overlay() {
     assert!(matches!(app.overlay, Overlay::Menu { .. }), "menu still open, jump no-op");
     assert_eq!(app.selected, before);
 }
+
+/// Scan the drawn buffer for cells with the selected-row background and
+/// return the highlight foreground they were drawn with.
+fn highlight_cell_fgs(app: &mut App, w: u16, h: u16) -> Vec<ratatui::style::Color> {
+    let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+    term.draw(|f| app.draw(f, "")).unwrap();
+    let buf = term.backend().buffer().clone();
+    let bg_color = crate::theme::color(app.theme.selected_row_bg);
+    let mut out = Vec::new();
+    for row in buf.content().chunks(w as usize) {
+        for cell in row {
+            if cell.bg == bg_color && cell.fg != Color::Reset {
+                out.push(cell.fg);
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn selected_row_highlight_is_explicit_contrasting_fg() {
+    let mut app = snap_app(items());
+    app.selected = 1;
+    let fgs = highlight_cell_fgs(&mut app, 100, 30);
+    assert!(!fgs.is_empty(), "selected row must be drawn with a highlight background");
+    for fg in &fgs {
+        assert!(!matches!(fg, Color::Black), "highlight fg must never be ANSI black: {fg:?}");
+        let (r, g, b) = match fg {
+            Color::Rgb(r, g, b) => (*r, *g, *b),
+            other => panic!("highlight fg must be explicit RGB, got {other:?}"),
+        };
+        let bg = app.theme.selected_row_bg;
+        let ratio = crate::theme::contrast_ratio((r, g, b), bg);
+        assert!(ratio >= 4.5, "fg ({r},{g},{b}) vs bg {bg:?} contrast too low: {ratio:.2}");
+        // It is exactly the computed highlight fg.
+        assert_eq!((r, g, b), crate::theme::highlight_fg(bg));
+    }
+}
+
+#[test]
+fn selected_row_highlight_works_on_custom_and_light_backgrounds() {
+    for custom in [(0xf9u8, 0xe2, 0xaf), (0x07u8, 0x36, 0x42)] {
+        let mut app = snap_app(items());
+        app.theme.selected_row_bg = custom;
+        app.selected = 2;
+        let fgs = highlight_cell_fgs(&mut app, 100, 30);
+        assert!(!fgs.is_empty());
+        let expected = crate::theme::highlight_fg(custom);
+        for fg in &fgs {
+            match fg {
+                Color::Rgb(r, g, b) => {
+                    assert_eq!((*r, *g, *b), expected);
+                    assert!(crate::theme::contrast_ratio((*r, *g, *b), custom) >= 4.5);
+                }
+                other => panic!("highlight fg must be explicit RGB, got {other:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn selected_mark_and_playing_row_keeps_symbols() {
+    let mut app = snap_app(items());
+    let its = items();
+    // Mark the first song and play it, then select it.
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: false, resume_from: None });
+    app.marks.push(its[0].id.clone());
+    app.copied.push(its[0].id.clone());
+    app.selected = 0;
+    let s = render(&mut app, 150, 30);
+    let selected_line = s.lines().find(|l| l.contains("Alpha Song")).expect("selected song row");
+    assert!(selected_line.contains("▶"), "playing marker must survive selection: {selected_line}");
+    assert!(selected_line.contains('●'), "marked marker must survive selection: {selected_line}");
+    assert!(selected_line.contains('◆'), "copied marker must survive selection: {selected_line}");
+    // The selected row's fg is the contrast-picked RGB, not ANSI Black.
+    let fgs = highlight_cell_fgs(&mut app, 100, 30);
+    assert!(!fgs.is_empty());
+    for fg in &fgs {
+        assert!(!matches!(fg, Color::Black));
+    }
+}
+
+#[test]
+fn marked_and_copied_states_are_distinct_without_color() {
+    let mut app = snap_app(items());
+    let its = items();
+    app.marks.extend([its[0].id.clone()]);
+    app.copied.extend([its[1].id.clone()]);
+    app.selected = 1;
+    let s = render(&mut app, 150, 30);
+    let marked_line = s.lines().find(|l| l.contains("Alpha Song")).unwrap();
+    let copied_line = s.lines().find(|l| l.contains("Bravo Tune")).unwrap();
+    assert!(marked_line.contains('●'));
+    assert!(!marked_line.contains('◆'), "marked must not look copied: {marked_line}");
+    assert!(copied_line.contains('◆'));
+    assert!(!copied_line.contains('●'), "copied must not look marked: {copied_line}");
+}

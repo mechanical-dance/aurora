@@ -555,7 +555,11 @@ impl App {
                 }
             };
             let style = if is_selected && row.kind != RowKind::Header {
-                Style::default().fg(Color::Black).bg(crate::theme::color(self.theme.selected_row_bg)).add_modifier(Modifier::BOLD)
+                // Explicit RGB foreground chosen for contrast with the
+                // actual highlight background — never an ANSI black, which
+                // renders as terminal-dependent unreadable text.
+                let fg = crate::theme::color(crate::theme::highlight_fg(self.theme.selected_row_bg));
+                Style::default().fg(fg).bg(crate::theme::color(self.theme.selected_row_bg)).add_modifier(Modifier::BOLD)
             } else {
                 style
             };

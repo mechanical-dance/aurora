@@ -139,6 +139,37 @@ pub fn color(c: (u8, u8, u8)) -> Color {
     Color::Rgb(c.0, c.1, c.2)
 }
 
+/// WCAG relative luminance of an RGB triple (ITU-R BT.601 with sRGB linearise).
+pub fn relative_luminance((r, g, b): (u8, u8, u8)) -> f64 {
+    fn lin(v: u8) -> f64 {
+        let c = v as f64 / 255.0;
+        if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    }
+    0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+}
+
+/// WCAG contrast ratio between two RGB triples (1.0 = identical).
+pub fn contrast_ratio(a: (u8, u8, u8), b: (u8, u8, u8)) -> f64 {
+    let la = relative_luminance(a);
+    let lb = relative_luminance(b);
+    let (hi, lo) = (la.max(lb), la.min(lb));
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Foreground used on a selected (highlighted) row: the near-black or
+/// near-white that contrasts best with `bg`. Never an ANSI color — the
+/// explicit RGB foreground stays readable no matter what the terminal's
+/// own black/white palette looks like.
+pub fn highlight_fg(bg: (u8, u8, u8)) -> (u8, u8, u8) {
+    const NEAR_BLACK: (u8, u8, u8) = (0x1a, 0x1a, 0x1e);
+    const NEAR_WHITE: (u8, u8, u8) = (0xf2, 0xf2, 0xf5);
+    if contrast_ratio(NEAR_WHITE, bg) >= contrast_ratio(NEAR_BLACK, bg) {
+        NEAR_WHITE
+    } else {
+        NEAR_BLACK
+    }
+}
+
 /// Linear interpolation between two RGB triples. `t` is clamped to 0..=1.
 pub fn mix(a: (u8,u8,u8), b: (u8,u8,u8), t: f32) -> Color {
     let t = t.clamp(0.0, 1.0);
@@ -585,5 +616,34 @@ mod tests {
         let t = Theme::default();
         assert_eq!(gradient(&t, 0.0), Color::Rgb(80, 230, 160));
         assert_eq!(gradient(&t, 1.0), Color::Rgb(255, 150, 150));
+    }
+
+    #[test]
+    fn highlight_fg_picks_the_better_contrast() {
+        let dark_bg = (0x10u8, 0x10, 0x12);
+        let light_bg = (0xf5u8, 0xf5, 0xf5);
+        assert_eq!(highlight_fg(dark_bg), (0xf2, 0xf2, 0xf5), "near-black bg -> near-white fg");
+        assert_eq!(highlight_fg(light_bg), (0x1a, 0x1a, 0x1e), "near-white bg -> near-black fg");
+        assert!(contrast_ratio(highlight_fg(dark_bg), dark_bg) >= 4.5);
+        assert!(contrast_ratio(highlight_fg(light_bg), light_bg) >= 4.5);
+    }
+
+    #[test]
+    fn highlight_fg_on_orange_is_near_black() {
+        // The reported low-contrast screenshot: orange highlight, must not
+        // render near-white (ratio ~2.3) — pick the darker foreground.
+        let bg = (254u8, 128, 25);
+        let fg = highlight_fg(bg);
+        assert_eq!(fg, (0x1a, 0x1a, 0x1e));
+        assert!(contrast_ratio(fg, bg) >= 4.5, "contrast: {}", contrast_ratio(fg, bg));
+    }
+
+    #[test]
+    fn every_preset_highlight_has_readable_fg() {
+        for (name, theme) in presets() {
+            let fg = highlight_fg(theme.selected_row_bg);
+            let ratio = contrast_ratio(fg, theme.selected_row_bg);
+            assert!(ratio >= 4.5, "preset '{name}' highlight unreadable: fg={fg:?} ratio={ratio:.2}");
+        }
     }
 }
