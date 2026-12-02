@@ -1386,7 +1386,7 @@ fn art_updates_on_track_change_without_resize() {
     term.draw(|f| app.draw(f, "")).unwrap();
     spin_until(&mut app, |a| a.art_image.is_some(), 3000);
     // Track change to B, no resize — the stale cover must drop now.
-    app.play_item(&its[1]);
+    app.play_item(&its[1], None);
     app.current = Some(CurrentPlay { item: its[1].clone(), paused: true, resume_from: None });
     term.draw(|f| app.draw(f, "")).unwrap();
     assert!(app.art_image.is_none(), "stale cover must be dropped on track change");
@@ -1487,7 +1487,7 @@ fn track_change_a_b_c_keeps_only_current_cover() {
     spin_until(&mut app, |a| a.art_image.is_some(), 3000);
     let key_a = app.art_key.clone().unwrap();
     // A → B.
-    app.play_item(&its[1]);
+    app.play_item(&its[1], None);
     app.current = Some(CurrentPlay { item: its[1].clone(), paused: true, resume_from: None });
     term.draw(|f| app.draw(f, "")).unwrap();
     assert!(app.art_image.is_none(), "A's cover must be dropped right after the track change");
@@ -1496,7 +1496,7 @@ fn track_change_a_b_c_keeps_only_current_cover() {
     assert_ne!(key_b, key_a, "B's key must differ from A's");
     assert!(key_b.ends_with("cover-b.png"), "B's key must be B's cover: {key_b}");
     // B → C: no cover.
-    app.play_item(&its[2]);
+    app.play_item(&its[2], None);
     app.current = Some(CurrentPlay { item: its[2].clone(), paused: true, resume_from: None });
     term.draw(|f| app.draw(f, "")).unwrap();
     assert!(app.art_image.is_none(), "C has no cover — B's image must be gone");

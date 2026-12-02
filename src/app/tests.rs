@@ -276,7 +276,7 @@
         app.toggle_pause();
         assert!(app.pause_intent.is_some(), "toggle should record a pause intent");
         // Start a new track — the intent must not survive.
-        app.play_item(&item);
+        app.play_item(&item, None);
         assert!(app.pause_intent.is_none(), "pause intent must clear when a new track plays");
         // Drain the load commands, then confirm the load with "playing".
         while cmd_rx.try_recv().is_ok() {}
@@ -356,7 +356,7 @@
         assert!(app.player_dead, "player_dead should be set after Shutdown");
         assert!(app.error.as_deref().unwrap_or("").contains("player thread stopped"));
         // sends are suppressed while the thread is dead
-        app.play_item(&item);
+        app.play_item(&item, None);
         assert_eq!(app.status, "player thread stopped");
     }
 
@@ -433,7 +433,7 @@
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
         app.queue = Some(crate::queue::Queue::new(vec![current.clone(), next_item.clone(), third_item.clone()], 0));
         app.current = Some(CurrentPlay { item: current.clone(), paused: false, resume_from: None });
-        app.play_item(&next_item);
+        app.play_item(&next_item, None);
         let cmds: Vec<_> = cmd_rx.try_iter().collect();
         assert_eq!(cmds.len(), 1, "expected a single LoadInQueue, sent: {:?}", cmds);
         match &cmds[0] {
@@ -468,7 +468,7 @@
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
         app.queue = Some(crate::queue::Queue::new(vec![current.clone(), next_item.clone(), third_item.clone()], 0));
         app.current = Some(CurrentPlay { item: current.clone(), paused: false, resume_from: None });
-        app.play_item(&next_item);
+        app.play_item(&next_item, None);
         app.handle_apple_state(2.0, 180.0, "playing".to_string(), false, "NEXT-PID".to_string());
         assert!(app.current.is_some(), "expected a confirmed Apple load");
         let cmds: Vec<_> = cmd_rx.try_iter().collect();
@@ -940,6 +940,120 @@ fn album_done_lands_in_items_and_db() {
         let saved_ids: Vec<&str> = vec![items[0].id.as_str(), items[1].id.as_str(), items[2].id.as_str()];
         assert_eq!(ids, saved_ids, "restore must keep the saved queue");
         assert_eq!(q.pos, 1, "restore must keep the saved position");
+    }
+
+    #[test]
+    fn restore_session_maps_saved_occurrence_through_missing_entries() {
+        // [A, B, A, C] — second A playing — with B vanished from the library.
+        let items = alpha_items();
+        let (db, dbf) = test_db();
+        let mut app = App::new(db, items.clone(), dbf);
+        let state = crate::session::SessionState {
+            item_id: items[0].id.clone(),
+            position: 42.0,
+            duration: 100.0,
+            queue_ids: vec![
+                items[0].id.clone(), items[1].id.clone(),
+                items[0].id.clone(), items[2].id.clone(),
+            ],
+            original_ids: None,
+            pos: 2,
+            shuffle: false,
+            repeat: "off".to_string(),
+            volume: 70,
+            muted: false,
+            locked: false,
+        };
+        crate::session::save(&mut app.db, &state).unwrap();
+        app.items.retain(|i| i.id != items[1].id);
+        app.restore_session();
+        let q = app.queue.as_ref().expect("queue must be restored");
+        let ids: Vec<&str> = q.items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, vec![
+            items[0].id.as_str(), items[0].id.as_str(), items[2].id.as_str(),
+        ], "restore must keep the duplicates and the saved order");
+        assert_eq!(q.pos, 1, "the second A (saved pos 2) must land at live pos 1");
+        assert_eq!(q.current().unwrap().id, items[0].id);
+    }
+
+    #[test]
+    fn restore_session_shuffle_off_keeps_duplicate_occurrence() {
+        // Saved session: shuffled live order [charlie, A, bravo, A], the
+        // playing occurrence is the 2nd A (live pos 3); original pre-shuffle
+        // order is [A, bravo, A, charlie].
+        let items = alpha_items();
+        let (db, dbf) = test_db();
+        let mut app = App::new(db, items.clone(), dbf);
+        let state = crate::session::SessionState {
+            item_id: items[0].id.clone(),
+            position: 42.0,
+            duration: 100.0,
+            queue_ids: vec![
+                items[2].id.clone(), items[0].id.clone(),
+                items[1].id.clone(), items[0].id.clone(),
+            ],
+            original_ids: Some(vec![
+                items[0].id.clone(), items[1].id.clone(),
+                items[0].id.clone(), items[2].id.clone(),
+            ]),
+            pos: 3,
+            shuffle: true,
+            repeat: "off".to_string(),
+            volume: 70,
+            muted: false,
+            locked: false,
+        };
+        crate::session::save(&mut app.db, &state).unwrap();
+        app.restore_session();
+        {
+            let q = app.queue.as_ref().expect("queue must be restored");
+            assert!(q.shuffle, "restore must keep the saved shuffle state");
+            assert_eq!(q.pos, 3);
+        }
+        app.toggle_shuffle();
+        let q = app.queue.as_ref().unwrap();
+        assert!(!q.shuffle);
+        let ids: Vec<&str> = q.items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, vec![
+            items[0].id.as_str(), items[1].id.as_str(),
+            items[0].id.as_str(), items[2].id.as_str(),
+        ], "shuffle-off must restore the original order, duplicates intact");
+        assert_eq!(q.pos, 2, "the playing occurrence (2nd A) must land on its original position");
+    }
+
+    #[test]
+    fn play_item_with_occurrence_index_lands_on_the_occurrence() {
+        let items = alpha_items();
+        let mut app = multi_app(items.clone());
+        let queue = crate::queue::Queue::new(
+            vec![items[0].clone(), items[1].clone(), items[0].clone(), items[2].clone()],
+            0,
+        );
+        app.queue = Some(queue);
+        app.play_item(&items[0].clone(), Some(2));
+        let q = app.queue.as_ref().unwrap();
+        assert_eq!(q.pos, 2, "the 2nd A occurrence must be selected");
+    }
+
+    #[test]
+    fn duplicate_queue_next_item_excludes_other_a() {
+        let items = alpha_items();
+        let mut app = multi_app(items.clone());
+        let mut queue = crate::queue::Queue::new(
+            vec![items[0].clone(), items[1].clone(), items[0].clone(), items[2].clone()],
+            2,
+        );
+        queue.shuffle = false;
+        app.queue = Some(queue);
+        app.current = Some(crate::app::CurrentPlay {
+            item: items[0].clone(),
+            paused: true,
+            resume_from: None,
+        });
+        app.next_item();
+        let q = app.queue.as_ref().unwrap();
+        assert_eq!(q.pos, 3);
+        assert_eq!(q.current().unwrap().id, items[2].id, "only the C tracks the second A");
     }
 
     #[test]

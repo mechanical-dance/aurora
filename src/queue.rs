@@ -2,6 +2,11 @@
 //!
 //! The queue is derived from the *visible* song list when a track is played,
 //! so next/prev respects the user's current view (filtered, sorted, drilled).
+//!
+//! Entries are *occurrences*, not library tracks: the same track may appear
+//! more than once (e.g. `[A, B, A, C]`) and each occurrence is tracked by its
+//! position and a unique `occ` token. Duplicate-id tracks must never be
+//! deduplicated or resolved by id.
 
 use crate::models::MediaItem;
 use rand::seq::SliceRandom;
@@ -30,15 +35,25 @@ impl RepeatMode {
     }
 }
 
+/// Global monotonic source of occurrence tokens. Tokens only ever need to be
+/// unique within a queue; they are assigned on queue construction/insertion.
+static OCC_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn fresh_occ() -> u64 {
+    OCC_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 #[derive(Debug, Clone)]
 pub struct Queue {
     pub items: Vec<MediaItem>,
+    /// Parallel to `items`: unique occurrence token per entry.
+    occs: Vec<u64>,
     pub pos: usize,
     pub shuffle: bool,
     pub repeat: RepeatMode,
-    /// The pre-shuffle order, kept so toggling shuffle off restores it.
-    /// Items in `original_order` are the same MediaItems as in `items`.
-    original_order: Option<Vec<MediaItem>>,
+    /// The pre-shuffle order (items + occurrence tokens), kept so toggling
+    /// shuffle off restores it.
+    original_order: Option<(Vec<MediaItem>, Vec<u64>)>,
 }
 
 impl Queue {
@@ -46,8 +61,10 @@ impl Queue {
     /// `items` of the currently-playing item.
     pub fn new(items: Vec<MediaItem>, start: usize) -> Self {
         let pos = start.min(items.len().saturating_sub(1));
+        let occs = items.iter().map(|_| fresh_occ()).collect();
         Queue {
             items,
+            occs,
             pos,
             shuffle: false,
             repeat: RepeatMode::Off,
@@ -55,11 +72,50 @@ impl Queue {
         }
     }
 
+    /// Build a queue from session-saved parts. `original` is the saved
+    /// pre-shuffle order (as library ids); entries whose library item no
+    /// longer exists are dropped. Fewer duplicate library items than saved
+    /// occurrences are never merged — each saved id that survives becomes
+    /// one occurrence.
+    /// Build a queue from session-saved parts. `original` is the saved
+    /// pre-shuffle order (as library ids). Entries whose library item no
+    /// longer exists are dropped. Each surviving original id maps to the
+    /// first not-yet-claimed live occurrence with that id — deterministic
+    /// and occurrence-correct with duplicates (never a deduplicated view).
+    pub fn from_parts(
+        items: Vec<MediaItem>,
+        original: Option<Vec<String>>,
+        pos: usize,
+        shuffle: bool,
+        repeat: RepeatMode,
+    ) -> Self {
+        let occs: Vec<u64> = items.iter().map(|_| fresh_occ()).collect();
+        let original_order = original.and_then(|ids| {
+            let mut claimed: Vec<bool> = vec![false; items.len()];
+            let mut v = Vec::new();
+            let mut tokens = Vec::new();
+            for id in ids {
+                if let Some(idx) = items.iter().enumerate()
+                    .find(|(i, it)| !claimed[*i] && it.id == id)
+                    .map(|(i, _)| i)
+                {
+                    claimed[idx] = true;
+                    v.push(items[idx].clone());
+                    tokens.push(occs[idx]);
+                }
+            }
+            if v.is_empty() { None } else { Some((v, tokens)) }
+        });
+        // If shuffle is on, keep the current order as-is but store original.
+        let pos = pos.min(items.len().saturating_sub(1));
+        Queue { items, occs, pos, shuffle, repeat, original_order }
+    }
+
     pub fn current(&self) -> Option<&MediaItem> {
         self.items.get(self.pos)
     }
 
-    /// Peek at the next track without mutating the queue (same repeat/shuffle
+    /// Peak at the next track without mutating the queue (same repeat/shuffle
     /// logic as `next`). Returns None when the queue is exhausted with
     /// repeat=Off.
     pub fn peek_next(&self) -> Option<&MediaItem> {
@@ -77,6 +133,28 @@ impl Queue {
         } else {
             self.items.get(self.pos + 1)
         }
+    }
+
+    /// The remaining upcoming entries (never re-listing the current one),
+    /// using the same wrap semantics as `next`. With RepeatMode::One there
+    /// is no "up next" — the current track is replayed, so this returns
+    /// an empty list and the caller signals the replay instead.
+    pub fn upcoming_items(&self) -> Vec<MediaItem> {
+        if self.items.is_empty() { return Vec::new(); }
+        if self.repeat == RepeatMode::One { return Vec::new(); }
+        let mut out = Vec::new();
+        if self.repeat == RepeatMode::All {
+            // Rotate from pos+1 forward, wrapping around to pos; the current
+            // entry is never listed.
+            for k in 1..self.items.len() {
+                out.push(self.items[(self.pos + k) % self.items.len()].clone());
+            }
+        } else {
+            if self.pos + 1 < self.items.len() {
+                out.extend(self.items[self.pos + 1..].iter().cloned());
+            }
+        }
+        out
     }
 
     /// Advance to the next track. Returns the new current item (or None when
@@ -114,62 +192,55 @@ impl Queue {
 
     /// Toggle shuffle. On: reshuffle the remaining items once (keeping the
     /// current item in place at position 0); history resets. Off: restore
-    /// the original order and find the current item's new position.
+    /// the original order and land on the same occurrence.
     pub fn toggle_shuffle(&mut self) {
         self.shuffle = !self.shuffle;
         if self.shuffle {
-            // Remember the original order so we can restore it.
-            self.original_order = Some(self.items.clone());
+            // Remember the original order (with occurrence tokens) so we can
+            // restore it exactly.
+            self.original_order = Some((self.items.clone(), self.occs.clone()));
             // Keep the current item at position 0, shuffle the rest.
             let current = self.current().cloned();
-            let mut others: Vec<MediaItem> = self.items.iter()
+            let current_occ = self.occs[self.pos];
+            let mut others: Vec<(MediaItem, u64)> = self.items.iter()
+                .zip(self.occs.iter())
                 .enumerate()
                 .filter(|(i, _)| *i != self.pos)
-                .map(|(_, it)| it.clone())
+                .map(|(_, (it, occ))| (it.clone(), occ.clone()))
                 .collect();
             let mut rng = rand::rng();
             others.shuffle(&mut rng);
             let mut new_items = Vec::new();
-            if let Some(cur) = current { new_items.push(cur); }
-            new_items.extend(others);
+            let mut new_occs = Vec::new();
+            if let Some(cur) = current {
+                new_items.push(cur);
+                new_occs.push(current_occ);
+            }
+            for (it, occ) in others {
+                new_items.push(it);
+                new_occs.push(occ);
+            }
             self.items = new_items;
+            self.occs = new_occs;
             self.pos = 0;
         } else {
-            // Restore the pre-shuffle order; land on the current item.
-            let current_id = self.current().map(|i| i.id.clone());
-            if let Some(orig) = self.original_order.take() {
-                self.items = orig;
+            // Restore the pre-shuffle order; land on the same occurrence.
+            let current_occ = self.occs[self.pos];
+            if let Some((orig_items, orig_occs)) = self.original_order.take() {
+                let pos = orig_occs.iter().position(|o| *o == current_occ).unwrap_or(0);
+                self.items = orig_items;
+                self.occs = orig_occs;
+                self.pos = pos;
+            } else {
+                // No original order recorded (should not happen after a
+                // successful toggle) — keep the current list.
+                let _ = current_occ;
             }
-            self.pos = current_id
-                .and_then(|id| self.items.iter().position(|it| it.id == id))
-                .unwrap_or(0);
         }
     }
 
     pub fn original_ids(&self) -> Option<Vec<String>> {
-        self.original_order.as_ref().map(|v| v.iter().map(|i| i.id.clone()).collect())
-    }
-
-    /// Rebuild a queue from session-saved parts.
-    pub fn from_parts(
-        items: Vec<MediaItem>,
-        original: Option<Vec<String>>,
-        pos: usize,
-        shuffle: bool,
-        repeat: RepeatMode,
-    ) -> Self {
-        let original_order = original.and_then(|ids| {
-            let mut v = Vec::new();
-            for id in ids {
-                if let Some(it) = items.iter().find(|i| i.id == id) {
-                    v.push(it.clone());
-                }
-            }
-            if v.is_empty() { None } else { Some(v) }
-        });
-        // If shuffle is on, keep the current order as-is but store original.
-        let pos = pos.min(items.len().saturating_sub(1));
-        Queue { items, pos, shuffle, repeat, original_order }
+        self.original_order.as_ref().map(|(items, _)| items.iter().map(|i| i.id.clone()).collect())
     }
 
     /// Cycle repeat mode off -> all -> one -> off.
@@ -177,8 +248,10 @@ impl Queue {
     /// also appended to the original order so restoring the order keeps it.
     pub fn append(&mut self, item: MediaItem) {
         self.items.push(item.clone());
-        if let Some(orig) = self.original_order.as_mut() {
-            orig.push(item);
+        self.occs.push(fresh_occ());
+        if let Some((orig_items, orig_occs)) = self.original_order.as_mut() {
+            orig_items.push(item);
+            orig_occs.push(fresh_occ());
         }
     }
 
@@ -186,16 +259,19 @@ impl Queue {
     /// (when shuffled) is updated to keep it consistent.
     pub fn insert_next(&mut self, item: MediaItem) {
         let insert_pos = (self.pos + 1).min(self.items.len());
-        let current_id = self.current().map(|i| i.id.clone());
+        let current_occ = self.occs.get(self.pos).copied();
         self.items.insert(insert_pos, item.clone());
-        if let Some(orig) = self.original_order.as_mut() {
-            if let Some(cur_id) = current_id {
-                if let Some(idx) = orig.iter().position(|i| i.id == cur_id) {
-                    orig.insert(idx + 1, item.clone());
+        self.occs.insert(insert_pos, fresh_occ());
+        if let Some((orig_items, orig_occs)) = self.original_order.as_mut() {
+            if let Some(occ) = current_occ {
+                if let Some(idx) = orig_occs.iter().position(|o| *o == occ) {
+                    orig_items.insert(idx + 1, item.clone());
+                    orig_occs.insert(idx + 1, fresh_occ());
                     return;
                 }
             }
-            orig.push(item.clone());
+            orig_items.push(item.clone());
+            orig_occs.push(fresh_occ());
         }
     }
 
@@ -204,9 +280,11 @@ impl Queue {
     pub fn remove_at(&mut self, idx: usize) -> Option<MediaItem> {
         if idx >= self.items.len() { return None; }
         let removed = self.items.remove(idx);
-        if let Some(orig) = self.original_order.as_mut() {
-            if let Some(i) = orig.iter().position(|i| i.id == removed.id) {
-                orig.remove(i);
+        let removed_occ = self.occs.remove(idx);
+        if let Some((orig_items, orig_occs)) = self.original_order.as_mut() {
+            if let Some(i) = orig_occs.iter().position(|o| *o == removed_occ) {
+                orig_items.remove(i);
+                orig_occs.remove(i);
             }
         }
         if idx < self.pos {
@@ -218,19 +296,23 @@ impl Queue {
     }
 
     /// Move the item at `i` to `j` (one step). Keeps the playing position
-    /// pointing at the playing item.
+    /// pointing at the playing occurrence.
     pub fn move_item(&mut self, i: usize, j: usize) {
         if i >= self.items.len() || j >= self.items.len() || i == j { return; }
-        let id_a = self.items[i].id.clone();
-        let id_b = self.items[j].id.clone();
-        self.items.swap(i, j);
-        if let Some(orig) = self.original_order.as_mut() {
-            let ai = orig.iter().position(|it| it.id == id_a);
-            let bi = orig.iter().position(|it| it.id == id_b);
+        let occ_i = self.occs[i];
+        let occ_j = self.occs[j];
+        if let Some((orig_items, orig_occs)) = self.original_order.as_mut() {
+            // The items that moved are found by occurrence token, never by
+            // id — duplicates are preserved.
+            let ai = orig_occs.iter().position(|o| *o == occ_i);
+            let bi = orig_occs.iter().position(|o| *o == occ_j);
             if let (Some(a), Some(b)) = (ai, bi) {
-                orig.swap(a, b);
+                orig_items.swap(a, b);
+                orig_occs.swap(a, b);
             }
         }
+        self.items.swap(i, j);
+        self.occs.swap(i, j);
         if self.pos == i { self.pos = j; }
         else if self.pos == j { self.pos = i; }
     }
@@ -249,6 +331,7 @@ impl Queue {
         parts.join(" · ")
     }
 }
+
 
 #[cfg(test)]
 mod tests {
@@ -399,6 +482,90 @@ mod tests {
         let (t1, t0) = (q.items[1].title.clone(), q.items[0].title.clone());
         assert_eq!(q.next().map(|i| i.title.clone()), Some(t1));
         assert_eq!(q.prev().map(|i| i.title.clone()), Some(t0));
+    }
+
+    fn dup_item(t: &str) -> MediaItem {
+        MediaItem {
+            id: "dup".to_string(),
+            title: t.to_string(),
+            artist: "a".to_string(),
+            album: "b".to_string(),
+            duration_secs: 60,
+            source_type: crate::models::SourceType::Local,
+            file_path: None,
+            art_path: None,
+            music_id: None,
+            catalog_id: None,
+        }
+    }
+
+    /// [A, B, A, C] — the two A occurrences share the same library id.
+    fn dup_queue() -> Queue {
+        let a1 = dup_item("A (first)");
+        let a2 = dup_item("A (second)");
+        let b = item("B");
+        let c = item("C");
+        Queue::new(vec![a1, b, a2, c], 0)
+    }
+
+    #[test]
+    fn duplicate_occurrences_position_is_not_id_resolved() {
+        let mut q = dup_queue();
+        q.pos = 2; // second A
+        assert_eq!(q.current().unwrap().title, "A (second)");
+        assert_eq!(q.next().unwrap().title, "C");
+        assert_eq!(q.pos, 3);
+    }
+
+    #[test]
+    fn duplicate_occurrences_shuffle_off_restores_same_occurrence() {
+        let mut q = dup_queue();
+        q.pos = 2; // second A
+        q.toggle_shuffle();
+        // The current occurrence is always at pos 0 in shuffled order.
+        assert_eq!(q.current().unwrap().title, "A (second)");
+        q.toggle_shuffle();
+        assert!(!q.shuffle);
+        // Restored: the same occurrence lands at its pre-shuffle position.
+        assert_eq!(q.pos, 2);
+        assert_eq!(q.current().unwrap().title, "A (second)");
+    }
+
+    #[test]
+    fn duplicate_occurrences_removal_after_middle_keeps_occurrence() {
+        let mut q = dup_queue();
+        q.pos = 2; // second A
+        let _ = q.remove_at(1); // remove B (before the second A)
+        assert_eq!(q.pos, 1); // second A shifted down
+        assert_eq!(q.current().unwrap().title, "A (second)");
+        assert_eq!(q.peek_next().unwrap().title, "C");
+    }
+
+    #[test]
+    fn duplicate_occurrences_move_preserves_current() {
+        let mut q = dup_queue();
+        q.pos = 2; // second A
+        q.move_item(2, 1); // move the second A up one
+        assert_eq!(q.pos, 1);
+        assert_eq!(q.current().unwrap().title, "A (second)");
+    }
+
+    #[test]
+    fn duplicate_occurrences_remove_none_of_the_other_a() {
+        let mut q = dup_queue();
+        q.pos = 2; // second A
+        let removed = q.remove_at(2).unwrap(); // remove the second A itself
+        assert_eq!(removed.title, "A (second)");
+        let ids: Vec<&str> = q.items.iter().map(|i| i.title.as_str()).collect();
+        assert_eq!(ids, vec!["A (first)", "B", "C"]);
+    }
+
+    #[test]
+    fn duplicate_occurrences_upcoming_skips_current_by_position() {
+        let mut q = dup_queue();
+        q.pos = 2; // second A
+        let upcoming: Vec<String> = q.upcoming_items().iter().map(|i| i.title.clone()).collect();
+        assert_eq!(upcoming, vec!["C".to_string()]);
     }
 
     #[test]

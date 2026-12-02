@@ -2,7 +2,9 @@
 use super::*;
 
 impl App {
-    pub(super) fn play_item(&mut self, item: &MediaItem) {
+    /// Play `item`. `queue_idx` is the queue occurrence (row position) the
+    /// caller resolved — duplicate library tracks are never resolved by id.
+    pub(super) fn play_item(&mut self, item: &MediaItem, queue_idx: Option<usize>) {
         self.record("play", &format!("target: {} | music_id: {:?}", item.title, item.music_id));
         // Build the queue only when the item isn't in the current queue —
         // otherwise keep shuffle order and play history (next/prev/repeat
@@ -12,8 +14,17 @@ impl App {
             .unwrap_or(false);
         if !in_queue {
             self.build_queue_for(&item.id, None);
+        }
+        if let Some(qi) = queue_idx {
+            if let Some(q) = self.queue.as_mut() {
+                if qi < q.items.len() { q.pos = qi; }
+            }
         } else if let Some(q) = self.queue.as_mut() {
             if q.current().map(|c| c.id.as_str()) != Some(item.id.as_str()) {
+                // No explicit occurrence and the item is already in the queue:
+                // land on the first matching occurrence by id — a last-resort
+                // for call sites that don't resolve the occurrence (insertion,
+                // shots, resume). Row-based playback resolves positions.
                 if let Some(p) = q.items.iter().position(|it| it.id == item.id) {
                     q.pos = p;
                 }
@@ -39,9 +50,7 @@ impl App {
         // keep the direct load path.
         self.record("cmd-load-play", &format!("{} ({})", item.title, item.source_type));
         if item.source_type == SourceType::AppleMusic {
-            let start = self.queue.as_ref()
-                .and_then(|q| q.items.iter().position(|it| it.id == item.id))
-                .unwrap_or(0);
+            let start = self.queue.as_ref().map(|q| q.pos).unwrap_or(0);
             let window = self.mirrored_window_from(start);
             if !window.is_empty() {
                 self.mirror_sync_key = Some(window.clone());
@@ -254,8 +263,7 @@ impl App {
                                 && self.current.as_ref().map(|c| c.item.id == q.items[qi].id).unwrap_or(false);
                             if already_current { return; }
                             let item = q.items[qi].clone();
-                            q.pos = qi;
-                            self.play_item(&item);
+                            self.play_item(&item, Some(qi));
                             self.sync_selection_to_current();
                         }
                     }
@@ -265,7 +273,8 @@ impl App {
                         // the visible (filtered) rows, starting at the chosen
                         // song.
                         self.build_queue_for(&item.id, Some(idx));
-                        self.play_item(&item);
+                        let pos = self.queue.as_ref().map(|q| q.pos);
+                        self.play_item(&item, pos);
                         self.sync_selection_to_current();
                     }
                 }
@@ -300,33 +309,46 @@ impl App {
     /// Restore the session saved on quit (R3): rebuild the queue from the
     /// saved ids and either re-attach to Music.app or set the current track
     /// paused with `resume_from`. Skips silently when the session is missing
-    /// or unparsable or the item is gone from the library.
+    /// or unparsable or the playing entry is gone from the library.
+    ///
+    /// The saved queue is an ordered list of occurrences, so entries are
+    /// kept in saved order and the playing occurrence (the saved position)
+    /// is mapped through the surviving-entry filter — earlier entries that
+    /// vanished from the library do not lose the saved occurrence. Duplicate
+    /// ids are never merged or resolved by id.
     pub fn restore_session(&mut self) {
         let Some(state) = crate::session::load(&self.db) else { return };
-        let Some(item) = self.items.iter().find(|i| i.id == state.item_id).cloned() else { return };
 
-        let mut queue_ids: Vec<String> = state.queue_ids.iter()
-            .filter(|id| self.items.iter().any(|i| &i.id == *id))
-            .cloned()
+        // Surviving entries, keeping their saved position alongside them.
+        let mut surviving: Vec<(usize, MediaItem)> = Vec::new();
+        for (saved_idx, id) in state.queue_ids.iter().enumerate() {
+            if let Some(it) = self.items.iter().find(|i| &i.id == id) {
+                surviving.push((saved_idx, it.clone()));
+            }
+        }
+        if surviving.is_empty() { return; }
+
+        // The saved playing occurrence: its saved position must survive.
+        let saved_play_idx = state.pos.min(state.queue_ids.len().saturating_sub(1));
+        let Some((_, playing)) = surviving.iter().find(|(saved_idx, _)| *saved_idx == saved_play_idx).cloned() else { return };
+
+        let items: Vec<MediaItem> = surviving.iter().map(|(_, it)| it.clone()).collect();
+        let live_of_saved: std::collections::HashMap<usize, usize> = surviving.iter()
+            .enumerate()
+            .map(|(live_idx, (saved_idx, _))| (*saved_idx, live_idx))
             .collect();
-        if !queue_ids.contains(&item.id) { queue_ids.push(item.id.clone()); }
-        let items: Vec<MediaItem> = queue_ids.iter()
-            .filter_map(|id| self.items.iter().find(|i| &i.id == id).cloned())
-            .collect();
-        if items.is_empty() { return; }
-        let original_ids = state.original_ids.as_ref().map(|v| v.iter()
-            .filter(|id| self.items.iter().any(|i| &i.id == *id))
-            .cloned()
-            .collect::<Vec<String>>());
-        let pos = items.iter().position(|i| i.id == item.id).unwrap_or(0);
+        let pos = live_of_saved[&saved_play_idx];
+        let item = playing.clone();
+        let original_ids = state.original_ids.as_ref().map(|v| v.iter().cloned().collect::<Vec<String>>());
         let repeat = match state.repeat.as_str() {
             "all" => crate::queue::RepeatMode::All,
             "one" => crate::queue::RepeatMode::One,
             _ => crate::queue::RepeatMode::Off,
         };
-        let queue = crate::queue::Queue::from_parts(
+        let mut queue = crate::queue::Queue::from_parts(
             items, original_ids, pos, state.shuffle, repeat,
         );
+        queue.pos = pos;
         self.queue = Some(queue);
 
         // Keep the selected row pointed at the restored track.
@@ -388,13 +410,21 @@ impl App {
 
 
     /// Keep the selection on the currently playing track (Song row).
+    /// Resolves the playing occurrence positionally (the row that mirrors
+    /// the current queue position), falling back to library-row matching
+    /// only when the queue row is not visible.
     pub(super) fn sync_selection_to_current(&mut self) {
         let Some(cur) = self.current.clone() else { return; };
-        let q_ids: Option<Vec<String>> = self.queue.as_ref().map(|q| q.items.iter().map(|i| i.id.clone()).collect());
+        if let Some(q) = self.queue.as_ref() {
+            if let Some(i) = self.view.iter().position(|r| r.queue_idx == Some(q.pos)) {
+                self.selected = i;
+                self.ensure_selection_visible();
+                return;
+            }
+        }
         if let Some(i) = self.view.iter().position(|r| {
             r.queue_idx
-                .and_then(|qi| q_ids.as_ref().and_then(|ids| ids.get(qi).cloned()))
-                .map(|id| id == cur.item.id)
+                .map(|_| false) // queue rows resolved positionally above
                 .unwrap_or_else(|| r.item_idx.map(|idx| self.items.get(idx).map(|it| it.id == cur.item.id).unwrap_or(false)).unwrap_or(false))
         }) {
             self.selected = i;
@@ -409,7 +439,7 @@ impl App {
             if let Some(pos) = c.resume_from {
                 let item = c.item.clone();
                 self.pending_seek = Some(pos);
-                self.play_item(&item);
+                self.play_item(&item, Some(self.queue.as_ref().map(|q| q.pos).unwrap_or(0)));
                 return;
             }
         }
@@ -442,11 +472,12 @@ impl App {
     /// Advance because the track ended (not a key press).
     pub(super) fn auto_next(&mut self) {
         let next = self.queue.as_mut().and_then(|q| q.next().cloned());
+        let pos = self.queue.as_ref().map(|q| q.pos);
         match next {
             Some(item) => {
                 // The mirrored-window skip is decided by the caller
                 // (auto_advance_if_needed); auto_next always plays the next.
-                self.play_item(&item);
+                self.play_item(&item, pos);
                 self.sync_selection_to_current();
             }
             None => {
@@ -461,7 +492,8 @@ impl App {
         if let Some(q) = self.queue.as_mut() {
             if let Some(item) = q.next() {
                 let item = item.clone();
-                self.play_item(&item);
+                let pos = self.queue.as_ref().map(|q| q.pos);
+                self.play_item(&item, pos);
                 self.sync_selection_to_current();
             } else {
                 self.status = "end of queue".to_string();
@@ -475,7 +507,7 @@ impl App {
             None => 0,
         };
         let next = self.items[(pos + 1) % self.items.len()].clone();
-        self.play_item(&next);
+        self.play_item(&next, None);
         self.sync_selection_to_current();
     }
 
@@ -491,7 +523,8 @@ impl App {
         if let Some(q) = self.queue.as_mut() {
             if let Some(item) = q.prev() {
                 let item = item.clone();
-                self.play_item(&item);
+                let pos = self.queue.as_ref().map(|q| q.pos);
+                self.play_item(&item, pos);
                 self.sync_selection_to_current();
             }
             return;
@@ -502,7 +535,7 @@ impl App {
             None => 0,
         };
         let prev = self.items[(pos + self.items.len() - 1) % self.items.len()].clone();
-        self.play_item(&prev);
+        self.play_item(&prev, None);
         self.sync_selection_to_current();
     }
 

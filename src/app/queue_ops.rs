@@ -120,7 +120,7 @@ impl App {
     /// `enter` paths pass the current cursor song.
     pub(super) fn play_next_item(&mut self, item: &MediaItem) {
         if self.queue.as_ref().map(|q| q.items.is_empty()).unwrap_or(true) {
-            self.play_item(item);
+            self.play_item(item, None);
             return;
         }
         if let Some(q) = self.queue.as_mut() {
@@ -135,7 +135,7 @@ impl App {
     /// empty). Shares the same insertion path contract as `play_next_item`.
     pub(super) fn add_to_queue_item(&mut self, item: &MediaItem) {
         if self.queue.as_ref().map(|q| q.items.is_empty()).unwrap_or(true) {
-            self.play_item(item);
+            self.play_item(item, None);
             return;
         }
         if let Some(q) = self.queue.as_mut() {

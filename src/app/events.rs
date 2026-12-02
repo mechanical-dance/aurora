@@ -55,8 +55,7 @@ impl App {
                 }
                 // Mirror the window once the load is confirmed: keep
                 // Music.app's aurora queue starting at the (now loaded) pos.
-                let start = self.queue.as_ref()
-                    .and_then(|q| q.items.iter().position(|it| it.id == item.id));
+                let start = self.queue.as_ref().map(|q| q.pos);
                 if let Some(start) = start {
                     let pids = self.mirrored_window_from(start);
                     // LoadInQueue already mirrored this window — don't

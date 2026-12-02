@@ -476,11 +476,14 @@ impl App {
             let idx_in_view = start + offset;
             let is_selected = idx_in_view == self.selected;
 
-            let playing = playing_id.as_ref().map(|pid| {
-                row.item_idx.map(|i| self.items.get(i).map(|it| &it.id == pid).unwrap_or(false))
-                    .or_else(|| row.queue_idx.and_then(|qi| queue_items.and_then(|qs| qs.get(qi))).map(|it| &it.id == pid))
-                    .unwrap_or(false)
-            }).unwrap_or(false);
+            // The "now playing" marker follows the queue occurrence, never
+            // the library id — duplicates stay distinct.
+            let playing = match row.queue_idx {
+                Some(qi) => self.queue.as_ref().map(|q| qi == q.pos).unwrap_or(false),
+                None => row.item_idx.map(|i| {
+                    playing_id.as_ref().map(|pid| self.items.get(i).map(|it| &it.id == pid).unwrap_or(false)).unwrap_or(false)
+                }).unwrap_or(false),
+            };
             // Items before pos in the queue are dimmed (history).
             let dimmed = row.queue_idx
                 .map(|qi| qi < queue_pos)
@@ -628,7 +631,7 @@ impl App {
             && !self.collapsed.now_playing
             && self.lyrics_view() != crate::app::LyricsMode::Full;
         let upcoming: Vec<crate::models::MediaItem> = self.queue.as_ref()
-            .map(|q| q.items.iter().skip(q.pos + 1).cloned().collect())
+            .map(|q| q.upcoming_items())
             .unwrap_or_default();
         let has_upcoming = !upcoming.is_empty();
         // Wide fullscreen with upcoming tracks: two columns — cover and
