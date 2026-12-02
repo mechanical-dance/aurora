@@ -225,7 +225,7 @@ impl App {
                     crossterm::event::KeyCode::Char(c), crossterm::event::KeyModifiers::NONE));
             }
         } else if self.search_mode && !self.overlay.is_open() {
-            if self.search_scoped() { self.selected = 0; }
+            if !clean.is_empty() { self.selected = 0; }
             self.nav.search.push_str(&clean);
             self.rebuild_view();
         } else {
@@ -331,8 +331,8 @@ impl App {
                 }
                 crossterm::event::KeyCode::Enter => { self.search_mode = false; if self.search_scoped() && !self.nav.search.is_empty() { self.play_selected(); } }
                 crossterm::event::KeyCode::Char('/') => { self.search_mode = false; }
-                crossterm::event::KeyCode::Backspace => { self.nav.search.pop(); if self.search_scoped() { self.selected = 0; } self.rebuild_view(); }
-                crossterm::event::KeyCode::Char(c) => { self.nav.search.push(c); if self.search_scoped() { self.selected = 0; } self.rebuild_view(); }
+                crossterm::event::KeyCode::Backspace => { self.nav.search.pop(); self.rebuild_view(); }
+                crossterm::event::KeyCode::Char(c) => { self.nav.search.push(c); self.selected = 0; self.rebuild_view(); }
                 _ => {}
             }
             self.view_rebuilt = false;

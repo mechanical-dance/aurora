@@ -1262,6 +1262,43 @@ fn search_enter_in_albums_opens_the_album() {
 }
 
 #[test]
+fn search_adding_a_char_snaps_cursor_to_top() {
+    let mut app = snap_app(items());
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('/')));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('a')));
+    app.move_selection(2);
+    let before = app.selected;
+    assert!(before > 0, "cursor moved below the top row: {before}");
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('b')));
+    assert_eq!(app.selected, 0, "each new char resets the cursor to the top");
+}
+
+#[test]
+fn search_backspace_keeps_cursor_in_place() {
+    let mut app = snap_app(items());
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('/')));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('a')));
+    app.move_selection(2);
+    let before = app.selected;
+    assert!(before > 0, "cursor moved below the top row: {before}");
+    app.handle_key(plain_key(crossterm::event::KeyCode::Backspace));
+    assert_eq!(app.selected, before, "deleting a char must not snap the cursor to the top");
+}
+
+#[test]
+fn closing_search_keeps_cursor_in_place() {
+    let mut app = snap_app(items());
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('/')));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('a')));
+    app.move_selection(2);
+    assert!(app.selected > 0, "cursor below the top row");
+    app.handle_key(plain_key(crossterm::event::KeyCode::Esc));
+    assert!(app.nav.search.is_empty(), "Esc closes the search box");
+    assert!(app.selected <= app.view.len().saturating_sub(1).max(0));
+    assert_eq!(app.selected, 2, "Esc must not snap the cursor to the top");
+}
+
+#[test]
 fn library_title_shows_the_drill_name_and_scope_count() {
     let mut app = snap_app(items());
     app.nav.section = Section::Artists;
