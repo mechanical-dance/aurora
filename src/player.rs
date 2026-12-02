@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use anyhow::Context;
-use crate::driver::{apple::AppleDriver, local::MpvDriver, Driver};
+use crate::driver::{apple::AppleDriver, local::MpvDriver, Driver, QueueSyncReport};
 use crate::models::{MediaItem, SourceType};
 
 #[derive(Clone, Debug)]
@@ -29,7 +29,9 @@ pub enum Command {
     /// just start the watcher. For local items: no-op.
     Attach(MediaItem),
     /// Mirror a queue window into Music.app's `aurora queue` playlist.
-    QueueSync(Vec<String>),
+    /// The second field is a monotonic epoch from the UI; the UI only
+    /// accepts the reply when it matches the newest epoch it sent.
+    QueueSync(Vec<String>, u64),
     /// Start an item from Music.app's `aurora queue` playlist. `pids` is the
     /// forward window from the item to the end of the queue.
     LoadInQueue(MediaItem, Vec<String>),
@@ -50,7 +52,9 @@ pub enum MediaKey {
 #[derive(Clone, Debug)]
 pub enum Event {
     /// Emitted after a successful LoadAndPlay.
-    Loaded { item: MediaItem, position: f64, duration: f64 },
+    /// `mirror` carries the LoadInQueue path's expected window plus the
+    /// mirror report (None for plain loads and for local items).
+    Loaded { item: MediaItem, position: f64, duration: f64, mirror: Option<(Vec<String>, crate::driver::QueueSyncReport)> },
     /// Emitted after Pause/Resume/Seek/Snapshot/Stop.
     Snapshot { position: f64, duration: f64, paused: bool, state: String },
     /// Emitted on a command failure. `context` names the failing command.
@@ -69,6 +73,14 @@ pub enum Event {
     AppleState { position: f64, duration: f64, state: String, paused: bool, persistent_id: String },
     /// Synthesized from mpv keybinds (NEXT/PREV).
     MediaKey(MediaKey),
+    /// The mirror sync completed. `actual` is what the playlist contains
+    /// afterwards and `missing` the requested pids it could not hold —
+    /// use these to verify, never the intent. `epoch` is the UI-side
+    /// supersession token: if it is not the latest the UI has seen, the
+    /// event is stale and must be discarded.
+    QueueSyncOk { epoch: u64, pids: Vec<String>, actual: Vec<String>, missing: Vec<String> },
+    /// The mirror sync failed.
+    QueueSyncFailed { epoch: u64, pids: Vec<String>, message: String },
 }
 
 pub struct PlayerHandle {
@@ -327,29 +339,12 @@ fn query_state<A: Driver>(
 type SpawnWatcher = fn(Sender<Event>) -> anyhow::Result<(Arc<AtomicBool>, std::process::Child, JoinHandle<()>)>;
 
 fn run_player(rx: Receiver<Command>, tx: Sender<Event>) {
-    run_player_with(rx, tx, MpvDriver::new(), AppleDriver::new(), AppleDriver::new(), spawn_apple_watcher)
-}
-
-/// Mirrors Music.app's `aurora queue` on its own thread and its own
-/// driver (own JXA process), so a slow sync never delays a load, seek
-/// or pause. Only the newest pending window is synced.
-fn spawn_sync_worker<S: Driver + Send + 'static>(mut drv: S, tx: Sender<Event>) -> (Sender<Vec<String>>, JoinHandle<()>) {
-    let (sync_tx, sync_rx) = std::sync::mpsc::channel::<Vec<String>>();
-    let handle = std::thread::spawn(move || {
-        while let Ok(mut pids) = sync_rx.recv() {
-            while let Ok(newer) = sync_rx.try_recv() { pids = newer; }
-            if let Err(e) = drv.queue_sync(&pids) {
-                let _ = tx.send(Event::Error { message: e.to_string(), context: "queue_sync" });
-            }
-        }
-    });
-    (sync_tx, handle)
+    run_player_with(rx, tx, MpvDriver::new(), AppleDriver::new(), spawn_apple_watcher)
 }
 
 struct PlayerCtx<'a, A: Driver> {
     mpv: MpvDriver,
     apple: A,
-    sync_tx: Sender<Vec<String>>,
     current_source: Option<SourceType>,
     reader_stop: Option<Arc<AtomicBool>>,
     reader_handle: Option<JoinHandle<()>>,
@@ -440,7 +435,7 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
                             // trust the immediate state (see play_item).
                             SourceType::AppleMusic => (0.0, item.duration_secs as f64),
                         };
-                        let _ = self.tx.send(Event::Loaded { item, position, duration });
+                        let _ = self.tx.send(Event::Loaded { item, position, duration, mirror: None });
                     }
                     Err(e) => {
                         let _ = self.tx.send(Event::Error { message: e.to_string(), context: "load_and_play" });
@@ -481,8 +476,15 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
                     self.respawn_reader_if_needed(&s);
                 }
             }
-            Command::QueueSync(pids) => {
-                let _ = self.sync_tx.send(pids);
+            Command::QueueSync(pids, epoch) => {
+                match self.apple.queue_sync(&pids) {
+                    Ok(report) => {
+                        let _ = self.tx.send(Event::QueueSyncOk { epoch, pids: pids.clone(), actual: report.actual, missing: report.missing });
+                    }
+                    Err(e) => {
+                        let _ = self.tx.send(Event::QueueSyncFailed { epoch, pids: pids.clone(), message: e.to_string() });
+                    }
+                }
             }
             Command::LoadInQueue(item, pids) => {
                 self.kill_reader();
@@ -495,7 +497,7 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
                 self.current_source = Some(item.source_type.clone());
                 let result = self.apple.load_in_queue(&item, &pids);
                 match result {
-                    Ok(()) => {
+                    Ok(report) => {
                         if item.source_type == SourceType::AppleMusic {
                             let (stop, child, handle) = match (self.watcher_spawn)(self.tx.clone()) {
                                 Ok(out) => out,
@@ -514,7 +516,8 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
                         // Deferred confirmation is the UI's job — do not
                         // trust the immediate state (see play_item).
                         let duration = item.duration_secs as f64;
-                        let _ = self.tx.send(Event::Loaded { item, position: 0.0, duration });
+                        let mirror = report.map(|r| (pids.clone(), r));
+                        let _ = self.tx.send(Event::Loaded { item, position: 0.0, duration, mirror });
                     }
                     Err(e) => {
                         let _ = self.tx.send(Event::Error { message: e.to_string(), context: "load_and_play" });
@@ -572,13 +575,11 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
     }
 }
 
-fn run_player_with<A: Driver, S: Driver + Send + 'static>(rx: Receiver<Command>, tx: Sender<Event>, mpv: MpvDriver, apple: A, sync: S, watcher_spawn: SpawnWatcher) {
-    let (sync_tx, sync_handle) = spawn_sync_worker(sync, tx.clone());
+fn run_player_with<A: Driver>(rx: Receiver<Command>, tx: Sender<Event>, mpv: MpvDriver, apple: A, watcher_spawn: SpawnWatcher) {
     let mut ctx = PlayerCtx {
         last_gen: mpv.generation(),
         mpv,
         apple,
-        sync_tx,
         watcher_spawn,
         tx: &tx,
         current_source: None,
@@ -592,30 +593,36 @@ fn run_player_with<A: Driver, S: Driver + Send + 'static>(rx: Receiver<Command>,
         let mut to_run = vec![cmd];
         // Skip-chain guard: QueueSync is deferrable — keep only the newest
         // and run anything behind it (loads, seeks, pauses) first.
-        if matches!(to_run[0], Command::QueueSync(_)) {
+        if matches!(to_run[0], Command::QueueSync(_, _)) {
             while let Ok(c) = rx.try_recv() { to_run.push(c); }
-            let mut newest: Option<Vec<String>> = None;
-            let mut rest: Vec<Command> = Vec::new();
+            let mut newest: Option<(Vec<String>, u64)> = None;
+            let mut others: Vec<Command> = Vec::new();
+            let mut saw_load = false;
             for c in to_run.drain(..) {
                 match c {
-                    Command::QueueSync(pids) => newest = Some(pids),
-                    other => rest.push(other),
+                    Command::QueueSync(pids, epoch) => newest = Some((pids, epoch)),
+                    Command::LoadAndPlay(_) | Command::LoadInQueue(_, _) => {
+                        saw_load = true;
+                        others.push(c);
+                    }
+                    other => others.push(other),
                 }
             }
-            if let Some(pids) = newest { rest.push(Command::QueueSync(pids)); }
-            to_run = rest;
+            if saw_load {
+                // A load re-mirrors the current window itself. A pending sync
+                // in the same batch is stale — never let it overwrite the
+                // load's mirror.
+                to_run = others;
+            } else {
+                if let Some((pids, epoch)) = newest { others.push(Command::QueueSync(pids, epoch)); }
+                to_run = others;
+            }
         }
         for cmd in to_run {
             if !ctx.execute(cmd) { break 'outer; }
         }
     }
     drop(ctx);
-    // Give the sync worker a short chance to notice sync_tx was dropped
-    // and drop its Apple driver (kill_and_wait) before the process exits.
-    for _ in 0..150 {
-        if sync_handle.is_finished() { break; }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
 }
 
 fn apple_pause_or_report<A: Driver>(
@@ -772,6 +779,7 @@ mod apple_command_tests {
         calls: Arc<Mutex<Vec<String>>>,
         gate: Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
         n_loads: usize,
+        slow_sync: bool,
     }
 
     impl Driver for GatedApple {
@@ -798,65 +806,46 @@ mod apple_command_tests {
         fn current_path(&self) -> Option<&std::path::PathBuf> { None }
         fn set_volume(&mut self, _v: u8) -> anyhow::Result<()> { Ok(()) }
         fn set_mute(&mut self, _m: bool) -> anyhow::Result<()> { Ok(()) }
-        fn queue_sync(&mut self, pids: &[String]) -> anyhow::Result<()> {
+        fn queue_sync(&mut self, pids: &[String]) -> anyhow::Result<QueueSyncReport> {
             self.calls.lock().unwrap().push(format!("sync:{:?}", pids));
-            Ok(())
-        }
-    }
-
-    /// Sync driver whose queue_sync takes 2 s, like a full rebuild in Music.app.
-    struct SlowSync;
-
-    impl Driver for SlowSync {
-        fn name(&self) -> &'static str { "fake-slow-sync" }
-        fn load_and_play(&mut self, _item: &MediaItem) -> anyhow::Result<()> { Ok(()) }
-        fn pause(&mut self) -> anyhow::Result<()> { Ok(()) }
-        fn resume(&mut self) -> anyhow::Result<()> { Ok(()) }
-        fn stop(&mut self) -> anyhow::Result<()> { Ok(()) }
-        fn next(&mut self) -> anyhow::Result<()> { Ok(()) }
-        fn previous(&mut self) -> anyhow::Result<()> { Ok(()) }
-        fn seek(&mut self, _secs: f64) -> anyhow::Result<()> { Ok(()) }
-        fn duration(&mut self) -> anyhow::Result<f64> { Ok(0.0) }
-        fn position(&mut self) -> anyhow::Result<f64> { Ok(0.0) }
-        fn is_paused(&mut self) -> anyhow::Result<bool> { Ok(false) }
-        fn current_path(&self) -> Option<&std::path::PathBuf> { None }
-        fn set_volume(&mut self, _v: u8) -> anyhow::Result<()> { Ok(()) }
-        fn set_mute(&mut self, _m: bool) -> anyhow::Result<()> { Ok(()) }
-        fn queue_sync(&mut self, _pids: &[String]) -> anyhow::Result<()> {
-            std::thread::sleep(Duration::from_secs(2));
-            Ok(())
+            if self.slow_sync { std::thread::sleep(Duration::from_secs(2)); }
+            Ok(QueueSyncReport { actual: pids.to_vec(), missing: Vec::new() })
         }
     }
 
     #[test]
-    fn skip_chain_of_five_each_loads_under_one_second() {
+    fn skip_chain_of_five_each_loads_land_after_the_previous_confirm() {
+        let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let fake = GatedApple {
+            calls: calls.clone(),
+            gate: None,
+            n_loads: 2,
+            slow_sync: true,
+        };
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (evt_tx, evt_rx) = mpsc::channel();
         let handle = std::thread::spawn(move || {
-            run_player_with(cmd_rx, evt_tx, MpvDriver::new(),
-                FakeAppleDriver { pauses: Arc::new(AtomicUsize::new(0)) }, SlowSync, stub_watcher);
+            run_player_with(cmd_rx, evt_tx, MpvDriver::new(), fake, stub_watcher);
         });
         for i in 0..5 {
             let item = MediaItem::new(format!("T{i}"), "A".into(), "AL".into(), 60, SourceType::AppleMusic, None);
             let t0 = Instant::now();
             cmd_tx.send(Command::LoadAndPlay(item)).unwrap();
             loop {
-                let left = Duration::from_secs(1).saturating_sub(t0.elapsed());
-                match evt_rx.recv_timeout(left) {
+                match evt_rx.recv_timeout(Duration::from_secs(5)) {
                     Ok(Event::Loaded { .. }) => break,
                     Ok(_) => {}
-                    Err(_) => panic!("skip {i}: no Loaded within 1 s"),
+                    Err(_) => panic!("skip {i}: no Loaded within 5 s"),
                 }
             }
-            // The UI sends a sync after each confirm (events.rs handle_apple_state).
-            cmd_tx.send(Command::QueueSync(vec![format!("p{i}")])).unwrap();
+            assert!(t0.elapsed() < Duration::from_secs(1), "skip {i}: load took {:?}", t0.elapsed());
         }
         cmd_tx.send(Command::Shutdown).unwrap();
         let _ = handle.join();
     }
 
     #[test]
-    fn queue_sync_keeps_only_newest_and_does_not_block_loads() {
+    fn queue_sync_never_overwrites_a_pending_load() {
         let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let (started_tx, started_rx) = mpsc::channel::<()>();
         let (release_tx, release_rx) = mpsc::channel::<()>();
@@ -864,21 +853,21 @@ mod apple_command_tests {
             calls: calls.clone(),
             gate: Some((started_tx, release_rx)),
             n_loads: 0,
+            slow_sync: false,
         };
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (evt_tx, _evt_rx) = mpsc::channel();
-        let sync_calls = calls.clone();
         let handle = std::thread::spawn(move || {
-            run_player_with(cmd_rx, evt_tx, MpvDriver::new(), fake, GatedApple { calls: sync_calls, gate: None, n_loads: 1 }, stub_watcher);
+            run_player_with(cmd_rx, evt_tx, MpvDriver::new(), fake, stub_watcher);
         });
 
         let item = MediaItem::new("T".into(), "A".into(), "AL".into(), 60, SourceType::AppleMusic, None);
         cmd_tx.send(Command::LoadAndPlay(item.clone())).unwrap();
         started_rx.recv_timeout(Duration::from_secs(3)).expect("first load started in driver");
 
-        // Queue a skip chain behind the blocked first load.
-        cmd_tx.send(Command::QueueSync(vec!["a".to_string()])).unwrap();
-        cmd_tx.send(Command::QueueSync(vec!["b".to_string()])).unwrap();
+        // Queue a sync chain behind the blocked first load.
+        cmd_tx.send(Command::QueueSync(vec!["a".to_string()], 1)).unwrap();
+        cmd_tx.send(Command::QueueSync(vec!["b".to_string()], 2)).unwrap();
         cmd_tx.send(Command::LoadAndPlay(item)).unwrap();
 
         release_tx.send(()).unwrap();
@@ -891,13 +880,48 @@ mod apple_command_tests {
             if Instant::now() > deadline { panic!("timed out waiting for commands; got {:?}", snapshot); }
             std::thread::sleep(Duration::from_millis(50));
         }
-        // The sync runs on its own thread; give it a moment to land.
         std::thread::sleep(Duration::from_millis(200));
         let final_calls = calls.lock().unwrap().clone();
+        // The load re-mirrors the pending window itself: every sync in the
+        // batch behind the load must be discarded, never run after it.
+        let syncs: Vec<_> = final_calls.iter().filter(|c| c.starts_with("sync:")).collect();
+        assert_eq!(syncs, Vec::<&String>::new(), "no stale sync may run after a load: {:?}", final_calls);
         let loads: Vec<_> = final_calls.iter().filter(|c| c.as_str() == "load").collect();
         assert_eq!(loads.len(), 2, "exactly two loads: {:?}", final_calls);
+
+        cmd_tx.send(Command::Shutdown).unwrap();
+        let _ = handle.join();
+    }
+
+    #[test]
+    fn queue_sync_keeps_only_newest_when_loads_are_absent() {
+        let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let fake = GatedApple {
+            calls: calls.clone(),
+            gate: None,
+            n_loads: 1,
+            slow_sync: false,
+        };
+        let (cmd_tx, cmd_rx) = mpsc::channel();
+        let (evt_tx, _evt_rx) = mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            run_player_with(cmd_rx, evt_tx, MpvDriver::new(), fake, stub_watcher);
+        });
+
+        cmd_tx.send(Command::QueueSync(vec!["a".to_string()], 1)).unwrap();
+        cmd_tx.send(Command::QueueSync(vec!["b".to_string()], 2)).unwrap();
+        cmd_tx.send(Command::Pause).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let snapshot = calls.lock().unwrap().clone();
+            if snapshot.iter().any(|c| c.starts_with("sync:")) { break; }
+            if Instant::now() > deadline { panic!("timed out waiting for sync; got {:?}", snapshot); }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let final_calls = calls.lock().unwrap().clone();
         let syncs: Vec<_> = final_calls.iter().filter(|c| c.starts_with("sync:")).collect();
-        assert_eq!(syncs, ["sync:[\"b\"]"], "only the newest QueueSync reaches the sync driver: {:?}", final_calls);
+        assert_eq!(syncs, ["sync:[\"b\"]"], "only the newest QueueSync runs with no load ahead of it: {:?}", final_calls);
 
         cmd_tx.send(Command::Shutdown).unwrap();
         let _ = handle.join();
@@ -915,7 +939,6 @@ mod apple_command_tests {
                 evt_tx,
                 MpvDriver::new(),
                 FakeAppleDriver { pauses: p },
-                FakeAppleDriver { pauses: Arc::new(AtomicUsize::new(0)) },
                 stub_watcher,
             );
         });

@@ -346,10 +346,14 @@ pub struct App {
     /// Pause/play intent from a toggle (item 13); cleared when Music.app agrees
     /// or when the intent is older than 2 s (or its resend budget is exhausted).
     pub(crate) pause_intent: Option<PauseIntent>,
-    /// Pid list of the queue window last mirrored into Music.app's
-    /// `aurora queue` playlist. Re-sync only when the current item's pid
-    /// is missing or near the window's end, or the window itself changed.
+    /// Pid list of the queue window last VERIFIED as mirrored into
+    /// Music.app's `aurora queue` playlist — set only when the mirror reply
+    /// confirms the window actually landed. Never set optimistically.
     pub mirror_sync_key: Option<Vec<String>>,
+    /// Supersession token for the mirror window. Bumped on every queue
+    /// mutation, load, restore or clear. Any mirror verification event
+    /// whose epoch is older than this was superseded and is discarded.
+    pub mirror_epoch: u64,
     /// Locked UI: ignore everything except the lock key and Ctrl+C.
     pub locked: bool,
     /// Last accepted-input instant (drives auto_lock_secs).
@@ -504,6 +508,7 @@ impl App {
             apple_end_since: None,
             pause_intent: None,
             mirror_sync_key: None,
+            mirror_epoch: 0,
             locked: false,
             last_input: std::time::Instant::now(),
             auto_lock_secs: 0,
@@ -648,6 +653,31 @@ impl App {
     /// Record a telemetry event. Never breaks playback.
     pub fn record(&self, kind: &str, msg: &str) {
         crate::log::write_log_line(&self.telemetry_path, kind, msg);
+    }
+
+    /// Bump the mirror-window supersession token — the mirror now reflects
+    /// the new intention. Also clears any stale verified key: no order is
+    /// applied until a mirror reply confirms it.
+    pub(super) fn bump_mirror_epoch(&mut self) -> u64 {
+        self.mirror_epoch += 1;
+        self.mirror_sync_key = None;
+        self.mirror_epoch
+    }
+
+    /// Find the queue position of `pid` IF it occurs exactly once.
+    /// Returns None for zero or multiple occurrences — never guess
+    /// which duplicate played.
+    pub(super) fn unique_queue_occurrence(&self, pid: &str) -> Option<usize> {
+        let q = self.queue.as_ref()?;
+        let matches: Vec<usize> = q.items.iter().enumerate()
+            .filter(|(_, it)| {
+                it.music_id.as_deref()
+                    .map(|m| m.trim().eq_ignore_ascii_case(pid))
+                    .unwrap_or(false)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if matches.len() == 1 { Some(matches[0]) } else { None }
     }
 
     fn clear_current_belief(&mut self) {

@@ -155,7 +155,7 @@
             app.queue = Some(crate::queue::Queue::new(vec![item.clone(), next.clone()], 0));
             app.pending_load = Some(item.clone());
             app.pending_eof = false;
-            let loaded = crate::player::Event::Loaded { item: item.clone(), position: 0.0, duration: 0.1 };
+            let loaded = crate::player::Event::Loaded { item: item.clone(), position: 0.0, duration: 0.1, mirror: None };
             let eof = crate::player::Event::TrackEnd { reason: "eof".to_string() };
             if order == 0 {
                 // end-file before Loaded
@@ -192,7 +192,7 @@
     }
 
     #[test]
-    fn apple_confirm_sends_one_queue_sync_with_window_from_pos() {
+    fn apple_confirm_sends_no_command_mirror_is_verified_via_loaded_report() {
         let current = apple_item();
         let mut next_item = apple_item();
         next_item.id = "next-id".to_string();
@@ -208,14 +208,9 @@
         app.handle_apple_state(2.0, 180.0, "playing".to_string(), false, "5818CD3F0E2640D4".to_string());
         assert!(app.current.is_some(), "expected a confirmed Apple load");
         let cmds: Vec<_> = cmd_rx.try_iter().collect();
-        let syncs: Vec<_> = cmds.iter().filter(|c| matches!(c, crate::player::Command::QueueSync(_))).collect();
-        assert_eq!(syncs.len(), 1, "expected exactly one QueueSync, sent: {:?}", cmds);
-        match syncs[0] {
-            crate::player::Command::QueueSync(pids) => assert_eq!(pids, &vec!["5818CD3F0E2640D4".to_string(), "NEXT-PID".to_string()]),
-            _ => unreachable!(),
-        }
-        assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::LoadInQueue(..))),
-            "expected no LoadInQueue after confirm, sent: {:?}", cmds);
+        // The mirror is written by the LoadInQueue path and verified from
+        // the Loaded event's report — the confirm path sends nothing.
+        assert!(cmds.is_empty(), "expected no commands, sent: {:?}", cmds);
     }
 
     #[test]
@@ -375,8 +370,10 @@
         app.queue = Some(crate::queue::Queue::new(vec![current.clone(), next_item.clone()], 0));
         app.current = Some(CurrentPlay { item: current.clone(), paused: false, resume_from: None });
         app.clock.hard_sync(179.9, 180.0);
-        // Apple current at its end, Apple next in the mirrored window: no
-        // commands — Music.app advances on its own.
+        // Verified mirror window from pos 0 forward, as poll_player_events sets it.
+        app.mirror_sync_key = Some(vec!["5818CD3F0E2640D4".to_string(), "NEXT-PID".to_string()]);
+        // Apple current at its end, Apple next in the verified mirrored
+        // window: no commands — Music.app advances on its own.
         app.auto_advance_if_needed();
         let cmds: Vec<_> = cmd_rx.try_iter().collect();
         assert!(cmds.is_empty(), "expected no commands, sent: {:?}", cmds);
@@ -386,7 +383,7 @@
         let cmds: Vec<_> = cmd_rx.try_iter().collect();
         assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::LoadInQueue(..))),
             "expected LoadInQueue, sent: {:?}", cmds);
-        assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::QueueSync(_))),
+        assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::QueueSync(_, _))),
             "expected no QueueSync before the load confirms, sent: {:?}", cmds);
     }
 
@@ -443,7 +440,7 @@
             }
             _ => panic!("expected LoadInQueue, sent: {:?}", cmds),
         }
-        assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::QueueSync(_))),
+        assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::QueueSync(_, _))),
             "expected no QueueSync before the load confirms, sent: {:?}", cmds);
         assert_eq!(app.pending_load.as_ref().map(|i| i.id.as_str()), Some("next-id"));
     }
@@ -472,7 +469,7 @@
         app.handle_apple_state(2.0, 180.0, "playing".to_string(), false, "NEXT-PID".to_string());
         assert!(app.current.is_some(), "expected a confirmed Apple load");
         let cmds: Vec<_> = cmd_rx.try_iter().collect();
-        assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::QueueSync(_))),
+        assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::QueueSync(_, _))),
             "expected no QueueSync after LoadInQueue + confirm, sent: {:?}", cmds);
     }
 
@@ -492,6 +489,7 @@
         app.current = Some(CurrentPlay { item: current.clone(), paused: false, resume_from: None });
         app.apple_end_since = Some(std::time::Instant::now() - std::time::Duration::from_secs(5));
         app.clock.hard_sync(10.0, 180.0);
+        app.mirror_sync_key = Some(vec!["5818CD3F0E2640D4".to_string(), "NEXT-PID".to_string()]);
         app.auto_advance_if_needed();
         assert!(app.apple_end_since.is_none(), "expected timer reset outside end zone");
         let cmds: Vec<_> = cmd_rx.try_iter().collect();
@@ -1164,7 +1162,7 @@ fn album_done_lands_in_items_and_db() {
         assert!(app.queue.is_none());
         let mut syncs = Vec::new();
         while let Ok(cmd) = cmd_rx.try_recv() {
-            if let crate::player::Command::QueueSync(pids) = cmd { syncs.push(pids); }
+            if let crate::player::Command::QueueSync(pids, _) = cmd { syncs.push(pids); }
         }
         assert_eq!(syncs, vec![Vec::<String>::new()], "clear-queue must empty the Music.app mirror playlist");
     }
@@ -1187,3 +1185,248 @@ fn album_done_lands_in_items_and_db() {
         crate::action::default_keymap()
     }
 
+
+    // --- Q2: verified mirror windows ---
+
+    fn q_app() -> (App, std::sync::mpsc::Sender<crate::player::Event>, std::sync::mpsc::Receiver<crate::player::Command>) {
+        let item = apple_item();
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, item.clone());
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        (app, evt_tx, cmd_rx)
+    }
+
+    #[test]
+    fn mirror_sync_ok_verified_sets_verified_key() {
+        let (mut app, evt_tx, _cmd_rx) = q_app();
+        let epoch = app.bump_mirror_epoch();
+        let pids = vec!["5818CD3F0E2640D4".to_string(), "NEXT-PID".to_string()];
+        let _ = evt_tx.send(crate::player::Event::QueueSyncOk { epoch, pids: pids.clone(), actual: pids.clone(), missing: Vec::new() });
+        app.poll_player_events();
+        assert_eq!(app.mirror_sync_key, Some(pids), "verified mirror must set the key");
+    }
+
+    #[test]
+    fn mirror_sync_ok_stale_epoch_is_discarded() {
+        let (mut app, evt_tx, _cmd_rx) = q_app();
+        let stale = app.bump_mirror_epoch();
+        let _ = evt_tx.send(crate::player::Event::QueueSyncOk { epoch: stale, pids: vec!["A".to_string()], actual: vec!["A".to_string()], missing: Vec::new() });
+        app.bump_mirror_epoch(); // UI moved on — the old event is now stale
+        let current = vec!["CURRENT".to_string()];
+        app.mirror_sync_key = Some(current.clone());
+        app.poll_player_events();
+        assert_eq!(app.mirror_sync_key, Some(current), "a superseded sync must never set or clear the key");
+    }
+
+    #[test]
+    fn mirror_sync_ok_partial_clears_key_and_reports() {
+        let (mut app, evt_tx, _cmd_rx) = q_app();
+        app.mirror_sync_key = Some(vec!["OLD".to_string()]);
+        let epoch = 1;
+        app.mirror_epoch = epoch;
+        let pids = vec!["A".to_string(), "B".to_string(), "C".to_string()];
+        let _ = evt_tx.send(crate::player::Event::QueueSyncOk { epoch, pids, actual: vec!["A".to_string(), "C".to_string()], missing: vec!["B".to_string()] });
+        app.poll_player_events();
+        assert_eq!(app.mirror_sync_key, None);
+        assert!(app.status.contains("queue mirror incomplete"), "status: {}", app.status);
+        assert!(app.status.contains("B"), "missing entry must be surfaced, status: {}", app.status);
+    }
+
+    #[test]
+    fn missing_first_entry_never_sets_verified_key() {
+        let (mut app, evt_tx, _cmd_rx) = q_app();
+        app.queue = Some(crate::queue::Queue::new(vec![apple_item(), apple_item()], 0));
+        let epoch = 1;
+        app.mirror_epoch = epoch;
+        let pids = vec!["PID-A".to_string(), "PID-B".to_string()];
+        let _ = evt_tx.send(crate::player::Event::QueueSyncOk { epoch, pids, actual: vec!["PID-B".to_string()], missing: vec!["PID-A".to_string()] });
+        app.poll_player_events();
+        assert_eq!(app.mirror_sync_key, None);
+        assert!(app.status.contains("PID-A"), "missing first entry must be surfaced, status: {}", app.status);
+        // The cursor must not silently skip ahead to the unavailable track.
+        let pos = app.queue.as_ref().map(|q| q.pos);
+        assert_eq!(pos, Some(0), "cursor must not move past the unavailable track");
+    }
+
+    #[test]
+    fn missing_middle_entry_never_sets_verified_key() {
+        let (mut app, evt_tx, _cmd_rx) = q_app();
+        let epoch = 1;
+        app.mirror_epoch = epoch;
+        let pids = vec!["PID-A".to_string(), "PID-B".to_string(), "PID-C".to_string()];
+        let _ = evt_tx.send(crate::player::Event::QueueSyncOk { epoch, pids, actual: vec!["PID-A".to_string(), "PID-C".to_string()], missing: vec!["PID-B".to_string()] });
+        app.poll_player_events();
+        assert_eq!(app.mirror_sync_key, None);
+        assert!(app.status.contains("PID-B"), "missing middle entry must be surfaced, status: {}", app.status);
+    }
+
+    #[test]
+    fn mirror_sync_failed_clears_key_and_reports() {
+        let (mut app, evt_tx, _cmd_rx) = q_app();
+        app.mirror_sync_key = Some(vec!["OLD".to_string()]);
+        let epoch = 1;
+        app.mirror_epoch = epoch;
+        let _ = evt_tx.send(crate::player::Event::QueueSyncFailed { epoch, pids: vec!["A".to_string()], message: "Music.app exploded".to_string() });
+        app.poll_player_events();
+        assert_eq!(app.mirror_sync_key, None);
+        assert!(app.status.contains("queue mirror failed"), "status: {}", app.status);
+    }
+
+    #[test]
+    fn loaded_mirror_verified_sets_key_and_partial_clears() {
+        let item = apple_item();
+        let item2 = apple_item();
+        let pids = vec!["5818CD3F0E2640D4".to_string(), "NEXT-PID".to_string()];
+
+        // Verified load mirror.
+        let (mut app, evt_tx, _cmd_rx) = q_app();
+        let report = crate::driver::QueueSyncReport { actual: pids.clone(), missing: Vec::new() };
+        let _ = evt_tx.send(crate::player::Event::Loaded { item: item.clone(), position: 0.0, duration: 10.0, mirror: Some((pids.clone(), report)) });
+        app.poll_player_events();
+        assert_eq!(app.mirror_sync_key, Some(pids.clone()));
+
+        // Partial load mirror — never trusted.
+        let (mut app, evt_tx, _cmd_rx) = q_app();
+        let report = crate::driver::QueueSyncReport { actual: pids[..1].to_vec(), missing: vec![pids[1].clone()] };
+        let _ = evt_tx.send(crate::player::Event::Loaded { item: item2.clone(), position: 0.0, duration: 10.0, mirror: Some((pids.clone(), report)) });
+        app.poll_player_events();
+        assert_eq!(app.mirror_sync_key, None);
+        assert!(app.status.contains("queue mirror incomplete"), "status: {}", app.status);
+    }
+
+    #[test]
+    fn ambiguous_follow_is_not_applied() {
+        let current = apple_item();
+        let mut dup_a = apple_item(); dup_a.music_id = Some("DUP-PID".to_string()); dup_a.id = "dup-a".to_string(); dup_a.title = "dup a".to_string();
+        let mut dup_b = apple_item(); dup_b.music_id = Some("DUP-PID".to_string()); dup_b.id = "dup-b".to_string(); dup_b.title = "dup b".to_string();
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, current.clone());
+        app.queue = Some(crate::queue::Queue::new(vec![current.clone(), dup_a, dup_b], 0));
+        app.current = Some(CurrentPlay { item: current.clone(), paused: false, resume_from: None });
+        app.handle_apple_state(3.0, 180.0, "playing".to_string(), false, "DUP-PID".to_string());
+        assert!(app.current.as_ref().unwrap().item.id == current.id, "ambiguous occurrence must not be adopted");
+        assert!(app.status.contains("2 occurrences"), "status: {}", app.status);
+    }
+
+    #[test]
+    fn ambiguous_adopt_is_not_applied() {
+        let mut dup_a = apple_item(); dup_a.music_id = Some("DUP-PID".to_string()); dup_a.id = "dup-a".to_string(); dup_a.title = "dup a".to_string();
+        let mut dup_b = apple_item(); dup_b.music_id = Some("DUP-PID".to_string()); dup_b.id = "dup-b".to_string(); dup_b.title = "dup b".to_string();
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, dup_a.clone());
+        app.queue = Some(crate::queue::Queue::new(vec![dup_a, dup_b], 0));
+        app.current = None;
+        app.handle_apple_state(3.0, 180.0, "playing".to_string(), false, "DUP-PID".to_string());
+        assert!(app.current.is_none(), "ambiguous adoption must not set current");
+        assert!(app.status.contains("2 occurrences"), "status: {}", app.status);
+    }
+
+    // --- Q2: per-edit sync windows ---
+
+    fn apple_multi_app(n: usize) -> (App, std::sync::mpsc::Receiver<crate::player::Command>) {
+        let items: Vec<MediaItem> = (0..n).map(|i| {
+            let mut it = apple_item();
+            it.id = format!("a-{i}");
+            it.title = format!("track {i}");
+            it.music_id = Some(format!("PID-{i}"));
+            it
+        }).collect();
+        let (db, dbf) = test_db();
+        let mut app = App::new(db, items.clone(), dbf);
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(items.clone(), 0));
+        app.current = Some(CurrentPlay { item: items[0].clone(), paused: false, resume_from: None });
+        (app, cmd_rx)
+    }
+
+    fn drain_syncs(cmd_rx: &std::sync::mpsc::Receiver<crate::player::Command>) -> Vec<Vec<String>> {
+        let mut out = Vec::new();
+        while let Ok(cmd) = cmd_rx.try_recv() {
+            if let crate::player::Command::QueueSync(pids, _) = cmd { out.push(pids); }
+        }
+        out
+    }
+
+    #[test]
+    fn shuffle_toggle_sends_sync_with_same_pid_set() {
+        let (mut app, cmd_rx) = apple_multi_app(3);
+        app.toggle_shuffle();
+        let syncs = drain_syncs(&cmd_rx);
+        assert_eq!(syncs.len(), 1, "shuffle must emit exactly one sync");
+        let mut got = syncs[0].clone();
+        got.sort();
+        assert_eq!(got, vec!["PID-0".to_string(), "PID-1".to_string(), "PID-2".to_string()],
+            "shuffle must mirror the same window in the new order: {got:?}");
+    }
+
+    #[test]
+    fn queue_move_sends_sync_with_reordered_window() {
+        let (mut app, cmd_rx) = apple_multi_app(3);
+        app.nav.section = Section::Queue;
+        app.rebuild_view();
+        let idx = app.view.iter().position(|r| r.kind == RowKind::Song && r.queue_idx == Some(2)).expect("queue row for 3rd item");
+        app.selected = idx;
+        app.queue_move(-1);
+        let syncs = drain_syncs(&cmd_rx);
+        assert_eq!(syncs.len(), 1);
+        assert_eq!(syncs[0], vec!["PID-0", "PID-2", "PID-1"], "window must follow the reordered queue");
+    }
+
+    #[test]
+    fn queue_remove_sends_sync_with_remaining_window() {
+        let (mut app, cmd_rx) = apple_multi_app(3);
+        app.nav.section = Section::Queue;
+        app.rebuild_view();
+        let idx = app.view.iter().position(|r| r.kind == RowKind::Song && r.queue_idx == Some(1)).expect("queue row for 2nd item");
+        app.selected = idx;
+        app.queue_remove();
+        let syncs = drain_syncs(&cmd_rx);
+        assert_eq!(syncs.len(), 1);
+        assert_eq!(syncs[0], vec!["PID-0", "PID-2"], "removed entry must not be mirrored, got {:?}", syncs[0]);
+    }
+
+    #[test]
+    fn play_next_item_sends_sync_with_inserted_window() {
+        let (mut app, cmd_rx) = apple_multi_app(3);
+        let mut item = apple_item();
+        item.id = "d".to_string();
+        item.title = "D".to_string();
+        item.music_id = Some("PID-3".to_string());
+        app.play_next_item(&item);
+        let syncs = drain_syncs(&cmd_rx);
+        assert_eq!(syncs.len(), 1);
+        assert_eq!(syncs[0], vec!["PID-0", "PID-3", "PID-1", "PID-2"],
+            "inserted item must lead the mirrored window, got {:?}", syncs[0]);
+    }
+
+    #[test]
+    fn verified_adopt_adopts_unique_queued_track() {
+        let mut second = apple_item(); second.music_id = Some("B-PID".to_string()); second.id = "b-id".to_string(); second.title = "b".to_string();
+        let current = apple_item();
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, current.clone());
+        app.queue = Some(crate::queue::Queue::new(vec![current.clone(), second.clone()], 0));
+        app.current = None;
+        app.mirror_sync_key = Some(vec!["B-PID".to_string()]);
+        app.handle_apple_state(3.0, 180.0, "playing".to_string(), false, "B-PID".to_string());
+        assert_eq!(app.current.as_ref().map(|c| c.item.id.as_str()), Some("b-id"),
+            "verified unique adopt must adopt the queue track");
+    }
+
+    #[test]
+    fn unverified_adopt_is_not_applied() {
+        let mut second = apple_item(); second.music_id = Some("B-PID".to_string()); second.id = "b-id".to_string(); second.title = "b".to_string();
+        let current = apple_item();
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, current.clone());
+        app.queue = Some(crate::queue::Queue::new(vec![current.clone(), second.clone()], 0));
+        app.current = None;
+        // No verified mirror: the active order is unproven.
+        app.handle_apple_state(3.0, 180.0, "playing".to_string(), false, "B-PID".to_string());
+        assert!(app.current.is_none(), "unverified adopt must not stand in for the queue");
+        assert!(app.status.contains("B-PID") || app.status.contains("unverified"), "status: {}", app.status);
+    }

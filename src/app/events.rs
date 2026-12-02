@@ -53,19 +53,9 @@ impl App {
                     let _ = self.players.tx.send(crate::player::Command::Seek(pos));
                     self.clock.hard_sync(pos, duration);
                 }
-                // Mirror the window once the load is confirmed: keep
-                // Music.app's aurora queue starting at the (now loaded) pos.
-                let start = self.queue.as_ref().map(|q| q.pos);
-                if let Some(start) = start {
-                    let pids = self.mirrored_window_from(start);
-                    // LoadInQueue already mirrored this window — don't
-                    // re-run the mirror on the sync worker's own JXA
-                    // process while Music plays.
-                    if !pids.is_empty() && self.mirror_sync_key.as_ref() != Some(&pids) {
-                        self.mirror_sync_key = Some(pids.clone());
-                        let _ = self.players.tx.send(crate::player::Command::QueueSync(pids));
-                    }
-                }
+                // No redundant sync here: the Loaded event from the
+                // LoadInQueue command carries the mirror report and sets
+                // mirror_sync_key once the window is verified.
             } else {
                 // Unknown state while Music.app starts the track is not a
                 // real mismatch — don't count it toward the give-up limit.
@@ -95,16 +85,39 @@ impl App {
                     && !persistent_id.eq_ignore_ascii_case(mid)
                 {
                     // Spec M3: if the new track is in our queue, follow it
-                    // instead of erroring.
+                    // instead of erroring. Never guess which duplicate
+                    // played: only follow when the id is unique in the queue.
                     let new_id = persistent_id.trim().to_string();
-                    let match_qi = self.queue.as_ref().and_then(|q| {
-                        q.items.iter().position(|it| {
-                            it.music_id.as_deref()
-                                .map(|m| m.trim().eq_ignore_ascii_case(&new_id))
-                                .unwrap_or(false)
-                        })
-                    });
+                    let match_qi = self.unique_queue_occurrence(&new_id);
+                    let dup_count = if match_qi.is_none() {
+                        self.queue.as_ref().map(|q| {
+                            q.items.iter().filter(|it| {
+                                it.music_id.as_deref()
+                                    .map(|m| m.trim().eq_ignore_ascii_case(&new_id))
+                                    .unwrap_or(false)
+                            }).count()
+                        }).unwrap_or(0)
+                    } else { 0 };
+                    if dup_count > 1 {
+                        self.record("follow", &format!("ambiguous: {} ({} occurrences — not following)", new_id, dup_count));
+                        self.status = format!("{}: {} occurrences in queue — not following", new_id, dup_count);
+                        self.needs_draw = true;
+                        return;
+                    }
                     if let Some(qi) = match_qi {
+                        // Never follow through an unverified mirror window:
+                        // the native order is only proof when the playlist
+                        // was verified against the queue. An unverified
+                        // order must not move the queue cursor.
+                        let verified = self.mirror_sync_key.as_ref()
+                            .map(|v| v.contains(&new_id))
+                            .unwrap_or(false);
+                        if !verified {
+                            self.record("follow", &format!("unverified: {} (not in verified mirror — not following)", new_id));
+                            self.status = format!("Music.app moved to {} — order unverified — not following", new_id);
+                            self.needs_draw = true;
+                            return;
+                        }
                         let (item, _) = {
                             let q = self.queue.as_mut().unwrap();
                             q.pos = qi;
@@ -129,26 +142,48 @@ impl App {
             }
         } else if state == "playing" && !persistent_id.trim().is_empty() {
             // Neither pending nor current: adopt a track Music.app is
-            // already playing that aurora lost track of.
+            // already playing that aurora lost track of. Never guess which
+            // duplicate played — only adopt when the id occurs exactly once.
             let new_id = persistent_id.trim().to_string();
-            let match_qi = self.queue.as_ref().and_then(|q| {
-                q.items.iter().position(|it| {
+            let dup_count = self.queue.as_ref().map(|q| {
+                q.items.iter().filter(|it| {
                     it.music_id.as_deref()
                         .map(|m| m.trim().eq_ignore_ascii_case(&new_id))
                         .unwrap_or(false)
-                })
-            });
-            let item = match match_qi {
-                Some(qi) => {
-                    let q = self.queue.as_mut().unwrap();
-                    q.pos = qi;
-                    Some(q.items[qi].clone())
+                }).count()
+            }).unwrap_or(0);
+            if dup_count > 1 {
+                self.record("follow", &format!("ambiguous: {} ({} occurrences — not adopting)", new_id, dup_count));
+                self.status = format!("{}: {} occurrences in queue — not adopting", new_id, dup_count);
+                self.needs_draw = true;
+                return;
+            }
+            let match_qi = self.unique_queue_occurrence(&new_id);
+            // Adopt only when the native order is verified against the queue
+            // — an unverified active order is not proof that Music.app will
+            // follow the mirrored window.
+            let verified = match_qi.is_some()
+                && self.mirror_sync_key.as_ref()
+                    .map(|v| v.contains(&new_id))
+                    .unwrap_or(false);
+            let item = if !verified {
+                self.record("adopt", &format!("unverified: {} — not adopting (order unproven)", new_id));
+                self.status = format!("Music.app is playing {} — order unverified — not adopting", new_id);
+                self.needs_draw = true;
+                None
+            } else {
+                match match_qi {
+                    Some(qi) => {
+                        let q = self.queue.as_mut().unwrap();
+                        q.pos = qi;
+                        Some(q.items[qi].clone())
+                    }
+                    None => self.items.iter().find(|it| {
+                        it.music_id.as_deref()
+                            .map(|m| m.trim().eq_ignore_ascii_case(&new_id))
+                            .unwrap_or(false)
+                    }).cloned(),
                 }
-                None => self.items.iter().find(|it| {
-                    it.music_id.as_deref()
-                        .map(|m| m.trim().eq_ignore_ascii_case(&new_id))
-                        .unwrap_or(false)
-                }).cloned(),
             };
             if let Some(item) = item {
                 self.current = Some(CurrentPlay { item: item.clone(), paused, resume_from: None });
@@ -471,7 +506,14 @@ impl App {
             if let Some(item) = next {
                 if item.source_type == SourceType::AppleMusic {
                     let pid = item.music_id.clone().unwrap_or_default();
-                    if !pid.is_empty() && self.mirrored_window_pids().contains(&pid) {
+                    // Native advance is trusted only when the last VERIFIED
+                    // mirror window (the reply-confirmed mirror) contains
+                    // the track — an unverified or stale window never
+                    // counts as proof that Music.app will follow it.
+                    let verified = self.mirror_sync_key.as_ref()
+                        .map(|v| v.contains(&pid))
+                        .unwrap_or(false);
+                    if !pid.is_empty() && verified {
                         // Music.app advances on its own through the mirrored
                         // window — don't play the track; the AppleState
                         // branch follows it instead. Play only when the

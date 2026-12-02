@@ -2467,7 +2467,10 @@ fn menu_play_next_targets_menu_song_after_apple_sync_moves_cursor() {
     app.handle_key(shift_enter());
     assert!(matches!(app.overlay, Overlay::Menu { level: crate::overlay::MenuLevel::Root, .. }));
     // Apple queue sync: Music.app moved to Bravo — the follower advances
-    // the cursor to Bravo while the menu stays open.
+    // the cursor to Bravo while the menu stays open. The mirror is verified
+    // (the playlist was confirmed to hold the current window), so the
+    // native advance is trusted.
+    app.mirror_sync_key = Some(vec![format!("MID-{}", its[1].title)]);
     app.handle_apple_state(12.0, 180.0, "playing".to_string(), false, format!("MID-{}", its[1].title));
     assert!(matches!(app.overlay, Overlay::Menu { .. }), "menu stays open on sync");
     assert_eq!(app.selected, 1, "cursor follows Apple sync to Bravo");

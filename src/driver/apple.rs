@@ -111,9 +111,12 @@ function mirrorWindow(pids) {
     incremental = keep.length <= pids.length &&
       keep.every((p, i) => p === String(pids[i]));
     if (incremental) {
-      for (const pid of pids) {
-        if (have[String(pid)]) continue;
-        const t = findTrack(String(pid));
+      // Append the missing tail, occurrence by occurrence, so the playlist
+      // becomes a strict leading prefix of pids. The current track stays
+      // untouched — no restart.
+      for (let i = keep.length; i < pids.length; i++) {
+        const p = String(pids[i]);
+        const t = findTrack(p);
         if (t !== null) Music.duplicate(t, { to: playlist });
       }
     }
@@ -122,6 +125,14 @@ function mirrorWindow(pids) {
     fullRebuild(playlist, pids);
   }
   try { Music.shuffleEnabled = false; } catch (e) {}
+  // Read the playlist back so the caller can verify instead of trusting a
+  // send: the reply carries what the playlist actually contains.
+  const actual = [];
+  for (let i = 0; i < playlist.tracks.length; i++) {
+    actual.push(String(playlist.tracks[i].persistentID()));
+  }
+  const missing = pids.filter(pid => actual.indexOf(String(pid)) < 0).map(String);
+  return { actual: actual, missing: missing };
 }
 
 let buf = '';
@@ -207,8 +218,8 @@ while (true) {
         }
         case 'queue_sync': {
           const pids = Array.isArray(cmd.pids) ? cmd.pids.map(String) : [];
-          mirrorWindow(pids);
-          reply(cmd.id, { count: pids.length });
+          const r = mirrorWindow(pids);
+          reply(cmd.id, { count: pids.length, actual: r.actual, missing: r.missing });
           break;
         }
         case 'load_in_queue': {
@@ -217,13 +228,13 @@ while (true) {
           // Music.app starts from its first track, which is the target.
           const pids = Array.isArray(cmd.pids) ? cmd.pids.map(String) : [];
           const pid = String(cmd.pid);
-          mirrorWindow(pids);
+          const r = mirrorWindow(pids);
           const playlist = Music.playlists.whose({ name: 'aurora queue' })()[0];
           if (!playlist) throw new Error('aurora queue not found');
           const t = playlist.tracks.whose({ persistentID: String(pid) })()[0];
           if (!t) throw new Error('no track with persistent id ' + pid + ' in aurora queue');
           Music.play(playlist);
-          reply(cmd.id, { name: t.name() });
+          reply(cmd.id, { name: t.name(), actual: r.actual, missing: r.missing });
           break;
         }
         default:
@@ -409,19 +420,19 @@ impl Driver for AppleDriver {
         Ok(())
     }
 
-    fn queue_sync(&mut self, pids: &[String]) -> Result<()> {
-        self.call("queue_sync", Some(serde_json::json!({"pids": pids})))?;
-        Ok(())
+    fn queue_sync(&mut self, pids: &[String]) -> Result<super::QueueSyncReport> {
+        let report = self.call("queue_sync", Some(serde_json::json!({"pids": pids})))?;
+        Ok(super::QueueSyncReport::from_json(&report))
     }
 
-    fn load_in_queue(&mut self, item: &crate::models::MediaItem, window: &[String]) -> Result<()> {
+    fn load_in_queue(&mut self, item: &crate::models::MediaItem, window: &[String]) -> Result<Option<super::QueueSyncReport>> {
         let id = item.music_id.as_deref().unwrap_or("").trim().to_string();
         if id.is_empty() {
             anyhow::bail!("no Music.app ID for {} — re-index with I", item.title);
         }
-        self.call("load_in_queue", Some(serde_json::json!({"pid": id, "pids": window})))?;
+        let v = self.call("load_in_queue", Some(serde_json::json!({"pid": id, "pids": window})))?;
         self.last_path = item.file_path.clone();
-        Ok(())
+        Ok(Some(super::QueueSyncReport::from_json(&v)))
     }
 
     fn pause(&mut self) -> Result<()> {

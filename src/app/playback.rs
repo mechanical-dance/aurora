@@ -50,11 +50,12 @@ impl App {
         // keep the direct load path.
         self.record("cmd-load-play", &format!("{} ({})", item.title, item.source_type));
         if item.source_type == SourceType::AppleMusic {
+            // A new load supersedes any in-flight mirror of an older window —
+            // the sync waits for the load, even though the load itself
+            // mirrors the window before playing it.
+            self.bump_mirror_epoch();
             let start = self.queue.as_ref().map(|q| q.pos).unwrap_or(0);
             let window = self.mirrored_window_from(start);
-            if !window.is_empty() {
-                self.mirror_sync_key = Some(window.clone());
-            }
             let _ = self.players.tx.send(crate::player::Command::LoadInQueue(item.clone(), window));
         } else {
             let _ = self.players.tx.send(crate::player::Command::LoadAndPlay(item.clone()));
@@ -74,12 +75,27 @@ impl App {
                 crate::player::Event::Loaded { .. } => self.record("event-loaded", ""),
                 crate::player::Event::TrackEnd { .. } => self.record("event-track-end", ""),
                 crate::player::Event::Error { message, .. } => self.record("event-error", message),
+                crate::player::Event::QueueSyncFailed { message, .. } => self.record("event-error", message),
                 _ => {}
             }
             match evt {
-                crate::player::Event::Loaded { item, position, duration } => {
+                crate::player::Event::Loaded { item, position, duration, mirror } => {
                     self.needs_draw = true;
                     self.record("play", &format!("load_and_play ok: {}", item.title));
+                    // The load mirrored the window inside Music.app before
+                    // playing it. Verify what the playlist actually contains
+                    // — never trust the command — before the window may be
+                    // relied on (e.g. native advance).
+                    if let Some((pids, report)) = mirror {
+                        if report.missing.is_empty() && report.actual == pids {
+                            self.mirror_sync_key = Some(pids.clone());
+                            self.record("mirror", "applied");
+                        } else {
+                            self.mirror_sync_key = None;
+                            self.record("mirror", &format!("partial: {} requested, {} mirrored, missing {:?}", pids.len(), report.actual.len(), report.missing));
+                            self.status = format!("queue mirror incomplete: {} requested, {} mirrored, missing {:?}", pids.len(), report.actual.len(), report.missing);
+                        }
+                    }
                     if item.source_type == SourceType::AppleMusic {
                         // The persistent watcher process streams state every
                         // ~1s; its first tick is the confirmation. Keep the
@@ -195,6 +211,30 @@ impl App {
                 }
                 crate::player::Event::AppleState { position, duration, state, paused, persistent_id } => {
                     self.handle_apple_state(position, duration, state, paused, persistent_id);
+                }
+                crate::player::Event::QueueSyncOk { epoch, pids, actual, missing } => {
+                    if epoch < self.mirror_epoch {
+                        // Discard work superseded by a newer edit/load/clear.
+                        continue;
+                    }
+                    if actual == pids && missing.is_empty() {
+                        self.mirror_sync_key = Some(pids.clone());
+                        self.record("mirror", "applied");
+                    } else {
+                        self.mirror_sync_key = None;
+                        self.record("mirror", &format!("partial: {} requested, {} mirrored, missing {:?}", pids.len(), actual.len(), missing));
+                        self.status = format!("queue mirror incomplete: {} requested, {} mirrored, missing {:?}", pids.len(), actual.len(), missing);
+                        self.needs_draw = true;
+                    }
+                }
+                crate::player::Event::QueueSyncFailed { epoch, pids: _pids, message } => {
+                    if epoch < self.mirror_epoch {
+                        continue;
+                    }
+                    self.mirror_sync_key = None;
+                    self.record("mirror", &format!("failed: {}", message));
+                    self.status = "queue mirror failed — playlist may not reflect the queue".to_string();
+                    self.needs_draw = true;
                 }
                 crate::player::Event::Error { message, context } => {
                     self.needs_draw = true;
@@ -345,6 +385,10 @@ impl App {
             "one" => crate::queue::RepeatMode::One,
             _ => crate::queue::RepeatMode::Off,
         };
+        // A restored session supersedes any in-flight mirror of a previous
+        // window and clears the verified key — the queue sent by the resume
+        // path must be re-verified.
+        self.bump_mirror_epoch();
         let mut queue = crate::queue::Queue::from_parts(
             items, original_ids, pos, state.shuffle, repeat,
         );

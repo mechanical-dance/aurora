@@ -3,6 +3,30 @@ use anyhow::Result;
 pub mod apple;
 pub mod local;
 
+/// Report from a mirror sync — what the shared playlist contains after
+/// the sync. Never trust an unverified report: an applied order is only
+/// "applied" after the playlist actually contains the window.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct QueueSyncReport {
+    /// Persistent IDs present in the playlist after the sync, in order.
+    pub actual: Vec<String>,
+    /// Requested PIDs that could not be mirrored.
+    pub missing: Vec<String>,
+}
+
+impl QueueSyncReport {
+    /// Parse a JSON reply from the driver's queue_sync command.
+    pub fn from_json(v: &serde_json::Value) -> Self {
+        let actual = v.get("actual").and_then(|x| x.as_array())
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+            .unwrap_or_default();
+        let missing = v.get("missing").and_then(|x| x.as_array())
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+            .unwrap_or_default();
+        QueueSyncReport { actual, missing }
+    }
+}
+
 /// Abstraction over the two playback backends.
 /// The orchestrator talks only to this trait.
 #[allow(dead_code)]
@@ -28,14 +52,19 @@ pub trait Driver {
     /// Mute/unmute output.
     fn set_mute(&mut self, _m: bool) -> Result<()>;
     /// Mirror a queue window into Music.app's `aurora queue` playlist.
-    fn queue_sync(&mut self, _pids: &[String]) -> Result<()> {
-        Ok(())
+    /// Returns what is actually in the playlist after the sync.
+    fn queue_sync(&mut self, _pids: &[String]) -> Result<QueueSyncReport> {
+        Ok(QueueSyncReport::default())
     }
     /// Start an item from Music.app's `aurora queue` playlist.
     /// `window` is the Apple window from the item to the end of the queue
     /// (forward, max 50) — the playlist is synced to that window before the
     /// playlist is played.
-    fn load_in_queue(&mut self, item: &crate::models::MediaItem, _window: &[String]) -> Result<()> {
-        self.load_and_play(item)
+    /// Returns the mirror report on success when the backend reports one
+    /// (Apple), so the caller can verify what the playlist actually
+    /// contains — never trust a plain "ok".
+    fn load_in_queue(&mut self, item: &crate::models::MediaItem, _window: &[String]) -> Result<Option<QueueSyncReport>> {
+        self.load_and_play(item)?;
+        Ok(None)
     }
 }

@@ -101,9 +101,14 @@ impl App {
     /// queue change while an Apple item is current (spec M3).
     pub(super) fn queue_sync_window(&mut self) {
         let pids = self.mirrored_window_pids();
-        if pids.is_empty() { return; }
-        self.mirror_sync_key = Some(pids.clone());
-        let _ = self.players.tx.send(crate::player::Command::QueueSync(pids));
+        if pids.is_empty() {
+            self.mirror_sync_key = None;
+            return;
+        }
+        // Supersede any in-flight mirror for an older window. Verification
+        // happens in poll_player_events on QueueSyncOk.
+        let epoch = self.bump_mirror_epoch();
+        let _ = self.players.tx.send(crate::player::Command::QueueSync(pids, epoch));
     }
 
     /// Queue the mirror sync only when an Apple item is current (spec M3).
@@ -216,8 +221,8 @@ impl App {
             .unwrap_or(false);
         self.queue = None;
         if started {
-            self.mirror_sync_key = None;
-            let _ = self.players.tx.send(crate::player::Command::QueueSync(Vec::new()));
+            let epoch = self.bump_mirror_epoch();
+            let _ = self.players.tx.send(crate::player::Command::QueueSync(Vec::new(), epoch));
         }
         self.rebuild_view();
         self.status = "queue cleared".to_string();
