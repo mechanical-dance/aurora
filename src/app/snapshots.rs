@@ -3038,3 +3038,20 @@ fn up_next_repeat_all_previews_wrap() {
     assert!(s.contains("up next"), "heading must render:\n{s}");
     assert!(s.contains("Alpha Song"), "Repeat All previews wrap to the top entries:\n{s}");
 }
+
+#[test]
+fn up_next_omitted_after_clear_queue_tombstone() {
+    // A cleared queue must render no upcoming entries — the user discarded
+    // the order, so the displayed next track must not resurrect it.
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    app.confirm_clear_queue();
+    assert!(app.queue.is_none(), "queue must be cleared");
+    assert!(app.queue_cleared, "clear must tombstone the queue");
+    let s = render(&mut app, 100, 30);
+    assert!(!s.contains("up next"), "no upcoming rows after a clear:\n{s}");
+}
