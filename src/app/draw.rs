@@ -205,7 +205,13 @@ impl App {
         let art_count = self.cached_art_count;
         let status_seg = if self.locked { format!("{} locked", status) } else { status.to_string() };
         // Segments, left to right, priorities (higher = kept longer).
-        let marks_seg = if self.marks.is_empty() { String::new() } else { format!("selected {}", self.marks.len()) };
+        let marks_seg = if self.selection.is_some() {
+            format!("selecting · {} selected", self.marks.len())
+        } else if self.marks.is_empty() {
+            String::new()
+        } else {
+            format!("selected {}", self.marks.len())
+        };
         let left: Vec<(String, u8, ratatui::style::Style)> = vec![
             (marks_seg, 1, Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)),
             (format!("aurora v{}", env!("CARGO_PKG_VERSION")), 4,

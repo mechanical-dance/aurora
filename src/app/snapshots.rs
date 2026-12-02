@@ -2446,6 +2446,10 @@ fn marked_tracks_are_indicated_and_counted() {
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
     let s = render(&mut app, 150, 30);
     assert!(s.contains("●"), "marked row indicator missing:\n{s}");
+    assert!(s.lines().next().unwrap().contains("selecting · 1 selected"), "selection mode missing from the top bar:\n{s}");
+    // Finish the selection: the top bar falls back to the count.
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
+    let s = render(&mut app, 150, 30);
     assert!(s.lines().next().unwrap().contains("selected 1"), "selected count missing from the top bar:\n{s}");
 }
 
