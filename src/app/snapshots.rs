@@ -1984,6 +1984,45 @@ fn marks_and_copy_do_not_touch_queue_or_source() {
 
 
 #[test]
+fn context_menu_toggles_from_root_and_submenu() {
+    let mut app = snap_app(items());
+    app.selected = 0;
+    // First press opens it for the cursor track.
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('o')));
+    assert!(matches!(app.overlay, Overlay::Menu { level: crate::overlay::MenuLevel::Root, .. }),
+        "o should open the menu: {:?}", app.overlay);
+    // A second press dismisses it from the root.
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('o')));
+    assert!(matches!(app.overlay, Overlay::None), "second o should close: {:?}", app.overlay);
+    // Reopen, drop into a submenu, toggle from there.
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('o')));
+    assert!(matches!(app.overlay, Overlay::Menu { .. }));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter)); // GoTo
+    assert!(matches!(app.overlay, Overlay::Menu { level: crate::overlay::MenuLevel::GoTo, .. }));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('o')));
+    assert!(matches!(app.overlay, Overlay::None), "toggle from submenu should close: {:?}", app.overlay);
+}
+
+#[test]
+fn context_menu_toggle_respects_remaps() {
+    let mut app = snap_app(items());
+    let mut km = crate::action::default_keymap();
+    let o_combo = crate::action::KeyCombo { code: crossterm::event::KeyCode::Char('o'), ctrl: false, shift: false };
+    km.remove(&o_combo);
+    let m_combo = crate::action::KeyCombo { code: crossterm::event::KeyCode::Char('m'), ctrl: false, shift: false };
+    km.insert(m_combo, crate::action::Action::ContextMenu);
+    app.keymap = km;
+    app.selected = 0;
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('m')));
+    assert!(matches!(app.overlay, Overlay::Menu { level: crate::overlay::MenuLevel::Root, .. }));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('m')));
+    assert!(matches!(app.overlay, Overlay::None), "remapped o should toggle: {:?}", app.overlay);
+    // The unbound 'o' no longer opens the menu.
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('o')));
+    assert!(matches!(app.overlay, Overlay::None));
+}
+
+#[test]
 fn marked_tracks_are_indicated_and_counted() {
     let mut app = snap_app(items());
     app.selected = 1;

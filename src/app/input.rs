@@ -278,6 +278,18 @@ impl App {
             return;
         }
 
+        // The effective Context menu action toggles the song menu: a second
+        // press dismisses it outright, from any level — root or submenu.
+        // Checked before the overlay handler so the key isn't swallowed.
+        let context_menu_key = matches!(self.keymap.get(&combo), Some(Action::ContextMenu))
+            || (key.code == crossterm::event::KeyCode::Enter
+                && key.modifiers.contains(crossterm::event::KeyModifiers::SHIFT));
+        if context_menu_key && matches!(self.overlay, Overlay::Menu { .. }) {
+            self.overlay = Overlay::None;
+            self.needs_draw = true;
+            return;
+        }
+
         if self.overlay.is_open() {
             self.cancel_gesture();
             self.handle_overlay_key(key);
