@@ -1136,24 +1136,102 @@ fn snap_lyrics_full() {
 }
 
 #[test]
-fn list_keeps_selection_centred() {
+fn list_keeps_selection_visible_not_centred() {
+    let its: Vec<MediaItem> = (0..100).map(|i| MediaItem::new(
+        format!("Song {i:03}"), "Ada Artist".into(), "First Album".into(), 100,
+        SourceType::Local, None)).collect();
+    let mut app = snap_app(its.clone());
+    let n = app.view.len();
+    assert!(n >= 100);
+    render(&mut app, 100, 30);
+    let h = app.list_height;
+    assert!(h > 2 && h < 50);
+    assert_eq!(app.list_start, 0, "starts at the top");
+
+    // Keyboard: cursor moves freely; viewport scrolls only far enough to
+    // keep it visible (never centred). Selection 50 sits at the bottom edge.
+    for _ in 0..50 { app.move_selection(1); }
+    let _ = render(&mut app, 100, 30);
+    assert_eq!(app.selected, 50);
+    assert_eq!(app.list_start, 51 - h, "selection 50 pinned to the bottom edge");
+    assert!(app.list_start <= app.selected && app.selected < app.list_start + h);
+
+    // Top edge: cursor at row 3 stays pinned at the top.
+    let mut app2 = snap_app(its.clone());
+    render(&mut app2, 100, 30);
+    for _ in 0..3 { app2.move_selection(1); }
+    let _ = render(&mut app2, 100, 30);
+    assert_eq!(app2.list_start, 0, "clamped at the top");
+
+    // Bottom edge: cursor at the last row pins to the bottom.
+    for _ in 0..5 { app2.move_selection(1); }
+    let _ = render(&mut app2, 100, 30);
+    app2.selected = n - 1;
+    let _ = render(&mut app2, 100, 30);
+    assert_eq!(app2.list_start, n - h, "clamped at the bottom");
+
+    // Rendered viewport, not just the stored index: the selected row is drawn.
+    let mut app3 = snap_app(its);
+    render(&mut app3, 100, 30);
+    for _ in 0..50 { app3.move_selection(1); }
+    let s = render(&mut app3, 100, 30);
+    assert!(s.lines().any(|l| l.contains("Song 050")), "selected row is rendered");
+    let first_visible = app3.list_start;
+    assert!(s.lines().any(|l| l.contains(&format!("Song {:03}", first_visible))), "viewport starts where stored");
+}
+
+#[test]
+fn wheel_scrolls_viewport_only_keeps_selection_visible() {
+    let its: Vec<MediaItem> = (0..100).map(|i| MediaItem::new(
+        format!("Song {i:03}"), "Ada Artist".into(), "First Album".into(), 100,
+        SourceType::Local, None)).collect();
+    let mut app = snap_app(its.clone());
+    render(&mut app, 100, 30);
+    let h = app.list_height;
+    for _ in 0..50 { app.move_selection(1); }
+    let start_after_keyboard = app.list_start;
+    // Wheel down: viewport moves, cursor stays put.
+    app.wheel_scroll(3);
+    assert!(app.list_start > start_after_keyboard, "viewport scrolled");
+    assert_eq!(app.selected, 50, "cursor untouched");
+    assert!(app.list_start <= app.selected && app.selected < app.list_start + h, "selection still visible");
+    // Wheel up: the viewport shrinks toward the cursor, and stops when the
+    // cursor sits at the bottom edge (selection must stay visible).
+    for _ in 0..40 { app.wheel_scroll(-3); }
+    assert_eq!(app.selected, 50, "cursor unchanged");
+    assert!(app.list_start <= app.selected && app.selected < app.list_start + h);
+    assert_eq!(app.list_start, (51i64 - h as i64).max(0) as usize, "viewport stops where the cursor is visible");
+    // Wheel down far past the end: clamped where the cursor is at the top.
+    for _ in 0..40 { app.wheel_scroll(3); }
+    assert_eq!(app.list_start, 50, "clamped where the cursor is visible");
+
+    // At the very top of the list, wheel up is a no-op.
+    let mut app2 = snap_app(its.clone());
+    render(&mut app2, 100, 30);
+    for _ in 0..3 { app2.move_selection(1); }
+    assert_eq!(app2.list_start, 0);
+    app2.wheel_scroll(-3);
+    assert_eq!(app2.list_start, 0, "clamped at the top");
+}
+
+#[test]
+fn viewport_clamps_after_resize_and_filter() {
     let its: Vec<MediaItem> = (0..100).map(|i| MediaItem::new(
         format!("Song {i:03}"), "Ada Artist".into(), "First Album".into(), 100,
         SourceType::Local, None)).collect();
     let mut app = snap_app(its);
-    let n = app.view.len();
-    assert!(n >= 100);
-    app.selected = 50;
     render(&mut app, 100, 30);
+    for _ in 0..50 { app.move_selection(1); }
     let h = app.list_height;
-    assert!(h > 2 && h < 50);
-    assert_eq!(app.list_start, 50 - h / 2, "selection 50 is centred");
-    app.selected = 3;
-    render(&mut app, 100, 30);
-    assert_eq!(app.list_start, 0, "clamped at the top");
-    app.selected = n - 1;
-    render(&mut app, 100, 30);
-    assert_eq!(app.list_start, n - h, "clamped at the bottom");
+    assert!(h > 10);
+    // Shrink the viewport: re-clamp keeps the selection visible.
+    let _ = render(&mut app, 100, 12);
+    assert!(app.list_start <= app.selected && app.selected < app.list_start + app.list_height);
+    // Filter: the narrowed list clamps both selection and viewport.
+    app.nav.search = "Song 050".to_string();
+    app.rebuild_view();
+    assert!(app.selected < app.view.len(), "selection clamped to the filtered list");
+    assert!(app.list_start <= app.selected && app.selected < app.list_start + app.list_height.max(1));
 }
 
 #[test]

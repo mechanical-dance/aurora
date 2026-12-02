@@ -142,6 +142,7 @@ impl App {
         self.selected = self.view.iter()
             .position(|r| r.item_idx.and_then(|i| self.items.get(i)).is_some_and(|it| it.id == item.id))
             .unwrap_or(0);
+        self.ensure_selection_visible();
     }
 
     /// Create a new playlist with the given item in it.

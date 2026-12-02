@@ -530,6 +530,9 @@ impl App {
         if self.selected >= self.view.len() {
             self.selected = self.view.len().saturating_sub(1);
         }
+        if self.list_height > 0 {
+            self.ensure_selection_visible();
+        }
         self.recompute_counts();
     }
 

@@ -446,13 +446,15 @@ impl App {
     }
 
     pub(super) fn draw_list(&mut self, f: &mut Frame, area: Rect) {
-        let rows = &self.view;
         let h = area.height.saturating_sub(2) as usize; // borders
         self.list_height = h;
 
-        // Virtual scroll: render only the visible slice, keeping the
-        // selection centred, clamped at both ends of the list.
-        let start = self.selected.saturating_sub(h / 2).min(rows.len().saturating_sub(h));
+        // Virtual scroll: render only the stored viewport slice. The
+        // cursor moves independently; the viewport scrolls only as far
+        // as needed to keep it visible, clamped at both ends of the list.
+        self.ensure_selection_visible();
+        let rows = &self.view;
+        let start = self.list_start.min(rows.len().saturating_sub(h));
         let end = (start + h).min(rows.len());
         self.list_start = start;
 

@@ -158,7 +158,7 @@ impl App {
         self.quit = true;
     }
 
-    /// Wheel → move through the list. Ignored while an overlay is open.
+    /// Wheel → scroll the viewport. Ignored while an overlay is open.
     pub fn handle_mouse(&mut self, m: crossterm::event::MouseEvent) {
         if self.locked { return; }
         self.last_input = std::time::Instant::now();
@@ -172,10 +172,10 @@ impl App {
                 self.lyrics_scroll = self.lyrics_scroll.saturating_add(3).min(self.lyrics_scroll_max);
             }
             (crossterm::event::MouseEventKind::ScrollUp, Some(Pane::List)) => {
-                for _ in 0..3 { self.dispatch(Action::MoveUp); }
+                self.wheel_scroll(-3);
             }
             (crossterm::event::MouseEventKind::ScrollDown, Some(Pane::List)) => {
-                for _ in 0..3 { self.dispatch(Action::MoveDown); }
+                self.wheel_scroll(3);
             }
             _ => {}
         }
@@ -195,9 +195,9 @@ impl App {
                     crossterm::event::KeyCode::Char(c), crossterm::event::KeyModifiers::NONE));
             }
         } else if self.search_mode && !self.overlay.is_open() {
+            if self.search_scoped() { self.selected = 0; }
             self.nav.search.push_str(&clean);
             self.rebuild_view();
-            if self.search_scoped() { self.selected = 0; }
         } else {
             self.record("input-paste-ignored", &format!("{} chars", text.chars().count()));
         }
@@ -265,8 +265,8 @@ impl App {
                 }
                 crossterm::event::KeyCode::Enter => { self.search_mode = false; if self.search_scoped() && !self.nav.search.is_empty() { self.play_selected(); } }
                 crossterm::event::KeyCode::Char('/') => { self.search_mode = false; }
-                crossterm::event::KeyCode::Backspace => { self.nav.search.pop(); self.rebuild_view(); if self.search_scoped() { self.selected = 0; } }
-                crossterm::event::KeyCode::Char(c) => { self.nav.search.push(c); self.rebuild_view(); if self.search_scoped() { self.selected = 0; } }
+                crossterm::event::KeyCode::Backspace => { self.nav.search.pop(); if self.search_scoped() { self.selected = 0; } self.rebuild_view(); }
+                crossterm::event::KeyCode::Char(c) => { self.nav.search.push(c); if self.search_scoped() { self.selected = 0; } self.rebuild_view(); }
                 _ => {}
             }
             return;
@@ -306,16 +306,16 @@ impl App {
             Action::Left => {
                 if self.nav.search.is_empty() && self.nav.drill.is_some() {
                     self.nav.drill = None;
-                    self.rebuild_view();
                     self.selected = 0;
+                    self.rebuild_view();
                 } else if !self.nav.search.is_empty() {
                     self.nav.search.clear();
                     self.rebuild_view();
                 } else {
                     self.nav.section = self.nav.section.prev();
                     self.nav.drill = None;
-                    self.rebuild_view();
                     self.selected = 0;
+                    self.rebuild_view();
                     if self.nav.section == Section::Queue { self.sync_selection_to_current(); }
                 }
             }
@@ -326,8 +326,8 @@ impl App {
                 } else {
                     self.nav.section = self.nav.section.next();
                     self.nav.drill = None;
-                    self.rebuild_view();
                     self.selected = 0;
+                    self.rebuild_view();
                     if self.nav.section == Section::Queue { self.sync_selection_to_current(); }
                 }
             }
@@ -344,8 +344,8 @@ impl App {
                     Section::Albums => self.nav.albums_sort = self.nav.albums_sort.next(),
                     Section::Playlists | Section::Queue => {}
                 }
-                self.rebuild_view();
                 self.selected = 0;
+                self.rebuild_view();
             }
             Action::ToggleShuffle => self.toggle_shuffle(),
             Action::CycleRepeat => self.cycle_repeat(),
@@ -467,6 +467,36 @@ impl App {
         }
     }
 
+    /// Keep the selection inside the viewport: scroll the viewport at most
+    /// far enough to show the selected row (never pins it to the centre or
+    /// the bottom edge). No-op when the list is empty.
+    pub(super) fn ensure_selection_visible(&mut self) {
+        let len = self.view.len();
+        if len == 0 { self.list_start = 0; return; }
+        if self.list_height == 0 { self.list_start = self.list_start.min(len.saturating_sub(1)); return; }
+        let h = self.list_height;
+        let max_start = len.saturating_sub(h);
+        let mut start = self.list_start.min(max_start);
+        if self.selected < start {
+            start = self.selected;
+        } else if self.selected >= start + h {
+            start = self.selected + 1 - h;
+        }
+        self.list_start = start;
+    }
+
+    /// Mouse wheel over the list: move the viewport (not the cursor),
+    /// keeping the selection within the visible rows and within bounds.
+    pub(super) fn wheel_scroll(&mut self, delta: isize) {
+        if self.view.is_empty() { return; }
+        let h = self.list_height.max(1);
+        let max_start = self.view.len().saturating_sub(h);
+        let mut start = self.list_start as isize + delta;
+        start = start.clamp(0, max_start as isize);
+        self.list_start = start as usize;
+        self.ensure_selection_visible();
+    }
+
     /// Move the selection by `delta` rows, skipping headers.
     pub(super) fn move_selection(&mut self, delta: i32) {
         let len = self.view.len();
@@ -478,6 +508,7 @@ impl App {
             let row = &self.view[pos as usize];
             if row.kind != RowKind::Header {
                 self.selected = pos as usize;
+                self.ensure_selection_visible();
                 return;
             }
         }
@@ -497,6 +528,7 @@ impl App {
             let row = &self.view[pos];
             if row.kind != RowKind::Header {
                 self.selected = pos;
+                self.ensure_selection_visible();
                 return;
             }
             if top { pos += 1; } else { if pos == 0 { return; } pos -= 1; }

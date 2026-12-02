@@ -304,7 +304,8 @@ impl App {
         Ok(())
     }
 
-    /// Force the next flush to re-place the image (terminal resized).
+    /// Force the next flush to re-place the image (terminal resized). The
+    /// viewport is re-clamped in the next draw.
     pub fn note_resize(&mut self) {
         self.kitty_placed = None;
         self.kitty_last_place = None;

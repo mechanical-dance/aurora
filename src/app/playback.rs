@@ -280,15 +280,15 @@ impl App {
                     self.nav.drill = Some(drill);
                     self.nav.search.clear();
                     self.search_mode = false;
-                    self.rebuild_view();
                     self.selected = 0;
+                    self.rebuild_view();
                 }
             }
             RowKind::Header => {
                 if self.nav.drill.is_some() {
                     self.nav.drill = None;
-                    self.rebuild_view();
                     self.selected = 0;
+                    self.rebuild_view();
                 }
             }
         }
@@ -398,6 +398,7 @@ impl App {
                 .unwrap_or_else(|| r.item_idx.map(|idx| self.items.get(idx).map(|it| it.id == cur.item.id).unwrap_or(false)).unwrap_or(false))
         }) {
             self.selected = i;
+            self.ensure_selection_visible();
         }
     }
 
