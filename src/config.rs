@@ -33,6 +33,9 @@ pub struct Config {
     /// Visualizer style: "highres" | "aurora" | "waves".
     /// Unknown values warn and fall back to "highres".
     pub visualizer: String,
+    /// Configured jump-to-letter modifier (`None` disables the jump).
+    /// Parsed from `[keys] jump-to-letter = ["alt"]` (a modifier-only spec).
+    pub jump_modifier: Option<crate::action::JumpModifier>,
 }
 
 fn home() -> PathBuf {
@@ -53,6 +56,7 @@ impl Default for Config {
             art_protocol: "auto".to_string(),
             auto_lock_secs: 0,
             visualizer: "highres".to_string(),
+            jump_modifier: Some(crate::action::JumpModifier::default()),
             keymap: action::default_keymap(),
             theme: crate::theme::Theme::default(),
             theme_overrides: PartialTheme::default(),
@@ -262,6 +266,29 @@ impl PartialToml {
                         continue;
                     }
                 };
+                if action == action::Action::JumpToLetter {
+                    // Modifier-only spec: the first spec is used, any extra
+                    // specs are ignored with a warning. `[]` unbinds the jump.
+                    if key_strs.is_empty() {
+                        cfg.jump_modifier = None;
+                        continue;
+                    }
+                    let spec = key_strs[0].trim();
+                    match action::parse_jump_modifier(spec) {
+                        Some(jm) => cfg.jump_modifier = Some(jm),
+                        None => {
+                            cfg.warnings.push(format!(
+                                "unknown jump modifier '{}' for action 'jump-to-letter' (use 'alt', 'ctrl+alt', 'meta', ...)", spec));
+                        }
+                    }
+                    for extra in &key_strs[1..] {
+                        if !extra.trim().is_empty() {
+                            cfg.warnings.push(format!(
+                                "jump-to-letter: only the first spec is used (ignored {:?})", extra));
+                        }
+                    }
+                    continue;
+                }
                 // Remove this action's existing combos — with an empty list
                 // this unbinds the action entirely.
                 cfg.keymap.retain(|_, v| *v != action);
@@ -632,5 +659,71 @@ mod keys_tests {
         assert!(cfg.warnings.iter().any(|w| w.contains("not-an-action")));
         // the remap that follows still applies
         assert!(!key_labels(&cfg.keymap, Action::Quit).is_empty());
+    }
+
+    fn jm_describe(jm: crate::action::JumpModifier) -> String {
+        jm.describe()
+    }
+
+    #[test]
+    fn jump_modifier_defaults_to_alt() {
+        let cfg = apply_keys("[keys]\n");
+        assert_eq!(cfg.jump_modifier.unwrap().describe(), "alt");
+    }
+
+    #[test]
+    fn jump_modifier_modifier_only_specs_parse() {
+        assert_eq!(jm_describe(crate::action::parse_jump_modifier("alt").unwrap()), "alt");
+        assert_eq!(jm_describe(crate::action::parse_jump_modifier("ctrl").unwrap()), "ctrl");
+        assert_eq!(jm_describe(crate::action::parse_jump_modifier("meta").unwrap()), "alt");
+        assert_eq!(jm_describe(crate::action::parse_jump_modifier("option").unwrap()), "alt");
+        assert_eq!(jm_describe(crate::action::parse_jump_modifier("shift").unwrap()), "shift");
+        assert_eq!(jm_describe(crate::action::parse_jump_modifier("ctrl+alt").unwrap()), "ctrl+alt");
+        assert_eq!(jm_describe(crate::action::parse_jump_modifier("alt+shift").unwrap()), "shift+alt");
+        assert_eq!(jm_describe(crate::action::parse_jump_modifier("shift+ctrl").unwrap()), "ctrl+shift");
+        assert_eq!(jm_describe(crate::action::parse_jump_modifier("meta+alt").unwrap()), "alt");
+    }
+
+    #[test]
+    fn jump_modifier_rejects_letter_bearing_and_empty_specs() {
+        assert!(crate::action::parse_jump_modifier("alt+a").is_none());
+        assert!(crate::action::parse_jump_modifier("f5").is_none());
+        assert!(crate::action::parse_jump_modifier("f5+alt").is_none());
+        assert!(crate::action::parse_jump_modifier("").is_none());
+        assert!(crate::action::parse_jump_modifier("   ").is_none());
+        assert!(crate::action::parse_jump_modifier("garbage").is_none());
+    }
+
+    #[test]
+    fn jump_modifier_replaces_default() {
+        let cfg = apply_keys("[keys]\n\"jump-to-letter\" = [\"ctrl\"]\n");
+        assert_eq!(cfg.jump_modifier.unwrap().describe(), "ctrl");
+        assert!(cfg.warnings.is_empty(), "{:?}", cfg.warnings);
+    }
+
+    #[test]
+    fn jump_modifier_empty_list_disables_jump() {
+        let cfg = apply_keys("[keys]\n\"jump-to-letter\" = []\n");
+        assert!(cfg.jump_modifier.is_none());
+    }
+
+    #[test]
+    fn jump_modifier_unknown_spec_warns_and_keeps_default() {
+        let cfg = apply_keys("[keys]\n\"jump-to-letter\" = [\"f5\"]\n");
+        assert_eq!(cfg.jump_modifier.unwrap().describe(), "alt");
+        assert!(cfg.warnings.iter().any(|w| w.contains("unknown jump modifier")), "{:?}", cfg.warnings);
+    }
+
+    #[test]
+    fn jump_modifier_multiple_specs_warns_and_uses_first() {
+        let cfg = apply_keys("[keys]\n\"jump-to-letter\" = [\"ctrl\", \"alt\"]\n");
+        assert_eq!(cfg.jump_modifier.unwrap().describe(), "ctrl");
+        assert!(cfg.warnings.iter().any(|w| w.contains("only the first spec")), "{:?}", cfg.warnings);
+    }
+
+    #[test]
+    fn jump_modifier_resolves_alias_name() {
+        let cfg = apply_keys("[keys]\n\"jump\" = [\"shift\"]\n");
+        assert_eq!(cfg.jump_modifier.unwrap().describe(), "shift");
     }
 }

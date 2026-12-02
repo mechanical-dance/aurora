@@ -173,7 +173,14 @@ pub fn help_sections(app: &App) -> Vec<HelpSection> {
         if !groups.iter().any(|(name, _)| *name == g) {
             groups.push((g, Vec::new()));
         }
-        let keys: String = crate::action::key_labels(&app.keymap, *a).join(" ");
+        let keys: String = if *a == crate::action::Action::JumpToLetter {
+            match app.jump_modifier {
+                Some(jm) => format!("{}+letter", jm.describe()),
+                None => String::new(),
+            }
+        } else {
+            crate::action::key_labels(&app.keymap, *a).join(" ")
+        };
         // Palette-only actions have no key binding: show them as `: <name>`
         // so the help doesn't render a keyless row. `:` itself is listed
         // first as the command palette.
@@ -420,7 +427,14 @@ pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
             )));
         }
         for (i, (a, _)) in rows.iter().enumerate() {
-            let keys: String = crate::action::key_labels(&app.keymap, *a).join(" ");
+            let keys: String = if *a == crate::action::Action::JumpToLetter {
+                match app.jump_modifier {
+                    Some(jm) => format!("{}+letter", jm.describe()),
+                    None => "disabled".to_string(),
+                }
+            } else {
+                crate::action::key_labels(&app.keymap, *a).join(" ")
+            };
             let selected_row = i == selected;
             let fg = if selected_row { crate::theme::color(app.theme.overlay_selected) } else { crate::theme::color(app.theme.overlay_unselected) };
             lines.push(Line::from(vec![

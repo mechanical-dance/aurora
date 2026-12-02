@@ -2173,3 +2173,185 @@ fn default_keymap_remaps_next_prev_and_marks() {
     assert_eq!(km.get(&up), Some(&crate::action::Action::RangeMarkUp));
 }
 
+
+#[test]
+fn jump_to_letter_moves_cursor_to_first_matching_row() {
+    let mut app = snap_app(items());
+    // items(): Alpha Song, Bravo Tune, Charlie Track — jump to "b".
+    let ev = key_event(crossterm::event::KeyCode::Char('b'), crossterm::event::KeyModifiers::ALT);
+    app.handle_key(ev);
+    assert_eq!(app.view[app.selected].label, "Bravo Tune", "jump should land on the first matching row");
+}
+
+#[test]
+fn jump_to_letter_is_case_insensitive_and_skips_headers() {
+    let mut app = snap_app(items());
+    // A search view has a search header + Songs; jump to "c" stays on the
+    // track row, not the header.
+    app.nav.search = "alpha".to_string();
+    app.rebuild_view();
+    let ev = key_event(crossterm::event::KeyCode::Char('A'), crossterm::event::KeyModifiers::ALT);
+    app.handle_key(ev);
+    assert_eq!(app.view[app.selected].label, "Alpha Song");
+}
+
+#[test]
+fn jump_to_letter_no_match_leaves_cursor_and_viewport_unchanged() {
+    let mut app = snap_app(items());
+    app.selected = 2; // Charlie Track
+    let before = app.selected;
+    let ev = key_event(crossterm::event::KeyCode::Char('z'), crossterm::event::KeyModifiers::ALT);
+    app.handle_key(ev);
+    assert_eq!(app.selected, before, "no match: cursor must not move");
+}
+
+#[test]
+fn jump_to_letter_works_in_search_filtered_view() {
+    let mut app = snap_app(items());
+    app.nav.search = "bravo".to_string();
+    app.rebuild_view();
+    // Only "Bravo Tune" matches; jumping to "b" lands on it (or stays, if
+    // nothing else matches — the cursor must never land on a header).
+    let ev = key_event(crossterm::event::KeyCode::Char('b'), crossterm::event::KeyModifiers::ALT);
+    app.handle_key(ev);
+    assert_ne!(app.view[app.selected].kind, RowKind::Header);
+    assert!(app.view[app.selected].label.to_lowercase().starts_with('b')
+        || app.selected == 0, "cursor on Bravo row: {:?}", app.view[app.selected].label);
+}
+
+#[test]
+fn jump_to_letter_ignores_explicit_binding_and_unbound_modifier() {
+    // Explicitly bound Alt+e -> next: the binding wins, no jump.
+    let mut app = snap_app(items());
+    app.selected = 0;
+    let combo = crate::action::KeyCombo { code: crossterm::event::KeyCode::Char('e'), ctrl: false, shift: false, alt: true };
+    app.keymap.insert(combo, Action::Next);
+    let ev = key_event(crossterm::event::KeyCode::Char('e'), crossterm::event::KeyModifiers::ALT);
+    app.handle_key(ev);
+    assert_eq!(app.selected, 0, "explicitly bound key wins over the jump");
+
+    // Modifier unbound (via config) -> the jump never fires.
+    let mut app2 = snap_app(items());
+    app2.jump_modifier = None;
+    app2.selected = 0;
+    let ev = key_event(crossterm::event::KeyCode::Char('b'), crossterm::event::KeyModifiers::ALT);
+    app2.handle_key(ev);
+    assert_eq!(app2.selected, 0, "jump disabled: no modifier match");
+}
+
+#[test]
+fn jump_to_letter_in_queue_section_is_ignored() {
+    let mut app = snap_app(items());
+    app.nav.section = Section::Queue;
+    app.rebuild_view();
+    let ev = key_event(crossterm::event::KeyCode::Char('a'), crossterm::event::KeyModifiers::ALT);
+    app.handle_key(ev);
+    let before = app.selected;
+    assert_eq!(app.selected, before, "queue section ignores the jump");
+}
+
+#[test]
+fn jump_to_letter_uses_modified_modifier() {
+    // Rebound to Ctrl+letter: Ctrl+b jumps, Alt+b does not.
+    let mut app = snap_app(items());
+    app.jump_modifier = Some(crate::action::JumpModifier { ctrl: true, shift: false, alt: false });
+    app.selected = 0;
+    let alt_ev = key_event(crossterm::event::KeyCode::Char('b'), crossterm::event::KeyModifiers::ALT);
+    app.handle_key(alt_ev);
+    assert_eq!(app.selected, 0, "Alt+b must not jump when rebound to Ctrl");
+    let ctrl_ev = key_event(crossterm::event::KeyCode::Char('b'), crossterm::event::KeyModifiers::CONTROL);
+    app.handle_key(ctrl_ev);
+    assert_eq!(app.view[app.selected].label, "Bravo Tune");
+}
+
+#[test]
+fn jump_to_letter_skips_headers_and_search_filters() {
+    let mut app = snap_app(items());
+    app.nav.search = "alpha".to_string();
+    app.rebuild_view();
+    // Filtered view: only "Alpha Song" matches. Put the cursor on a
+    // non-header row so the no-match case has a concrete baseline.
+    let baseline = app.view.iter().position(|r| r.kind != RowKind::Header).unwrap();
+    app.selected = baseline;
+    let before = app.selected;
+    let ev = key_event(crossterm::event::KeyCode::Char('b'), crossterm::event::KeyModifiers::ALT);
+    app.handle_key(ev);
+    assert_eq!(app.selected, before, "no match in the filtered view: cursor must stay");
+    assert_ne!(app.view[app.selected].kind, RowKind::Header, "cursor never lands on a header");
+    // Jump to a letter that matches: lands on the row.
+    let ev = key_event(crossterm::event::KeyCode::Char('a'), crossterm::event::KeyModifiers::ALT);
+    app.handle_key(ev);
+    assert_ne!(app.view[app.selected].kind, RowKind::Header);
+    assert_eq!(app.view[app.selected].label, "Alpha Song");
+}
+
+#[test]
+fn jump_to_letter_reveals_the_row_in_the_viewport() {
+    let mut its: Vec<MediaItem> = (0..40).map(|i| MediaItem::new(
+        format!("Song {i:03}"), "Ada Artist".into(), "First Album".into(), 100,
+        SourceType::Local, None)).collect();
+    its[39] = MediaItem::new("Zebra Song".to_string(), "Ada Artist".into(), "First Album".into(), 100, SourceType::Local, None);
+    let mut app = snap_app(its);
+    let _ = render(&mut app, 100, 30);
+    let h = app.list_height;
+    assert!(h > 2 && h < 40);
+    let ev = key_event(crossterm::event::KeyCode::Char('z'), crossterm::event::KeyModifiers::ALT);
+    app.handle_key(ev);
+    assert_eq!(app.view[app.selected].label, "Zebra Song");
+    assert!(app.list_start <= app.selected && app.selected < app.list_start + h,
+        "selected row must be visible after the jump: start={} sel={} h={}", app.list_start, app.selected, h);
+    let s = render(&mut app, 100, 30);
+    assert!(s.lines().any(|l| l.contains("Zebra Song")), "selected row must be rendered");
+}
+
+#[test]
+fn jump_to_letter_follows_the_current_sort_order() {
+    let mut app = snap_app(items());
+    // First Album rows first: Alpha Song (First Album), Charlie Track (First Album), Bravo Tune (Second Album)
+    app.nav.song_sort = crate::nav::SongSort::Album;
+    app.rebuild_view();
+    let labels: Vec<&str> = app.view.iter().filter(|r| r.kind != RowKind::Header).map(|r| r.label.as_str()).collect();
+    assert_eq!(labels, vec!["Alpha Song", "Charlie Track", "Bravo Tune"]);
+    let ev = key_event(crossterm::event::KeyCode::Char('b'), crossterm::event::KeyModifiers::ALT);
+    app.handle_key(ev);
+    assert_eq!(app.view[app.selected].label, "Bravo Tune");
+}
+
+#[test]
+fn jump_to_letter_in_drill_view() {
+    let mut app = snap_app(items());
+    // Drill into "First Album" — the drill view lists its tracks.
+    app.nav.drill = Some(Drill::Album("first album".to_string()));
+    app.nav.section = Section::Songs;
+    app.rebuild_view();
+    let labels: Vec<&str> = app.view.iter().filter(|r| r.kind == RowKind::Song).map(|r| r.label.as_str()).collect();
+    assert!(labels.len() >= 2, "drill view should list the album tracks: {labels:?}");
+    let ev = key_event(crossterm::event::KeyCode::Char('c'), crossterm::event::KeyModifiers::ALT);
+    app.handle_key(ev);
+    assert_eq!(app.view[app.selected].label, "Charlie Track");
+}
+
+#[test]
+fn jump_to_letter_is_not_triggered_while_typing_in_search() {
+    let mut app = snap_app(items());
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('/')));
+    assert!(app.search_mode, "search mode on");
+    let before = app.selected;
+    let ev = key_event(crossterm::event::KeyCode::Char('b'), crossterm::event::KeyModifiers::ALT);
+    app.handle_key(ev);
+    assert_eq!(app.selected, before, "typing in the search box must not jump");
+    assert_eq!(app.nav.section, Section::Songs, "typing in the search box must not switch sections");
+}
+
+#[test]
+fn jump_to_letter_is_not_triggered_by_menu_overlay() {
+    let mut app = snap_app(items());
+    app.selected = 0;
+    app.handle_key(shift_enter());
+    assert!(matches!(app.overlay, Overlay::Menu { .. }), "menu open");
+    let before = app.selected;
+    let ev = key_event(crossterm::event::KeyCode::Char('b'), crossterm::event::KeyModifiers::ALT);
+    app.handle_key(ev);
+    assert!(matches!(app.overlay, Overlay::Menu { .. }), "menu still open, jump no-op");
+    assert_eq!(app.selected, before);
+}

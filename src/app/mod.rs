@@ -310,6 +310,9 @@ pub struct App {
     /// Original theme + name while the palette is live-previewing a theme.
     pub palette_preview_orig: Option<(crate::theme::Theme, String)>,
     pub keymap: Keymap,
+    /// Configured jump-to-letter modifier (`None` disables the jump).
+    /// `Some(JumpModifier::default())` is the default Alt/Option binding.
+    pub jump_modifier: Option<crate::action::JumpModifier>,
     /// Marked track ids (in mark order). Empty = nothing marked.
     pub marks: Vec<String>,
     /// Track ids yanked by the copy action (non-cutting).
@@ -481,6 +484,7 @@ impl App {
             theme_name: "default".to_string(),
             palette_preview_orig: None,
             keymap: default_keymap(),
+            jump_modifier: Some(crate::action::JumpModifier::default()),
             marks: Vec::new(),
             copied: Vec::new(),
             gesture: None,

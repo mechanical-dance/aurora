@@ -71,6 +71,23 @@ All bindings are configurable in `~/.config/aurora/config.toml` under
 `[keys]` (see below). `aurora --print-config` prints the effective config
 (defaults merged with yours).
 
+### Jump to letter
+
+Press the **jump modifier + a letter** to jump to the first row in the
+current list starting with that letter (case-insensitive, headers skipped,
+Cursor and viewport move together; no match leaves the cursor alone).
+Applies to song titles in Songs / track drill-ins, album names in Albums,
+artist names in Artists and playlist names in Playlists — not the queue.
+By default the modifier is Alt/Option (terminals deliver Option as
+`KeyModifiers::ALT`); change it under `[keys]`:
+
+```toml
+[keys]
+"jump-to-letter" = ["ctrl"]   # rebind the jump modifier ("meta"/"option" aliases work)
+```
+
+An empty list unbinds the jump (`"jump-to-letter" = []`).
+
 ## Config
 
 `~/.config/aurora/config.toml` (all optional):

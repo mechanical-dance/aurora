@@ -59,6 +59,9 @@ pub enum Action {
     AddToPlaylist,
     /// Open the destination picker for the copied batch.
     PasteCopy,
+    /// Jump to the first row in the current list starting with the letter.
+    /// Triggered by the configured jump modifier + letter (Alt/Option+letter by default).
+    JumpToLetter,
 }
 
 /// All actions, in definition order.
@@ -113,6 +116,7 @@ pub const ALL: &[Action] = &[
     Action::ClearMarks,
     Action::AddToPlaylist,
     Action::PasteCopy,
+    Action::JumpToLetter,
 ];
 
 impl Action {
@@ -169,6 +173,7 @@ impl Action {
             Action::ClearMarks => "clear-marks",
             Action::AddToPlaylist => "add-to-playlist",
             Action::PasteCopy => "paste-copied",
+            Action::JumpToLetter => "jump-to-letter",
         }
     }
 
@@ -224,6 +229,7 @@ impl Action {
             Action::ClearMarks => "clear all marks",
             Action::AddToPlaylist => "add marked tracks (or cursor track) to a playlist",
             Action::PasteCopy => "add the copied batch to a playlist",
+            Action::JumpToLetter => "jump to the first row starting with the letter (modifier+letter)",
         }
     }
 
@@ -233,7 +239,7 @@ impl Action {
             Action::VolumeUp | Action::VolumeDown | Action::ToggleMute | Action::AddToQueue | Action::PlayNext | Action::QueueRemove | Action::QueueMoveUp | Action::QueueMoveDown | Action::SaveQueue | Action::ClearQueue => "playback",
             Action::MoveUp | Action::MoveDown | Action::PageUp | Action::PageDown | Action::Top | Action::Bottom | Action::Left | Action::Right => "navigation",
             Action::Play | Action::TogglePause | Action::Next | Action::Prev | Action::SeekBack | Action::SeekForward | Action::ToggleShuffle | Action::CycleRepeat | Action::ToggleVisualizer | Action::ToggleLyrics => "playback",
-            Action::CycleSort | Action::Search | Action::Index | Action::ForceIndex | Action::Refresh | Action::ContextMenu | Action::Mark | Action::RangeMarkUp | Action::RangeMarkDown | Action::CopyTracks | Action::ClearMarks | Action::AddToPlaylist | Action::PasteCopy => "library",
+            Action::CycleSort | Action::Search | Action::Index | Action::ForceIndex | Action::Refresh | Action::ContextMenu | Action::Mark | Action::RangeMarkUp | Action::RangeMarkDown | Action::CopyTracks | Action::ClearMarks | Action::AddToPlaylist | Action::PasteCopy | Action::JumpToLetter => "library",
             Action::ToggleSidebar | Action::ToggleLibrary | Action::ToggleNowPlaying => "view",
         }
     }
@@ -258,6 +264,81 @@ pub fn combo_from_event(code: crossterm::event::KeyCode, modifiers: crossterm::e
         shift: modifiers.contains(crossterm::event::KeyModifiers::SHIFT),
         alt: modifiers.contains(crossterm::event::KeyModifiers::ALT),
     }
+}
+
+/// Effective modifier (and any extras) for the jump-to-letter feature.
+/// `alt` maps to the macOS Option key (terminals deliver Option as
+/// `KeyModifiers::ALT`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JumpModifier {
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+}
+
+impl Default for JumpModifier {
+    fn default() -> Self { Self { ctrl: false, shift: false, alt: true } }
+}
+
+impl JumpModifier {
+    /// Exact match against an event's modifier set (any other keys pressed
+    /// with the letter are not part of this spec).
+    pub fn matches(&self, m: crossterm::event::KeyModifiers) -> bool {
+        self.ctrl == m.contains(crossterm::event::KeyModifiers::CONTROL)
+            && self.shift == m.contains(crossterm::event::KeyModifiers::SHIFT)
+            && self.alt == m.contains(crossterm::event::KeyModifiers::ALT)
+    }
+
+    /// "alt", "ctrl+alt", "meta", "option", "shift+ctrl", ...
+    pub fn describe(&self) -> String {
+        let mut parts = Vec::new();
+        if self.ctrl { parts.push("ctrl"); }
+        if self.shift { parts.push("shift"); }
+        if self.alt { parts.push("alt"); }
+        if parts.is_empty() { "none".to_string() } else { parts.join("+") }
+    }
+}
+
+/// Parse a modifier-only jump spec (`"alt"`, `"ctrl+shift"`, `"meta"`, ...).
+/// `meta`/`option` are accepted aliases of `alt`. Returns `None` when the
+/// spec has content beyond modifiers or names no modifier at all.
+pub fn parse_jump_modifier(spec: &str) -> Option<JumpModifier> {
+    let mut text = spec.trim().to_lowercase();
+    if text.is_empty() { return None; }
+    let mut ctrl = false;
+    let mut alt = false;
+    let mut shift = false;
+    loop {
+        let before = text.clone();
+        for (prefix, flip) in [
+            ("ctrl+", "ctrl"),
+            ("alt+", "alt"),
+            ("meta+", "alt"),
+            ("option+", "alt"),
+            ("shift+", "shift"),
+        ] {
+            if text.starts_with(prefix) {
+                text = text[prefix.len()..].trim().to_string();
+                match flip {
+                    "ctrl" => ctrl = true,
+                    "shift" => shift = true,
+                    _ => alt = true,
+                }
+                break;
+            }
+        }
+        if text == before {
+            match text.as_str() {
+                "ctrl" => ctrl = true,
+                "alt" | "meta" | "option" => alt = true,
+                "shift" => shift = true,
+                _ => return None,
+            }
+            break;
+        }
+    }
+    if !ctrl && !alt && !shift { return None; }
+    Some(JumpModifier { ctrl, alt, shift })
 }
 
 /// Parse a key spec like `"j"`, `"ctrl+l"`, `"shift+up"`, `"alt+enter"`,
@@ -403,6 +484,7 @@ pub fn action_by_name(name: &str) -> Option<Action> {
         "context" => Some(Action::ContextMenu),
         "playnext" => Some(Action::PlayNext),
         "queue" => Some(Action::AddToQueue),
+        "jump" => Some(Action::JumpToLetter),
         _ => None,
     }
 }

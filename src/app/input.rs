@@ -347,7 +347,34 @@ impl App {
                 self.armed_delete = None;
             }
             self.dispatch(*a);
+        } else if let Some(jm) = self.jump_modifier {
+            // Jump-to-letter: modifier + ascii letter. The cursor and the
+            // viewport move only when a match exists; headers are skipped;
+            // an explicitly bound key (handled above) never triggers the jump.
+            if jm.matches(key.modifiers) {
+                if let crossterm::event::KeyCode::Char(c) = combo.code {
+                    if c.is_ascii_alphabetic() {
+                        self.jump_to_letter(c);
+                    }
+                }
+            }
         }
+    }
+
+    /// Jump to the first row in the current list whose label starts with
+    /// `letter` (case-insensitive), skipping headers. No match or queue
+    /// section: cursor and viewport stay put.
+    pub fn jump_to_letter(&mut self, letter: char) {
+        if self.nav.section == Section::Queue { return; }
+        let target = letter.to_ascii_lowercase();
+        let pos = self.view.iter().position(|row| {
+            row.kind != RowKind::Header
+                && row.label.trim_start().chars().next().map(|c| c.to_ascii_lowercase() == target).unwrap_or(false)
+        });
+        let Some(pos) = pos else { return };
+        self.selected = pos;
+        self.ensure_selection_visible();
+        self.needs_draw = true;
     }
 
     /// One arm per `Action`, called by `handle_key`.
@@ -522,6 +549,16 @@ impl App {
                 }
                 let batch = self.copied.clone();
                 self.open_batch_picker(Some(batch));
+            }
+            Action::JumpToLetter => {
+                // The letter is a separate key press (modifier+letter); the
+                // palette has no letter to pass. Show the effective modifier.
+                if let Some(jm) = self.jump_modifier {
+                    self.status = format!("press {}+letter to jump", jm.describe());
+                } else {
+                    self.status = "jump is disabled".to_string();
+                }
+                self.needs_draw = true;
             }
         }
     }

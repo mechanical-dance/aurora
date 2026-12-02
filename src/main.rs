@@ -121,6 +121,12 @@ fn config_print_lines(cfg: &Config) -> Vec<String> {
         format!("art_protocol = \"{}\"", cfg.art_protocol),
         format!("visualizer = \"{}\"", cfg.visualizer),
         String::new(),
+        "[jump]".to_string(),
+        format!("modifier = {}", match cfg.jump_modifier {
+            Some(jm) => format!("\"{}\"", jm.describe()),
+            None => "\"none\"".to_string(),
+        }),
+        String::new(),
         "[keys]".to_string(),
     ];
     // Every action, bound or not, so an unbound action shows as `"name" = []`.
@@ -296,6 +302,7 @@ fn run_shot(cfg: &Config) -> Result<()> {
     app.picker = ratatui_image::picker::Picker::from_fontsize((8, 16));
     app.telemetry_path = cfg.telemetry_path.clone();
     app.keymap = cfg.keymap.clone();
+    app.jump_modifier = cfg.jump_modifier;
     let (theme, theme_name) = crate::config::resolve_theme(cfg, stored_theme.as_deref());
     app.theme = theme;
     app.theme_name = theme_name;
@@ -637,6 +644,7 @@ fn main() -> Result<()> {
     app.log_path = cfg.log_path.clone();
     app.telemetry_path = cfg.telemetry_path.clone();
     app.keymap = cfg.keymap.clone();
+    app.jump_modifier = cfg.jump_modifier;
     let (theme, theme_name) = crate::config::resolve_theme(&cfg, stored_theme.as_deref());
     app.theme = theme;
     app.theme_name = theme_name;
