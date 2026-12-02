@@ -1,5 +1,6 @@
 //! Drawing: top bar, sidebar, list, right column, gauge, hints.
 use super::*;
+use unicode_segmentation::UnicodeSegmentation;
 
 impl App {
     /// btop-style pane title: a superscript digit (¹ ² ³) in the key style for the
@@ -880,23 +881,31 @@ impl App {
         match lyrics {
             Lyrics::Words(lines) => {
                 let Some(wl) = lines.get(idx) else { return Line::from(Span::styled(String::new(), Style::default())) };
-                if wl.words.len() == 1 {
-                    // Line-timed TTML: one word per line. Sweep the fill
-                    // across the line from begin (bright, upcoming) to end
-                    // (dim, sung) — same direction as word_level.
+                if wl.line_only {
+                    // Line-only timing: sweep the fill across the line by
+                    // grapheme (no splitting combining kana, no added spaces).
+                    // The sweep finishes at 85% of the interval and holds
+                    // complete for the remaining 15%, then the line stays
+                    // current until the next original start. With no valid
+                    // endpoint, keep the unpadded begin→end sweep.
                     let w = &wl.words[0];
-                    let span = (w.end - w.begin).max(f64::EPSILON);
-                    let f = ((pos - w.begin) / span).clamp(0.0, 1.0);
-                    let chars: Vec<char> = w.text.chars().collect();
-                    let n = chars.len();
-                    let sung = (f * n as f64).round() as usize;
+                    let graphemes: Vec<&str> = w.text.as_str().graphemes(true).collect();
+                    let n = graphemes.len();
+                    let sung = match crate::lyrics::line_only_sung(lines, idx, pos) {
+                        Some((sung, _)) => sung,
+                        None => {
+                            let span = (w.end - w.begin).max(f64::EPSILON);
+                            let f = ((pos - w.begin) / span).clamp(0.0, 1.0);
+                            (f * n as f64).round() as usize
+                        }
+                    };
                     let mut spans = Vec::new();
                     if sung > 0 {
-                        let text: String = chars[..sung].iter().collect();
+                        let text: String = graphemes[..sung].join("");
                         spans.push(Span::styled(text, Style::default().fg(crate::theme::color(self.theme.dim))));
                     }
                     if sung < n {
-                        let text: String = chars[sung..].iter().collect();
+                        let text: String = graphemes[sung..].join("");
                         spans.push(Span::styled(text, Style::default().fg(crate::theme::color(self.theme.bright))));
                     }
                     return Line::from(spans);

@@ -1543,19 +1543,23 @@ fn line_timed_ttml_sweeps() {
     app.clock.set_running(false);
     let line = crate::lyrics::Lyrics::Words(vec![crate::lyrics::WordLine {
         begin: 0.0,
+        line_only: true,
         words: vec![crate::lyrics::Word { begin: 0.0, end: 1.0, text: "first line".to_string() }],
     }]);
     app.lyrics = Some(line.clone());
     app.lyrics_cache.insert(its[0].id.clone(), Some(line.clone()));
     app.lyrics_mode = crate::app::LyricsMode::Full;
 
-    // Sweep behaviour: sung half dim, unsung half bright; all bright at
-    // begin, all dim at end.
+    // Padded sweep behaviour: the sweep finishes at 85% of the interval
+    // (pos 0.5 of 0..1 finished at 0.85) so sung chars stay dim, unsung bright;
+    // all bright at begin, all dim at end.
     let mid = app.lyric_spans(&line, 0, 0.5);
     let colors: Vec<Option<ratatui::style::Color>> = mid.spans.iter().map(|s| s.style.fg).collect();
     assert_eq!(colors.len(), 2, "mid-line sweep should split the line into two spans: {colors:?}");
     assert_eq!(colors[0], Some(crate::theme::color(app.theme.dim)), "sung chars should be dim");
     assert_eq!(colors[1], Some(crate::theme::color(app.theme.bright)), "unsung chars should be bright");
+    let mid_text: String = mid.spans.iter().map(|s| s.content.as_ref()).collect();
+    assert_eq!(mid_text, "first line", "sweep must not drop or add chars: {mid_text:?}");
     let at_begin = app.lyric_spans(&line, 0, 0.0);
     assert!(at_begin.spans.iter().all(|s| s.style.fg == Some(crate::theme::color(app.theme.bright))),
         "at begin the line is all bright");
@@ -1571,6 +1575,40 @@ fn line_timed_ttml_sweeps() {
     let spaced = app.letter_spaced_line(app.lyric_spans(&line, 0, 0.5));
     let text: String = spaced.spans.iter().map(|s| s.content.as_ref()).collect();
     assert_eq!(text, "f i r s t   l i n e");
+}
+
+/// Line-only sweep: the padded 85%-finish + hold shape and no-endpoint
+/// fallback at the render layer.
+#[test]
+fn line_timed_sweep_padded_and_holds() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    let line = crate::lyrics::Lyrics::Words(vec![crate::lyrics::WordLine {
+        begin: 0.0,
+        line_only: true,
+        words: vec![crate::lyrics::Word { begin: 0.0, end: 1.0, text: "first line".to_string() }],
+    }]);
+    app.lyrics = Some(line.clone());
+
+    // Hold: at 0.85 the sweep is complete and stays complete through the interval.
+    for pos in [0.85, 0.95, 1.0] {
+        let l = app.lyric_spans(&line, 0, pos);
+        assert!(l.spans.iter().all(|s| s.style.fg == Some(crate::theme::color(app.theme.dim))),
+            "in the hold the line stays fully sung (dim) at pos {pos}: {:?}", l);
+    }
+
+    // Final line with no end: no invented endpoint — never panics, sweeps by begin→end.
+    let line = crate::lyrics::Lyrics::Words(vec![crate::lyrics::WordLine {
+        begin: 5.0,
+        line_only: true,
+        words: vec![crate::lyrics::Word { begin: 5.0, end: 5.0, text: "last line".to_string() }],
+    }]);
+    let l = app.lyric_spans(&line, 0, 5.0);
+    assert!(l.spans.iter().all(|s| s.style.fg == Some(crate::theme::color(app.theme.bright))),
+        "at begin the (unpadded fallback) line is all bright: {:?}", l);
+    let l = app.lyric_spans(&line, 0, 6.0);
+    assert!(l.spans.iter().all(|s| s.style.fg == Some(crate::theme::color(app.theme.dim))),
+        "past begin with no endpoint the fallback sweep completes: {:?}", l);
 }
 
 #[test]

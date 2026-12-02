@@ -7,6 +7,7 @@
 //! line timing is displayed now — word timing lands later.
 
 use crate::models::{MediaItem, SourceType};
+use unicode_segmentation::UnicodeSegmentation;
 use crate::catalog;
 use std::path::PathBuf;
 
@@ -17,7 +18,15 @@ pub struct Word { pub begin: f64, pub end: f64, pub text: String }
 
 /// One line with per-word timing (syllable lyrics).
 #[derive(Clone, Debug, PartialEq)]
-pub struct WordLine { pub begin: f64, pub words: Vec<Word> }
+pub struct WordLine {
+    pub begin: f64,
+    pub words: Vec<Word>,
+    /// True when the line was only line-timed (no timed spans in the `<p>`;
+    /// synthesized into a single word from its line timing). False for
+    /// genuine word/syllable cues — including a real cue that is the only
+    /// one on its line.
+    pub line_only: bool,
+}
 
 impl WordLine {
     pub fn text(&self) -> String {
@@ -55,6 +64,38 @@ pub fn current_line(lines: &[(f64, String)], pos: f64) -> Option<usize> {
 /// Word brightness: 1.0 before `begin` (bright), ramps down to 0.0 at `end`, 0.0 after.
 pub fn word_level(pos: f64, begin: f64, end: f64) -> f32 {
     if pos <= begin { 1.0 } else if pos >= end { 0.0 } else { 1.0 - ((pos - begin) / (end - begin)) as f32 }
+}
+
+/// The sweep interval for a line-only line: `(begin, end)`, where `end` is
+/// the explicit line end when present and valid (`end > begin`), else the
+/// next strictly later line start. `None` when neither is available — the
+/// caller must keep the unpadded begin→end sweep and must not invent an
+/// endpoint.
+pub fn line_only_interval(lines: &[WordLine], idx: usize) -> Option<(f64, f64)> {
+    let wl = lines.get(idx)?;
+    if !wl.line_only {
+        return None;
+    }
+    let begin = wl.begin;
+    let explicit = wl.words.first().map(|w| w.end).filter(|&e| e > begin);
+    let next = lines.get(idx + 1).map(|l| l.begin).filter(|&t| t > begin);
+    let end = explicit.or(next)?;
+    Some((begin, end))
+}
+
+/// Sung grapheme count for the padded line-only sweep: the sweep finishes at
+/// 85% of the interval and holds complete for the remaining 15% (the line
+/// stays current until the next original start). Returns `(sung, total)`.
+/// `None` when no valid interval exists — the caller falls back to the
+/// unpadded begin→end sweep.
+pub fn line_only_sung(lines: &[WordLine], idx: usize, pos: f64) -> Option<(usize, usize)> {
+    let (begin, end) = line_only_interval(lines, idx)?;
+    let hold = (end - begin) * 0.85;
+    let f = ((pos - begin) / hold).clamp(0.0, 1.0);
+    let text = lines.get(idx)?.words.first()?.text.as_str();
+    let total = text.graphemes(true).count();
+    let sung = (f * total as f64).round() as usize;
+    Some((sung, total))
 }
 
 /// Result of loading lyrics for an item: (item_id, lyrics, status_line).
@@ -341,7 +382,7 @@ pub fn parse_ttml(ttml: &str) -> Lyrics {
         let words = parse_words(body);
         if !words.is_empty() {
             let begin = words.first().map(|w| w.begin).unwrap_or(0.0);
-            word_lines.push(WordLine { begin, words });
+            word_lines.push(WordLine { begin, words, line_only: false });
         } else if let Some(t) = time {
             // Line-timed TTML: one word per line, same sweep.
             let end = extract_attr(head, "end").and_then(|v| parse_time_token(&v)).unwrap_or(t);
@@ -349,6 +390,7 @@ pub fn parse_ttml(ttml: &str) -> Lyrics {
                 word_lines.push(WordLine {
                     begin: t,
                     words: vec![Word { begin: t, end, text: line.clone() }],
+                    line_only: true,
                 });
             }
         }
@@ -604,6 +646,7 @@ mod tests {
     fn lyrics_timed_lines_words_passthrough() {
         let l = Lyrics::Words(vec![WordLine {
             begin: 1.5,
+            line_only: false,
             words: vec![Word { begin: 1.5, end: 2.0, text: "hello ".to_string() }],
         }]);
         assert_eq!(l.timed_lines(), vec![(1.5, "hello".to_string())]);
@@ -630,5 +673,124 @@ mod tests {
         let Lyrics::Plain(text) = lyrics else { panic!("expected Plain") };
         assert!(text.is_empty());
         assert!(!text.contains("<tt>"), "raw TTML leaked into the plain fallback: {text:?}");
+    }
+
+    // ---- line-only sweep (item 39) ----
+
+    fn line_only(begin: f64, end: f64, text: &str) -> WordLine {
+        WordLine {
+            begin,
+            line_only: true,
+            words: vec![Word { begin, end, text: text.to_string() }],
+        }
+    }
+
+    #[test]
+    fn line_only_interval_prefers_explicit_end() {
+        let lines = vec![line_only(0.0, 1.5, "a"), line_only(2.0, 3.0, "b")];
+        assert_eq!(line_only_interval(&lines, 0), Some((0.0, 1.5)));
+    }
+
+    #[test]
+    fn line_only_interval_ignores_invalid_explicit_end_and_uses_next_start() {
+        let lines = vec![line_only(0.0, 0.0, "a"), line_only(2.0, 3.0, "b")];
+        assert_eq!(line_only_interval(&lines, 0), Some((0.0, 2.0)));
+        // A later "end" equal to a next start is not strictly later.
+        let lines = vec![line_only(0.0, 0.0, "a"), line_only(0.5, 1.0, "b")];
+        assert_eq!(line_only_interval(&lines, 0), Some((0.0, 0.5)));
+    }
+
+    #[test]
+    fn line_only_interval_none_for_final_line_without_end() {
+        let lines = vec![line_only(0.0, 0.0, "a")];
+        assert_eq!(line_only_interval(&lines, 0), None);
+    }
+
+    #[test]
+    fn line_only_interval_none_for_genuine_words() {
+        let lines = vec![WordLine {
+            begin: 0.0,
+            line_only: false,
+            words: vec![Word { begin: 0.0, end: 1.0, text: "a".to_string() }],
+        }];
+        assert_eq!(line_only_interval(&lines, 0), None);
+    }
+
+    #[test]
+    fn line_only_sung_finishes_at_85_and_holds_for_15() {
+        // Explicit end, 1.0s interval: sweep completes at 0.85 and holds.
+        let lines = vec![line_only(0.0, 1.0, "hello")];
+        let (mid, _) = line_only_sung(&lines, 0, 0.3).unwrap();
+        assert_eq!(mid, 2, "mid-sweep: f=0.3/0.85≈0.353, sung≈1.76→2");
+        assert_eq!(line_only_sung(&lines, 0, 0.85).unwrap(), (5, 5));
+        assert_eq!(line_only_sung(&lines, 0, 0.95).unwrap(), (5, 5), "hold must keep the sweep complete");
+        assert_eq!(line_only_sung(&lines, 0, 1.0).unwrap(), (5, 5));
+    }
+
+    #[test]
+    fn line_only_sung_fast_and_slow_lines_both_finish_at_85() {
+        let fast = vec![line_only(0.0, 0.4, "line")];
+        let (sung, _) = line_only_sung(&fast, 0, 0.34).unwrap();
+        assert_eq!(sung, 4, "fast line completes at 85% of its 0.4s interval");
+        let slow = vec![line_only(0.0, 4.0, "line")];
+        let (sung, _) = line_only_sung(&slow, 0, 3.4).unwrap();
+        assert_eq!(sung, 4, "slow line completes at 85% of its 4.0s interval");
+    }
+
+    #[test]
+    fn line_only_sung_final_line_without_end_has_no_endpoint() {
+        let lines = vec![line_only(0.0, 0.0, "line")];
+        assert_eq!(line_only_sung(&lines, 0, 0.5), None);
+    }
+
+    #[test]
+    fn line_only_sung_seek_into_and_out_of_hold() {
+        let lines = vec![line_only(0.0, 2.0, "line")]; // hold at 1.7
+        let before = line_only_sung(&lines, 0, 0.0).unwrap().0;
+        let mid = line_only_sung(&lines, 0, 0.85).unwrap().0;
+        let in_hold = line_only_sung(&lines, 0, 1.75).unwrap().0;
+        let back = line_only_sung(&lines, 0, 0.5).unwrap().0; // seek back
+        assert_eq!(before, 0);
+        assert_eq!(mid, 2, "half-through the hold: f=0.5, sung≈2");
+        assert_eq!(in_hold, 4, "in hold, stays complete");
+        assert_eq!(back, 1, "seeking back recomputes the sweep");
+    }
+
+    #[test]
+    fn line_only_sung_sweeps_graphemes_not_chars() {
+        // "café" decomposed: e + combining acute is one grapheme
+        let text = "cafe\u{0301}";
+        let lines = vec![line_only(0.0, 1.0, text)];
+        let (_, total) = line_only_sung(&lines, 0, 0.5).unwrap();
+        assert_eq!(total, 4, "graphemes: c a f é = 4 clusters");
+        // か + combining dakuten is one cluster even though it is two codepoints
+        let text = "か\u{3099}";
+        let lines = vec![line_only(0.0, 1.0, text)];
+        let (sung, total) = line_only_sung(&lines, 0, 0.9).unwrap();
+        assert_eq!(total, 1);
+        assert_eq!(sung, 1);
+    }
+
+    #[test]
+    fn line_only_sung_inferred_end_from_next_start() {
+        let lines = vec![line_only(0.0, 0.0, "line"), line_only(2.0, 3.0, "next")];
+        // Interval is 0.0..2.0 (next start); hold finishes at 1.7
+        assert_eq!(line_only_sung(&lines, 0, 1.7).unwrap(), (4, 4));
+    }
+
+    #[test]
+    fn parse_ttml_single_span_cue_is_not_line_only() {
+        let ttml = r#"<tt><p begin="1.0" end="2.0"><span begin="1.0" end="2.0">hello</span></p></tt>"#;
+        let Lyrics::Words(lines) = parse_ttml(ttml) else { panic!("expected Words") };
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].words.len(), 1);
+        assert!(!lines[0].line_only, "a real cue that is the only one on its line is a genuine word cue");
+    }
+
+    #[test]
+    fn parse_ttml_line_only_is_marked() {
+        let ttml = r#"<tt><p begin="1.0" end="2.0">hello</p></tt>"#;
+        let Lyrics::Words(lines) = parse_ttml(ttml) else { panic!("expected Words") };
+        assert!(lines[0].line_only);
     }
 }
