@@ -277,6 +277,28 @@ fn lyrics_unavailable_late_reply_for_previous_track_does_not_pop_up() {
 }
 
 #[test]
+fn y_with_fetch_in_flight_opens_lyrics_when_they_arrive() {
+    // y with the fetch in flight, then lyrics land for the current track:
+    // the mode must advance, and no "lyrics unavailable" notice may show.
+    let item = MediaItem::new(
+        "Song 1".to_string(), "Artist".to_string(), "Album".to_string(), 180, SourceType::Local, None);
+    let id = item.id.clone();
+    let (mut app, _evt) = snap_app_live(vec![item.clone()]);
+    app.current = Some(CurrentPlay { item: item.clone(), paused: false, resume_from: None });
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.lyrics_rx = Some(rx);
+    app.dispatch(Action::ToggleLyrics);
+    assert_eq!(app.lyrics_mode, crate::app::LyricsMode::Off, "fetch in flight: y must not cycle yet");
+    assert_eq!(app.lyrics_request_id.as_deref(), Some(id.as_str()), "the request is recorded");
+    let lyrics = crate::lyrics::Lyrics::Plain("a line".to_string());
+    let _ = tx.send((id.clone(), Some(lyrics), None));
+    app.poll_messages();
+    assert_ne!(app.lyrics_mode, crate::app::LyricsMode::Off, "reply with lyrics must open them");
+    assert!(app.fade_overlay.is_none(), "a hit must not show the unavailable notice: {:?}", app.fade_overlay.as_ref().map(|f| f.text.clone()));
+    assert!(app.lyrics_request_id.is_none(), "the explicit request is consumed");
+}
+
+#[test]
 fn fade_overlay_renders_over_the_list() {
     let mut app = snap_app(items());
     app.show_volume_overlay();
@@ -1014,6 +1036,12 @@ fn palette_theme_lists_at_least_five_names() {
     assert!(s.contains("nord"), "palette should list nord:\n{s}");
     assert!(s.contains("matcha-dark-sea"), "palette should list matcha-dark-sea:\n{s}");
     assert!(s.contains("default"), "palette should list the default theme:\n{s}");
+    // The btop rows are Aurora presets, not official upstream themes.
+    let lines: Vec<&str> = s.lines().collect();
+    for name in ["btop", "btop-highcontrast"] {
+        let row = lines.iter().find(|l| l.contains(name)).unwrap_or_else(|| panic!("palette should list the {name} theme:\n{s}"));
+        assert!(row.contains("Aurora"), "{name} row should carry the Aurora preset suffix:\n{s}");
+    }
 }
 
 // --- Y1b / Y2: lyrics modes ---
@@ -1294,6 +1322,33 @@ fn art_updates_on_track_change_without_resize() {
     app.flush_kitty(&mut out).unwrap();
     let s = String::from_utf8(out).unwrap();
     assert!(s.contains("a=p"), "B's cover must be placed without a resize: {:?}", &s[..s.len().min(200)]);
+}
+
+/// ensure_art must not restart an in-flight load: repeated calls with the
+/// same key must leave the surviving receiver alone, and the cover must
+/// still arrive after poll_messages.
+#[test]
+fn ensure_art_keeps_in_flight_load_without_replacing_it() {
+    use crate::app::ArtBackend;
+    let (its, cov_a, _cov_b) = art_items();
+    let (mut app, _evt_tx) = snap_app_live(its.clone());
+    app.art_backend = ArtBackend::KittyClassic;
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    let key = cov_a.to_string_lossy().into_owned();
+    // Stand in for the real spawn_load: a receiver the app owns, with the
+    // sender held by the test. If ensure_art replaces the receiver, the
+    // held sender becomes disconnected.
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.art_key = Some(key.clone());
+    app.art_rx = Some(rx);
+    app.ensure_art();
+    app.ensure_art();
+    app.ensure_art();
+    assert!(tx.send((key.clone(), Ok(image::DynamicImage::ImageRgba8(image::RgbaImage::new(8, 8))))).is_ok(),
+        "art_rx must not be replaced while a load is in flight");
+    app.poll_messages();
+    assert!(app.art_image.is_some(), "cover must arrive from the surviving in-flight load");
+    assert!(app.art_rx.is_none(), "result consumed by poll_messages");
 }
 
 /// A result whose tag no longer matches the current art key must never be

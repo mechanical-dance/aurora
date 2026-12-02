@@ -184,7 +184,7 @@ impl Action {
             Action::Help => "open help screen",
             Action::Palette => "open command palette",
             Action::SetAppleToken => "set apple lyrics token",
-            Action::Theme => "open the theme picker",
+            Action::Theme => "open the theme picker (btop* presets are Aurora btop-style themes)",
             Action::ToggleSidebar => "collapse / expand the sidebar",
             Action::ToggleLibrary => "collapse / expand the library",
             Action::ToggleNowPlaying => "collapse / expand now playing",

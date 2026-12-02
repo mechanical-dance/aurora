@@ -195,6 +195,8 @@ pub struct App {
     // a late result for a different track is ignored in poll_messages.
     pub art_rx: Option<Receiver<(String, anyhow::Result<image::DynamicImage>)>>,
     pub art_key: Option<String>,
+    /// Key of the last failed art decode: ensure_art must not retry it.
+    pub art_failed_key: Option<String>,
     pub art_cache_dir: std::path::PathBuf,
     pub picker: ratatui_image::picker::Picker,
     /// Kitty-classic state: the decoded image, its cache-file key, the
@@ -410,6 +412,7 @@ impl App {
             art: None,
             art_rx: None,
             art_key: None,
+            art_failed_key: None,
             art_cache_dir: std::path::PathBuf::new(),
             picker: ratatui_image::picker::Picker::from_fontsize((8, 16)),
             art_image: None,
@@ -617,6 +620,7 @@ impl App {
         self.pause_intent = None;
         self.clear_art_pipeline();
         self.art_key = None;
+        self.art_failed_key = None;
         self.lyrics = None;
         self.lyrics_rx = None;
         self.lyrics_request_id = None;

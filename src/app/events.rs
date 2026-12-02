@@ -303,6 +303,8 @@ impl App {
                         self.needs_draw = true;
                     }
                     Err(_) => {
+                        // A failed decode must not be retried every frame; remember the key.
+                        self.art_failed_key = Some(tagged_key.clone());
                         // A failed Apple fetch marks this track as art-less so ensure_art doesn't respawn osascript every frame.
                         if let Some(ref key) = self.art_key {
                             if let Some(album_key) = key.strip_prefix("apple-album-pending:") {
@@ -408,6 +410,12 @@ impl App {
                 // Consume the explicit request exactly once, whichever way
                 // the result lands.
                 if explicit { self.lyrics_request_id = None; }
+                // An explicit `y` for a track that turns out to have lyrics
+                // must open them — the press must not be lost.
+                if explicit && is_current && lyrics.is_some() && self.lyrics_mode == crate::app::LyricsMode::Off {
+                    self.lyrics_mode = self.lyrics_mode.next();
+                    self.needs_draw = true;
+                }
                 match status {
                     Some(line) => {
                         if line == "lyrics unavailable" {

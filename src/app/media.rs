@@ -19,6 +19,7 @@ impl App {
         let Some(current) = self.current.clone() else {
             self.clear_art_pipeline();
             self.art_key = None;
+            self.art_failed_key = None;
             return;
         };
         let item = current.item.clone();
@@ -52,8 +53,15 @@ impl App {
         }
         let key = art_path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "_none_".into());
         if self.art_key.as_deref() == Some(key.as_str()) && (self.art.is_some() || self.art_image.is_some()) { return; }
+        // An in-flight load for this key must not be replaced — the result
+        // will land through poll_messages.
+        if self.art_key.as_deref() == Some(key.as_str()) && self.art_rx.is_some() { return; }
+        // A failed decode for this key must not be retried every frame.
+        if self.art_failed_key.as_deref() == Some(key.as_str()) { return; }
         // A different track (or a missing cover) means the old cover is
-        // stale: drop it now so the visualizer fallback takes over.
+        // stale: drop it now so the visualizer fallback takes over, and any
+        // recorded failure for the previous key is stale too.
+        if self.art_key.as_deref() != Some(key.as_str()) { self.art_failed_key = None; }
         self.clear_art_pipeline();
         self.art_key = Some(key.clone());
         match art_path {

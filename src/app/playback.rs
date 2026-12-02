@@ -111,6 +111,7 @@ impl App {
                         self.current = None;
                         self.clear_art_pipeline();
                         self.art_key = None;
+                        self.art_failed_key = None;
                         self.status = "stopped".to_string();
                         continue;
                     }

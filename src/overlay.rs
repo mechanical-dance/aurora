@@ -358,10 +358,23 @@ pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
             let selected_row = i == selected;
             let fg = if selected_row { crate::theme::color(app.theme.overlay_selected) } else { crate::theme::color(app.theme.overlay_unselected) };
             let marker = if name == &app.theme_name { "● " } else { "  " };
-            lines.push(Line::from(Span::styled(
-                format!("{marker}{name}"),
-                Style::default().fg(fg).add_modifier(ratatui::style::Modifier::BOLD),
-            )));
+            let row = format!("{marker}{name}");
+            let mut spans = vec![Span::styled(row.clone(), Style::default().fg(fg).add_modifier(ratatui::style::Modifier::BOLD))];
+            // The btop rows are Aurora presets, not official upstream themes.
+            if name == "btop" || name == "btop-highcontrast" {
+                let suffix = " btop-style Aurora preset";
+                let remaining = (inner.width as usize).saturating_sub(row.chars().count());
+                if remaining > 1 {
+                    let mut s: String = suffix.chars().take(remaining - 1).collect();
+                    if s.chars().count() < suffix.chars().count() {
+                        s.push('…');
+                    }
+                    if !s.is_empty() {
+                        spans.push(Span::styled(s, Style::default().fg(crate::theme::color(app.theme.overlay_desc))));
+                    }
+                }
+            }
+            lines.push(Line::from(spans));
         }
     } else {
         if rows.is_empty() {

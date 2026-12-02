@@ -4,7 +4,7 @@
 │·│  :              command palette (all actions)   v             toggle visualizer              │ │
 │·│  ctrl+l         lock / unlock the UI            navigation                                   │ │
 │·│  ?              open help screen                h left   back / clear search / previous sect…│ │
-│·│  : theme        open the theme picker           g home   jump to first row                   │ │
+│·│  : theme        open the theme picker (btop* …  g home   jump to first row                   │ │
 │ │  q              quit aurora                     G end    jump to last row                    │ │
 │ │  : set-apple-token set apple lyrics token       j down   move selection down                 │ │
 │ │  playback                                       pagedown move selection down a page          │ │
