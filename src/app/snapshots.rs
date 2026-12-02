@@ -1235,6 +1235,148 @@ fn art_states_keep_details_and_up_next_rows_stable() {
         "progress row must not shift when the cover arrives:\nA:\n{a}\nB:\n{b}");
 }
 
+/// Items backed by real cover files, for the normal event-to-draw path test.
+fn art_items() -> (Vec<MediaItem>, std::path::PathBuf, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!(
+        "aurora-art-test-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::SeqCst)));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cov_a = dir.join("cover-a.png");
+    let cov_b = dir.join("cover-b.png");
+    image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(16, 16, image::Rgba([200, 30, 30, 255]))).save(&cov_a).unwrap();
+    image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(16, 16, image::Rgba([30, 30, 200, 255]))).save(&cov_b).unwrap();
+    let mk = |t: &str, cov: Option<std::path::PathBuf>| {
+        let mut item = MediaItem::new(t.to_string(), "Ada Artist".to_string(), "Album".to_string(), 185, SourceType::Local, None);
+        item.art_path = cov;
+        item
+    };
+    (vec![mk("Alpha Song", Some(cov_a.clone())), mk("Bravo Tune", Some(cov_b.clone())), mk("Charlie Track", None)], cov_a, cov_b)
+}
+
+/// Poll the message loop until `cond` is satisfied (or the timeout expires).
+fn spin_until(app: &mut App, mut cond: impl FnMut(&App) -> bool, timeout_ms: u128) {
+    let start = std::time::Instant::now();
+    loop {
+        app.poll_messages();
+        if cond(app) { return; }
+        assert!(start.elapsed().as_millis() < timeout_ms, "condition never met");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+/// A → B through the real event path: the stale cover must drop immediately
+/// (no resize) and the new cover must place as soon as it arrives.
+#[test]
+fn art_updates_on_track_change_without_resize() {
+    use crate::app::ArtBackend;
+    let (its, _cov_a, cov_b) = art_items();
+    let (mut app, _evt_tx) = snap_app_live(its.clone());
+    app.art_backend = ArtBackend::KittyClassic;
+    app.show_visualizer = false;
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    // Frame 1: A's load starts.
+    term.draw(|f| app.draw(f, "")).unwrap();
+    spin_until(&mut app, |a| a.art_image.is_some(), 3000);
+    // Track change to B, no resize — the stale cover must drop now.
+    app.play_item(&its[1]);
+    app.current = Some(CurrentPlay { item: its[1].clone(), paused: true, resume_from: None });
+    term.draw(|f| app.draw(f, "")).unwrap();
+    assert!(app.art_image.is_none(), "stale cover must be dropped on track change");
+    // No fresh load yet; B's cover arrives through poll_messages.
+    spin_until(&mut app, |a| a.art_image.is_some(), 3000);
+    assert_eq!(app.art_key.as_deref(), Some(cov_b.to_string_lossy().as_ref()));
+    term.draw(|f| app.draw(f, "")).unwrap();
+    assert!(app.kitty_want.is_some(), "B's cover must place: kitty_want = {:?}", app.kitty_want);
+    let mut out = Vec::new();
+    app.flush_kitty(&mut out).unwrap();
+    let s = String::from_utf8(out).unwrap();
+    assert!(s.contains("a=p"), "B's cover must be placed without a resize: {:?}", &s[..s.len().min(200)]);
+}
+
+/// A result whose tag no longer matches the current art key must never be
+/// applied — the guard for out-of-order artwork results.
+#[test]
+fn late_art_for_a_previous_track_is_ignored() {
+    let its = items();
+    let (mut app, _evt_tx) = snap_app_live(its.clone());
+    app.current = Some(CurrentPlay { item: its[1].clone(), paused: true, resume_from: None });
+    // A stale in-flight load whose tag doesn't match the current key.
+    app.art_key = Some("file-b".to_string());
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.art_rx = Some(rx);
+    tx.send(("file-a".to_string(), Ok(image::DynamicImage::ImageRgba8(image::RgbaImage::new(8, 8))))).unwrap();
+    app.poll_messages();
+    assert!(app.art_image.is_none(), "stale result must never paint the current track");
+    assert_eq!(app.art_key.as_deref(), Some("file-b"), "stale result must not rewrite the key");
+    assert!(app.art_rx.is_none(), "result consumed");
+}
+
+/// A track with no cover: no art is loaded, no placement happens, the
+/// fallback visualizer takes over the media space.
+#[test]
+fn track_with_no_cover_shows_visualizer_fallback() {
+    let its = items();
+    let (mut app, _evt_tx) = snap_app_live(its.clone());
+    app.show_visualizer = false;
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| app.draw(f, "")).unwrap();
+    assert_eq!(app.art_key.as_deref(), Some("_none_"), "no cover → art-less sentinel key");
+    assert!(app.art_image.is_none(), "no cover → no image");
+    assert!(app.art_rx.is_none(), "no cover → no in-flight load");
+    assert_eq!(app.kitty_want, None, "no cover → no placement");
+    let mut out = Vec::new();
+    app.flush_kitty(&mut out).unwrap();
+    let s = String::from_utf8(out).unwrap();
+    assert!(!s.contains("a=p"), "no cover → no placement: {:?}", &s[..s.len().min(200)]);
+}
+
+/// A → B → C: the old cover must never survive the track change, and the
+/// art-less track leaves no stale placement behind.
+#[test]
+fn track_change_a_b_c_keeps_only_current_cover() {
+    use crate::app::ArtBackend;
+    let (its, _cov_a, _cov_b) = art_items();
+    let (mut app, _evt_tx) = snap_app_live(its.clone());
+    app.art_backend = ArtBackend::KittyClassic;
+    app.show_visualizer = false;
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    // A lands.
+    term.draw(|f| app.draw(f, "")).unwrap();
+    spin_until(&mut app, |a| a.art_image.is_some(), 3000);
+    let key_a = app.art_key.clone().unwrap();
+    // A → B.
+    app.play_item(&its[1]);
+    app.current = Some(CurrentPlay { item: its[1].clone(), paused: true, resume_from: None });
+    term.draw(|f| app.draw(f, "")).unwrap();
+    assert!(app.art_image.is_none(), "A's cover must be dropped right after the track change");
+    spin_until(&mut app, |a| a.art_image.is_some(), 3000);
+    let key_b = app.art_key.clone().unwrap();
+    assert_ne!(key_b, key_a, "B's key must differ from A's");
+    assert!(key_b.ends_with("cover-b.png"), "B's key must be B's cover: {key_b}");
+    // B → C: no cover.
+    app.play_item(&its[2]);
+    app.current = Some(CurrentPlay { item: its[2].clone(), paused: true, resume_from: None });
+    term.draw(|f| app.draw(f, "")).unwrap();
+    assert!(app.art_image.is_none(), "C has no cover — B's image must be gone");
+    assert_eq!(app.art_key.as_deref(), Some("_none_"));
+    assert!(app.art_rx.is_none(), "C has no in-flight load");
+    let mut out = Vec::new();
+    app.flush_kitty(&mut out).unwrap();
+    let s = String::from_utf8(out).unwrap();
+    assert!(!s.contains("a=p,i=7"), "no cover placement for the art-less track: {:?}", &s[..s.len().min(200)]);
+    assert!(!s.contains("a=t,f=100,i=7"), "no cover transmission for the art-less track: {:?}", &s[..s.len().min(200)]);
+}
+
 /// The fallback visualizer survives repeated redraws — the frame is
 /// deterministic (frozen while paused) and the layout is stable.
 #[test]

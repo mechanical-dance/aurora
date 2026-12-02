@@ -109,8 +109,7 @@ impl App {
                     // that clears the belief on the UI side.
                     if state == "stopped" {
                         self.current = None;
-                        self.art_rx = None;
-                        self.art = None;
+                        self.clear_art_pipeline();
                         self.art_key = None;
                         self.status = "stopped".to_string();
                         continue;

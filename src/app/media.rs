@@ -2,13 +2,23 @@
 use super::*;
 
 impl App {
+    /// Drop any in-flight art fetch and the previously rendered cover so a
+    /// new track can't inherit a stale image. The visualizer fallback
+    /// (media space) takes over until the new cover arrives. The kitty
+    /// placement/transmission bookkeeping is deliberately left alone: the
+    /// flush hides and frees the old placement (free() on the image plus a
+    /// hide on the rectangle) the first time the cover is gone.
+    pub(crate) fn clear_art_pipeline(&mut self) {
+        self.art_rx = None; // drop the in-flight load — its result is ignored
+        self.art = None;
+        self.art_image = None;
+        self.kitty_want = None;
+    }
+
     pub fn ensure_art(&mut self) {
         let Some(current) = self.current.clone() else {
-            self.art_rx = None;
-            self.art = None;
+            self.clear_art_pipeline();
             self.art_key = None;
-            self.art_image = None;
-            self.kitty_want = None;
             return;
         };
         let item = current.item.clone();
@@ -31,8 +41,10 @@ impl App {
                 } else if music_is_running() {
                     let pid2 = pid.clone();
                     let album_file2 = album_file.clone();
-                    self.art_rx = Some(spawn_apple_art(album_file2.clone(), pid2));
-                    self.art = None;
+                    let pending2 = pending.clone();
+                    // Stale cover must not linger behind the new track.
+                    self.clear_art_pipeline();
+                    self.art_rx = Some(spawn_apple_art(album_file2.clone(), pid2, pending2));
                     self.art_key = Some(pending);
                     return;
                 }
@@ -40,13 +52,13 @@ impl App {
         }
         let key = art_path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "_none_".into());
         if self.art_key.as_deref() == Some(key.as_str()) && (self.art.is_some() || self.art_image.is_some()) { return; }
-        self.art_key = Some(key);
+        // A different track (or a missing cover) means the old cover is
+        // stale: drop it now so the visualizer fallback takes over.
+        self.clear_art_pipeline();
+        self.art_key = Some(key.clone());
         match art_path {
-            Some(p) => { self.art_rx = Some(spawn_load(p)); self.art = None; }
-            None => {
-                self.art_rx = None;
-                self.art = None;
-            }
+            Some(p) => { self.art_rx = Some(spawn_load(p, key)); }
+            None => { self.art_rx = None; }
         }
     }
 

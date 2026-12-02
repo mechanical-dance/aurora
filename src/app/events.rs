@@ -273,8 +273,12 @@ impl App {
         }
         // art renderer
         if let Some(rx) = self.art_rx.as_ref() {
-            if let Ok(res) = rx.try_recv() {
+            if let Ok((tagged_key, res)) = rx.try_recv() {
                 self.art_rx = None;
+                // Out-of-order: a result from a track that is no longer current.
+                if self.art_key.as_deref() != Some(tagged_key.as_str()) {
+                    // stale result — leave the app unchanged
+                } else {
                 match res {
                     Ok(img) => {
                         if self.art_backend == ArtBackend::KittyClassic {
@@ -309,6 +313,7 @@ impl App {
                         }
                         /* keep previous art */
                     }
+                }
                 }
             }
         }

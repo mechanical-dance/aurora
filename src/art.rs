@@ -6,7 +6,8 @@ use image::DynamicImage;
 /// Spawn a background load; the receiver yields the decoded image.
 pub fn spawn_load(
     path: std::path::PathBuf,
-) -> std::sync::mpsc::Receiver<Result<DynamicImage>> {
+    key: String,
+) -> std::sync::mpsc::Receiver<(String, Result<DynamicImage>)> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let result = (|| -> Result<DynamicImage> {
@@ -18,7 +19,7 @@ pub fn spawn_load(
                 .with_context(|| format!("decoding {}", path.display()))?;
             Ok(img)
         })();
-        let _ = tx.send(result);
+        let _ = tx.send((key, result));
     });
     rx
 }
@@ -82,11 +83,12 @@ pub fn music_is_running() -> bool {
 pub fn spawn_apple_art(
     cache_file: std::path::PathBuf,
     pid: String,
-) -> std::sync::mpsc::Receiver<Result<DynamicImage>> {
+    key: String,
+) -> std::sync::mpsc::Receiver<(String, Result<DynamicImage>)> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let result = fetch_apple_art(&cache_file, &pid);
-        let _ = tx.send(result);
+        let _ = tx.send((key, result));
     });
     rx
 }

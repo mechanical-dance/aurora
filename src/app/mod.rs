@@ -191,7 +191,9 @@ pub struct App {
     /// `needs_draw` when this changes.
     pub last_drawn_second: Option<u64>,
     pub art: Option<StatefulProtocol>,
-    pub art_rx: Option<Receiver<anyhow::Result<image::DynamicImage>>>,
+    // Key tag identifies the track whose art this in-flight load serves —
+    // a late result for a different track is ignored in poll_messages.
+    pub art_rx: Option<Receiver<(String, anyhow::Result<image::DynamicImage>)>>,
     pub art_key: Option<String>,
     pub art_cache_dir: std::path::PathBuf,
     pub picker: ratatui_image::picker::Picker,
@@ -613,11 +615,8 @@ impl App {
     fn clear_current_belief(&mut self) {
         self.current = None;
         self.pause_intent = None;
-        self.art_rx = None;
-        self.art = None;
+        self.clear_art_pipeline();
         self.art_key = None;
-        self.art_image = None;
-        self.kitty_want = None;
         self.lyrics = None;
         self.lyrics_rx = None;
         self.lyrics_request_id = None;
