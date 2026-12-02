@@ -35,8 +35,7 @@ fn items() -> Vec<MediaItem> {
     ]
 }
 
-/// One frame as text: one line per row, trailing spaces trimmed, the
-/// version in the top bar replaced so a release doesn't break snapshots.
+/// One frame as text: one line per row, trailing spaces trimmed.
 fn render(app: &mut App, w: u16, h: u16) -> String {
     let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
     term.draw(|f| app.draw(f, "")).unwrap();
@@ -47,7 +46,7 @@ fn render(app: &mut App, w: u16, h: u16) -> String {
         out.push_str(line.trim_end());
         out.push('\n');
     }
-    out.replace(concat!("v", env!("CARGO_PKG_VERSION")), "vX.Y.Z")
+    out
 }
 
 fn check(name: &str, actual: &str) {
@@ -1675,17 +1674,60 @@ fn line_timed_sweep_never_splits_combining_clusters() {
 }
 
 #[test]
-fn top_bar_is_centred_and_drops_location_segments() {
+fn top_bar_anchors_aurora_left_and_status_right() {
     let mut app = snap_app(items());
     let s = render(&mut app, 100, 30);
     let top = s.lines().next().unwrap();
-    let leading = top.chars().take_while(|c| *c == ' ').count();
-    assert!(leading > 0, "top bar should be centred (leading pad):\n{s}");
+    assert!(top.starts_with("aurora"), "aurora must sit at the left edge:\n{s}");
+    assert!(!top.contains(env!("CARGO_PKG_VERSION")), "no version in the top bar:\n{s}");
     assert!(!top.contains("library"), "the library location must not repeat in the top bar:\n{s}");
     assert!(!top.contains("search"), "the search location must not repeat in the top bar:\n{s}");
-    let status_pos = top.find("idle").expect("status in the bar");
+    let aurora_pos = top.find("aurora").expect("aurora label");
     let vol_pos = top.find("vol").expect("vol segment in the bar");
-    assert!(status_pos > vol_pos, "status follows the segments:\n{s}");
+    let status_pos = top.rfind("idle").expect("status in the bar");
+    assert!(aurora_pos < vol_pos, "secondary metadata sits after aurora:\n{s}");
+    assert!(vol_pos < status_pos, "status follows the segments:\n{s}");
+    assert!(top.trim_end().ends_with("idle"), "status must be flush right:\n{s}");
+}
+
+#[test]
+fn top_bar_playing_paused_idle_locked() {
+    for (paused, locked, expected) in [
+        (false, false, "▶ playing"),
+        (true, false, "❚❚ paused"),
+        (false, true, "▶ playing locked"),
+    ] {
+        let mut app = snap_app(items());
+        app.current = Some(CurrentPlay { item: items()[0].clone(), paused, resume_from: None });
+        app.locked = locked;
+        let s = render(&mut app, 100, 30);
+        let top = s.lines().next().unwrap();
+        assert!(top.starts_with("aurora"), "aurora at left edge: {s:?}");
+        let trimmed = top.trim_end();
+        assert!(trimmed.ends_with(expected), "status {expected:?} flush right:\n{s}");
+    }
+    // Idle + locked: idle status with the lock indicator.
+    let mut app = snap_app(items());
+    app.locked = true;
+    let s = render(&mut app, 100, 30);
+    let top = s.lines().next().unwrap();
+    assert!(top.trim_end().ends_with("idle locked"), "idle locked flush right:\n{s}");
+}
+
+#[test]
+fn top_bar_compact_and_locked_states_do_not_overlap() {
+    for (w, h) in [(100, 30), (64, 24), (50, 20), (40, 18), (30, 16)] {
+        for locked in [false, true] {
+            let mut app = snap_app(items());
+            app.current = Some(CurrentPlay { item: items()[0].clone(), paused: false, resume_from: None });
+            app.locked = locked;
+            let s = render(&mut app, w, h);
+            let top = s.lines().next().unwrap();
+            assert!(top.starts_with("aurora"), "aurora at left edge at {w}x{h} (locked={locked}):\n{s}");
+            assert!(top.trim_end().ends_with(if locked { "▶ playing locked" } else { "▶ playing" }),
+                "status flush right at {w}x{h} (locked={locked}):\n{s}");
+        }
+    }
 }
 
 #[test]
@@ -1726,8 +1768,9 @@ fn top_bar_at_narrow_widths_has_no_orphan_separators() {
         let top = s.lines().next().unwrap();
         assert!(!top.contains("library"), "narrow bar must not show the library location: {top:?}");
         assert!(!top.contains("search"), "narrow bar must not show search: {top:?}");
+        assert!(top.starts_with("aurora"), "aurora stays at the left edge: {top:?}");
         let trimmed = top.trim_end();
-        assert!(trimmed.ends_with("idle") || trimmed.contains("❚❚ paused"),
+        assert!(trimmed.ends_with("idle") || trimmed.ends_with("❚❚ paused"),
             "the status is the last segment in the bar: {trimmed:?}");
     }
 }

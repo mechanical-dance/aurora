@@ -204,7 +204,9 @@ impl App {
         let album_count = self.cached_album_count;
         let art_count = self.cached_art_count;
         let status_seg = if self.locked { format!("{} locked", status) } else { status.to_string() };
-        // Segments, left to right, priorities (higher = kept longer).
+        // Secondary metadata, left to right, priorities (higher = kept longer).
+        // The left label is fixed and the status is right-anchored; this group
+        // is what gets dropped first when the bar gets narrow.
         let marks_seg = if self.selection.is_some() {
             format!("selecting · {} selected", self.marks.len())
         } else if self.marks.is_empty() {
@@ -212,50 +214,61 @@ impl App {
         } else {
             format!("selected {}", self.marks.len())
         };
-        let left: Vec<(String, u8, ratatui::style::Style)> = vec![
+        let secondary: Vec<(String, u8, ratatui::style::Style)> = vec![
             (marks_seg, 1, Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)),
-            (format!("aurora v{}", env!("CARGO_PKG_VERSION")), 4,
-                Style::default().fg(crate::theme::color(self.theme.title)).add_modifier(Modifier::BOLD)),
             (format!("{} tracks, {} artists, {} albums, {} art", compact(track_count), compact(artist_count), compact(album_count), compact(art_count)), 3,
                 Style::default().fg(crate::theme::color(self.theme.label_dim))),
             (self.index_status.to_string(), 1,
                 Style::default().fg(crate::theme::color(self.theme.panel_fg))),
             (vol_bit, 2, Style::default().fg(crate::theme::color(self.theme.label_dim))),
         ];
+        let left_label = "aurora";
+        let left_w = unicode_width::UnicodeWidthStr::width(left_label) as u16;
+        let status_w = unicode_width::UnicodeWidthStr::width(status_seg.as_str()) as u16;
+        const GAP: u16 = 3;
+        // Space between the left label and the status; the secondary group
+        // lives in the middle of it, centered.
+        let free = area.width.saturating_sub(left_w).saturating_sub(status_w);
+        // Room for the group minus a minimum gap on each side.
+        let mid_budget = free.saturating_sub(2 * GAP) as usize;
         let mut segs: Vec<(usize, u8)> = Vec::new();
-        for (text, prio, _) in &left {
+        for (text, prio, _) in &secondary {
             if text.is_empty() { continue; }
             segs.push((unicode_width::UnicodeWidthStr::width(text.as_str()), *prio));
         }
-        let status_w = unicode_width::UnicodeWidthStr::width(status_seg.as_str()) as u16;
-        // Reserve the 3-col separator that leads into the status, then fit
-        // the segments as a group that leaves room for the status.
-        let limit = area.width.saturating_sub(status_w).saturating_sub(3) as usize;
-        let keep = fit_segments(&segs, 3, limit);
+        let keep = fit_segments(&segs, 3, mid_budget);
         let mut kept: Vec<(String, ratatui::style::Style)> = Vec::new();
         let mut j = 0;
-        for (text, _prio, style) in &left {
+        for (text, _prio, style) in &secondary {
             if text.is_empty() { continue; }
             if keep[j] {
                 kept.push((text.clone(), *style));
             }
             j += 1;
         }
-        let group_w = kept.iter().map(|(t, _)| unicode_width::UnicodeWidthStr::width(t.as_str()) as u16).sum::<u16>()
-            + (kept.len() * 3) as u16
-            + status_w;
-        let pad = area.width.saturating_sub(group_w) as usize;
-        // The whole bar — segments plus status — centred as one group.
-        let mut spans: Vec<Span> = Vec::new();
-        if pad > 0 {
-            spans.push(Span::raw(" ".repeat(pad / 2)));
+        let mid_w: u16 = kept.iter().map(|(t, _)| unicode_width::UnicodeWidthStr::width(t.as_str()) as u16).sum::<u16>()
+            + (kept.len().saturating_sub(1) * 3) as u16;
+        // Never let the secondary group push the status past the right edge:
+        // drop it entirely and fall back to plain label + status.
+        if !kept.is_empty() && mid_w + 2 * GAP > free {
+            kept.clear();
         }
-        for (i, (t, style)) in kept.iter().enumerate() {
-            if i > 0 { spans.push(Span::raw("   ".to_string())); }
-            spans.push(Span::styled(t.to_string(), *style));
-        }
-        if !kept.is_empty() {
-            spans.push(Span::raw("   ".to_string()));
+        let mut spans: Vec<Span> = vec![Span::styled(left_label,
+            Style::default().fg(crate::theme::color(self.theme.title)).add_modifier(Modifier::BOLD))];
+        if kept.is_empty() {
+            spans.push(Span::raw(" ".repeat(free as usize)));
+        } else {
+            // Extra columns distributed around the group; a minimum gap on
+            // each side so it never butts against the label or the status.
+            let extra = free - mid_w - 2 * GAP;
+            let left_pad = GAP + extra / 2;
+            let right_pad = free - left_pad - mid_w;
+            spans.push(Span::raw(" ".repeat(left_pad as usize)));
+            for (i, (t, style)) in kept.iter().enumerate() {
+                if i > 0 { spans.push(Span::raw("   ".to_string())); }
+                spans.push(Span::styled(t.to_string(), *style));
+            }
+            spans.push(Span::raw(" ".repeat(right_pad as usize)));
         }
         spans.push(Span::styled(status_seg, status_style));
         let line = Line::from(spans);
