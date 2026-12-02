@@ -613,15 +613,53 @@ impl App {
             .border_style(border);
         f.render_widget(block.clone(), area);
         let inner = block.inner(area);
+        // Fullscreen Now Playing: the library and sidebar are collapsed,
+        // so Now Playing fills the screen (minus the chrome).
+        let compact = area.width < 64;
+        let fullscreen = !compact
+            && self.collapsed.library
+            && self.collapsed.sidebar
+            && !self.collapsed.now_playing
+            && self.lyrics_view() != crate::app::LyricsMode::Full;
+        let upcoming: Vec<crate::models::MediaItem> = self.queue.as_ref()
+            .map(|q| q.items.iter().skip(q.pos + 1).cloned().collect())
+            .unwrap_or_default();
+        let has_upcoming = !upcoming.is_empty();
+        // Wide fullscreen with upcoming tracks: two columns — cover and
+        // visualizer with centered details on the left, Up Next on the
+        // right, a subtle vertical line between them. Otherwise stack
+        // vertically (narrow fullscreen falls back to the regular layout).
+        let wide_fullscreen = fullscreen && area.width >= 96 && has_upcoming;
+        let (left_area, divider_area, right_area) = if wide_fullscreen {
+            let right_w = (inner.width / 2).clamp(32, 46);
+            let left_w = inner.width.saturating_sub(right_w + 1);
+            (
+                Rect { x: inner.x, y: inner.y, width: left_w, height: inner.height },
+                Some(Rect { x: inner.x + left_w, y: inner.y, width: 1, height: inner.height }),
+                Some(Rect { x: inner.x + left_w + 1, y: inner.y, width: right_w, height: inner.height }),
+            )
+        } else {
+            (inner, None, None)
+        };
         // The media space is reserved for a given layout whether art is
         // loading, available, or absent: the details below never shift as
         // the art arrives or turns out to be missing.
         let (cw, ch) = self.picker.font_size();
         let info_min: u16 = 5; // title, artist, album, progress, file path
-        let want = (inner.width as u32 * cw.max(1) as u32 / ch.max(1) as u32) as u16;
-        let art_h = want.min(inner.height.saturating_sub(info_min));
-        let art_area = Rect { x: inner.x, y: inner.y, width: inner.width, height: art_h };
-        let info_area = Rect { x: inner.x, y: inner.y + art_h, width: inner.width, height: inner.height.saturating_sub(art_h) };
+        // Narrow fullscreen reserves room for the up-next heading and as
+        // many upcoming rows as fit, so the artwork never crowds the queue.
+        let mut reserve = info_min;
+        if fullscreen && !wide_fullscreen && has_upcoming {
+            reserve += 2 + upcoming.len().min(6) as u16;
+        }
+        let want = (left_area.width as u32 * cw.max(1) as u32 / ch.max(1) as u32) as u16;
+        let art_h = if left_area.height >= reserve {
+            want.min(left_area.height.saturating_sub(reserve))
+        } else {
+            want.min(left_area.height.saturating_sub(info_min))
+        };
+        let art_area = Rect { x: left_area.x, y: left_area.y, width: left_area.width, height: art_h };
+        let info_area = Rect { x: left_area.x, y: left_area.y + art_h, width: left_area.width, height: left_area.height.saturating_sub(art_h) };
 
         // --- art / visualizer / lyrics ---
         let is_playing = self.current.as_ref().map(|c| !c.paused).unwrap_or(false);
@@ -720,18 +758,18 @@ impl App {
             if let Some(p) = &i.file_path {
                 lines.push(Line::from(Span::styled(truncate_to_width(&p.to_string_lossy(), details_w), Style::default().fg(crate::theme::color(self.theme.panel_fg)))));
             }
-            // --- up next ---
-            if let Some(q) = &self.queue {
-                let up: Vec<&crate::models::MediaItem> = q.items.iter().skip(q.pos + 1).collect();
+            // --- up next (below details; in wide fullscreen the queue
+            // lives in the right column instead) ---
+            if !wide_fullscreen {
                 // Heading + at least one row must fit in the info area;
                 // otherwise the section is omitted entirely (not a heading
                 // with clipped rows).
                 let room = info_area.height as usize;
                 let row_capacity = room.saturating_sub(2); // spacer + rule
-                if !up.is_empty() && row_capacity >= 1 {
+                if has_upcoming && row_capacity >= 1 {
                     lines.push(Line::default());
                     lines.push(self.up_next_rule(details_w));
-                    for it in up.iter().take(row_capacity) {
+                    for it in upcoming.iter().take(row_capacity) {
                         lines.push(Line::from(Span::styled(truncate_to_width(&format!("{} · {}", it.title, it.artist), details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
                     }
                 }
@@ -751,6 +789,31 @@ impl App {
         // pane; the pane chrome and labels are unchanged.
         let info_widget = Paragraph::new(lines).alignment(ratatui::layout::Alignment::Center);
         f.render_widget(info_widget, info_area);
+
+        // --- wide fullscreen right column: Up Next ---
+        if let Some(right) = right_area {
+            let mut qlines: Vec<Line> = Vec::new();
+            qlines.push(Line::default());
+            qlines.push(self.up_next_rule(right.width));
+            let remaining = right.height.saturating_sub(2) as usize; // spacer + rule
+            for it in upcoming.iter().take(remaining) {
+                qlines.push(Line::from(Span::styled(
+                    truncate_to_width(&format!("{} · {}", it.title, it.artist), right.width),
+                    Style::default().fg(crate::theme::color(self.theme.dim)),
+                )));
+            }
+            f.render_widget(Paragraph::new(qlines), right);
+            if let Some(divider) = divider_area {
+                let mut divider_lines: Vec<Line> = Vec::new();
+                for _ in 0..divider.height {
+                    divider_lines.push(Line::from(Span::styled(
+                        "│",
+                        Style::default().fg(crate::theme::color(self.theme.border)),
+                    )));
+                }
+                f.render_widget(Paragraph::new(divider_lines), divider);
+            }
+        }
     }
 
 

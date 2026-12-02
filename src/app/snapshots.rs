@@ -2700,3 +2700,75 @@ fn up_next_omitted_when_details_fill_info_area() {
 }
 
 
+
+#[test]
+fn wide_fullscreen_layout_two_columns() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.collapsed = crate::app::Collapsed { sidebar: true, library: true, now_playing: false };
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    let s = render(&mut app, 120, 30);
+    // Right column: the rule + both upcoming rows, in queue order.
+    assert!(s.contains("up next"), "right column should show the rule:\n{s}");
+    assert!(s.contains("Bravo Tune"), "right column should show upcoming row 1:\n{s}");
+    assert!(s.contains("Charlie Track"), "right column should show upcoming row 2:\n{s}");
+    // Left column retains the playing track, the title and details.
+    assert!(s.contains("Alpha Song"), "left column should show the playing track:\n{s}");
+    // Playing track must not appear inside Up Next.
+    assert!(!s.contains("Alpha Song · Ada Artist"), "playing track must stay outside Up Next:\n{s}");
+    // The vertical divider adds one extra bar on frame rows.
+    let divided = s.lines().filter(|l| l.chars().filter(|c| *c == '│').count() == 3).count();
+    assert!(divided > 10, "divider should render on the frame rows:\n{s}");
+}
+
+#[test]
+fn wide_fullscreen_hides_heading_and_divider_when_queue_is_empty() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.collapsed = crate::app::Collapsed { sidebar: true, library: true, now_playing: false };
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 2)); // last item ⇒ nothing upcoming
+    app.current = Some(CurrentPlay { item: its[2].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 61.0);
+    app.clock.set_running(false);
+    let s = render(&mut app, 120, 30);
+    assert!(!s.contains("up next"), "no upcoming rows → no heading:\n{s}");
+    assert!(!s.contains("Alpha Song · Ada Artist") && !s.contains("Bravo Tune · Bo Band"), "no upcoming rows → no rows:\n{s}");
+    // No vertical divider: every frame row carries only the outer borders.
+    for line in s.lines() {
+        let bars = line.chars().filter(|c| *c == '│').count();
+        if bars > 0 {
+            assert_eq!(bars, 2, "expected only outer-frame bars, got {bars}: {line:?}");
+        }
+    }
+}
+
+#[test]
+fn narrow_fullscreen_stacks_and_reserves_queue_space() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.collapsed = crate::app::Collapsed { sidebar: true, library: true, now_playing: false };
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    let s = render(&mut app, 80, 30); // narrow fullscreen (< 96)
+    // Still stacks: details and up-next rows render in the same column.
+    assert!(s.contains("Alpha Song"), "narrow fullscreen keeps the playing track:\n{s}");
+    assert!(s.contains("up next"), "narrow fullscreen keeps the rule:\n{s}");
+    assert!(s.contains("Bravo Tune"), "narrow fullscreen shows the upcoming row:\n{s}");
+}
+
+#[test]
+fn fullscreen_falls_back_to_regular_layout_when_library_visible() {
+    let its = items();
+    let mut app = snap_app(its.clone()); // normal 3-column layout (library expanded)
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    let s = render(&mut app, 120, 30);
+    assert!(s.contains("up next"), "regular layout shows the rule:\n{s}");
+}
