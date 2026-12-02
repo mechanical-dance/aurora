@@ -225,9 +225,13 @@ impl App {
                     crossterm::event::KeyCode::Char(c), crossterm::event::KeyModifiers::NONE));
             }
         } else if self.search_mode && !self.overlay.is_open() {
-            if !clean.is_empty() { self.selected = 0; }
+            let any = !clean.is_empty();
             self.nav.search.push_str(&clean);
             self.rebuild_view();
+            if any {
+                self.selected = first_selectable(&self.view);
+                self.ensure_selection_visible();
+            }
         } else {
             self.record("input-paste-ignored", &format!("{} chars", text.chars().count()));
         }
@@ -328,11 +332,20 @@ impl App {
                     self.search_mode = false;
                     self.nav.search.clear();
                     self.rebuild_view();
+                    self.restore_pre_search_position();
                 }
-                crossterm::event::KeyCode::Enter => { self.search_mode = false; if self.search_scoped() && !self.nav.search.is_empty() { self.play_selected(); } }
+                crossterm::event::KeyCode::Enter => {
+                    self.search_mode = false;
+                    if self.search_scoped() && !self.nav.search.is_empty() { self.play_selected(); }
+                }
                 crossterm::event::KeyCode::Char('/') => { self.search_mode = false; }
                 crossterm::event::KeyCode::Backspace => { self.nav.search.pop(); self.rebuild_view(); }
-                crossterm::event::KeyCode::Char(c) => { self.nav.search.push(c); self.selected = 0; self.rebuild_view(); }
+                crossterm::event::KeyCode::Char(c) => {
+                    self.nav.search.push(c);
+                    self.rebuild_view();
+                    self.selected = first_selectable(&self.view);
+                    self.ensure_selection_visible();
+                }
                 _ => {}
             }
             self.view_rebuilt = false;
@@ -518,7 +531,12 @@ impl App {
             Action::VolumeUp => self.adjust_volume(5),
             Action::VolumeDown => self.adjust_volume(-5),
             Action::ToggleMute => self.toggle_mute(),
-            Action::Search => { self.search_mode = !self.search_mode; }
+            Action::Search => {
+                if !self.search_mode {
+                    self.pre_search = Some((self.selected, self.list_start));
+                }
+                self.search_mode = !self.search_mode;
+            }
             Action::Index => {
                 crate::picker_cache::clear(&mut self.db);
                 if let Some((dirs, exclude, apple, cache)) = self.index_config.clone() {
@@ -653,6 +671,15 @@ impl App {
     }
 
     /// Move the selection by `delta` rows, skipping headers.
+    /// Restore the cursor position captured when the search box was opened,
+    /// so closing the box does not snap the cursor to the top of the list.
+    fn restore_pre_search_position(&mut self) {
+        let Some((sel, start)) = self.pre_search.take() else { return };
+        self.selected = sel.min(self.view.len().saturating_sub(1));
+        self.list_start = start.min(self.view.len().saturating_sub(1));
+        self.ensure_selection_visible();
+    }
+
     pub(super) fn move_selection(&mut self, delta: i32) {
         let len = self.view.len();
         if len == 0 { return; }
@@ -946,4 +973,10 @@ impl App {
         self.status = format!("theme: {}", self.theme_name);
     }
 
+}
+
+/// First row that carries a real item (skips section headers); 0 when the
+/// view has no selectable row.
+fn first_selectable(view: &[crate::nav::ViewRow]) -> usize {
+    view.iter().position(|r| r.kind != crate::nav::RowKind::Header).unwrap_or(0)
 }

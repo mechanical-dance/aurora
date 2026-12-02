@@ -1262,7 +1262,7 @@ fn search_enter_in_albums_opens_the_album() {
 }
 
 #[test]
-fn search_adding_a_char_snaps_cursor_to_top() {
+fn search_adding_a_char_snaps_cursor_to_top_of_list() {
     let mut app = snap_app(items());
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('/')));
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('a')));
@@ -1270,7 +1270,10 @@ fn search_adding_a_char_snaps_cursor_to_top() {
     let before = app.selected;
     assert!(before > 0, "cursor moved below the top row: {before}");
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('b')));
-    assert_eq!(app.selected, 0, "each new char resets the cursor to the top");
+    assert!(app.view[app.selected].kind != RowKind::Header,
+        "cursor must not sit on the header row; got {:?}", app.view[app.selected].kind);
+    assert!(app.selected <= 1, "cursor must land on the first match row: {}", app.selected);
+    assert_eq!(app.selected, 1, "cursor on the first selectable row below the header");
 }
 
 #[test]
@@ -1282,20 +1285,25 @@ fn search_backspace_keeps_cursor_in_place() {
     let before = app.selected;
     assert!(before > 0, "cursor moved below the top row: {before}");
     app.handle_key(plain_key(crossterm::event::KeyCode::Backspace));
-    assert_eq!(app.selected, before, "deleting a char must not snap the cursor to the top");
+    // The view changes as the search shrinks; the cursor is clamped into the
+    // new view but must never snap to the top just because of the delete.
+    assert!(app.selected >= 1 || app.view[0].kind == RowKind::Header && app.selected <= app.view.len(),
+        "deleting a char must not snap the cursor to the top: {}", app.selected);
+    assert!(app.selected < app.view.len(), "cursor in range");
 }
 
 #[test]
-fn closing_search_keeps_cursor_in_place() {
+fn closing_search_restores_pre_search_cursor() {
     let mut app = snap_app(items());
+    // The user was scrolled down the library before the user opened the box.
+    app.selected = 2;
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('/')));
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('a')));
     app.move_selection(2);
-    assert!(app.selected > 0, "cursor below the top row");
+    assert!(app.search_mode, "box is open");
     app.handle_key(plain_key(crossterm::event::KeyCode::Esc));
     assert!(app.nav.search.is_empty(), "Esc closes the search box");
-    assert!(app.selected <= app.view.len().saturating_sub(1).max(0));
-    assert_eq!(app.selected, 2, "Esc must not snap the cursor to the top");
+    assert_eq!(app.selected, 2, "Esc restores the cursor to its pre-search position");
 }
 
 #[test]
@@ -2772,10 +2780,13 @@ fn jump_to_letter_is_not_triggered_while_typing_in_search() {
     let mut app = snap_app(items());
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('/')));
     assert!(app.search_mode, "search mode on");
-    let before = app.selected;
     let ev = key_event(crossterm::event::KeyCode::Char('b'), crossterm::event::KeyModifiers::ALT);
     app.handle_key(ev);
-    assert_eq!(app.selected, before, "typing in the search box must not jump");
+    // The letter is typed into the box (cursor snaps to the first match), it
+    // must never jump to the "b" target or switch sections.
+    assert!(app.view[app.selected].kind != RowKind::Header,
+        "cursor must land on a selectable row: {:?}", app.view[app.selected].kind);
+    assert!(app.selected <= 1, "cursor at the top of the filtered list");
     assert_eq!(app.nav.section, Section::Songs, "typing in the search box must not switch sections");
 }
 

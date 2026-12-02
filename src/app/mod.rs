@@ -181,6 +181,10 @@ pub struct App {
     /// Page height of the last drawn track info box.
     pub info_page: usize,
     pub search_mode: bool,
+    /// Cursor position (row index and viewport start) captured when the search
+    /// box was opened; restored when the box closes so closing does not snap
+    /// the cursor to the top of the list. Transient, not persisted.
+    pub pre_search: Option<(usize, usize)>,
     pub view: Vec<ViewRow>,
     /// Set by rebuild_view; consumed by handle_key so the selection span
     /// is only re-resolved when the view actually changed.
@@ -445,6 +449,7 @@ impl App {
             credits_cache: std::collections::HashMap::new(),
             info_page: 0,
             search_mode: false,
+            pre_search: None,
             view: Vec::new(),
             view_rebuilt: false,
             selected: 0,
