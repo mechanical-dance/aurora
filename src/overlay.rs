@@ -598,6 +598,23 @@ pub fn draw_prompt(f: &mut Frame, area: Rect, app: &App) {
     );
 }
 
+/// Title of the add-to-playlist picker: `N selected` only when the batch is
+/// exactly the marked selection, `N copied` when it is exactly the copy
+/// buffer, otherwise a plain ` add to playlist `.
+pub fn add_to_playlist_title(app: &App, batch: &Option<Vec<String>>) -> String {
+    let Some(b) = batch.as_ref().filter(|b| !b.is_empty()) else {
+        return " add to playlist ".to_string();
+    };
+    let n = b.len();
+    if !app.marks.is_empty() && b == &app.marks {
+        format!(" add to playlist — {n} selected ")
+    } else if !app.copied.is_empty() && b == &app.copied {
+        format!(" add to playlist — {n} copied ")
+    } else {
+        " add to playlist ".to_string()
+    }
+}
+
 /// Draw the song context menu next to the selected row.
 pub fn draw_menu(f: &mut Frame, area: Rect, app: &mut App) {
     let Overlay::Menu { item_id, level, selected, batch, .. } = &app.overlay else { return; };
@@ -608,11 +625,7 @@ pub fn draw_menu(f: &mut Frame, area: Rect, app: &mut App) {
     let raw_title = match level {
         MenuLevel::Root => app.menu_item(&item_id).map(|it| it.title).unwrap_or_else(|| "menu".to_string()),
         MenuLevel::GoTo => " go to ".to_string(),
-        MenuLevel::AddToPlaylist => {
-            // Show the batch size in the picker: the tracks the menu will add.
-            let n = batch.as_ref().map(|b| b.len()).unwrap_or(1);
-            format!(" add to playlist — {n} selected ")
-        }
+        MenuLevel::AddToPlaylist => add_to_playlist_title(app, batch),
     };
     let w = entries.iter().map(|(e, l)| {
         // Marker (2) + label + room for a right-edge arrow on submenu rows.

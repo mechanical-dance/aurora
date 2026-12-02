@@ -2108,6 +2108,12 @@ fn paste_copy_adds_copied_batch() {
     app.copied = vec![alpha.clone(), charlie.clone()];
     app.handle_key(shift_char('P'));
     assert!(matches!(app.overlay, Overlay::Menu { level: crate::overlay::MenuLevel::AddToPlaylist, .. }));
+    let batch = match &app.overlay {
+        Overlay::Menu { batch: Some(b), .. } => b.clone(),
+        _ => panic!("picker must carry the copied batch"),
+    };
+    assert_eq!(crate::overlay::add_to_playlist_title(&app, &Some(batch.clone())),
+        " add to playlist — 2 copied ");
     app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
     assert_eq!(app.db.playlist_items(&pid).unwrap(), vec![alpha.clone(), charlie]);
 }
