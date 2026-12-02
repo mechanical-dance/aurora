@@ -309,6 +309,7 @@ fn run_shot(cfg: &Config) -> Result<()> {
     app.theme_overrides = cfg.theme_overrides.clone();
     app.auto_lock_secs = cfg.auto_lock_secs;
     app.visualizer_style = cfg.visualizer.clone();
+    app.reports_key_release = crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false);
     let pick = app.items.iter().find(|it| it.art_path.is_some()).cloned()
         .or_else(|| app.items.first().cloned());
     if let Some(item) = pick {
@@ -651,6 +652,7 @@ fn main() -> Result<()> {
     app.theme_overrides = cfg.theme_overrides.clone();
     app.auto_lock_secs = cfg.auto_lock_secs;
     app.visualizer_style = cfg.visualizer.clone();
+    app.reports_key_release = crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false);
     if !cfg.warnings.is_empty() {
         app.status = format!("config warnings: {}", cfg.warnings.join("; "));
     }
@@ -721,8 +723,9 @@ fn init_terminal() -> Result<Terminal<CrosstermBackend<std::io::Stdout>>> {
     // keys like `t` emit repeat/release events too.
     let kb_flags = crossterm::event::KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
         | crossterm::event::KeyboardEnhancementFlags::REPORT_EVENT_TYPES
-        | crossterm::event::KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES;
-    execute!(out, crossterm::terminal::EnterAlternateScreen, crossterm::style::Print("\x1b[?1000h\x1b[?1006h"), crossterm::event::EnableBracketedPaste, crossterm::event::PushKeyboardEnhancementFlags(kb_flags))?;
+        | crossterm::event::KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
+        | crossterm::event::KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS;
+    execute!(out, crossterm::terminal::EnterAlternateScreen, crossterm::style::Print("\x1b[?1000h\x1b[?1006h"), crossterm::event::EnableBracketedPaste, crossterm::event::EnableFocusChange, crossterm::event::PushKeyboardEnhancementFlags(kb_flags))?;
     Ok(Terminal::new(CrosstermBackend::new(out))?)
 }
 
@@ -765,7 +768,7 @@ fn install_panic_hook(log_path: &std::path::Path) {
             let _ = disable_raw_mode();
             let mut out = std::io::stdout();
             let _ = write!(out, "{}", crate::kitty::free());
-            let _ = execute!(out, crossterm::event::PopKeyboardEnhancementFlags, crossterm::event::DisableBracketedPaste, crossterm::terminal::LeaveAlternateScreen, crossterm::event::DisableMouseCapture);
+            let _ = execute!(out, crossterm::event::PopKeyboardEnhancementFlags, crossterm::event::DisableBracketedPaste, crossterm::event::DisableFocusChange, crossterm::terminal::LeaveAlternateScreen, crossterm::event::DisableMouseCapture);
             let _ = execute!(out, crossterm::cursor::Show);
             MAIN_CLEANUP_RAN.store(true, std::sync::atomic::Ordering::SeqCst);
             prev(info);
@@ -847,7 +850,7 @@ fn pid_alive(pid: u32) -> bool {
 
 fn restore_terminal(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>) -> Result<()> {
     disable_raw_mode()?;
-    execute!(terminal.backend_mut(), crossterm::event::PopKeyboardEnhancementFlags, crossterm::event::DisableBracketedPaste, crossterm::terminal::LeaveAlternateScreen, crossterm::event::DisableMouseCapture)?;
+    execute!(terminal.backend_mut(), crossterm::event::PopKeyboardEnhancementFlags, crossterm::event::DisableBracketedPaste, crossterm::event::DisableFocusChange, crossterm::terminal::LeaveAlternateScreen, crossterm::event::DisableMouseCapture)?;
     terminal.show_cursor()?;
     Ok(())
 }
@@ -881,7 +884,7 @@ fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App
         let tick = heartbeat;
         if event::poll(tick)? {
             match event::read()? {
-                Event::Key(k) if k.kind == KeyEventKind::Press => app.handle_key(k),
+                Event::Key(k) if k.kind == KeyEventKind::Press || k.kind == KeyEventKind::Repeat => app.handle_key(k),
                 Event::Key(k) if k.kind == KeyEventKind::Release => app.handle_key_release(k),
                 Event::Mouse(m) => app.handle_mouse(m),
                 Event::Resize(_, _) => app.note_resize(),
@@ -892,7 +895,7 @@ fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App
             // Drain any pending events (burst of keys/scroll) before drawing.
             while event::poll(Duration::ZERO)? {
                 match event::read()? {
-                    Event::Key(k) if k.kind == KeyEventKind::Press => app.handle_key(k),
+                    Event::Key(k) if k.kind == KeyEventKind::Press || k.kind == KeyEventKind::Repeat => app.handle_key(k),
                     Event::Key(k) if k.kind == KeyEventKind::Release => app.handle_key_release(k),
                     Event::Mouse(m) => app.handle_mouse(m),
                     Event::Paste(s) => app.handle_paste(s),

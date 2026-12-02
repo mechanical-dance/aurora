@@ -258,12 +258,17 @@ pub struct KeyCombo {
 /// Build a `KeyCombo` from a raw event. `alt` maps to Option/Alt on
 /// macOS (terminals deliver Option as `KeyModifiers::ALT`).
 pub fn combo_from_event(code: crossterm::event::KeyCode, modifiers: crossterm::event::KeyModifiers) -> KeyCombo {
-    KeyCombo {
-        code,
-        ctrl: modifiers.contains(crossterm::event::KeyModifiers::CONTROL),
-        shift: modifiers.contains(crossterm::event::KeyModifiers::SHIFT),
-        alt: modifiers.contains(crossterm::event::KeyModifiers::ALT),
-    }
+    let ctrl = modifiers.contains(crossterm::event::KeyModifiers::CONTROL);
+    let alt = modifiers.contains(crossterm::event::KeyModifiers::ALT);
+    let shift = match code {
+        // With ctrl/alt both unset, derive shift from the reported char:
+        // crossterm drops SHIFT once the shifted char is reported, and
+        // `?`/`/`-style symbols carry no shift in parse_key. Named keys keep
+        // the event's shift; ctrl/alt chords keep the event's shift too.
+        crossterm::event::KeyCode::Char(c) if !ctrl && !alt => c.is_ascii_uppercase(),
+        _ => modifiers.contains(crossterm::event::KeyModifiers::SHIFT),
+    };
+    KeyCombo { code, ctrl, shift, alt }
 }
 
 /// Effective modifier (and any extras) for the jump-to-letter feature.
@@ -590,6 +595,30 @@ mod tests {
         assert!(parse_key("").is_none());
         assert!(parse_key("f13").is_none());
         assert!(parse_key("shift+whizzle").is_none());
+    }
+
+    #[test]
+    fn combo_from_event_normalizes_char_shift_like_parse_key() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let km = default_keymap();
+        // Char('A') with and without SHIFT both resolve to the default `A` binding.
+        let no_shift = combo_from_event(KeyCode::Char('A'), KeyModifiers::NONE);
+        let with_shift = combo_from_event(KeyCode::Char('A'), KeyModifiers::SHIFT);
+        assert_eq!(no_shift, parse_key("A").unwrap());
+        assert_eq!(with_shift, parse_key("A").unwrap());
+        assert!(km.get(&no_shift) == km.get(&parse_key("A").unwrap()));
+        assert_eq!(km[&no_shift], Action::PlayNext);
+        assert_eq!(km[&with_shift], Action::PlayNext);
+        // Char('?') with SHIFT resolves to the default `?` binding.
+        let q_shift = combo_from_event(KeyCode::Char('?'), KeyModifiers::SHIFT);
+        assert_eq!(q_shift, parse_key("?").unwrap());
+        assert_eq!(km[&q_shift], Action::Help);
+        // Named keys keep the event's shift.
+        let up = combo_from_event(KeyCode::Up, KeyModifiers::SHIFT);
+        assert!(up.shift);
+        // Ctrl chords keep the event's shift.
+        let chord = combo_from_event(KeyCode::Char('A'), KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+        assert!(chord.ctrl && chord.shift);
     }
 
     #[test]

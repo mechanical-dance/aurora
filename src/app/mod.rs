@@ -319,6 +319,10 @@ pub struct App {
     pub copied: Vec<String>,
     /// In-progress range gesture, if the mark key is being held.
     pub gesture: Option<RangeGesture>,
+    /// Whether the terminal reports key-release events (keyboard enhancement
+    /// flags landed). If not, mark presses apply immediately instead of
+    /// starting a hold gesture.
+    pub reports_key_release: bool,
     /// Start instant for the visualizer animation clock.
     pub anim_start: std::time::Instant,
     /// Cached counts for the top bar — computed once in rebuild_view, not
@@ -488,6 +492,7 @@ impl App {
             marks: Vec::new(),
             copied: Vec::new(),
             gesture: None,
+            reports_key_release: false,
             cached_artist_count: 0,
             cached_album_count: 0,
             cached_art_count: 0,

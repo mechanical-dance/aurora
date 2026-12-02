@@ -19,6 +19,7 @@ fn snap_app(items: Vec<MediaItem>) -> App {
     let _ = std::fs::remove_file(&path);
     let db = Db::open(&path).unwrap();
     let mut app = App::new(db, items, path);
+    app.reports_key_release = true; // gesture-based marking by default in tests
     let (cmd_tx, _cmd_rx) = std::sync::mpsc::channel();
     let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
     app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -1181,7 +1182,7 @@ fn list_keeps_selection_visible_not_centred() {
 }
 
 #[test]
-fn wheel_scrolls_viewport_only_keeps_selection_visible() {
+fn wheel_scrolls_viewport_and_clamps_cursor_into_it() {
     let its: Vec<MediaItem> = (0..100).map(|i| MediaItem::new(
         format!("Song {i:03}"), "Ada Artist".into(), "First Album".into(), 100,
         SourceType::Local, None)).collect();
@@ -1189,29 +1190,28 @@ fn wheel_scrolls_viewport_only_keeps_selection_visible() {
     render(&mut app, 100, 30);
     let h = app.list_height;
     for _ in 0..50 { app.move_selection(1); }
-    let start_after_keyboard = app.list_start;
-    // Wheel down: viewport moves, cursor stays put.
-    app.wheel_scroll(3);
-    assert!(app.list_start > start_after_keyboard, "viewport scrolled");
-    assert_eq!(app.selected, 50, "cursor untouched");
-    assert!(app.list_start <= app.selected && app.selected < app.list_start + h, "selection still visible");
-    // Wheel up: the viewport shrinks toward the cursor, and stops when the
-    // cursor sits at the bottom edge (selection must stay visible).
-    for _ in 0..40 { app.wheel_scroll(-3); }
-    assert_eq!(app.selected, 50, "cursor unchanged");
-    assert!(app.list_start <= app.selected && app.selected < app.list_start + h);
-    assert_eq!(app.list_start, (51i64 - h as i64).max(0) as usize, "viewport stops where the cursor is visible");
-    // Wheel down far past the end: clamped where the cursor is at the top.
-    for _ in 0..40 { app.wheel_scroll(3); }
-    assert_eq!(app.list_start, 50, "clamped where the cursor is visible");
+    assert_eq!(app.selected, 50, "cursor on the 50th song");
 
-    // At the very top of the list, wheel up is a no-op.
-    let mut app2 = snap_app(its.clone());
-    render(&mut app2, 100, 30);
-    for _ in 0..3 { app2.move_selection(1); }
-    assert_eq!(app2.list_start, 0);
-    app2.wheel_scroll(-3);
-    assert_eq!(app2.list_start, 0, "clamped at the top");
+    // Wheel down all the way to the bottom end.
+    for _ in 0..200 { app.wheel_scroll(3); }
+    let max_start = app.view.len().saturating_sub(h);
+    assert_eq!(app.list_start, max_start, "viewport clamped at the end");
+    assert!(app.selected >= app.list_start && app.selected < app.list_start + h,
+        "selection clamped into the viewport");
+    assert_ne!(app.view[app.selected].kind, RowKind::Header, "headers never selected");
+    let s = render(&mut app, 100, 30);
+    assert!(s.lines().any(|l| l.contains(&format!("Song {:03}", app.view[app.selected].item_idx.unwrap()))),
+        "selected row rendered inside the viewport:\n{s}");
+
+    // Wheel up all the way to the top end.
+    for _ in 0..200 { app.wheel_scroll(-3); }
+    assert_eq!(app.list_start, 0, "viewport clamped at the top");
+    assert!(app.selected >= app.list_start && app.selected < app.list_start + h,
+        "selection clamped into the viewport");
+    assert_ne!(app.view[app.selected].kind, RowKind::Header, "headers never selected");
+    let s = render(&mut app, 100, 30);
+    assert!(s.lines().any(|l| l.contains(&format!("Song {:03}", app.view[app.selected].item_idx.unwrap()))),
+        "selected row rendered inside the viewport:\n{s}");
 }
 
 #[test]
@@ -2452,3 +2452,72 @@ fn marked_and_copied_states_are_distinct_without_color() {
     assert!(copied_line.contains('◆'));
     assert!(!copied_line.contains('●'), "copied must not look marked: {copied_line}");
 }
+
+#[test]
+fn mark_without_release_events_toggles_immediately() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.reports_key_release = false;
+    app.selected = 0; // first song row
+    app.rebuild_view();
+    let alpha_id = {
+        let idx = app.view[app.selected].item_idx.unwrap();
+        app.items[idx].id.clone()
+    };
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
+    assert!(app.marks.contains(&alpha_id), "tap should mark immediately");
+    assert!(app.gesture.is_none(), "no gesture left behind");
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
+    assert!(!app.marks.contains(&alpha_id), "second tap unmarks");
+    assert!(app.gesture.is_none(), "still no gesture");
+}
+
+#[test]
+fn palette_typing_letters_types_without_navigating() {
+    let mut app = snap_app(items());
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('j')));
+    match &app.overlay {
+        Overlay::Palette { query, selected, .. } => {
+            assert_eq!(query, "j", "j should type into the query");
+            assert_eq!(*selected, 0, "selection untouched");
+        }
+        other => panic!("palette should stay open, got {other:?}"),
+    }
+    assert_eq!(app.theme_name, "default", "theme untouched");
+}
+
+#[test]
+fn palette_ctrl_chord_navigates_without_typing() {
+    let mut app = snap_app(items());
+    app.keymap.insert(crate::action::parse_key("ctrl+n").unwrap(), Action::MoveDown);
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));
+    let ctrl_n = key_event(crossterm::event::KeyCode::Char('n'), crossterm::event::KeyModifiers::CONTROL);
+    app.handle_key(ctrl_n);
+    app.handle_key(ctrl_n);
+    match &app.overlay {
+        Overlay::Palette { query, selected, .. } => {
+            assert_eq!(query, "", "query must not gain letters");
+            assert_eq!(*selected, 2, "ctrl+n should move the selection");
+        }
+        other => panic!("palette should stay open, got {other:?}"),
+    }
+}
+
+#[test]
+fn prompt_ignores_ctrl_chord() {
+    let mut app = snap_app(items());
+    app.overlay = Overlay::Prompt {
+        label: "new playlist".to_string(),
+        text: String::new(),
+        on_enter: crate::overlay::PromptAction::NewPlaylist(vec![]),
+    };
+    let ctrl_x = key_event(crossterm::event::KeyCode::Char('x'), crossterm::event::KeyModifiers::CONTROL);
+    app.handle_key(ctrl_x);
+    app.handle_key(ctrl_x);
+    match &app.overlay {
+        Overlay::Prompt { text, .. } => assert_eq!(text, "", "ctrl+x must not insert text"),
+        other => panic!("prompt should stay open, got {other:?}"),
+    }
+}
+

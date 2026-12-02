@@ -45,8 +45,13 @@ impl App {
                 let mut leave = false;
                 let theme_active = theme_cmd.is_some();
                 let max = if theme_active { theme_names.len().saturating_sub(1) } else { rows.len().saturating_sub(1) };
+                // Only consult the keymap for navigation when the key is not a
+                // plain printable: plain characters always type, whatever any
+                // remap says (j/k must type letters in the palette).
+                let plain_printable = matches!(key.code, crossterm::event::KeyCode::Char(_))
+                    && !key.modifiers.intersects(crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::ALT);
                 let combo = crate::action::combo_from_event(key.code, key.modifiers);
-                let action = self.keymap.get(&combo).copied();
+                let action = if plain_printable { None } else { self.keymap.get(&combo).copied() };
                 // Navigation runs through the configured actions (Vim/Emacs
                 // style remaps included); Enter/Esc/backspace stay conventional.
                 let mut preview_name: Option<String> = None;
@@ -99,12 +104,13 @@ impl App {
                         needs_theme_restore = overlay::palette_command(&query).is_none()
                             && self.palette_preview_orig.is_some();
                     }
-                    crossterm::event::KeyCode::Char(c) => {
-                        query.push(c);
-                        selected = 0;
-                        needs_theme_restore = overlay::palette_command(&query).is_none()
-                            && self.palette_preview_orig.is_some();
-                    }
+                    crossterm::event::KeyCode::Char(c)
+                        if !key.modifiers.intersects(crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::ALT) => {
+                            query.push(c);
+                            selected = 0;
+                            needs_theme_restore = overlay::palette_command(&query).is_none()
+                                && self.palette_preview_orig.is_some();
+                        }
                     _ => {}
                 }
                 if !leave && matches!(self.overlay, Overlay::Palette { .. }) {
@@ -150,7 +156,10 @@ impl App {
                         }
                     }
                     crossterm::event::KeyCode::Backspace => { text.pop(); }
-                    crossterm::event::KeyCode::Char(c) => { text.push(c); }
+                    crossterm::event::KeyCode::Char(c)
+                        if !key.modifiers.intersects(crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::ALT) => {
+                            text.push(c);
+                        }
                     _ => {}
                 }
             }
@@ -273,7 +282,13 @@ impl App {
             }
             self.cancel_gesture();
         } else if mark_press && gestures_allowed {
-            self.start_gesture();
+            if self.reports_key_release {
+                self.start_gesture();
+            } else {
+                // Terminal reports no key releases: apply the tap toggle now
+                // instead of starting a gesture that can never be finished.
+                self.toggle_cursor_mark();
+            }
             return;
         }
 
@@ -612,8 +627,9 @@ impl App {
         self.list_start = start;
     }
 
-    /// Mouse wheel over the list: move the viewport (not the cursor),
-    /// keeping the selection within the visible rows and within bounds.
+    /// Mouse wheel over the list: move the viewport (not the cursor). The
+    /// selection is clamped into the rendered rows (never a header) when it
+    /// falls outside the viewport.
     pub(super) fn wheel_scroll(&mut self, delta: isize) {
         if self.view.is_empty() { return; }
         let h = self.list_height.max(1);
@@ -621,7 +637,16 @@ impl App {
         let mut start = self.list_start as isize + delta;
         start = start.clamp(0, max_start as isize);
         self.list_start = start as usize;
-        self.ensure_selection_visible();
+        let end = (self.list_start + h).min(self.view.len());
+        if self.selected < self.list_start {
+            for pos in self.list_start..end {
+                if self.view[pos].kind != RowKind::Header { self.selected = pos; break; }
+            }
+        } else if self.selected >= end {
+            for pos in (self.list_start..end).rev() {
+                if self.view[pos].kind != RowKind::Header { self.selected = pos; break; }
+            }
+        }
     }
 
     /// Move the selection by `delta` rows, skipping headers.
@@ -695,6 +720,23 @@ impl App {
     pub fn cancel_gesture(&mut self) {
         let Some(g) = self.gesture.take() else { return };
         self.marks = g.snapshot;
+        self.needs_draw = true;
+    }
+
+    /// Toggle the track under the cursor in/out of `marks` (the tap branch of
+    /// `finish_gesture`). Used when the terminal never reports key releases.
+    fn toggle_cursor_mark(&mut self) {
+        if let Some(row) = self.view.get(self.selected) {
+            if row.kind == RowKind::Song {
+                if let Some(it) = self.row_item(row) {
+                    if let Some(pos) = self.marks.iter().position(|id| id == &it.id) {
+                        self.marks.remove(pos);
+                    } else {
+                        self.marks.push(it.id.clone());
+                    }
+                }
+            }
+        }
         self.needs_draw = true;
     }
 

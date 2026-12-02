@@ -536,8 +536,8 @@ impl App {
                         if marked { suffix.push('●'); }
                         if copied { suffix.push('◆'); }
                         if !suffix.is_empty() {
-                            let avail = (area.width.saturating_sub(2))
-                                .saturating_sub(suffix.len() as u16);
+                            let avail = area.width.saturating_sub(2)
+                                .saturating_sub(2 + suffix.chars().count() as u16);
                             text = truncate_to_width(&text, avail);
                             text = format!("{}  {}", text, suffix);
                         }
