@@ -1741,6 +1741,29 @@ fn footer_hints_are_centred() {
     let leading = last.chars().take_while(|c| *c == ' ').count();
     assert!(leading > 0, "footer hints should be centred:\n{s}");
 }
+#[test]
+fn footer_has_no_decorative_slash_or_movement_hint() {
+    let mut app = snap_app(items());
+    let s = render(&mut app, 100, 30);
+    let last = s.lines().last().unwrap().trim_end();
+    assert!(!last.trim_start().starts_with("/ "), "decorative slash gone:\n{s}");
+    assert!(!last.contains("move"), "movement hint gone:\n{s}");
+    assert!(last.contains("/ search"), "actionable search hint kept:\n{s}");
+    // Narrow/compact footer: same, no slash or movement hint.
+    let s2 = render(&mut app, 50, 20);
+    let last2 = s2.lines().last().unwrap().trim_end();
+    assert!(!last2.trim_start().starts_with("/ "), "decorative slash gone (narrow):\n{s2}");
+    assert!(!last2.contains("move"), "movement hint gone (narrow):\n{s2}");
+    assert!(last2.contains("search"), "search hint kept (narrow):\n{s2}");
+}
+
+#[test]
+fn slash_opens_search() {
+    let mut app = snap_app(items());
+    assert!(!app.search_mode);
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('/')));
+    assert!(app.search_mode, "/ must open search");
+}
 
 #[test]
 fn overlay_box_paints_theme_background() {
@@ -1943,7 +1966,7 @@ fn clear_marks_empties_marks() {
     assert_eq!(marks(&app).len(), 2);
     app.handle_key(shift_char('C'));
     assert!(marks(&app).is_empty());
-    assert_eq!(app.status, "cleared marks");
+    assert_eq!(app.status, "cleared selection");
 }
 
 #[test]
@@ -1972,7 +1995,7 @@ fn t_then_o_opens_menu_with_marks_entry_and_adds_them() {
     assert_eq!(batch, None);
     let entries = crate::overlay::menu_entries(&app, &item_id, crate::overlay::MenuLevel::Root);
     let add_pos = entries.iter().position(|(e, _)| matches!(e, crate::overlay::MenuEntry::AddToPlaylist)).unwrap();
-    assert_eq!(entries[add_pos].1, "add marked tracks to playlist");
+    assert_eq!(entries[add_pos].1, "Add selected tracks");
 
     for _ in 0..add_pos { app.handle_key(plain_key(crossterm::event::KeyCode::Down)); }
     app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
@@ -2255,7 +2278,7 @@ fn marked_tracks_are_indicated_and_counted() {
     app.handle_key_release(release_key(crossterm::event::KeyCode::Char('t')));
     let s = render(&mut app, 150, 30);
     assert!(s.contains("●"), "marked row indicator missing:\n{s}");
-    assert!(s.lines().next().unwrap().contains("marked 1"), "marked count missing from the top bar:\n{s}");
+    assert!(s.lines().next().unwrap().contains("selected 1"), "selected count missing from the top bar:\n{s}");
 }
 
 #[test]

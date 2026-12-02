@@ -9,4 +9,4 @@
 │                                                          │
 │                                                          │
 └──────────────────────────────────────────────────────────┘
-  / j move · enter play · / search · space pause · ? help
+   enter play · / search · space pause · n next · ? help

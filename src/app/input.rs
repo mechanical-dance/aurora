@@ -548,10 +548,10 @@ impl App {
             Action::CopyTracks => self.copy_batch(),
             Action::ClearMarks => {
                 if self.marks.is_empty() {
-                    self.status = "no marks".to_string();
+                    self.status = "no selection".to_string();
                 } else {
                     self.marks.clear();
-                    self.status = "cleared marks".to_string();
+                    self.status = "cleared selection".to_string();
                 }
                 self.needs_draw = true;
             }

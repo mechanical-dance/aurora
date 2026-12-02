@@ -59,7 +59,7 @@ pub fn menu_entries(app: &App, item_id: &str, level: MenuLevel) -> Vec<(MenuEntr
     let s = |e: MenuEntry, l: &str| (e, l.to_string());
     match level {
         MenuLevel::Root => {
-            let marks_label = if app.marks.is_empty() { "add to playlist" } else { "add marked tracks to playlist" };
+            let marks_label = if app.marks.is_empty() { "add to playlist" } else { "Add selected tracks" };
             let mut v = vec![
                 s(MenuEntry::GoTo, "go to"),
                 s(MenuEntry::PlayNext, "play next"),

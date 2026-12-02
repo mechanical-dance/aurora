@@ -205,7 +205,7 @@ impl App {
         let art_count = self.cached_art_count;
         let status_seg = if self.locked { format!("{} locked", status) } else { status.to_string() };
         // Segments, left to right, priorities (higher = kept longer).
-        let marks_seg = if self.marks.is_empty() { String::new() } else { format!("marked {}", self.marks.len()) };
+        let marks_seg = if self.marks.is_empty() { String::new() } else { format!("selected {}", self.marks.len()) };
         let left: Vec<(String, u8, ratatui::style::Style)> = vec![
             (marks_seg, 1, Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)),
             (format!("aurora v{}", env!("CARGO_PKG_VERSION")), 4,
@@ -1055,7 +1055,6 @@ impl App {
         }
         // Idle: built from the keymap so it always matches real bindings.
         let actions = [
-            Action::MoveDown,
             Action::Play,
             Action::Search,
             Action::TogglePause,
@@ -1077,13 +1076,12 @@ impl App {
                 let label = label.clone();
                 if a == Action::Help { help_idx = Some(parts.len()); }
                 let short: &str = match a {
-                    Action::MoveDown => "move",
                     Action::Play => "play",
                     Action::Search => "search",
                     Action::TogglePause => "pause",
                     Action::Next => "next",
                     Action::Prev => "prev",
-                    Action::Mark => "mark",
+                    Action::Mark => "select",
                     Action::CopyTracks => "copy",
                     Action::CycleSort => "sort",
                     Action::ToggleShuffle => "shuffle",
@@ -1095,18 +1093,15 @@ impl App {
                 parts.push(format!("{} {}", label, short));
             }
         }
-        // Leave room for the leading "/ " prefix and a couple of spaces, so
-        // the centred line always has real margin.
+        // Leave a couple of spaces of margin so the centred line always has
+        // real padding.
         let parts = fit_hints(parts, help_idx, " · ", area.width.saturating_sub(4) as usize);
         let hint_text = parts.join(" · ");
         // Centre the hints as a group.
-        let prefix = "/ ";
-        let hint_line = format!("{}{}", prefix, hint_text);
-        let line_w = unicode_width::UnicodeWidthStr::width(hint_line.as_str()) as u16;
+        let line_w = unicode_width::UnicodeWidthStr::width(hint_text.as_str()) as u16;
         let pad = area.width.saturating_sub(line_w) as usize;
         let mut spans: Vec<Span> = Vec::new();
         if pad > 0 { spans.push(Span::raw(" ".repeat(pad / 2))); }
-        spans.push(Span::styled(prefix.to_string(), Style::default().fg(crate::theme::color(self.theme.search_hint))));
         spans.push(Span::styled(hint_text, Style::default().fg(crate::theme::color(self.theme.dim))));
         f.render_widget(Paragraph::new(Line::from(spans)), area);
     }
