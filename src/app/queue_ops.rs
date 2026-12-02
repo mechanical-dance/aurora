@@ -44,6 +44,18 @@ impl App {
         None
     }
 
+    /// Id-only lookup for a view row (no MediaItem clone) — for selection
+    /// span resolution, which must stay cheap on every keypress.
+    pub(super) fn row_item_id(&self, row: &nav::ViewRow) -> Option<&str> {
+        if let Some(qi) = row.queue_idx {
+            return self.queue.as_ref().and_then(|q| q.items.get(qi)).map(|it| it.id.as_str());
+        }
+        if let Some(idx) = row.item_idx {
+            return self.items.get(idx).map(|it| it.id.as_str());
+        }
+        None
+    }
+
     /// Apple queue window for mirroring into Music.app: up to 10 Apple
     /// items before the current pos, plus the Apple items from pos forward
     /// (stopping at the first non-Apple item, max 50).

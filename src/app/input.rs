@@ -335,6 +335,7 @@ impl App {
                 crossterm::event::KeyCode::Char(c) => { self.nav.search.push(c); if self.search_scoped() { self.selected = 0; } self.rebuild_view(); }
                 _ => {}
             }
+            self.view_rebuilt = false;
             return;
         }
 
@@ -348,6 +349,7 @@ impl App {
             return;
         }
 
+        let selected_before = self.selected;
         if let Some(a) = self.keymap.get(&combo) {
             // Any key other than the confirming x clears the two-step delete arm.
             if !(matches!(*a, Action::QueueRemove) && self.nav.section == Section::Playlists) {
@@ -366,7 +368,11 @@ impl App {
                 }
             }
         }
-        self.refresh_selection_span();
+        let view_rebuilt = self.view_rebuilt;
+        self.view_rebuilt = false;
+        if self.selected != selected_before || view_rebuilt {
+            self.refresh_selection_span();
+        }
     }
 
     /// Jump to the first row in the current list whose label starts with
@@ -713,7 +719,7 @@ impl App {
         let Some(sess) = self.selection.clone() else { return };
         let anchor = sess.anchor.clone();
         let anchor_pos = self.view.iter().position(|r| {
-            r.kind == RowKind::Song && self.row_item(r).map(|i| i.id == anchor).unwrap_or(false)
+            r.kind == RowKind::Song && self.row_item_id(r).map(|id| id == anchor.as_str()).unwrap_or(false)
         });
         match anchor_pos {
             Some(pos) => self.apply_span_from(pos),
@@ -736,7 +742,7 @@ impl App {
         for pos in lo..=hi {
             let Some(row) = self.view.get(pos) else { continue };
             if row.kind != RowKind::Song { continue; }
-            if let Some(it) = self.row_item(row) { span.push(it.id.clone()); }
+            if let Some(id) = self.row_item_id(row) { span.push(id.to_string()); }
         }
         // Remove the session's own tracks that left the span; independent
         // marks outside the span are untouched.

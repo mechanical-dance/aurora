@@ -182,6 +182,9 @@ pub struct App {
     pub info_page: usize,
     pub search_mode: bool,
     pub view: Vec<ViewRow>,
+    /// Set by rebuild_view; consumed by handle_key so the selection span
+    /// is only re-resolved when the view actually changed.
+    pub view_rebuilt: bool,
     pub selected: usize,
     pub current: Option<CurrentPlay>,
     pub clock: PredictiveClock,
@@ -418,6 +421,7 @@ impl App {
             info_page: 0,
             search_mode: false,
             view: Vec::new(),
+            view_rebuilt: false,
             selected: 0,
             current: None,
             clock: PredictiveClock::new(),
@@ -550,6 +554,7 @@ impl App {
 
     /// Recompute the section view from the items + nav state.
     pub fn rebuild_view(&mut self) {
+        self.view_rebuilt = true;
         self.view = nav::view(&self.items, &self.nav, self.queue.as_ref(), &self.playlists, &self.playlist_items);
         if self.selected >= self.view.len() {
             self.selected = self.view.len().saturating_sub(1);

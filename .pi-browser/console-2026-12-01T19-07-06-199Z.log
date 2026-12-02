@@ -1,0 +1,6 @@
+[     917ms] [INFO] Successfully preconnected to https://img6.wsimg.com/ @ :0
+[    2393ms] [ERROR] Failed to load resource: bad URL @ https://ad.doubleclick.net/ccm/s/collect?auid=675665704.1796152029&gtm=45He6bi0v895802653za204zd895802653xeaxf2&fmt=8:0
+[    2396ms] [ERROR] Failed to load resource: bad URL @ https://ad.doubleclick.net/ccm/s/collect?auid=675665704.1796152029&gtm=45He6bi0v895802653za204zd895802653xeaxf2&fmt=3:0
+[    2826ms] [ERROR] Failed to load resource: bad URL @ https://www.googletagmanager.com/gtag/js?id=G-QJXPZE4TX8&gtg_health=1:0
+[    2918ms] [ERROR] Failed to load resource: bad URL @ https://secure.quantserve.com/quant.js:0
+[    2919ms] [ERROR] Failed to load resource: bad URL @ https://cm.g.doubleclick.net/pixel?google_nid=godaddy_adh&google_hm=sx9oiIGlRlKvVRgkYEsKww&gtmcb=1483695926:0

@@ -1,0 +1,2546 @@
+- generic [active] [ref=f17e1]:
+  - link "Skip to content" [ref=f17e2]:
+    - /url: "#furo-main-content"
+  - generic [ref=f17e3]:
+    - complementary [ref=f17e4]:
+      - generic [ref=f17e6]:
+        - link [ref=f17e7]:
+          - /url: ../
+          - img "Logo" [ref=f17e9]
+        - search [ref=f17e10]:
+          - textbox "Search" [ref=f17e11]
+        - list [ref=f17e14]:
+          - listitem [ref=f17e15]:
+            - link "Quickstart" [ref=f17e16]:
+              - /url: ../quickstart/
+            - generic [ref=f17e17] [cursor=pointer]
+          - listitem [ref=f17e21]:
+            - link "Overview" [ref=f17e22]:
+              - /url: ../overview/
+            - generic [ref=f17e23] [cursor=pointer]
+          - listitem [ref=f17e27]:
+            - link "Frequently Asked Questions" [ref=f17e28]:
+              - /url: ../faq/
+            - generic [ref=f17e29] [cursor=pointer]
+          - listitem [ref=f17e33]:
+            - link "Support kitty development ❤️" [ref=f17e34]:
+              - /url: ../support/
+          - listitem [ref=f17e35]:
+            - link "Sessions" [ref=f17e36]:
+              - /url: ../sessions/
+            - generic [ref=f17e37] [cursor=pointer]
+          - listitem [ref=f17e41]:
+            - link "Performance" [ref=f17e42]:
+              - /url: ../performance/
+            - generic [ref=f17e43] [cursor=pointer]
+          - listitem [ref=f17e47]:
+            - link "Changelog" [ref=f17e48]:
+              - /url: ../changelog/
+            - generic [ref=f17e49] [cursor=pointer]
+          - listitem [ref=f17e53]:
+            - link "Integrations with other tools" [ref=f17e54]:
+              - /url: ../integrations/
+            - generic [ref=f17e55] [cursor=pointer]
+          - listitem [ref=f17e59]:
+            - link "Terminal protocol extensions" [ref=f17e60]:
+              - /url: ../protocol-extensions/
+            - generic [ref=f17e61] [cursor=pointer]
+            - list [ref=f17e65]:
+              - listitem [ref=f17e66]:
+                - link "Colored and styled underlines" [ref=f17e67]:
+                  - /url: ../underlines/
+              - listitem [ref=f17e68]:
+                - link "Terminal graphics protocol" [ref=f17e69]:
+                  - /url: "#"
+                - generic [ref=f17e70] [cursor=pointer]
+                - list [ref=f17e74]:
+                  - listitem [ref=f17e75]:
+                    - link "Getting the window size" [ref=f17e76]:
+                      - /url: "#getting-the-window-size"
+                  - listitem [ref=f17e77]:
+                    - link "A minimal example" [ref=f17e78]:
+                      - /url: "#a-minimal-example"
+                  - listitem [ref=f17e79]:
+                    - link "The graphics escape code" [ref=f17e80]:
+                      - /url: "#the-graphics-escape-code"
+                  - listitem [ref=f17e81]:
+                    - link "Transferring pixel data" [ref=f17e82]:
+                      - /url: "#transferring-pixel-data"
+                    - generic [ref=f17e83] [cursor=pointer]
+                  - listitem [ref=f17e87]:
+                    - link "Display images on screen" [ref=f17e88]:
+                      - /url: "#display-images-on-screen"
+                    - generic [ref=f17e89] [cursor=pointer]
+                  - listitem [ref=f17e93]:
+                    - link "Deleting images" [ref=f17e94]:
+                      - /url: "#deleting-images"
+                  - listitem [ref=f17e95]:
+                    - link "Suppressing responses from the terminal" [ref=f17e96]:
+                      - /url: "#suppressing-responses-from-the-terminal"
+                  - listitem [ref=f17e97]:
+                    - link "Requesting image ids from the terminal" [ref=f17e98]:
+                      - /url: "#requesting-image-ids-from-the-terminal"
+                  - listitem [ref=f17e99]:
+                    - link "Usage hints" [ref=f17e100]:
+                      - /url: "#usage-hints"
+                  - listitem [ref=f17e101]:
+                    - link "Animation" [ref=f17e102]:
+                      - /url: "#animation"
+                    - generic [ref=f17e103] [cursor=pointer]
+                  - listitem [ref=f17e107]:
+                    - link "Image persistence and storage quotas" [ref=f17e108]:
+                      - /url: "#image-persistence-and-storage-quotas"
+                  - listitem [ref=f17e109]:
+                    - link "Control data reference" [ref=f17e110]:
+                      - /url: "#control-data-reference"
+                  - listitem [ref=f17e111]:
+                    - link "Interaction with other terminal actions" [ref=f17e112]:
+                      - /url: "#interaction-with-other-terminal-actions"
+              - listitem [ref=f17e113]:
+                - link "Comprehensive keyboard handling in terminals" [ref=f17e114]:
+                  - /url: ../keyboard-protocol/
+                - generic [ref=f17e115] [cursor=pointer]
+              - listitem [ref=f17e119]:
+                - link "The text sizing protocol" [ref=f17e120]:
+                  - /url: ../text-sizing-protocol/
+                - generic [ref=f17e121] [cursor=pointer]
+              - listitem [ref=f17e125]:
+                - link "The Drag and Drop protocol" [ref=f17e126]:
+                  - /url: ../dnd-protocol/
+                - generic [ref=f17e127] [cursor=pointer]
+              - listitem [ref=f17e131]:
+                - link "The multiple cursors protocol" [ref=f17e132]:
+                  - /url: ../multiple-cursors-protocol/
+                - generic [ref=f17e133] [cursor=pointer]
+              - listitem [ref=f17e137]:
+                - link "File transfer over the TTY" [ref=f17e138]:
+                  - /url: ../file-transfer-protocol/
+                - generic [ref=f17e139] [cursor=pointer]
+              - listitem [ref=f17e143]:
+                - link "Desktop notifications" [ref=f17e144]:
+                  - /url: ../desktop-notifications/
+                - generic [ref=f17e145] [cursor=pointer]
+              - listitem [ref=f17e149]:
+                - link "Mouse pointer shapes" [ref=f17e150]:
+                  - /url: ../pointer-shapes/
+                - generic [ref=f17e151] [cursor=pointer]
+              - listitem [ref=f17e155]:
+                - link "Unscrolling the screen" [ref=f17e156]:
+                  - /url: ../unscroll/
+              - listitem [ref=f17e157]:
+                - link "Color control" [ref=f17e158]:
+                  - /url: ../color-stack/
+                - generic [ref=f17e159] [cursor=pointer]
+              - listitem [ref=f17e163]:
+                - link "Setting text styles/colors in arbitrary regions of the screen" [ref=f17e164]:
+                  - /url: ../deccara/
+              - listitem [ref=f17e165]:
+                - link "Copying all data types to the clipboard" [ref=f17e166]:
+                  - /url: ../clipboard/
+                - generic [ref=f17e167] [cursor=pointer]
+              - listitem [ref=f17e171]:
+                - link "Miscellaneous protocol extensions" [ref=f17e172]:
+                  - /url: ../misc-protocol/
+                - generic [ref=f17e173] [cursor=pointer]
+          - listitem [ref=f17e177]:
+            - link "Custom Shaders" [ref=f17e178]:
+              - /url: ../custom-shaders/
+            - generic [ref=f17e179] [cursor=pointer]
+          - listitem [ref=f17e183]:
+            - link "Press mentions of kitty" [ref=f17e184]:
+              - /url: ../press-mentions/
+            - generic [ref=f17e185] [cursor=pointer]
+    - generic [ref=f17e189]:
+      - generic [ref=f17e190]:
+        - generic [ref=f17e191]:
+          - generic [ref=f17e192]:
+            - button "Toggle Light / Dark / Auto color theme" [ref=f17e194] [cursor=pointer]
+            - generic [ref=f17e197] [cursor=pointer]
+          - main [ref=f17e201]:
+            - generic [ref=f17e202]:
+              - heading "Terminal graphics protocol" [level=1] [ref=f17e203]
+              - paragraph [ref=f17e204]:
+                - text: The goal of this specification is to create a flexible and performant protocol that allows the program running in the terminal, hereafter called the
+                - emphasis [ref=f17e205]: client
+                - text: ", to render arbitrary pixel (raster) graphics to the screen of the terminal emulator. The major design goals are:"
+              - list [ref=f17e206]:
+                - listitem [ref=f17e207]:
+                  - paragraph [ref=f17e208]: Should not require terminal emulators to understand image formats.
+                - listitem [ref=f17e209]:
+                  - paragraph [ref=f17e210]: Should allow specifying graphics to be drawn at individual pixel positions.
+                - listitem [ref=f17e211]:
+                  - paragraph [ref=f17e212]: The graphics should integrate with the text, in particular it should be possible to draw graphics below as well as above the text, with alpha blending. The graphics should also scroll with the text, automatically.
+                - listitem [ref=f17e213]:
+                  - paragraph [ref=f17e214]: Should use optimizations when the client is running on the same computer as the terminal emulator.
+              - paragraph [ref=f17e215]:
+                - text: For some discussion regarding the design choices, see
+                - link "#33" [ref=f17e216]:
+                  - /url: https://github.com/kovidgoyal/kitty/issues/33
+                - text: .
+              - paragraph [ref=f17e217]:
+                - text: To see a quick demo, inside a
+                - emphasis [ref=f17e218]: kitty
+                - text: "terminal run:"
+              - generic [ref=f17e220]:
+                - generic [ref=f17e221]: kitten icat path/to/some/image.png
+                - button "Copy to clipboard" [ref=f17e222] [cursor=pointer]:
+                  - img "Copy to clipboard" [ref=f17e223]
+              - paragraph [ref=f17e227]: You can also see a screenshot with more sophisticated features such as alpha-blending and text over graphics.
+              - img "Demo of graphics rendering in kitty" [ref=f17e228]
+              - paragraph [ref=f17e229]: "Some applications that use the kitty graphics protocol:"
+              - list [ref=f17e230]:
+                - listitem [ref=f17e231]:
+                  - paragraph [ref=f17e232]:
+                    - link "blackcat" [ref=f17e233]:
+                      - /url: https://github.com/j-c-m/blackcat
+                    - text: "- a modern compatible cat with image support"
+                - listitem [ref=f17e234]:
+                  - paragraph [ref=f17e235]:
+                    - link "bicat" [ref=f17e236]:
+                      - /url: https://github.com/stevenxxiu/bicat
+                    - text: "- a terminal image viewer that also works in the Vifm file manager, with nested Tmux support"
+                - listitem [ref=f17e237]:
+                  - paragraph [ref=f17e238]:
+                    - link "broot" [ref=f17e239]:
+                      - /url: https://dystroy.org/broot/
+                    - text: "- a terminal file explorer and manager, with preview of images, SVG, PDF, etc."
+                - listitem [ref=f17e240]:
+                  - paragraph [ref=f17e241]:
+                    - link "chafa" [ref=f17e242]:
+                      - /url: https://github.com/hpjansson/chafa
+                    - text: "- a terminal image viewer"
+                - listitem [ref=f17e243]:
+                  - paragraph [ref=f17e244]:
+                    - link "chawan" [ref=f17e245]:
+                      - /url: https://chawan.net
+                    - text: "- TUI web browser"
+                - listitem [ref=f17e246]:
+                  - paragraph [ref=f17e247]:
+                    - link "desktui" [ref=f17e248]:
+                      - /url: https://github.com/mishushakov/desktui
+                    - text: "- a VNC client that draws a remote desktop in the terminal, one remote pixel per terminal pixel"
+                - listitem [ref=f17e249]:
+                  - paragraph [ref=f17e250]:
+                    - link "kitty-diff" [ref=f17e251]:
+                      - /url: ../kittens/diff/
+                    - text: "- a side-by-side terminal diff program with support for images"
+                - listitem [ref=f17e252]:
+                  - paragraph [ref=f17e253]:
+                    - link "elio" [ref=f17e254]:
+                      - /url: https://github.com/elio-fm/elio
+                    - text: "- Batteries-included terminal file manager with rich previews"
+                - listitem [ref=f17e255]:
+                  - paragraph [ref=f17e256]:
+                    - link "fzf" [ref=f17e257]:
+                      - /url: https://github.com/junegunn/fzf/commit/d8188fce7b7bea982e7f9050c35e488e49fb8fd0
+                    - text: "- A command line fuzzy finder"
+                - listitem [ref=f17e258]:
+                  - paragraph [ref=f17e259]:
+                    - link "mpv" [ref=f17e260]:
+                      - /url: https://github.com/mpv-player/mpv/commit/874e28f4a41a916bb567a882063dd2589e9234e1
+                    - text: "- A video player that can play videos in the terminal"
+                - listitem [ref=f17e261]:
+                  - paragraph [ref=f17e262]:
+                    - link "neofetch" [ref=f17e263]:
+                      - /url: https://github.com/dylanaraps/neofetch
+                    - text: "- A command line system information tool"
+                - listitem [ref=f17e264]:
+                  - paragraph [ref=f17e265]:
+                    - link "nvim" [ref=f17e266]:
+                      - /url: https://github.com/neovim/neovim/issues/30889
+                    - text: "- A TUI editor that can display images in the terminal"
+                - listitem [ref=f17e267]:
+                  - paragraph [ref=f17e268]:
+                    - link "pixcat" [ref=f17e269]:
+                      - /url: https://github.com/mirukana/pixcat
+                    - text: "- a third party CLI and python library that wraps the graphics protocol"
+                - listitem [ref=f17e270]:
+                  - paragraph [ref=f17e271]:
+                    - link "ranger" [ref=f17e272]:
+                      - /url: https://github.com/ranger/ranger
+                    - text: "- a terminal file manager, with image previews"
+                - listitem [ref=f17e273]:
+                  - paragraph [ref=f17e274]:
+                    - link "terminal-browser" [ref=f17e275]:
+                      - /url: https://terminal-browser.com/
+                    - text: "- Chromium-based web browser rendered in Kitty with mouse and keyboard support"
+                - listitem [ref=f17e276]:
+                  - paragraph [ref=f17e277]:
+                    - link "termpdf.py" [ref=f17e278]:
+                      - /url: https://github.com/dsanson/termpdf.py
+                    - text: "- a terminal PDF/DJVU/CBR viewer"
+                - listitem [ref=f17e279]:
+                  - paragraph [ref=f17e280]:
+                    - link "timg" [ref=f17e281]:
+                      - /url: https://github.com/hzeller/timg
+                    - text: "- a terminal image and video viewer"
+                - listitem [ref=f17e282]:
+                  - paragraph [ref=f17e283]:
+                    - link "tpix" [ref=f17e284]:
+                      - /url: https://github.com/jesvedberg/tpix
+                    - text: "- a statically compiled binary that can be used to display images and easily installed on remote servers without root access"
+                - listitem [ref=f17e285]:
+                  - paragraph [ref=f17e286]:
+                    - link "twitch-tui" [ref=f17e287]:
+                      - /url: https://github.com/Xithrius/twitch-tui
+                    - text: "- Twitch chat in the terminal"
+                - listitem [ref=f17e288]:
+                  - paragraph [ref=f17e289]:
+                    - link "vat" [ref=f17e290]:
+                      - /url: https://github.com/jzbrooks/vat
+                    - text: "- a terminal image viewer for vector graphics, including Android Vector Drawables"
+                - listitem [ref=f17e291]:
+                  - paragraph [ref=f17e292]:
+                    - link "viu" [ref=f17e293]:
+                      - /url: https://github.com/atanunq/viu
+                    - text: "- a terminal image viewer"
+                - listitem [ref=f17e294]:
+                  - paragraph [ref=f17e295]:
+                    - link "Yazi" [ref=f17e296]:
+                      - /url: https://github.com/sxyazi/yazi
+                    - text: "- Blazing fast terminal file manager written in Rust, based on async I/O"
+              - paragraph [ref=f17e297]: "Libraries:"
+              - list [ref=f17e298]:
+                - listitem [ref=f17e299]:
+                  - paragraph [ref=f17e300]:
+                    - link "ctx.graphics" [ref=f17e301]:
+                      - /url: https://ctx.graphics/
+                    - text: "- Library for drawing graphics"
+                - listitem [ref=f17e302]:
+                  - paragraph [ref=f17e303]:
+                    - link "notcurses" [ref=f17e304]:
+                      - /url: https://github.com/dankamongmen/notcurses
+                    - text: "- C library for terminal graphics with bindings for C++, Rust and Python"
+                - listitem [ref=f17e305]:
+                  - paragraph [ref=f17e306]:
+                    - link "rasterm" [ref=f17e307]:
+                      - /url: https://github.com/BourgeoisBear/rasterm
+                    - text: "- Go library to display images in the terminal"
+                - listitem [ref=f17e308]:
+                  - paragraph [ref=f17e309]:
+                    - link "hologram.nvim" [ref=f17e310]:
+                      - /url: https://github.com/edluffy/hologram.nvim
+                    - text: "- view images inside nvim"
+                - listitem [ref=f17e311]:
+                  - paragraph [ref=f17e312]:
+                    - link "image.nvim" [ref=f17e313]:
+                      - /url: https://github.com/3rd/image.nvim
+                    - text: "- Bringing images to neovim"
+                - listitem [ref=f17e314]:
+                  - paragraph [ref=f17e315]:
+                    - link "image_preview.nvim" [ref=f17e316]:
+                      - /url: https://github.com/adelarsq/image_preview.nvim/
+                    - text: "- Image preview for neovim"
+                - listitem [ref=f17e317]:
+                  - paragraph [ref=f17e318]:
+                    - link "kui.nvim" [ref=f17e319]:
+                      - /url: https://github.com/romgrk/kui.nvim
+                    - text: "- Build sophisticated UIs inside neovim using the kitty graphics protocol"
+                - listitem [ref=f17e320]:
+                  - paragraph [ref=f17e321]:
+                    - link "kitty-graphics.el" [ref=f17e322]:
+                      - /url: https://github.com/cashmeredev/kitty-graphics.el
+                    - text: "- Images in emacs"
+                - listitem [ref=f17e323]:
+                  - paragraph [ref=f17e324]:
+                    - link "term-image" [ref=f17e325]:
+                      - /url: https://github.com/AnonymouX47/term-image
+                    - text: "- A Python library, CLI and TUI to display and browse images in the terminal"
+                - listitem [ref=f17e326]:
+                  - paragraph [ref=f17e327]:
+                    - link "glkitty" [ref=f17e328]:
+                      - /url: https://github.com/michaeljclark/glkitty
+                    - text: "- C library to draw OpenGL shaders in the terminal with a glgears demo"
+                - listitem [ref=f17e329]:
+                  - paragraph [ref=f17e330]:
+                    - link "malevich" [ref=f17e331]:
+                      - /url: https://github.com/shergin/malevich
+                    - text: "- Rust library for terminal plotting that can draw charts with the graphics protocol"
+                - listitem [ref=f17e332]:
+                  - paragraph [ref=f17e333]:
+                    - link "kmp-terminal" [ref=f17e334]:
+                      - /url: https://github.com/JohNan/kmp-terminal-emulator
+                    - text: "- Kotlin Multiplatform terminal emulator library and Compose Multiplatform renderer supporting the graphics protocol and Unicode placeholders"
+              - paragraph [ref=f17e335]: "Other terminals that have implemented the graphics protocol:"
+              - list [ref=f17e336]:
+                - listitem [ref=f17e337]:
+                  - paragraph [ref=f17e338]:
+                    - link "AbsoluteTelnet/SSH" [ref=f17e339]:
+                      - /url: https://www.celestialsoftware.net/kitty-graphics-protocol
+                - listitem [ref=f17e340]:
+                  - paragraph [ref=f17e341]:
+                    - link "Ghostty" [ref=f17e342]:
+                      - /url: https://ghostty.org
+                - listitem [ref=f17e343]:
+                  - paragraph [ref=f17e344]:
+                    - link "Konsole" [ref=f17e345]:
+                      - /url: https://invent.kde.org/utilities/konsole/-/merge_requests/594
+                - listitem [ref=f17e346]:
+                  - paragraph [ref=f17e347]:
+                    - link "Mobile SSH" [ref=f17e348]:
+                      - /url: https://mobile-ssh.github.io/docs/terminal/
+                - listitem [ref=f17e349]:
+                  - paragraph [ref=f17e350]:
+                    - link "st (with a patch)" [ref=f17e351]:
+                      - /url: https://st.suckless.org/patches/kitty-graphics-protocol
+                - listitem [ref=f17e352]:
+                  - paragraph [ref=f17e353]:
+                    - link "SSH Client for Android" [ref=f17e354]:
+                      - /url: https://ssh-client.nanzen.se/features
+                - listitem [ref=f17e355]:
+                  - paragraph [ref=f17e356]:
+                    - link "Warp" [ref=f17e357]:
+                      - /url: https://docs.warp.dev/getting-started/changelog#id-2025.03.26-v0.2025.03.26.08.10
+                - listitem [ref=f17e358]:
+                  - paragraph [ref=f17e359]:
+                    - link "wayst" [ref=f17e360]:
+                      - /url: https://github.com/91861/wayst
+                - listitem [ref=f17e361]:
+                  - paragraph [ref=f17e362]:
+                    - link "WezTerm" [ref=f17e363]:
+                      - /url: https://github.com/wez/wezterm/issues/986
+                - listitem [ref=f17e364]:
+                  - paragraph [ref=f17e365]:
+                    - link "iTerm2" [ref=f17e366]:
+                      - /url: https://github.com/gnachman/iTerm2/commit/4fe5b2173193b6c3e45234b6b2ab7a144a5cfa01
+                - listitem [ref=f17e367]:
+                  - paragraph [ref=f17e368]:
+                    - link "xterm.js" [ref=f17e369]:
+                      - /url: https://github.com/xtermjs/xterm.js/discussions/5683
+              - generic [ref=f17e370]:
+                - heading "Getting the window size" [level=2] [ref=f17e371]
+                - paragraph [ref=f17e372]:
+                  - text: In order to know what size of images to display and how to position them, the client must be able to get the window size in pixels and the number of cells per row and column. The cell width is then simply the window size divided by the number of rows. This can be done by using the
+                  - code [ref=f17e373]: TIOCGWINSZ
+                  - text: ioctl. Some code to demonstrate its use
+                - generic [ref=f17e374]:
+                  - radio "C" [checked] [ref=f17e375]
+                  - generic [ref=f17e376] [cursor=pointer]: C
+                  - generic [ref=f17e379]:
+                    - generic [ref=f17e380]: "#include <stdio.h> #include <sys/ioctl.h> int main(int argc, char **argv) { struct winsize sz; ioctl(0, TIOCGWINSZ, &sz); printf( \"number of rows: %i, number of columns: %i, screen width: %i, screen height: %i\\n\", sz.ws_row, sz.ws_col, sz.ws_xpixel, sz.ws_ypixel); return 0; }"
+                    - button "Copy to clipboard" [ref=f17e381] [cursor=pointer]:
+                      - img "Copy to clipboard" [ref=f17e382]
+                  - radio "Python" [ref=f17e386]
+                  - generic [ref=f17e387] [cursor=pointer]: Python
+                  - radio "Go" [ref=f17e388]
+                  - generic [ref=f17e389] [cursor=pointer]: Go
+                  - radio "POSIX sh" [ref=f17e390]
+                  - generic [ref=f17e391] [cursor=pointer]: POSIX sh
+                - paragraph [ref=f17e392]:
+                  - text: Note that some terminals return
+                  - code [ref=f17e393]: "0"
+                  - text: "for the width and height values. Such terminals should be modified to return the correct values. Examples of terminals that return correct values:"
+                  - code [ref=f17e394]: kitty, xterm
+                - paragraph [ref=f17e395]:
+                  - text: You can also use the
+                  - emphasis [ref=f17e396]: CSI t
+                  - text: escape code to get the screen size. Send
+                  - code [ref=f17e397]: <ESC>[14t
+                  - text: to
+                  - code [ref=f17e398]: STDOUT
+                  - text: and kitty will reply on
+                  - code [ref=f17e399]: STDIN
+                  - text: with
+                  - code [ref=f17e400]: <ESC>[4;<height>;<width>t
+                  - text: where
+                  - code [ref=f17e401]: height
+                  - text: and
+                  - code [ref=f17e402]: width
+                  - text: are the window size in pixels. This escape code is supported in many terminals, not just kitty. A more precise version of this escape code, which is however supported in less terminals is
+                  - code [ref=f17e403]: <ESC>[16t
+                  - text: which causes the terminal to reply with the pixel dimensions of a single cell.
+              - generic [ref=f17e404]:
+                - heading "A minimal example" [level=2] [ref=f17e405]
+                - paragraph [ref=f17e406]: "Some minimal code to display PNG images in kitty, using the most basic features of the graphics protocol:"
+                - generic [ref=f17e407]:
+                  - radio "POSIX sh" [checked] [ref=f17e408]
+                  - generic [ref=f17e409] [cursor=pointer]: POSIX sh
+                  - generic [ref=f17e412]:
+                    - generic [ref=f17e413]: "#!/bin/sh send_chunked() { first=\"y\" while IFS= read -r chunk; do metadata=\"\"; [ \"$first\" = \"y\" ] && { metadata=\"a=T,f=100,\"; first=\"n\"; } printf \"\\033_G%sm=1;%s\\033\\\\\" \"${metadata}\" \"${chunk}\" done [ \"$first\" = \"n\" ] && { printf \"\\033_Gm=0;\\033\\\\\"; return 0; } return 1 } transmit_png() { # Different systems have different or missing base64 executables. # The sed command below adds a trailing newline which openssl # base64 does not produce and is needed for reading via read -r { command base64 -w 4096 \"$1\" 2>/dev/null | send_chunked; } || \\ { command base64 -b 4096 \"$1\" 2>/dev/null | send_chunked; } || \\ { command openssl base64 -e -A -in \"$1\" | command sed '$a\\' | command fold -b -w 4096 | send_chunked; } } transmit_png \"$1\""
+                    - button "Copy to clipboard" [ref=f17e414] [cursor=pointer]:
+                      - img "Copy to clipboard" [ref=f17e415]
+                  - radio "Python" [ref=f17e419]
+                  - generic [ref=f17e420] [cursor=pointer]: Python
+                - paragraph [ref=f17e421]:
+                  - text: Save this script as
+                  - code [ref=f17e422]: send-png
+                  - text: ", then you can use it to display any PNG file in kitty as:"
+                - generic [ref=f17e424]:
+                  - generic [ref=f17e425]: chmod +x send-png ./send-png file.png
+                  - button "Copy to clipboard" [ref=f17e426] [cursor=pointer]:
+                    - img "Copy to clipboard" [ref=f17e427]
+              - generic [ref=f17e431]:
+                - heading "The graphics escape code" [level=2] [ref=f17e432]
+                - paragraph [ref=f17e433]: "All graphics escape codes are of the form:"
+                - generic [ref=f17e435]:
+                  - generic [ref=f17e436]: <ESC>_G<control data>;<payload><ESC>\
+                  - button "Copy to clipboard" [ref=f17e437] [cursor=pointer]:
+                    - img "Copy to clipboard" [ref=f17e438]
+                - paragraph [ref=f17e442]:
+                  - text: This is a so-called
+                  - emphasis [ref=f17e443]: Application Programming Command (APC)
+                  - text: . Most terminal emulators ignore APC codes, making it safe to use.
+                - paragraph [ref=f17e444]:
+                  - text: The control data is a comma-separated list of
+                  - code [ref=f17e445]: key=value
+                  - text: pairs, trailing or leading commas are undefined implementations may ignore them or reject the escape code entirely. The payload is arbitrary binary data,
+                  - link [ref=f17e446]:
+                    - /url: https://datatracker.ietf.org/doc/html/rfc4648.html
+                    - strong [ref=f17e447]: base64
+                  - text: encoded to prevent interoperation problems with legacy terminals that get confused by control codes within an APC code. The meaning of the payload is interpreted based on the control data.
+                - paragraph [ref=f17e448]: The first step is to transmit the actual image data.
+              - generic [ref=f17e449]:
+                - heading "Transferring pixel data" [level=2] [ref=f17e450]
+                - paragraph [ref=f17e451]:
+                  - text: The first consideration when transferring data between the client and the terminal emulator is the format in which to do so. Since there is a vast and growing number of image formats in existence, it does not make sense to have every terminal emulator implement support for them. Instead, the client should send simple pixel data to the terminal emulator. The obvious downside to this is performance, especially when the client is running on a remote machine. Techniques for remedying this limitation are discussed later. The terminal emulator must understand pixel data in three formats, 24-bit RGB, 32-bit RGBA and PNG. This is specified using the
+                  - code [ref=f17e452]: f
+                  - text: key in the control data.
+                  - code [ref=f17e453]: f=32
+                  - text: (which is the default) indicates 32-bit RGBA data and
+                  - code [ref=f17e454]: f=24
+                  - text: indicates 24-bit RGB data and
+                  - code [ref=f17e455]: f=100
+                  - text: indicates PNG data. The PNG format is supported both for convenience, and as a compact way of transmitting paletted images. Additionally,
+                  - code [ref=f17e456]: f=8
+                  - text: and
+                  - code [ref=f17e457]: f=16
+                  - text: indicate
+                  - link "indexed color data" [ref=f17e458]:
+                    - /url: "#indexed-color-data"
+                  - text: ", whose colors come from the terminal color scheme."
+                - generic [ref=f17e459]:
+                  - heading "RGB and RGBA data" [level=3] [ref=f17e460]
+                  - paragraph [ref=f17e461]:
+                    - text: In these formats the pixel data is stored directly as 3 or 4 bytes per pixel, respectively. The colors in the data
+                    - strong [ref=f17e462]: must
+                    - text: be in the
+                    - emphasis [ref=f17e463]: sRGB color space
+                    - text: . When specifying images in this format, the image dimensions
+                    - strong [ref=f17e464]: must
+                    - text: "be sent in the control data. For example:"
+                  - generic [ref=f17e466]:
+                    - generic [ref=f17e467]: <ESC>_Gf=24,s=10,v=20;<payload><ESC>\
+                    - button "Copy to clipboard" [ref=f17e468] [cursor=pointer]:
+                      - img "Copy to clipboard" [ref=f17e469]
+                  - paragraph [ref=f17e473]:
+                    - text: Here the width and height are specified using the
+                    - code [ref=f17e474]: s
+                    - text: and
+                    - code [ref=f17e475]: v
+                    - text: keys respectively. Since
+                    - code [ref=f17e476]: f=24
+                    - text: there are three bytes per pixel and therefore the pixel data must be
+                    - code [ref=f17e477]: 3 * 10 * 20 = 600
+                    - text: bytes.
+                - generic [ref=f17e478]:
+                  - heading "Indexed color data" [level=3] [ref=f17e479]
+                  - paragraph [ref=f17e481]: Added in version 0.50.0.
+                  - paragraph [ref=f17e482]:
+                    - text: In these formats every pixel is an index into the terminal’s color palette, rather than an actual color. The image is drawn using the current colors of the terminal and is automatically redrawn when they change, for example, when the user switches from a dark to a light color theme. This is useful for graphics such as charts and diagrams that should match the colors of the text around them. As with RGB data, the image dimensions
+                    - strong [ref=f17e483]: must
+                    - text: "be sent in the control data. For example:"
+                  - generic [ref=f17e485]:
+                    - generic [ref=f17e486]: <ESC>_Gf=16,s=10,v=20;<payload><ESC>\
+                    - button "Copy to clipboard" [ref=f17e487] [cursor=pointer]:
+                      - img "Copy to clipboard" [ref=f17e488]
+                  - paragraph [ref=f17e492]:
+                    - text: With
+                    - code [ref=f17e493]: f=8
+                    - text: every pixel is a single byte, the palette index, and the image is fully opaque, so the data must be
+                    - code [ref=f17e494]: 10 * 20 = 200
+                    - text: bytes. With
+                    - code [ref=f17e495]: f=16
+                    - text: every pixel is two bytes, the palette index followed by the alpha (opacity) of the pixel, from
+                    - code [ref=f17e496]: "0"
+                    - text: (fully transparent) to
+                    - code [ref=f17e497]: "255"
+                    - text: (fully opaque), so the data must be
+                    - code [ref=f17e498]: 2 * 10 * 20 = 400
+                    - text: bytes. Use a transparent pixel when you want whatever is below the image, such as the terminal background, to show through, and partially transparent pixels to anti-alias edges.
+                  - paragraph [ref=f17e499]: "The palette index maps to colors as follows:"
+                  - table [ref=f17e501]:
+                    - rowgroup [ref=f17e502]:
+                      - row [ref=f17e503]:
+                        - columnheader [ref=f17e504]:
+                          - paragraph [ref=f17e505]: Index
+                        - columnheader [ref=f17e506]:
+                          - paragraph [ref=f17e507]: Color
+                    - rowgroup [ref=f17e508]:
+                      - row [ref=f17e509]:
+                        - cell [ref=f17e510]:
+                          - paragraph [ref=f17e511]: 0 - 247
+                        - cell [ref=f17e512]:
+                          - paragraph [ref=f17e513]: The same colors as in the SGR 256 color table, that is the 16 ANSI colors, the 6x6x6 color cube and the first sixteen shades of the grayscale ramp
+                      - row [ref=f17e514]:
+                        - cell [ref=f17e515]:
+                          - paragraph [ref=f17e516]: "248"
+                        - cell [ref=f17e517]:
+                          - paragraph [ref=f17e518]: The default background color
+                      - row [ref=f17e519]:
+                        - cell [ref=f17e520]:
+                          - paragraph [ref=f17e521]: "249"
+                        - cell [ref=f17e522]:
+                          - paragraph [ref=f17e523]: The default foreground color
+                      - row [ref=f17e524]:
+                        - cell [ref=f17e525]:
+                          - paragraph [ref=f17e526]: "250"
+                        - cell [ref=f17e527]:
+                          - paragraph [ref=f17e528]: The selection background color
+                      - row [ref=f17e529]:
+                        - cell [ref=f17e530]:
+                          - paragraph [ref=f17e531]: "251"
+                        - cell [ref=f17e532]:
+                          - paragraph [ref=f17e533]: The selection foreground color
+                      - row [ref=f17e534]:
+                        - cell [ref=f17e535]:
+                          - paragraph [ref=f17e536]: "252"
+                        - cell [ref=f17e537]:
+                          - paragraph [ref=f17e538]: The cursor color
+                      - row [ref=f17e539]:
+                        - cell [ref=f17e540]:
+                          - paragraph [ref=f17e541]: "253"
+                        - cell [ref=f17e542]:
+                          - paragraph [ref=f17e543]: The cursor text color
+                      - row [ref=f17e544]:
+                        - cell [ref=f17e545]:
+                          - paragraph [ref=f17e546]: "254"
+                        - cell [ref=f17e547]:
+                          - paragraph [ref=f17e548]: The color used to highlight URLs on mouse hover
+                      - row [ref=f17e549]:
+                        - cell [ref=f17e550]:
+                          - paragraph [ref=f17e551]: "255"
+                        - cell [ref=f17e552]:
+                          - paragraph [ref=f17e553]: Reserved for future use, currently the default foreground color
+                  - paragraph [ref=f17e554]:
+                    - text: When a terminal setting means one of the special colors at
+                    - code [ref=f17e555]: 250 - 253
+                    - text: is taken from the cell it is drawn over, the default foreground color is used for
+                    - code [ref=f17e556]: "250"
+                    - text: and
+                    - code [ref=f17e557]: "252"
+                    - text: and the default background color for
+                    - code [ref=f17e558]: "251"
+                    - text: and
+                    - code [ref=f17e559]: "253"
+                    - text: . Note that
+                    - code [ref=f17e560]: "248"
+                    - text: is always drawn as an opaque color, ignoring any background opacity of the terminal window, use transparent pixels instead to let the actual window background show through.
+                  - paragraph [ref=f17e561]:
+                    - text: Animation and frame composition are not supported for images in these formats. Clients can check for support by sending a
+                    - link "query" [ref=f17e562]:
+                      - /url: "#querying"
+                    - text: with
+                    - code [ref=f17e563]: f=8
+                    - text: and checking for an
+                    - code [ref=f17e564]: OK
+                    - text: response.
+                - generic [ref=f17e565]:
+                  - heading "PNG data" [level=3] [ref=f17e566]
+                  - paragraph [ref=f17e567]: "In this format any PNG image can be transmitted directly. For example:"
+                  - generic [ref=f17e569]:
+                    - generic [ref=f17e570]: <ESC>_Gf=100;<payload><ESC>\
+                    - button "Copy to clipboard" [ref=f17e571] [cursor=pointer]:
+                      - img "Copy to clipboard" [ref=f17e572]
+                  - paragraph [ref=f17e576]:
+                    - text: The PNG format is specified using the
+                    - code [ref=f17e577]: f=100
+                    - text: key. The width and height of the image will be read from the PNG data itself. Note that if you use both PNG and compression, then you must provide the
+                    - code [ref=f17e578]: S
+                    - text: key with the size of the PNG data.
+                - generic [ref=f17e579]:
+                  - heading "Compression" [level=3] [ref=f17e580]
+                  - paragraph [ref=f17e581]:
+                    - text: The client can send compressed image data to the terminal emulator, by specifying the
+                    - code [ref=f17e582]: o
+                    - text: key. Currently, only
+                    - link [ref=f17e583]:
+                      - /url: https://datatracker.ietf.org/doc/html/rfc1950.html
+                      - strong [ref=f17e584]: RFC 1950
+                    - text: ZLIB based deflate compression is supported, which is specified using
+                    - code [ref=f17e585]: o=z
+                    - text: ". For example:"
+                  - generic [ref=f17e587]:
+                    - generic [ref=f17e588]: <ESC>_Gf=24,s=10,v=20,o=z;<payload><ESC>\
+                    - button "Copy to clipboard" [ref=f17e589] [cursor=pointer]:
+                      - img "Copy to clipboard" [ref=f17e590]
+                  - paragraph [ref=f17e594]:
+                    - text: This is the same as the example from the RGB data section, except that the payload is now compressed using deflate (this occurs prior to
+                    - link [ref=f17e595]:
+                      - /url: https://datatracker.ietf.org/doc/html/rfc4648.html
+                      - strong [ref=f17e596]: base64
+                    - text: encoding). The terminal emulator will decompress it before rendering. You can specify compression for any format. The terminal emulator will decompress before interpreting the pixel data.
+                - generic [ref=f17e597]:
+                  - heading "The transmission medium" [level=3] [ref=f17e598]
+                  - paragraph [ref=f17e599]:
+                    - text: The transmission medium is specified using the
+                    - code [ref=f17e600]: t
+                    - text: key. The
+                    - code [ref=f17e601]: t
+                    - text: key defaults to
+                    - code [ref=f17e602]: d
+                    - text: "and can take the values:"
+                  - table [ref=f17e604]:
+                    - rowgroup [ref=f17e605]:
+                      - row [ref=f17e606]:
+                        - columnheader [ref=f17e607]:
+                          - paragraph [ref=f17e608]: Value of t
+                        - columnheader [ref=f17e609]:
+                          - paragraph [ref=f17e610]: Meaning
+                    - rowgroup [ref=f17e611]:
+                      - row [ref=f17e612]:
+                        - cell [ref=f17e613]:
+                          - paragraph [ref=f17e614]:
+                            - code [ref=f17e615]: d
+                        - cell [ref=f17e616]:
+                          - paragraph [ref=f17e617]: Direct (the data is transmitted within the escape code itself)
+                      - row [ref=f17e618]:
+                        - cell [ref=f17e619]:
+                          - paragraph [ref=f17e620]:
+                            - code [ref=f17e621]: f
+                        - cell [ref=f17e622]:
+                          - paragraph [ref=f17e623]: A simple file (regular files only, not named pipes, device files, etc.)
+                      - row [ref=f17e624]:
+                        - cell [ref=f17e625]:
+                          - paragraph [ref=f17e626]:
+                            - code [ref=f17e627]: t
+                        - cell [ref=f17e628]:
+                          - paragraph [ref=f17e629]:
+                            - text: A temporary file, the terminal emulator will delete the file after reading the pixel data. For security reasons the terminal emulator should only delete the file if it is in a known temporary directory, such as
+                            - code [ref=f17e630]: /tmp
+                            - text: ","
+                            - code [ref=f17e631]: /dev/shm
+                            - text: ","
+                            - code [ref=f17e632]: TMPDIR env var if present
+                            - text: and any platform specific temporary directories and the file has the string
+                            - code [ref=f17e633]: tty-graphics-protocol
+                            - text: in its full file path.
+                      - row [ref=f17e634]:
+                        - cell [ref=f17e635]:
+                          - paragraph [ref=f17e636]:
+                            - code [ref=f17e637]: s
+                        - cell [ref=f17e638]:
+                          - paragraph [ref=f17e639]:
+                            - text: A
+                            - emphasis [ref=f17e640]: shared memory object
+                            - text: ", which on POSIX systems is a"
+                            - link "POSIX shared memory object" [ref=f17e641]:
+                              - /url: https://pubs.opengroup.org/onlinepubs/9699919799/functions/shm_open.html
+                            - text: and on Windows is a
+                            - link "Named shared memory object" [ref=f17e642]:
+                              - /url: https://docs.microsoft.com/en-us/windows/win32/memory/creating-named-shared-memory
+                            - text: . On POSIX, clients
+                            - emphasis [ref=f17e643]: should
+                            - text: use SHM names that start with a
+                            - code [ref=f17e644]: /
+                            - text: and have no other
+                            - code [ref=f17e645]: /
+                            - text: characters, whenever possible. However, some platforms require other forms, for example, sandboxed applications on macOS can only use names of the form
+                            - code [ref=f17e646]: app-group-id/name
+                            - text: ", with no leading slash. So terminal emulators"
+                            - strong [ref=f17e647]: must
+                            - text: accept names without a leading slash and pass the name unmodified to
+                            - code [ref=f17e648]: shm_open()
+                            - text: and
+                            - code [ref=f17e649]: shm_unlink()
+                            - text: . Names must be no longer than the maximum SHM name size supported by the OS. The terminal emulator must read the data from the memory object and then unlink and close it on POSIX and just close it on Windows.
+                  - paragraph [ref=f17e650]:
+                    - text: When opening files, the terminal emulator must follow symlinks. In case of symlink loops or too many symlinks, it should fail and respond with an error, similar to reporting any other kind of I/O error. Since the file paths come from potentially untrusted sources, terminal emulators
+                    - strong [ref=f17e651]: must
+                    - text: refuse to read any device/socket/etc. special files. Only regular files are allowed. Additionally, terminal emulators may refuse to read files in
+                    - emphasis [ref=f17e652]: sensitive
+                    - text: parts of the filesystem, such as
+                    - code [ref=f17e653]: /proc
+                    - text: ","
+                    - code [ref=f17e654]: /sys
+                    - text: ","
+                    - code [ref=f17e655]: /dev
+                    - text: ", etc. These checks should be made on the path"
+                    - emphasis [ref=f17e656]: before
+                    - text: the file is opened, since merely opening a file can have side-effects.
+                  - paragraph [ref=f17e657]:
+                    - text: Because the escape codes can be emitted by a program running on a remote machine over SSH or by a sandboxed process, the terminal emulator
+                    - strong [ref=f17e658]: must not
+                    - text: allow such a program to use the responses to these commands to learn anything about files it cannot read itself. In particular, all failures to read an image file, be it because the file does not exist, is not readable, is not a regular file, lies in a sensitive location or is smaller than the client claimed, must be reported with a single, identical, error response. kitty answers with
+                    - code [ref=f17e659]: EBADF:Failed to read image file
+                    - text: for all of these and writes the actual reason to its log, which only the local user can see.
+                  - generic [ref=f17e660]:
+                    - heading "Local client" [level=4] [ref=f17e661]
+                    - paragraph [ref=f17e662]: "First let us consider the local client techniques (files and shared memory). Some examples:"
+                    - generic [ref=f17e664]:
+                      - generic [ref=f17e665]: <ESC>_Gf=100,t=f;<encoded /path/to/file.png><ESC>\
+                      - button "Copy to clipboard" [ref=f17e666] [cursor=pointer]:
+                        - img "Copy to clipboard" [ref=f17e667]
+                    - paragraph [ref=f17e671]: "Here we tell the terminal emulator to read PNG data from the specified file of the specified size:"
+                    - generic [ref=f17e673]:
+                      - generic [ref=f17e674]: <ESC>_Gs=10,v=2,t=s,o=z;<encoded /some-shared-memory-name><ESC>\
+                      - button "Copy to clipboard" [ref=f17e675] [cursor=pointer]:
+                        - img "Copy to clipboard" [ref=f17e676]
+                    - paragraph [ref=f17e680]: Here we tell the terminal emulator to read compressed image data from the specified shared memory object.
+                    - paragraph [ref=f17e681]:
+                      - text: The client can also specify a size and offset to tell the terminal emulator to only read a part of the specified file. This is done using the
+                      - code [ref=f17e682]: S
+                      - text: and
+                      - code [ref=f17e683]: O
+                      - text: "keys respectively. For example:"
+                    - generic [ref=f17e685]:
+                      - generic [ref=f17e686]: <ESC>_Gs=10,v=2,t=s,S=80,O=10;<encoded /some-shared-memory-name><ESC>\
+                      - button "Copy to clipboard" [ref=f17e687] [cursor=pointer]:
+                        - img "Copy to clipboard" [ref=f17e688]
+                    - paragraph [ref=f17e692]:
+                      - text: This tells the terminal emulator to read
+                      - code [ref=f17e693]: "80"
+                      - text: bytes starting from the offset
+                      - code [ref=f17e694]: "10"
+                      - text: inside the specified shared memory buffer.
+                  - generic [ref=f17e695]:
+                    - heading "Remote client" [level=4] [ref=f17e696]
+                    - paragraph [ref=f17e697]:
+                      - text: Remote clients, those that are unable to use the filesystem/shared memory to transmit data, must send the pixel data directly using escape codes. Since escape codes are of limited maximum length, the data will need to be chunked up for transfer. This is done using the
+                      - code [ref=f17e698]: m
+                      - text: key. The pixel data must first be
+                      - link [ref=f17e699]:
+                        - /url: https://datatracker.ietf.org/doc/html/rfc4648.html
+                        - strong [ref=f17e700]: base64
+                      - text: encoded then chunked up into chunks no larger than
+                      - code [ref=f17e701]: "4096"
+                      - text: bytes. All chunks, except the last, must have a size that is a multiple of 4. The client then sends the graphics escape code as usual, with the addition of an
+                      - code [ref=f17e702]: m
+                      - text: key that must have the value
+                      - code [ref=f17e703]: "1"
+                      - text: for all but the last chunk, where it must be
+                      - code [ref=f17e704]: "0"
+                      - text: ". For example, if the data is split into three chunks, the client would send the following sequence of escape codes to the terminal emulator:"
+                    - generic [ref=f17e706]:
+                      - generic [ref=f17e707]: <ESC>_Gs=100,v=30,m=1;<encoded pixel data first chunk><ESC>\ <ESC>_Gm=1;<encoded pixel data second chunk><ESC>\ <ESC>_Gm=0;<encoded pixel data last chunk><ESC>\
+                      - button "Copy to clipboard" [ref=f17e708] [cursor=pointer]:
+                        - img "Copy to clipboard" [ref=f17e709]
+                    - paragraph [ref=f17e713]:
+                      - text: Note that only the first escape code needs to have the full set of control codes such as width, height, format, etc. Subsequent chunks
+                      - strong [ref=f17e714]: must
+                      - text: have only the
+                      - code [ref=f17e715]: m
+                      - text: and optionally
+                      - code [ref=f17e716]: q
+                      - text: keys. When sending animation frame data, subsequent chunks
+                      - strong [ref=f17e717]: must
+                      - text: also specify the
+                      - code [ref=f17e718]: a=f
+                      - text: key. The client
+                      - strong [ref=f17e719]: must
+                      - text: finish sending all chunks for a single image before sending any other graphics related escape codes. Note that the cursor position used to display the image
+                      - strong [ref=f17e720]: must
+                      - text: be the position when the final chunk is received. Finally, terminals must not display anything, until the entire sequence is received and validated.
+                - generic [ref=f17e721]:
+                  - heading "Querying support and available transmission mediums" [level=3] [ref=f17e722]
+                  - paragraph [ref=f17e723]:
+                    - text: Since a client has no a-priori knowledge of whether it shares a filesystem/shared memory with the terminal emulator, it can send an id with the control data, using the
+                    - code [ref=f17e724]: i
+                    - text: "key (which can be an arbitrary positive integer up to 4294967295, it must not be zero). If it does so, the terminal emulator will reply after trying to load the image, saying whether loading was successful or not. For example:"
+                  - generic [ref=f17e726]:
+                    - generic [ref=f17e727]: <ESC>_Gi=31,s=10,v=2,t=s;<encoded /some-shared-memory-name><ESC>\
+                    - button "Copy to clipboard" [ref=f17e728] [cursor=pointer]:
+                      - img "Copy to clipboard" [ref=f17e729]
+                  - paragraph [ref=f17e733]: "to which the terminal emulator will reply (after trying to load the data):"
+                  - generic [ref=f17e735]:
+                    - generic [ref=f17e736]: <ESC>_Gi=31;error message or OK<ESC>\
+                    - button "Copy to clipboard" [ref=f17e737] [cursor=pointer]:
+                      - img "Copy to clipboard" [ref=f17e738]
+                  - paragraph [ref=f17e742]:
+                    - text: Here the
+                    - code [ref=f17e743]: i
+                    - text: value will be the same as was sent by the client in the original request. The message data will be a ASCII encoded string containing only printable characters and spaces. The string will be
+                    - code [ref=f17e744]: OK
+                    - text: if reading the pixel data succeeded or an error message.
+                  - paragraph [ref=f17e745]:
+                    - text: Sometimes, using an id is not appropriate, for example, if you do not want to replace a previously sent image with the same id, or if you are sending a dummy image and do not want it stored by the terminal emulator. In that case, you can use the
+                    - emphasis [ref=f17e746]: query action
+                    - text: ", set"
+                    - code [ref=f17e747]: a=q
+                    - text: . Then the terminal emulator will try to load the image and respond with either OK or an error, as above, but it will not replace an existing image with the same id, nor will it store the image.
+                  - paragraph [ref=f17e748]:
+                    - text: We intend that any terminal emulator that wishes to support it can do so. To check if a terminal emulator supports the graphics protocol the best way is to send the above
+                    - emphasis [ref=f17e749]: query action
+                    - text: followed by a request for the
+                    - link "primary device attributes" [ref=f17e750]:
+                      - /url: https://vt100.net/docs/vt510-rm/DA1.html
+                    - text: . If you get back an answer for the device attributes without getting back an answer for the
+                    - emphasis [ref=f17e751]: query action
+                    - text: the terminal emulator does not support the graphics protocol.
+                  - paragraph [ref=f17e752]:
+                    - text: This means that terminal emulators that support the graphics protocol,
+                    - strong [ref=f17e753]: must
+                    - text: reply to
+                    - emphasis [ref=f17e754]: query actions
+                    - text: immediately without processing other input. Most terminal emulators handle input in a FIFO manner, anyway.
+                  - paragraph [ref=f17e755]: "So for example, you could send:"
+                  - generic [ref=f17e757]:
+                    - generic [ref=f17e758]: <ESC>_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA<ESC>\<ESC>[c
+                    - button "Copy to clipboard" [ref=f17e759] [cursor=pointer]:
+                      - img "Copy to clipboard" [ref=f17e760]
+                  - paragraph [ref=f17e764]: If you get back a response to the graphics query, the terminal emulator supports the protocol, if you get back a response to the device attributes query without a response to the graphics query, it does not.
+                  - generic [ref=f17e765]:
+                    - heading "Querying support for protocol features" [level=4] [ref=f17e766]
+                    - paragraph [ref=f17e768]:
+                      - text: "Added in version 0.50.0: Support for querying protocol features with the"
+                      - code [ref=f17e769]: e
+                      - text: key
+                    - paragraph [ref=f17e770]:
+                      - text: Some terminal emulators implement only part of this protocol, while still replying
+                      - code [ref=f17e771]: OK
+                      - text: to the
+                      - emphasis [ref=f17e772]: query action
+                      - text: . To find out which features a terminal supports, send a
+                      - emphasis [ref=f17e773]: feature query
+                      - text: ": a"
+                      - emphasis [ref=f17e774]: query action
+                      - text: with the
+                      - code [ref=f17e775]: e
+                      - text: key set to the action you are interested in. For example,
+                      - code [ref=f17e776]: e=T
+                      - text: to ask about transmitting and displaying images or
+                      - code [ref=f17e777]: e=f
+                      - text: to ask about loading animation frames. Since the meaning of many keys differs between actions, the other keys in the feature query are interpreted as they would be for that action. The terminal emulator will include in its reply every key from the feature query that has a non-default value which it supports for that action, with that value, as well as
+                      - code [ref=f17e778]: e
+                      - text: itself, to indicate that it supports the action. For example, to check for support for
+                      - link "Unicode placeholders" [ref=f17e779]:
+                        - /url: "#graphics-unicode-placeholders"
+                      - text: "and the cursor movement policy:"
+                    - generic [ref=f17e781]:
+                      - generic [ref=f17e782]: <ESC>_Ga=q,i=31,e=T,U=1,C=1<ESC>\
+                      - button "Copy to clipboard" [ref=f17e783] [cursor=pointer]:
+                        - img "Copy to clipboard" [ref=f17e784]
+                    - paragraph [ref=f17e788]: "to which a terminal that supports both will reply:"
+                    - generic [ref=f17e790]:
+                      - generic [ref=f17e791]: <ESC>_Gi=31,e=T,C=1,U=1;OK<ESC>\
+                      - button "Copy to clipboard" [ref=f17e792] [cursor=pointer]:
+                        - img "Copy to clipboard" [ref=f17e793]
+                    - paragraph [ref=f17e797]:
+                      - text: And to check for support for
+                      - link "animation" [ref=f17e798]:
+                        - /url: "#animation-protocol"
+                      - text: ", including editing existing frames and the overwrite composition mode:"
+                    - generic [ref=f17e800]:
+                      - generic [ref=f17e801]: <ESC>_Ga=q,i=31,e=f,r=1,X=1<ESC>\
+                      - button "Copy to clipboard" [ref=f17e802] [cursor=pointer]:
+                        - img "Copy to clipboard" [ref=f17e803]
+                    - paragraph [ref=f17e807]: "to which a terminal that supports animation frames but not the overwrite composition mode will reply:"
+                    - generic [ref=f17e809]:
+                      - generic [ref=f17e810]: <ESC>_Gi=31,e=f,r=1;OK<ESC>\
+                      - button "Copy to clipboard" [ref=f17e811] [cursor=pointer]:
+                        - img "Copy to clipboard" [ref=f17e812]
+                    - paragraph [ref=f17e816]:
+                      - text: Keys can appear in the reply in any order. A key that is missing from the reply is not supported, at least not with the value specified in the query. If
+                      - code [ref=f17e817]: e
+                      - text: is missing from the reply, the action is not supported, and no other keys are reported. Keys with default values, as well as the
+                      - code [ref=f17e818]: a
+                      - text: ","
+                      - code [ref=f17e819]: i
+                      - text: ","
+                      - code [ref=f17e820]: I
+                      - text: ","
+                      - code [ref=f17e821]: m
+                      - text: and
+                      - code [ref=f17e822]: q
+                      - text: keys, are not included in the reply. A feature query transmits no image data, any payload is ignored, and it has no effect on images or on any chunked transmission in progress. The
+                      - code [ref=f17e823]: e
+                      - text: key is only allowed in
+                      - emphasis [ref=f17e824]: query actions
+                      - text: ", and the feature query must have the"
+                      - code [ref=f17e825]: i
+                      - text: key set, as for any other
+                      - emphasis [ref=f17e826]: query action
+                      - text: .
+                    - paragraph [ref=f17e827]:
+                      - text: Note that a feature query never performs any action, it only checks whether the specified keys and values are understood. For example, a terminal emulator replying with
+                      - code [ref=f17e828]: t=f
+                      - text: might still fail to read a particular file. Use a normal
+                      - emphasis [ref=f17e829]: query action
+                      - text: to check that.
+                    - paragraph [ref=f17e830]:
+                      - text: Terminal emulators that do not support feature queries will either ignore the
+                      - code [ref=f17e831]: e
+                      - text: key and reply to a normal
+                      - emphasis [ref=f17e832]: query action
+                      - text: ", without"
+                      - code [ref=f17e833]: e
+                      - text: "in the reply, or consider the command malformed and not reply at all. A client can handle all cases by sending feature queries after the query used to detect support for the protocol, followed by the request for the primary device attributes:"
+                    - generic [ref=f17e835]:
+                      - generic [ref=f17e836]: <ESC>_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA<ESC>\<ESC>_Ga=q,i=32,e=T,U=1<ESC>\<ESC>_Ga=q,i=33,e=f<ESC>\<ESC>[c
+                      - button "Copy to clipboard" [ref=f17e837] [cursor=pointer]:
+                        - img "Copy to clipboard" [ref=f17e838]
+                    - paragraph [ref=f17e842]:
+                      - text: If no reply to a feature query is received before the reply to the device attributes query, or the reply does not contain
+                      - code [ref=f17e843]: e
+                      - text: ", the terminal emulator does not support the queried action, or does not support feature queries at all, and the client has to fall back to other means of detecting features."
+              - generic [ref=f17e844]:
+                - heading "Display images on screen" [level=2] [ref=f17e845]
+                - paragraph [ref=f17e846]:
+                  - text: Every transmitted image can be displayed an arbitrary number of times on the screen, in different locations, using different parts of the source image, as needed. Each such display of an image is called a
+                  - emphasis [ref=f17e847]: placement
+                  - text: . You can either simultaneously transmit and display an image using the action
+                  - code [ref=f17e848]: a=T
+                  - text: ", or first transmit the image with a id, such as"
+                  - code [ref=f17e849]: i=10
+                  - text: and then display it with
+                  - code [ref=f17e850]: a=p,i=10
+                  - text: "which will display the previously transmitted image at the current cursor position. When specifying an image id, the terminal emulator will reply to the placement request with an acknowledgement code, which will be either:"
+                - generic [ref=f17e852]:
+                  - generic [ref=f17e853]: <ESC>_Gi=<id>;OK<ESC>\
+                  - button "Copy to clipboard" [ref=f17e854] [cursor=pointer]:
+                    - img "Copy to clipboard" [ref=f17e855]
+                - paragraph [ref=f17e859]: "when the image referred to by id was found, or:"
+                - generic [ref=f17e861]:
+                  - generic [ref=f17e862]: <ESC>_Gi=<id>;ENOENT:<some detailed error msg><ESC>\
+                  - button "Copy to clipboard" [ref=f17e863] [cursor=pointer]:
+                    - img "Copy to clipboard" [ref=f17e864]
+                - paragraph [ref=f17e868]: when the image with the specified id was not found. This is similar to the scheme described above for querying available transmission media, except that here we are querying if the image with the specified id is available or needs to be re-transmitted.
+                - paragraph [ref=f17e869]:
+                  - text: Since there can be many placements per image, you can also give placements an id. To do so add the
+                  - code [ref=f17e870]: p
+                  - text: key with a number between
+                  - code [ref=f17e871]: "1"
+                  - text: and
+                  - code [ref=f17e872]: "4294967295"
+                  - text: . When you specify a placement id, it will be added to the acknowledgement code above. Every placement is uniquely identified by the pair of the
+                  - code [ref=f17e873]: image id
+                  - text: and the
+                  - code [ref=f17e874]: placement id
+                  - text: . If you specify a placement id for an image that does not have an id (i.e. has id=0), it will be ignored, i.e. the placement will not get an id. In particular this means there can exist multiple images with
+                  - code [ref=f17e875]: image id=0, placement id=0
+                  - text: . Not specifying a placement id or using
+                  - code [ref=f17e876]: p=0
+                  - text: for multiple put commands (
+                  - code [ref=f17e877]: a=p
+                  - text: ) with the same non-zero image id results in multiple placements the image.
+                - paragraph [ref=f17e878]: "An example response:"
+                - generic [ref=f17e880]:
+                  - generic [ref=f17e881]: <ESC>_Gi=<image id>,p=<placement id>;OK<ESC>\
+                  - button "Copy to clipboard" [ref=f17e882] [cursor=pointer]:
+                    - img "Copy to clipboard" [ref=f17e883]
+                - paragraph [ref=f17e887]:
+                  - text: If you send two placements with the same
+                  - code [ref=f17e888]: image id
+                  - text: and
+                  - code [ref=f17e889]: placement id
+                  - text: the second one will replace the first. This can be used to resize or move placements around the screen, without flicker.
+                - generic [ref=f17e890]:
+                  - paragraph [ref=f17e891]: Note
+                  - paragraph [ref=f17e892]: When re-transmitting image data for a specific id, the existing image and all its placements must be deleted. The new data replaces the old image data but is not actually displayed until a placement for it is created. This is to avoid divergent behavior in the case when unrelated programs happen to re-use image ids in the same session.
+                - paragraph [ref=f17e894]:
+                  - text: "Added in version 0.19.3: Support for specifying placement ids (see"
+                  - link "Query terminal" [ref=f17e895]:
+                    - /url: ../kittens/query_terminal/
+                  - text: to query kitty version)
+                - generic [ref=f17e896]:
+                  - heading "Controlling displayed image layout" [level=3] [ref=f17e897]
+                  - paragraph [ref=f17e898]:
+                    - text: The image is rendered at the current cursor position, from the upper left corner of the current cell. You can also specify extra
+                    - code [ref=f17e899]: X=3
+                    - text: and
+                    - code [ref=f17e900]: Y=4
+                    - text: pixel offsets to display from a different origin within the cell. Note that the offsets must be smaller than the size of the cell.
+                  - paragraph [ref=f17e901]:
+                    - text: "By default, the entire image will be displayed (images wider than the available width will be truncated on the right edge). You can choose a source rectangle (in pixels) as the part of the image to display. This is done with the keys:"
+                    - code [ref=f17e902]: x, y, w, h
+                    - text: which specify the top-left corner, width and height of the source rectangle. The displayed area is the intersection of the specified rectangle with the source image rectangle.
+                  - paragraph [ref=f17e903]:
+                    - text: You can also ask the terminal emulator to display the image in a specified rectangle (num of columns / num of lines), using the control codes
+                    - code [ref=f17e904]: c,r
+                    - text: .
+                    - code [ref=f17e905]: c
+                    - text: is the number of columns and r the number of rows. The image will be scaled (enlarged/shrunk) as needed to fit the specified area. Note that if you specify a start cell offset via the
+                    - code [ref=f17e906]: X,Y
+                    - text: keys, it is not added to the number of rows/columns. If only one of either
+                    - code [ref=f17e907]: r
+                    - text: or
+                    - code [ref=f17e908]: c
+                    - text: is specified, the other one is computed based on the source image aspect ratio, so that the image is displayed without distortion. When both are specified the image is letterboxed/pillarboxed to prevent distortion.
+                  - paragraph [ref=f17e909]:
+                    - text: Finally, you can specify the image
+                    - emphasis [ref=f17e910]: z-index
+                    - text: ", i.e. the vertical stacking order. Images placed in the same location with different z-index values will be blended if they are semi-transparent. You can specify z-index values using the"
+                    - code [ref=f17e911]: z
+                    - text: key. Negative z-index values mean that the images will be drawn under the text. This allows rendering of text on top of images. Negative z-index values below INT32_MIN/2 (-1,073,741,824) will be drawn under cells with non-default background colors. If two images with the same z-index overlap then the image with the lower id is considered to have the lower z-index. If the images have the same z-index and the same id, then the behavior is undefined.
+                  - generic [ref=f17e912]:
+                    - paragraph [ref=f17e913]: Note
+                    - paragraph [ref=f17e914]:
+                      - text: After placing an image on the screen the cursor must be moved to the right by the number of cols in the image placement rectangle and down by the number of rows in the image placement rectangle. If either of these cause the cursor to leave either the screen or the scroll area, the exact positioning of the cursor is undefined, and up to implementations. The client can ask the terminal emulator to not move the cursor at all by specifying
+                      - code [ref=f17e915]: C=1
+                      - text: in the command, which sets the cursor movement policy to no movement for placing the current image.
+                  - paragraph [ref=f17e917]: "Added in version 0.20.0: Support for the C=1 cursor movement policy"
+                - generic [ref=f17e918]:
+                  - heading "Unicode placeholders" [level=3] [ref=f17e919]
+                  - paragraph [ref=f17e921]: "Added in version 0.28.0: Support for image display via Unicode placeholders"
+                  - paragraph [ref=f17e922]:
+                    - text: You can also use a special Unicode character
+                    - code [ref=f17e923]: U+10EEEE
+                    - text: as a placeholder for an image. This approach is less flexible, but it allows using images inside any host application that supports Unicode, foreground colors (tmux, vim, weechat, etc.), and a way to pass escape codes through to the underlying terminal.
+                  - paragraph [ref=f17e924]:
+                    - text: Clients can detect support for Unicode placeholders by sending a
+                    - link "feature query" [ref=f17e925]:
+                      - /url: "#graphics-query-features"
+                    - text: with
+                    - code [ref=f17e926]: e=T
+                    - text: and
+                    - code [ref=f17e927]: U=1
+                    - text: and checking that
+                    - code [ref=f17e928]: U=1
+                    - text: is present in the reply.
+                  - paragraph [ref=f17e929]:
+                    - text: The central idea is that we use a single
+                    - emphasis [ref=f17e930]: Private Use
+                    - text: Unicode character as a
+                    - emphasis [ref=f17e931]: placeholder
+                    - text: to indicate to the terminal that an image is supposed to be displayed at that cell. Since this character is just normal text, Unicode aware application will move it around as needed when they redraw their screens, thereby automatically moving the displayed image as well, even though they know nothing about the graphics protocol. So an image is first created using the normal graphics protocol escape codes (albeit in quiet mode (
+                    - code [ref=f17e932]: q=2
+                    - text: ) so that there are no responses from the terminal that could confuse the host application). Then, the actual image is displayed by getting the host application to emit normal text consisting of
+                    - code [ref=f17e933]: U+10EEEE
+                    - text: and various diacritics (Unicode combining characters) and colors.
+                  - paragraph [ref=f17e934]:
+                    - text: To use it, first create an image as you would normally with the graphics protocol with (
+                    - code [ref=f17e935]: q=2
+                    - text: ), but do not create a placement for it, that is, do not display it. Then, create a
+                    - emphasis [ref=f17e936]: virtual image placement
+                    - text: by specifying
+                    - code [ref=f17e937]: U=1
+                    - text: "and the desired number of lines and columns:"
+                  - generic [ref=f17e939]:
+                    - generic [ref=f17e940]: <ESC>_Ga=p,U=1,i=<image_id>,c=<columns>,r=<rows><ESC>\
+                    - button "Copy to clipboard" [ref=f17e941] [cursor=pointer]:
+                      - img "Copy to clipboard" [ref=f17e942]
+                  - paragraph [ref=f17e946]:
+                    - text: The creation of the placement need not be a separate escape code, it can be combined with
+                    - code [ref=f17e947]: a=T
+                    - text: to both transmit and create the virtual placement with a single code.
+                  - paragraph [ref=f17e948]:
+                    - text: The image will eventually be fit to the specified rectangle, its aspect ratio preserved. Finally, the image can be actually displayed by using the placeholder character, encoding the image ID in its foreground color. The row and column values are specified with diacritics listed in
+                    - link [ref=f17e949]:
+                      - /url: ../_downloads/f0a0de9ec8d9ff4456206db8e0814937/rowcolumn-diacritics.txt
+                      - code [ref=f17e950]: rowcolumn-diacritics.txt
+                    - text: . For example, here is how you can print a
+                    - code [ref=f17e951]: 2x2
+                    - text: placeholder for image ID
+                    - code [ref=f17e952]: "42"
+                    - text: ":"
+                  - generic [ref=f17e954]:
+                    - generic [ref=f17e955]: printf "\e[38;5;42m\U10EEEE\U0305\U0305\U10EEEE\U0305\U030D\e[39m\n" printf "\e[38;5;42m\U10EEEE\U030D\U0305\U10EEEE\U030D\U030D\e[39m\n"
+                    - button "Copy to clipboard" [ref=f17e956] [cursor=pointer]:
+                      - img "Copy to clipboard" [ref=f17e957]
+                  - paragraph [ref=f17e961]:
+                    - text: Here,
+                    - code [ref=f17e962]: U+305
+                    - text: is the diacritic corresponding to the number
+                    - code [ref=f17e963]: "0"
+                    - text: and
+                    - code [ref=f17e964]: U+30D
+                    - text: corresponds to
+                    - code [ref=f17e965]: "1"
+                    - text: . So these two commands create the following
+                    - code [ref=f17e966]: 2x2
+                    - text: "placeholder:"
+                  - table [ref=f17e968]:
+                    - rowgroup [ref=f17e969]:
+                      - row [ref=f17e970]:
+                        - cell [ref=f17e971]:
+                          - paragraph [ref=f17e972]: (0, 0)
+                        - cell [ref=f17e973]:
+                          - paragraph [ref=f17e974]: (0, 1)
+                      - row [ref=f17e975]:
+                        - cell [ref=f17e976]:
+                          - paragraph [ref=f17e977]: (1, 0)
+                        - cell [ref=f17e978]:
+                          - paragraph [ref=f17e979]: (1, 1)
+                  - paragraph [ref=f17e980]:
+                    - text: This will cause the image with ID
+                    - code [ref=f17e981]: "42"
+                    - text: to be displayed in a
+                    - code [ref=f17e982]: 2x2
+                    - text: grid. Ideally, you would print out as many cells as the number of rows and columns specified when creating the virtual placement, but in case of a mismatch only part of the image will be displayed.
+                  - paragraph [ref=f17e983]:
+                    - text: By using only the foreground color for image ID you are limited to either 8-bit IDs in 256 color mode or 24-bit IDs in true color mode. Since IDs are in a global namespace there can easily be collisions. If you need more bits for the image ID, you can specify the most significant byte via a third diacritic. For example, this is the placeholder for the image ID
+                    - code [ref=f17e984]: 33554474 = 42 + (2 << 24)
+                    - text: ":"
+                  - generic [ref=f17e986]:
+                    - generic [ref=f17e987]: printf "\e[38;5;42m\U10EEEE\U0305\U0305\U030E\U10EEEE\U0305\U030D\U030E\n" printf "\e[38;5;42m\U10EEEE\U030D\U0305\U030E\U10EEEE\U030D\U030D\U030E\n"
+                    - button "Copy to clipboard" [ref=f17e988] [cursor=pointer]:
+                      - img "Copy to clipboard" [ref=f17e989]
+                  - paragraph [ref=f17e993]:
+                    - text: Here,
+                    - code [ref=f17e994]: U+30E
+                    - text: is the diacritic corresponding to the number
+                    - code [ref=f17e995]: "2"
+                    - text: .
+                  - paragraph [ref=f17e996]: You can also specify a placement ID using the underline color (if it’s omitted or zero, the terminal may choose any virtual placement of the given image). The background color is interpreted as the background color, visible if the image is transparent. Other text attributes are reserved for future use.
+                  - paragraph [ref=f17e997]: "Row, column and most significant byte diacritics may also be omitted, in which case the placeholder cell will inherit the missing values from the placeholder cell to the left, following the algorithm:"
+                  - list [ref=f17e998]:
+                    - listitem [ref=f17e999]:
+                      - paragraph [ref=f17e1000]: If no diacritics are present, and the previous placeholder cell has the same foreground and underline colors, then the row of the current cell will be the row of the cell to the left, the column will be the column of the cell to the left plus one, and the most significant image ID byte will be the most significant image ID byte of the cell to the left.
+                    - listitem [ref=f17e1001]:
+                      - paragraph [ref=f17e1002]: If only the row diacritic is present, and the previous placeholder cell has the same row and the same foreground and underline colors, then the column of the current cell will be the column of the cell to the left plus one, and the most significant image ID byte will be the most significant image ID byte of the cell to the left.
+                    - listitem [ref=f17e1003]:
+                      - paragraph [ref=f17e1004]: If only the row and column diacritics are present, and the previous placeholder cell has the same row, the same foreground and underline colors, and its column is one less than the current column, then the most significant image ID byte of the current cell will be the most significant image ID byte of the cell to the left.
+                  - paragraph [ref=f17e1005]: "These rules are applied left-to-right, which allows specifying only row diacritics of the first column, i.e. here is a 2 rows by 3 columns placeholder:"
+                  - generic [ref=f17e1007]:
+                    - generic [ref=f17e1008]: printf "\e[38;5;42m\U10EEEE\U0305\U10EEEE\U10EEEE\n" printf "\e[38;5;42m\U10EEEE\U030D\U10EEEE\U10EEEE\n"
+                    - button "Copy to clipboard" [ref=f17e1009] [cursor=pointer]:
+                      - img "Copy to clipboard" [ref=f17e1010]
+                  - paragraph [ref=f17e1014]: This will not work for horizontal scrolling and overlapping images since the two given rules will fail to guess the missing information. In such cases, the terminal may apply other heuristics (but it doesn’t have to).
+                  - paragraph [ref=f17e1015]:
+                    - text: It is important to distinguish between virtual image placements and real images displayed on top of Unicode placeholders. Virtual placements are invisible and only play the role of prototypes for real images. Virtual placements can be deleted by a deletion command only when the d key is equal to
+                    - code [ref=f17e1016]: i
+                    - text: ","
+                    - code [ref=f17e1017]: I
+                    - text: ","
+                    - code [ref=f17e1018]: r
+                    - text: ","
+                    - code [ref=f17e1019]: R
+                    - text: ","
+                    - code [ref=f17e1020]: "n"
+                    - text: or
+                    - code [ref=f17e1021]: "N"
+                    - text: . The key values
+                    - code [ref=f17e1022]: a
+                    - text: ","
+                    - code [ref=f17e1023]: c
+                    - text: ","
+                    - code [ref=f17e1024]: p
+                    - text: ","
+                    - code [ref=f17e1025]: q
+                    - text: ","
+                    - code [ref=f17e1026]: x
+                    - text: ","
+                    - code [ref=f17e1027]: "y"
+                    - text: ","
+                    - code [ref=f17e1028]: z
+                    - text: and their capital variants never affect virtual placements because they do not have a physical location on the screen.
+                  - paragraph [ref=f17e1029]: Real images displayed on top of Unicode placeholders are not considered placements from the protocol perspective. They cannot be manipulated using graphics commands, instead they should be moved, deleted, or modified by manipulating the underlying Unicode placeholder as normal text.
+                - generic [ref=f17e1030]:
+                  - heading "Relative placements" [level=3] [ref=f17e1031]
+                  - paragraph [ref=f17e1033]: "Added in version 0.31.0: Support for positioning images relative to other images"
+                  - paragraph [ref=f17e1034]:
+                    - text: You can specify that a placement is positioned relative to another placement. This is particularly useful in combination with
+                    - link "Unicode placeholders" [ref=f17e1035]:
+                      - /url: "#graphics-unicode-placeholders"
+                    - text: above. It can be used to specify a single transparent pixel image using a Unicode placeholder, which moves around naturally with the text, the real image(s) can base their position relative to the placeholder.
+                  - paragraph [ref=f17e1036]:
+                    - text: To specify that a placement should be relative to another, use the
+                    - code [ref=f17e1037]: P=<image_id>,Q=<placement_id>
+                    - text: "keys, when creating the relative placement. For example:"
+                  - generic [ref=f17e1039]:
+                    - generic [ref=f17e1040]: <ESC>_Ga=p,i=<image_id>,p=<placement_id>,P=<parent_img_id>,Q=<parent_placement_id><ESC>\
+                    - button "Copy to clipboard" [ref=f17e1041] [cursor=pointer]:
+                      - img "Copy to clipboard" [ref=f17e1042]
+                  - paragraph [ref=f17e1046]:
+                    - text: This will create a
+                    - emphasis [ref=f17e1047]: relative placement
+                    - text: that refers to the
+                    - emphasis [ref=f17e1048]: parent placement
+                    - text: specified by the
+                    - code [ref=f17e1049]: P
+                    - text: and
+                    - code [ref=f17e1050]: Q
+                    - text: keys. When the parent placement moves, the relative placement moves along with it. The relative placement can be offset from the parent’s location by a specified number of cells, using the
+                    - code [ref=f17e1051]: H
+                    - text: and
+                    - code [ref=f17e1052]: V
+                    - text: keys for horizontal and vertical displacement. Positive values move right and down. Negative values move left and up. The origin is the top left cell of the parent placement.
+                  - paragraph [ref=f17e1053]:
+                    - text: The lifetime of a relative placement is tied to the lifetime of its parent. If its parent is deleted, it is deleted as well. If the image that the relative placement is a placement of, has no more placements, the image is deleted as well. Thus, a parent and its relative placements form a
+                    - emphasis [ref=f17e1054]: group
+                    - text: that is managed together.
+                  - paragraph [ref=f17e1055]:
+                    - text: A relative placement can refer to another relative placement as its parent. Thus the relative placements can form a chain. It is implementation dependent how long a chain of such placements is allowed, but implementation must allow a chain of length at least 8. If the implementation max depth is exceeded, the terminal must respond with the
+                    - code [ref=f17e1056]: ETOODEEP
+                    - text: error code.
+                  - paragraph [ref=f17e1057]:
+                    - text: Virtual placements created for Unicode placeholder based images cannot also be relative placements. However, a relative placement can refer to a virtual placement as its parent. When a virtual placement is the parent, its position is derived from all the actual Unicode placeholder images that refer to it. The x position is the minimum of all the placeholder x positions and the y position is the minimum of all the placeholder y positions. If a client attempts to make a virtual placement relative the terminal must respond with the
+                    - code [ref=f17e1058]: EINVAL
+                    - text: error code.
+                  - paragraph [ref=f17e1059]:
+                    - text: Terminals are required to reject the creation of a relative placement that would create a cycle, such as when A is relative to B and B is relative to C and C is relative to A. In such cases, the terminal must respond with the
+                    - code [ref=f17e1060]: ECYCLE
+                    - text: error code.
+                  - paragraph [ref=f17e1061]:
+                    - text: If a client attempts to create a reference to a placement that does not exist the terminal must respond with the
+                    - code [ref=f17e1062]: ENOPARENT
+                    - text: error code.
+                  - generic [ref=f17e1063]:
+                    - paragraph [ref=f17e1064]: Note
+                    - paragraph [ref=f17e1065]:
+                      - text: Since a relative placement gets its position specified based on another placement, instead of the cursor, the cursor must not move after a relative position, regardless of the value of the
+                      - code [ref=f17e1066]: C
+                      - text: key to control cursor movement.
+              - generic [ref=f17e1067]:
+                - heading "Deleting images" [level=2] [ref=f17e1068]
+                - paragraph [ref=f17e1069]:
+                  - text: Images can be deleted by using the delete action
+                  - code [ref=f17e1070]: a=d
+                  - text: . If specified without any other keys, it will delete all images visible on screen. To delete specific images, use the d key as described in the table below. Note that each value of d has both a lowercase and an uppercase variant. The lowercase variant only deletes the images without necessarily freeing up the stored image data, so that the images can be re-displayed without needing to resend the data. The uppercase variants will delete the image data as well, provided that the image is not referenced elsewhere, such as in the scrollback buffer. The values of the
+                  - code [ref=f17e1071]: x
+                  - text: and
+                  - code [ref=f17e1072]: "y"
+                  - text: keys are the same as cursor positions (i.e.
+                  - code [ref=f17e1073]: x=1, y=1
+                  - text: is the top left cell).
+                - table [ref=f17e1075]:
+                  - rowgroup [ref=f17e1076]:
+                    - row [ref=f17e1077]:
+                      - columnheader [ref=f17e1078]:
+                        - paragraph [ref=f17e1079]:
+                          - text: Value of
+                          - code [ref=f17e1080]: d
+                      - columnheader [ref=f17e1081]:
+                        - paragraph [ref=f17e1082]: Meaning
+                  - rowgroup [ref=f17e1083]:
+                    - row [ref=f17e1084]:
+                      - cell [ref=f17e1085]:
+                        - paragraph [ref=f17e1086]:
+                          - code [ref=f17e1087]: a
+                          - text: or
+                          - code [ref=f17e1088]: A
+                      - cell [ref=f17e1089]:
+                        - paragraph [ref=f17e1090]: Delete all placements visible on screen
+                    - row [ref=f17e1091]:
+                      - cell [ref=f17e1092]:
+                        - paragraph [ref=f17e1093]:
+                          - code [ref=f17e1094]: i
+                          - text: or
+                          - code [ref=f17e1095]: I
+                      - cell [ref=f17e1096]:
+                        - paragraph [ref=f17e1097]:
+                          - text: Delete all images with the specified id, specified using the
+                          - code [ref=f17e1098]: i
+                          - text: key. If you specify a
+                          - code [ref=f17e1099]: p
+                          - text: key for the placement id as well, then only the placement with the specified image id and placement id will be deleted.
+                    - row [ref=f17e1100]:
+                      - cell [ref=f17e1101]:
+                        - paragraph [ref=f17e1102]:
+                          - code [ref=f17e1103]: "n"
+                          - text: or
+                          - code [ref=f17e1104]: "N"
+                      - cell [ref=f17e1105]:
+                        - paragraph [ref=f17e1106]:
+                          - text: Delete newest image with the specified number, specified using the
+                          - code [ref=f17e1107]: I
+                          - text: key. If you specify a
+                          - code [ref=f17e1108]: p
+                          - text: key for the placement id as well, then only the placement with the specified number and placement id will be deleted.
+                    - row [ref=f17e1109]:
+                      - cell [ref=f17e1110]:
+                        - paragraph [ref=f17e1111]:
+                          - code [ref=f17e1112]: c
+                          - text: or
+                          - code [ref=f17e1113]: C
+                      - cell [ref=f17e1114]:
+                        - paragraph [ref=f17e1115]: Delete all placements that intersect with the current cursor position.
+                    - row [ref=f17e1116]:
+                      - cell [ref=f17e1117]:
+                        - paragraph [ref=f17e1118]:
+                          - code [ref=f17e1119]: f
+                          - text: or
+                          - code [ref=f17e1120]: F
+                      - cell [ref=f17e1121]:
+                        - paragraph [ref=f17e1122]: Delete animation frames.
+                    - row [ref=f17e1123]:
+                      - cell [ref=f17e1124]:
+                        - paragraph [ref=f17e1125]:
+                          - code [ref=f17e1126]: p
+                          - text: or
+                          - code [ref=f17e1127]: P
+                      - cell [ref=f17e1128]:
+                        - paragraph [ref=f17e1129]:
+                          - text: Delete all placements that intersect a specific cell, the cell is specified using the
+                          - code [ref=f17e1130]: x
+                          - text: and
+                          - code [ref=f17e1131]: "y"
+                          - text: keys
+                    - row [ref=f17e1132]:
+                      - cell [ref=f17e1133]:
+                        - paragraph [ref=f17e1134]:
+                          - code [ref=f17e1135]: q
+                          - text: or
+                          - code [ref=f17e1136]: Q
+                      - cell [ref=f17e1137]:
+                        - paragraph [ref=f17e1138]:
+                          - text: Delete all placements that intersect a specific cell having a specific z-index. The cell and z-index is specified using the
+                          - code [ref=f17e1139]: x
+                          - text: ","
+                          - code [ref=f17e1140]: "y"
+                          - text: and
+                          - code [ref=f17e1141]: z
+                          - text: keys.
+                    - row [ref=f17e1142]:
+                      - cell [ref=f17e1143]:
+                        - paragraph [ref=f17e1144]:
+                          - code [ref=f17e1145]: r
+                          - text: or
+                          - code [ref=f17e1146]: R
+                      - cell [ref=f17e1147]:
+                        - paragraph [ref=f17e1148]:
+                          - text: Delete all images whose id is greater than or equal to the value of the
+                          - code [ref=f17e1149]: x
+                          - text: key and less than or equal to the value of the
+                          - code [ref=f17e1150]: "y"
+                          - text: (added in kitty version 0.33.0).
+                    - row [ref=f17e1151]:
+                      - cell [ref=f17e1152]:
+                        - paragraph [ref=f17e1153]:
+                          - code [ref=f17e1154]: x
+                          - text: or
+                          - code [ref=f17e1155]: X
+                      - cell [ref=f17e1156]:
+                        - paragraph [ref=f17e1157]:
+                          - text: Delete all placements that intersect the specified column, specified using the
+                          - code [ref=f17e1158]: x
+                          - text: key.
+                    - row [ref=f17e1159]:
+                      - cell [ref=f17e1160]:
+                        - paragraph [ref=f17e1161]:
+                          - code [ref=f17e1162]: "y"
+                          - text: or
+                          - code [ref=f17e1163]: "Y"
+                      - cell [ref=f17e1164]:
+                        - paragraph [ref=f17e1165]:
+                          - text: Delete all placements that intersect the specified row, specified using the
+                          - code [ref=f17e1166]: "y"
+                          - text: key.
+                    - row [ref=f17e1167]:
+                      - cell [ref=f17e1168]:
+                        - paragraph [ref=f17e1169]:
+                          - code [ref=f17e1170]: z
+                          - text: or
+                          - code [ref=f17e1171]: Z
+                      - cell [ref=f17e1172]:
+                        - paragraph [ref=f17e1173]:
+                          - text: Delete all placements that have the specified z-index, specified using the
+                          - code [ref=f17e1174]: z
+                          - text: key.
+                - paragraph [ref=f17e1175]: Note when all placements for an image have been deleted, the image is also deleted, if the capital letter form above is specified. Also, when the terminal is running out of quota space for new images, existing images without placements will be preferentially deleted.
+                - paragraph [ref=f17e1176]: If an image is being loaded in chunks and the upload is not complete when any delete command is received, the partial upload must be aborted.
+                - paragraph [ref=f17e1177]: "Some examples:"
+                - generic [ref=f17e1179]:
+                  - generic [ref=f17e1180]: "<ESC>_Ga=d<ESC>\\ # delete all visible placements <ESC>_Ga=d,d=i,i=10<ESC>\\ # delete the image with id=10, without freeing data <ESC>_Ga=d,d=i,i=10,p=7<ESC>\\ # delete the image with id=10 and placement id=7, without freeing data <ESC>_Ga=d,d=Z,z=-1<ESC>\\ # delete the placements with z-index -1, also freeing up image data <ESC>_Ga=d,d=p,x=3,y=4<ESC>\\ # delete all placements that intersect the cell at (3, 4), without freeing data"
+                  - button "Copy to clipboard" [ref=f17e1181] [cursor=pointer]:
+                    - img "Copy to clipboard" [ref=f17e1182]
+              - generic [ref=f17e1186]:
+                - heading "Suppressing responses from the terminal" [level=2] [ref=f17e1187]
+                - paragraph [ref=f17e1188]:
+                  - text: If you are using the graphics protocol from a limited client, such as a shell script, it might be useful to avoid having to process responses from the terminal. For this, you can use the
+                  - code [ref=f17e1189]: q
+                  - text: key. Set it to
+                  - code [ref=f17e1190]: "1"
+                  - text: to suppress
+                  - code [ref=f17e1191]: OK
+                  - text: responses and to
+                  - code [ref=f17e1192]: "2"
+                  - text: to suppress failure responses.
+                - paragraph [ref=f17e1194]:
+                  - text: "Added in version 0.19.3: The ability to suppress responses (see"
+                  - link "Query terminal" [ref=f17e1195]:
+                    - /url: ../kittens/query_terminal/
+                  - text: to query kitty version)
+              - generic [ref=f17e1196]:
+                - heading "Requesting image ids from the terminal" [level=2] [ref=f17e1197]
+                - paragraph [ref=f17e1198]:
+                  - text: If you are writing a program that is going to share the screen with other programs and you still want to use image ids, it is not possible to know what image ids are free to use. In this case, instead of using the
+                  - code [ref=f17e1199]: i
+                  - text: key to specify an image id use the
+                  - code [ref=f17e1200]: I
+                  - text: key to specify an image number instead. These numbers are not unique. When creating a new image, even if an existing image has the same number a new one is created. And the terminal will reply with the id of the newly created image. For example, when creating an image with
+                  - code [ref=f17e1201]: I=13
+                  - text: ", the terminal will send the response:"
+                - generic [ref=f17e1203]:
+                  - generic [ref=f17e1204]: <ESC>_Gi=99,I=13;OK<ESC>\
+                  - button "Copy to clipboard" [ref=f17e1205] [cursor=pointer]:
+                    - img "Copy to clipboard" [ref=f17e1206]
+                - paragraph [ref=f17e1210]:
+                  - text: Here, the value of
+                  - code [ref=f17e1211]: i
+                  - text: is the id for the newly created image and the value of
+                  - code [ref=f17e1212]: I
+                  - text: is the same as was sent in the creation command.
+                - paragraph [ref=f17e1213]:
+                  - text: All future commands that refer to images using the image number, such as creating placements or deleting images, will act on only the newest image with that number. This allows the client program to send a bunch of commands dealing with an image by image number without waiting for a response from the terminal with the image id. Once such a response is received, the client program should use the
+                  - code [ref=f17e1214]: i
+                  - text: key with the image id for all future communication.
+                - generic [ref=f17e1215]:
+                  - paragraph [ref=f17e1216]: Note
+                  - paragraph [ref=f17e1217]:
+                    - text: Specifying both
+                    - code [ref=f17e1218]: i
+                    - text: and
+                    - code [ref=f17e1219]: I
+                    - text: keys in any command is an error. The terminal must reply with an EINVAL error message, unless silenced.
+                - paragraph [ref=f17e1221]:
+                  - text: "Added in version 0.19.3: The ability to use image numbers (see"
+                  - link "Query terminal" [ref=f17e1222]:
+                    - /url: ../kittens/query_terminal/
+                  - text: to query kitty version)
+              - generic [ref=f17e1223]:
+                - heading "Usage hints" [level=2] [ref=f17e1224]
+                - paragraph [ref=f17e1225]:
+                  - text: Clients can specify
+                  - emphasis [ref=f17e1226]: usage hints
+                  - text: when creating images using the
+                  - code [ref=f17e1227]: "N"
+                  - text: key. These hints allow the terminal to optimise resource consumption such as caching strategies. The value of
+                  - code [ref=f17e1228]: "N"
+                  - text: is a bitmask.
+                - paragraph [ref=f17e1229]:
+                  - text: Currently the only usage hint defined is
+                  - code [ref=f17e1230]: transient (N == 1)
+                  - text: . The terminal is free to assume that an image with this hint will be used for only a short time, and so may, for example, evict its data before other images when the image is soft deleted, has no visible placements and the terminal is under storage pressure, or skip writing its data to disk. The terminal is also free to ignore the hint. If an animation frame with the
+                  - emphasis [ref=f17e1231]: transient
+                  - text: hint is composited onto another frame, and any of the involved frames have the hint, the resulting composited frame also has the hint. This hint must be specified when the image or frame data is transmitted. It has no effect on placement commands.
+              - generic [ref=f17e1232]:
+                - heading "Animation" [level=2] [ref=f17e1233]
+                - paragraph [ref=f17e1235]:
+                  - text: "Added in version 0.20.0: Animation support (see"
+                  - link "Query terminal" [ref=f17e1236]:
+                    - /url: ../kittens/query_terminal/
+                  - text: to query kitty version)
+                - paragraph [ref=f17e1237]:
+                  - text: Clients can detect support for animation by sending
+                  - link "feature queries" [ref=f17e1238]:
+                    - /url: "#graphics-query-features"
+                  - text: with
+                  - code [ref=f17e1239]: e=f
+                  - text: ","
+                  - code [ref=f17e1240]: e=a
+                  - text: and
+                  - code [ref=f17e1241]: e=c
+                  - text: for loading frames, controlling animations and composing frames, respectively.
+                - paragraph [ref=f17e1242]: "When designing support for animation, the two main considerations were:"
+                - list [ref=f17e1243]:
+                  - listitem [ref=f17e1244]:
+                    - paragraph [ref=f17e1245]: There should be a way for both client and terminal driven animations. Since there is unknown and variable latency between client and terminal, especially over SSH, client driven animations are not sufficient.
+                  - listitem [ref=f17e1246]:
+                    - paragraph [ref=f17e1247]: Animations often consist of small changes from one frame to the next, the protocol should thus allow transmitting these deltas for efficiency and performance reasons.
+                - paragraph [ref=f17e1248]:
+                  - text: Animation support is added to the protocol by adding two new modes for the
+                  - code [ref=f17e1249]: a
+                  - text: (action) key. A
+                  - code [ref=f17e1250]: f
+                  - text: mode for transmitting frame data and an
+                  - code [ref=f17e1251]: a
+                  - text: mode for controlling the animation of an image. Animation proceeds in two steps, first a normal image is created as described earlier. Then animation frames are added to the image to make it into an animation. Since every animation is associated with a single image, all animation escape codes must specify either the
+                  - code [ref=f17e1252]: i
+                  - text: or
+                  - code [ref=f17e1253]: I
+                  - text: keys to identify the image being operated on.
+                - generic [ref=f17e1254]:
+                  - heading "Transferring animation frame data" [level=3] [ref=f17e1255]
+                  - paragraph [ref=f17e1256]:
+                    - text: Transferring animation frame data is very similar to
+                    - link "Transferring pixel data" [ref=f17e1257]:
+                      - /url: "#transferring-pixel-data"
+                    - text: above. The main difference is that the image the frame belongs to must be specified and it is possible to transmit data for only part of a frame, declaring the rest of the frame to be filled in by data from a previous frame, or left blank. To transfer frame data the
+                    - code [ref=f17e1258]: a=f
+                    - text: key must be used in all escape codes.
+                  - paragraph [ref=f17e1259]:
+                    - text: "First, to transfer a simple frame that has data for the full image area, the escape codes used are exactly the same as for transferring image data, with the addition of:"
+                    - code [ref=f17e1260]: a=f,i=<image id>
+                    - text: or
+                    - code [ref=f17e1261]: a=f,I=<image number>
+                    - text: .
+                  - paragraph [ref=f17e1262]:
+                    - text: If the frame has data for only a part of the image, you can specify the rectangle for it using the
+                    - code [ref=f17e1263]: x, y, s, v
+                    - text: "keys, for example:"
+                  - generic [ref=f17e1265]:
+                    - generic [ref=f17e1266]: "x=10,y=5,s=100,v=200 # A 100x200 rectangle with its top left corner at (10, 5)"
+                    - button "Copy to clipboard" [ref=f17e1267] [cursor=pointer]:
+                      - img "Copy to clipboard" [ref=f17e1268]
+                  - paragraph [ref=f17e1272]:
+                    - text: Frames are created by composing the transmitted data onto a background canvas. This canvas can be either a single color, or the pixels from a previous frame. The composition can be of two types, either a simple replacement (
+                    - code [ref=f17e1273]: X=1
+                    - text: ) key or a full alpha blend (the default).
+                  - paragraph [ref=f17e1274]:
+                    - text: To use a background color for the canvas, specify the
+                    - code [ref=f17e1275]: "Y"
+                    - text: "key as a 32-bit RGBA color. For example:"
+                  - generic [ref=f17e1277]:
+                    - generic [ref=f17e1278]: "Y=4278190335 # 0xff0000ff opaque red Y=16711816 # 0x00ff0088 translucent green (alpha=0.53)"
+                    - button "Copy to clipboard" [ref=f17e1279] [cursor=pointer]:
+                      - img "Copy to clipboard" [ref=f17e1280]
+                  - paragraph [ref=f17e1284]:
+                    - text: The default background color when none is specified is
+                    - code [ref=f17e1285]: "0"
+                    - text: i.e. a black, transparent pixel.
+                  - paragraph [ref=f17e1286]:
+                    - text: To use the data from a previous frame, specify the
+                    - code [ref=f17e1287]: c
+                    - text: key which is a 1-based frame number. Thus
+                    - code [ref=f17e1288]: c=1
+                    - text: refers to the root frame (the base image data),
+                    - code [ref=f17e1289]: c=2
+                    - text: refers to the second frame and so on.
+                  - paragraph [ref=f17e1290]:
+                    - text: If the frame is composed of multiple rectangular blocks, these can be expressed by using the
+                    - code [ref=f17e1291]: r
+                    - text: key. When specifying the
+                    - code [ref=f17e1292]: r
+                    - text: key the data for an existing frame is edited. The same composition operation as above happens, but now the background canvas is the existing frame itself.
+                    - code [ref=f17e1293]: r
+                    - text: is a 1-based index, so
+                    - code [ref=f17e1294]: r=1
+                    - text: is the root frame (base image data),
+                    - code [ref=f17e1295]: r=2
+                    - text: is the second frame and so on.
+                  - paragraph [ref=f17e1296]:
+                    - text: Finally, while transferring frame data, the frame
+                    - emphasis [ref=f17e1297]: gap
+                    - text: can also be specified using the
+                    - code [ref=f17e1298]: z
+                    - text: key. The gap is the number of milliseconds to wait before displaying the next frame when the animation is running. A value of
+                    - code [ref=f17e1299]: z=0
+                    - text: is ignored (acts as though
+                    - code [ref=f17e1300]: z
+                    - text: was unspecified),
+                    - code [ref=f17e1301]: z=positive number
+                    - text: sets the gap to the specified number of milliseconds and
+                    - code [ref=f17e1302]: z=negative number
+                    - text: creates a
+                    - emphasis [ref=f17e1303]: gapless
+                    - text: frame. Gapless frames are not displayed to the user since they are instantly skipped over, however they can be useful as the base data for subsequent frames. For example, for an animation where the background remains the same and a small object or two move.
+                - generic [ref=f17e1304]:
+                  - heading "Controlling animations" [level=3] [ref=f17e1305]
+                  - paragraph [ref=f17e1306]:
+                    - text: Clients can control animations by using the
+                    - code [ref=f17e1307]: a=a
+                    - text: key in the escape code sent to the terminal.
+                  - paragraph [ref=f17e1308]:
+                    - text: The simplest is client driven animations, where the client transmits the frame data and then also instructs the terminal to make a particular frame the current frame. To change the current frame, use the
+                    - code [ref=f17e1309]: c
+                    - text: "key:"
+                  - generic [ref=f17e1311]:
+                    - generic [ref=f17e1312]: <ESC>_Ga=a,i=3,c=7<ESC>\
+                    - button "Copy to clipboard" [ref=f17e1313] [cursor=pointer]:
+                      - img "Copy to clipboard" [ref=f17e1314]
+                  - paragraph [ref=f17e1318]:
+                    - text: This will make the seventh frame in the image with id
+                    - code [ref=f17e1319]: "3"
+                    - text: the current frame.
+                  - paragraph [ref=f17e1320]: However, client driven animations can be sub-optimal, since the latency between the client and terminal is unknown and variable especially over the network. Also they require the client to remain running for the lifetime of the animation, which is not desirable for cat like utilities.
+                  - paragraph [ref=f17e1321]:
+                    - text: Terminal driven animations are achieved by the client specifying
+                    - emphasis [ref=f17e1322]: gaps
+                    - text: (time in milliseconds) between frames and instructing the terminal to stop or start the animation.
+                  - paragraph [ref=f17e1323]:
+                    - text: The animation state is controlled by the
+                    - code [ref=f17e1324]: s
+                    - text: key.
+                    - code [ref=f17e1325]: s=1
+                    - text: stops the animation.
+                    - code [ref=f17e1326]: s=2
+                    - text: runs the animation, but in
+                    - emphasis [ref=f17e1327]: loading
+                    - text: mode, in this mode when reaching the last frame, instead of looping, the terminal will wait for the arrival of more frames.
+                    - code [ref=f17e1328]: s=3
+                    - text: runs the animation normally, after the last frame, the terminal loops back to the first frame. The number of loops can be controlled by the
+                    - code [ref=f17e1329]: v
+                    - text: key.
+                    - code [ref=f17e1330]: v=0
+                    - text: is ignored (acts as though
+                    - code [ref=f17e1331]: v
+                    - text: was not specified),
+                    - code [ref=f17e1332]: v=1
+                    - text: is loop infinitely, and any other positive number is loop
+                    - code [ref=f17e1333]: number - 1
+                    - text: times. Note that stopping the animation resets the loop counter.
+                  - paragraph [ref=f17e1334]:
+                    - text: Finally, the
+                    - emphasis [ref=f17e1335]: gap
+                    - text: for frames can be set using the
+                    - code [ref=f17e1336]: z
+                    - text: key. This can be specified either when the frame is created as part of the transmit escape code or separately using the animation control escape code. The
+                    - emphasis [ref=f17e1337]: gap
+                    - text: "is the time in milliseconds to wait before displaying the next frame in the animation. For example:"
+                  - generic [ref=f17e1339]:
+                    - generic [ref=f17e1340]: <ESC>_Ga=a,i=7,r=3,z=48<ESC>\
+                    - button "Copy to clipboard" [ref=f17e1341] [cursor=pointer]:
+                      - img "Copy to clipboard" [ref=f17e1342]
+                  - paragraph [ref=f17e1346]:
+                    - text: This sets the gap for the third frame of the image with id
+                    - code [ref=f17e1347]: "7"
+                    - text: to
+                    - code [ref=f17e1348]: "48"
+                    - text: milliseconds. Note that
+                    - emphasis [ref=f17e1349]: gapless
+                    - text: frames are not displayed to the user since the next frame comes immediately, however they can be useful to store base data for subsequent frames, such as in an animation with an object moving against a static background.
+                  - paragraph [ref=f17e1350]:
+                    - text: In particular, the first frame or
+                    - emphasis [ref=f17e1351]: root frame
+                    - text: is created with the base image data and has no gap, so its gap must be set using this control code.
+                - generic [ref=f17e1352]:
+                  - heading "Composing animation frames" [level=3] [ref=f17e1353]
+                  - paragraph [ref=f17e1355]: "Added in version 0.22.0: Support for frame composition"
+                  - paragraph [ref=f17e1356]:
+                    - text: Clients can
+                    - emphasis [ref=f17e1357]: compose
+                    - text: animation frames, this means that they can compose pixels in rectangular regions from one frame onto another frame. This allows for fast and low band-width modification of frames.
+                  - paragraph [ref=f17e1358]:
+                    - text: To achieve this use the
+                    - code [ref=f17e1359]: a=c
+                    - text: key. The source frame is specified with
+                    - code [ref=f17e1360]: r=frame number
+                    - text: and the destination frame as
+                    - code [ref=f17e1361]: c=frame number
+                    - text: . The size of the rectangle is specified as
+                    - code [ref=f17e1362]: w=width,h=height
+                    - text: pixels. If unspecified, the full image width and height are used. The offset of the rectangle from the top-left corner for the source frame is specified by the
+                    - code [ref=f17e1363]: X,Y
+                    - text: keys and the destination frame by the
+                    - code [ref=f17e1364]: x,y
+                    - text: keys. The composition operation is specified by the
+                    - code [ref=f17e1365]: C
+                    - text: key with the default being to alpha blend the source rectangle onto the destination rectangle. With
+                    - code [ref=f17e1366]: C=1
+                    - text: "it will be a simple replacement of pixels. For example:"
+                  - generic [ref=f17e1368]:
+                    - generic [ref=f17e1369]: <ESC>_Ga=c,i=1,r=7,c=9,w=23,h=27,X=4,Y=8,x=1,y=3<ESC>\
+                    - button "Copy to clipboard" [ref=f17e1370] [cursor=pointer]:
+                      - img "Copy to clipboard" [ref=f17e1371]
+                  - paragraph [ref=f17e1375]:
+                    - text: Will compose a
+                    - code [ref=f17e1376]: 23x27
+                    - text: rectangle located at
+                    - code [ref=f17e1377]: (4, 8)
+                    - text: in the
+                    - code [ref=f17e1378]: 7th frame
+                    - text: onto the rectangle located at
+                    - code [ref=f17e1379]: (1, 3)
+                    - text: in the
+                    - code [ref=f17e1380]: 9th frame
+                    - text: . These will be in the image with
+                    - code [ref=f17e1381]: id=1
+                    - text: .
+                  - paragraph [ref=f17e1382]: If the frames or the image are not found the terminal emulator must respond with ENOENT. If the rectangles go out of bounds of the image the terminal must respond with EINVAL. If the source and destination frames are the same and the rectangles overlap, the terminal must respond with EINVAL.
+                  - generic [ref=f17e1383]:
+                    - paragraph [ref=f17e1384]: Note
+                    - paragraph [ref=f17e1385]:
+                      - text: In kitty, doing a composition will cause a frame to be
+                      - emphasis [ref=f17e1386]: fully rendered
+                      - text: potentially increasing its storage requirements, when the frame was previously stored as a set of operations on other frames. If this happens and there is not enough storage space, kitty will respond with ENOSPC.
+              - generic [ref=f17e1387]:
+                - heading "Image persistence and storage quotas" [level=2] [ref=f17e1388]
+                - paragraph [ref=f17e1389]:
+                  - text: In order to avoid
+                  - emphasis [ref=f17e1390]: Denial-of-Service
+                  - text: attacks, terminal emulators should have a maximum storage quota for image data. It should allow at least a few full screen images. For example the quota in kitty is 320MB per buffer. When adding a new image, if the total size exceeds the quota, the terminal emulator should delete older images to make space for the new one. In kitty, for animations, the additional frame data is stored on disk and has a separate, larger quota of five times the base quota.
+              - generic [ref=f17e1391]:
+                - heading "Control data reference" [level=2] [ref=f17e1392]
+                - paragraph [ref=f17e1393]: The table below shows all the control data keys as well as what values they can take, and the default value they take when missing. All integers are 32-bit.
+                - table [ref=f17e1395]:
+                  - rowgroup [ref=f17e1396]:
+                    - row [ref=f17e1397]:
+                      - columnheader [ref=f17e1398]:
+                        - paragraph [ref=f17e1399]: Key
+                      - columnheader [ref=f17e1400]:
+                        - paragraph [ref=f17e1401]: Value
+                      - columnheader [ref=f17e1402]:
+                        - paragraph [ref=f17e1403]: Default
+                      - columnheader [ref=f17e1404]:
+                        - paragraph [ref=f17e1405]: Description
+                  - rowgroup [ref=f17e1406]:
+                    - row [ref=f17e1407]:
+                      - cell [ref=f17e1408]:
+                        - paragraph [ref=f17e1409]:
+                          - code [ref=f17e1410]: a
+                      - cell [ref=f17e1411]:
+                        - paragraph [ref=f17e1412]:
+                          - text: Single character.
+                          - code [ref=f17e1413]: (a, c, d, f, p, q, t, T)
+                      - cell [ref=f17e1414]:
+                        - paragraph [ref=f17e1415]:
+                          - code [ref=f17e1416]: t
+                      - cell [ref=f17e1417]:
+                        - paragraph [ref=f17e1418]:
+                          - text: The overall action this graphics command is performing.
+                          - code [ref=f17e1419]: t
+                          - text: "- transmit data,"
+                          - code [ref=f17e1420]: T
+                          - text: "- transmit data and display image,"
+                          - code [ref=f17e1421]: q
+                          - text: "- query terminal,"
+                          - code [ref=f17e1422]: p
+                          - text: "- put (display) previous transmitted image,"
+                          - code [ref=f17e1423]: d
+                          - text: "- delete image,"
+                          - code [ref=f17e1424]: f
+                          - text: "- transmit data for animation frames,"
+                          - code [ref=f17e1425]: a
+                          - text: "- control animation,"
+                          - code [ref=f17e1426]: c
+                          - text: "- compose animation frames"
+                    - row [ref=f17e1427]:
+                      - cell [ref=f17e1428]:
+                        - paragraph [ref=f17e1429]:
+                          - code [ref=f17e1430]: q
+                      - cell [ref=f17e1431]:
+                        - paragraph [ref=f17e1432]:
+                          - code [ref=f17e1433]: 0, 1, 2
+                      - cell [ref=f17e1434]:
+                        - paragraph [ref=f17e1435]:
+                          - code [ref=f17e1436]: "0"
+                      - cell [ref=f17e1437]:
+                        - paragraph [ref=f17e1438]: Suppress responses from the terminal to this graphics command.
+                    - row [ref=f17e1439]:
+                      - cell [ref=f17e1440]:
+                        - paragraph [ref=f17e1441]:
+                          - code [ref=f17e1442]: e
+                      - cell [ref=f17e1443]:
+                        - paragraph [ref=f17e1444]:
+                          - text: Single character.
+                          - code [ref=f17e1445]: (a, c, d, f, p, q, t, T)
+                      - cell [ref=f17e1446]:
+                        - paragraph [ref=f17e1447]:
+                          - code [ref=f17e1448]: "null"
+                      - cell [ref=f17e1449]:
+                        - paragraph [ref=f17e1450]:
+                          - text: When set in a query, report the supported keys from the query, interpreted as for the specified action, in the response, see
+                          - link "Querying support for protocol features" [ref=f17e1451]:
+                            - /url: "#graphics-query-features"
+                          - text: .
+                    - row [ref=f17e1452]:
+                      - cell [ref=f17e1453]:
+                        - paragraph [ref=f17e1454]:
+                          - strong [ref=f17e1455]: Keys for image transmission
+                    - row [ref=f17e1456]:
+                      - cell [ref=f17e1457]:
+                        - paragraph [ref=f17e1458]:
+                          - code [ref=f17e1459]: f
+                      - cell [ref=f17e1460]:
+                        - paragraph [ref=f17e1461]: Positive integer.
+                      - cell [ref=f17e1462]:
+                        - paragraph [ref=f17e1463]:
+                          - code [ref=f17e1464]: "32"
+                      - cell [ref=f17e1465]:
+                        - paragraph [ref=f17e1466]:
+                          - text: The format in which the image data is sent
+                          - code [ref=f17e1467]: (8, 16, 24, 32, 100)
+                          - text: .
+                    - row [ref=f17e1468]:
+                      - cell [ref=f17e1469]:
+                        - paragraph [ref=f17e1470]:
+                          - code [ref=f17e1471]: t
+                      - cell [ref=f17e1472]:
+                        - paragraph [ref=f17e1473]:
+                          - text: Single character.
+                          - code [ref=f17e1474]: (d, f, t, s)
+                          - text: .
+                      - cell [ref=f17e1475]:
+                        - paragraph [ref=f17e1476]:
+                          - code [ref=f17e1477]: d
+                      - cell [ref=f17e1478]:
+                        - paragraph [ref=f17e1479]: The transmission medium used.
+                    - row [ref=f17e1480]:
+                      - cell [ref=f17e1481]:
+                        - paragraph [ref=f17e1482]:
+                          - code [ref=f17e1483]: s
+                      - cell [ref=f17e1484]:
+                        - paragraph [ref=f17e1485]: Positive integer.
+                      - cell [ref=f17e1486]:
+                        - paragraph [ref=f17e1487]:
+                          - code [ref=f17e1488]: "0"
+                      - cell [ref=f17e1489]:
+                        - paragraph [ref=f17e1490]: The width of the image being sent.
+                    - row [ref=f17e1491]:
+                      - cell [ref=f17e1492]:
+                        - paragraph [ref=f17e1493]:
+                          - code [ref=f17e1494]: v
+                      - cell [ref=f17e1495]:
+                        - paragraph [ref=f17e1496]: Positive integer.
+                      - cell [ref=f17e1497]:
+                        - paragraph [ref=f17e1498]:
+                          - code [ref=f17e1499]: "0"
+                      - cell [ref=f17e1500]:
+                        - paragraph [ref=f17e1501]: The height of the image being sent.
+                    - row [ref=f17e1502]:
+                      - cell [ref=f17e1503]:
+                        - paragraph [ref=f17e1504]:
+                          - code [ref=f17e1505]: S
+                      - cell [ref=f17e1506]:
+                        - paragraph [ref=f17e1507]: Positive integer.
+                      - cell [ref=f17e1508]:
+                        - paragraph [ref=f17e1509]:
+                          - code [ref=f17e1510]: "0"
+                      - cell [ref=f17e1511]:
+                        - paragraph [ref=f17e1512]: The size of data to read from a file.
+                    - row [ref=f17e1513]:
+                      - cell [ref=f17e1514]:
+                        - paragraph [ref=f17e1515]:
+                          - code [ref=f17e1516]: O
+                      - cell [ref=f17e1517]:
+                        - paragraph [ref=f17e1518]: Positive integer.
+                      - cell [ref=f17e1519]:
+                        - paragraph [ref=f17e1520]:
+                          - code [ref=f17e1521]: "0"
+                      - cell [ref=f17e1522]:
+                        - paragraph [ref=f17e1523]: The offset from which to read data from a file.
+                    - row [ref=f17e1524]:
+                      - cell [ref=f17e1525]:
+                        - paragraph [ref=f17e1526]:
+                          - code [ref=f17e1527]: i
+                      - cell [ref=f17e1528]:
+                        - paragraph [ref=f17e1529]:
+                          - text: Positive integer.
+                          - code [ref=f17e1530]: (0 - 4294967295)
+                      - cell [ref=f17e1531]:
+                        - paragraph [ref=f17e1532]:
+                          - code [ref=f17e1533]: "0"
+                      - cell [ref=f17e1534]:
+                        - paragraph [ref=f17e1535]: The image id
+                    - row [ref=f17e1536]:
+                      - cell [ref=f17e1537]:
+                        - paragraph [ref=f17e1538]:
+                          - code [ref=f17e1539]: I
+                      - cell [ref=f17e1540]:
+                        - paragraph [ref=f17e1541]:
+                          - text: Positive integer.
+                          - code [ref=f17e1542]: (0 - 4294967295)
+                      - cell [ref=f17e1543]:
+                        - paragraph [ref=f17e1544]:
+                          - code [ref=f17e1545]: "0"
+                      - cell [ref=f17e1546]:
+                        - paragraph [ref=f17e1547]: The image number
+                    - row [ref=f17e1548]:
+                      - cell [ref=f17e1549]:
+                        - paragraph [ref=f17e1550]:
+                          - code [ref=f17e1551]: p
+                      - cell [ref=f17e1552]:
+                        - paragraph [ref=f17e1553]:
+                          - text: Positive integer.
+                          - code [ref=f17e1554]: (0 - 4294967295)
+                      - cell [ref=f17e1555]:
+                        - paragraph [ref=f17e1556]:
+                          - code [ref=f17e1557]: "0"
+                      - cell [ref=f17e1558]:
+                        - paragraph [ref=f17e1559]: The placement id
+                    - row [ref=f17e1560]:
+                      - cell [ref=f17e1561]:
+                        - paragraph [ref=f17e1562]:
+                          - code [ref=f17e1563]: o
+                      - cell [ref=f17e1564]:
+                        - paragraph [ref=f17e1565]:
+                          - text: Single character.
+                          - code [ref=f17e1566]: only z
+                      - cell [ref=f17e1567]:
+                        - paragraph [ref=f17e1568]:
+                          - code [ref=f17e1569]: "null"
+                      - cell [ref=f17e1570]:
+                        - paragraph [ref=f17e1571]: The type of data compression.
+                    - row [ref=f17e1572]:
+                      - cell [ref=f17e1573]:
+                        - paragraph [ref=f17e1574]:
+                          - code [ref=f17e1575]: m
+                      - cell [ref=f17e1576]:
+                        - paragraph [ref=f17e1577]: zero or one
+                      - cell [ref=f17e1578]:
+                        - paragraph [ref=f17e1579]:
+                          - code [ref=f17e1580]: "0"
+                      - cell [ref=f17e1581]:
+                        - paragraph [ref=f17e1582]: Whether there is more chunked data available.
+                    - row [ref=f17e1583]:
+                      - cell [ref=f17e1584]:
+                        - paragraph [ref=f17e1585]:
+                          - code [ref=f17e1586]: "N"
+                      - cell [ref=f17e1587]:
+                        - paragraph [ref=f17e1588]: bitmask
+                      - cell [ref=f17e1589]:
+                        - paragraph [ref=f17e1590]:
+                          - code [ref=f17e1591]: "0"
+                      - cell [ref=f17e1592]:
+                        - paragraph [ref=f17e1593]: Usage hints from the client to the terminal about the intended use of the image.
+                    - row [ref=f17e1594]:
+                      - cell [ref=f17e1595]:
+                        - paragraph [ref=f17e1596]:
+                          - strong [ref=f17e1597]: Keys for image display
+                    - row [ref=f17e1598]:
+                      - cell [ref=f17e1599]:
+                        - paragraph [ref=f17e1600]:
+                          - code [ref=f17e1601]: x
+                      - cell [ref=f17e1602]:
+                        - paragraph [ref=f17e1603]: Positive integer
+                      - cell [ref=f17e1604]:
+                        - paragraph [ref=f17e1605]:
+                          - code [ref=f17e1606]: "0"
+                      - cell [ref=f17e1607]:
+                        - paragraph [ref=f17e1608]: The left edge (in pixels) of the image area to display
+                    - row [ref=f17e1609]:
+                      - cell [ref=f17e1610]:
+                        - paragraph [ref=f17e1611]:
+                          - code [ref=f17e1612]: "y"
+                      - cell [ref=f17e1613]:
+                        - paragraph [ref=f17e1614]: Positive integer
+                      - cell [ref=f17e1615]:
+                        - paragraph [ref=f17e1616]:
+                          - code [ref=f17e1617]: "0"
+                      - cell [ref=f17e1618]:
+                        - paragraph [ref=f17e1619]: The top edge (in pixels) of the image area to display
+                    - row [ref=f17e1620]:
+                      - cell [ref=f17e1621]:
+                        - paragraph [ref=f17e1622]:
+                          - code [ref=f17e1623]: w
+                      - cell [ref=f17e1624]:
+                        - paragraph [ref=f17e1625]: Positive integer
+                      - cell [ref=f17e1626]:
+                        - paragraph [ref=f17e1627]:
+                          - code [ref=f17e1628]: "0"
+                      - cell [ref=f17e1629]:
+                        - paragraph [ref=f17e1630]: The width (in pixels) of the image area to display. By default, the entire width is used
+                    - row [ref=f17e1631]:
+                      - cell [ref=f17e1632]:
+                        - paragraph [ref=f17e1633]:
+                          - code [ref=f17e1634]: h
+                      - cell [ref=f17e1635]:
+                        - paragraph [ref=f17e1636]: Positive integer
+                      - cell [ref=f17e1637]:
+                        - paragraph [ref=f17e1638]:
+                          - code [ref=f17e1639]: "0"
+                      - cell [ref=f17e1640]:
+                        - paragraph [ref=f17e1641]: The height (in pixels) of the image area to display. By default, the entire height is used
+                    - row [ref=f17e1642]:
+                      - cell [ref=f17e1643]:
+                        - paragraph [ref=f17e1644]:
+                          - code [ref=f17e1645]: X
+                      - cell [ref=f17e1646]:
+                        - paragraph [ref=f17e1647]: Positive integer
+                      - cell [ref=f17e1648]:
+                        - paragraph [ref=f17e1649]:
+                          - code [ref=f17e1650]: "0"
+                      - cell [ref=f17e1651]:
+                        - paragraph [ref=f17e1652]: The x-offset within the first cell at which to start displaying the image
+                    - row [ref=f17e1653]:
+                      - cell [ref=f17e1654]:
+                        - paragraph [ref=f17e1655]:
+                          - code [ref=f17e1656]: "Y"
+                      - cell [ref=f17e1657]:
+                        - paragraph [ref=f17e1658]: Positive integer
+                      - cell [ref=f17e1659]:
+                        - paragraph [ref=f17e1660]:
+                          - code [ref=f17e1661]: "0"
+                      - cell [ref=f17e1662]:
+                        - paragraph [ref=f17e1663]: The y-offset within the first cell at which to start displaying the image
+                    - row [ref=f17e1664]:
+                      - cell [ref=f17e1665]:
+                        - paragraph [ref=f17e1666]:
+                          - code [ref=f17e1667]: c
+                      - cell [ref=f17e1668]:
+                        - paragraph [ref=f17e1669]: Positive integer
+                      - cell [ref=f17e1670]:
+                        - paragraph [ref=f17e1671]:
+                          - code [ref=f17e1672]: "0"
+                      - cell [ref=f17e1673]:
+                        - paragraph [ref=f17e1674]: The number of columns to display the image over
+                    - row [ref=f17e1675]:
+                      - cell [ref=f17e1676]:
+                        - paragraph [ref=f17e1677]:
+                          - code [ref=f17e1678]: r
+                      - cell [ref=f17e1679]:
+                        - paragraph [ref=f17e1680]: Positive integer
+                      - cell [ref=f17e1681]:
+                        - paragraph [ref=f17e1682]:
+                          - code [ref=f17e1683]: "0"
+                      - cell [ref=f17e1684]:
+                        - paragraph [ref=f17e1685]: The number of rows to display the image over
+                    - row [ref=f17e1686]:
+                      - cell [ref=f17e1687]:
+                        - paragraph [ref=f17e1688]:
+                          - code [ref=f17e1689]: C
+                      - cell [ref=f17e1690]:
+                        - paragraph [ref=f17e1691]: Positive integer
+                      - cell [ref=f17e1692]:
+                        - paragraph [ref=f17e1693]:
+                          - code [ref=f17e1694]: "0"
+                      - cell [ref=f17e1695]:
+                        - paragraph [ref=f17e1696]:
+                          - text: Cursor movement policy.
+                          - code [ref=f17e1697]: "0"
+                          - text: is the default, to move the cursor to after the image.
+                          - code [ref=f17e1698]: "1"
+                          - text: is to not move the cursor at all when placing the image.
+                    - row [ref=f17e1699]:
+                      - cell [ref=f17e1700]:
+                        - paragraph [ref=f17e1701]:
+                          - code [ref=f17e1702]: U
+                      - cell [ref=f17e1703]:
+                        - paragraph [ref=f17e1704]: Positive integer
+                      - cell [ref=f17e1705]:
+                        - paragraph [ref=f17e1706]:
+                          - code [ref=f17e1707]: "0"
+                      - cell [ref=f17e1708]:
+                        - paragraph [ref=f17e1709]:
+                          - text: Set to
+                          - code [ref=f17e1710]: "1"
+                          - text: to create a virtual placement for a Unicode placeholder.
+                    - row [ref=f17e1711]:
+                      - cell [ref=f17e1712]:
+                        - paragraph [ref=f17e1713]:
+                          - code [ref=f17e1714]: z
+                      - cell [ref=f17e1715]:
+                        - paragraph [ref=f17e1716]: 32-bit integer
+                      - cell [ref=f17e1717]:
+                        - paragraph [ref=f17e1718]:
+                          - code [ref=f17e1719]: "0"
+                      - cell [ref=f17e1720]:
+                        - paragraph [ref=f17e1721]:
+                          - text: The
+                          - emphasis [ref=f17e1722]: z-index
+                          - text: vertical stacking order of the image
+                    - row [ref=f17e1723]:
+                      - cell [ref=f17e1724]:
+                        - paragraph [ref=f17e1725]:
+                          - code [ref=f17e1726]: P
+                      - cell [ref=f17e1727]:
+                        - paragraph [ref=f17e1728]: Positive integer
+                      - cell [ref=f17e1729]:
+                        - paragraph [ref=f17e1730]:
+                          - code [ref=f17e1731]: "0"
+                      - cell [ref=f17e1732]:
+                        - paragraph [ref=f17e1733]: The id of a parent image for relative placement
+                    - row [ref=f17e1734]:
+                      - cell [ref=f17e1735]:
+                        - paragraph [ref=f17e1736]:
+                          - code [ref=f17e1737]: Q
+                      - cell [ref=f17e1738]:
+                        - paragraph [ref=f17e1739]: Positive integer
+                      - cell [ref=f17e1740]:
+                        - paragraph [ref=f17e1741]:
+                          - code [ref=f17e1742]: "0"
+                      - cell [ref=f17e1743]:
+                        - paragraph [ref=f17e1744]: The id of a placement in the parent image for relative placement
+                    - row [ref=f17e1745]:
+                      - cell [ref=f17e1746]:
+                        - paragraph [ref=f17e1747]:
+                          - code [ref=f17e1748]: H
+                      - cell [ref=f17e1749]:
+                        - paragraph [ref=f17e1750]: 32-bit integer
+                      - cell [ref=f17e1751]:
+                        - paragraph [ref=f17e1752]:
+                          - code [ref=f17e1753]: "0"
+                      - cell [ref=f17e1754]:
+                        - paragraph [ref=f17e1755]: The offset in cells in the horizontal direction for relative placement
+                    - row [ref=f17e1756]:
+                      - cell [ref=f17e1757]:
+                        - paragraph [ref=f17e1758]:
+                          - code [ref=f17e1759]: V
+                      - cell [ref=f17e1760]:
+                        - paragraph [ref=f17e1761]: 32-bit integer
+                      - cell [ref=f17e1762]:
+                        - paragraph [ref=f17e1763]:
+                          - code [ref=f17e1764]: "0"
+                      - cell [ref=f17e1765]:
+                        - paragraph [ref=f17e1766]: The offset in cells in the vertical direction for relative placement
+                    - row [ref=f17e1767]:
+                      - cell [ref=f17e1768]:
+                        - paragraph [ref=f17e1769]:
+                          - strong [ref=f17e1770]: Keys for animation frame loading
+                    - row [ref=f17e1771]:
+                      - cell [ref=f17e1772]:
+                        - paragraph [ref=f17e1773]:
+                          - code [ref=f17e1774]: x
+                      - cell [ref=f17e1775]:
+                        - paragraph [ref=f17e1776]: Positive integer
+                      - cell [ref=f17e1777]:
+                        - paragraph [ref=f17e1778]:
+                          - code [ref=f17e1779]: "0"
+                      - cell [ref=f17e1780]:
+                        - paragraph [ref=f17e1781]: The left edge (in pixels) of where the frame data should be updated
+                    - row [ref=f17e1782]:
+                      - cell [ref=f17e1783]:
+                        - paragraph [ref=f17e1784]:
+                          - code [ref=f17e1785]: "y"
+                      - cell [ref=f17e1786]:
+                        - paragraph [ref=f17e1787]: Positive integer
+                      - cell [ref=f17e1788]:
+                        - paragraph [ref=f17e1789]:
+                          - code [ref=f17e1790]: "0"
+                      - cell [ref=f17e1791]:
+                        - paragraph [ref=f17e1792]: The top edge (in pixels) of where the frame data should be updated
+                    - row [ref=f17e1793]:
+                      - cell [ref=f17e1794]:
+                        - paragraph [ref=f17e1795]:
+                          - code [ref=f17e1796]: c
+                      - cell [ref=f17e1797]:
+                        - paragraph [ref=f17e1798]: Positive integer
+                      - cell [ref=f17e1799]:
+                        - paragraph [ref=f17e1800]:
+                          - code [ref=f17e1801]: "0"
+                      - cell [ref=f17e1802]:
+                        - paragraph [ref=f17e1803]: The 1-based frame number of the frame whose image data serves as the base data when creating a new frame, by default the base data is black, fully transparent pixels
+                    - row [ref=f17e1804]:
+                      - cell [ref=f17e1805]:
+                        - paragraph [ref=f17e1806]:
+                          - code [ref=f17e1807]: r
+                      - cell [ref=f17e1808]:
+                        - paragraph [ref=f17e1809]: Positive integer
+                      - cell [ref=f17e1810]:
+                        - paragraph [ref=f17e1811]:
+                          - code [ref=f17e1812]: "0"
+                      - cell [ref=f17e1813]:
+                        - paragraph [ref=f17e1814]: The 1-based frame number of the frame that is being edited. By default, a new frame is created
+                    - row [ref=f17e1815]:
+                      - cell [ref=f17e1816]:
+                        - paragraph [ref=f17e1817]:
+                          - code [ref=f17e1818]: z
+                      - cell [ref=f17e1819]:
+                        - paragraph [ref=f17e1820]: 32-bit integer
+                      - cell [ref=f17e1821]:
+                        - paragraph [ref=f17e1822]:
+                          - code [ref=f17e1823]: "0"
+                      - cell [ref=f17e1824]:
+                        - paragraph [ref=f17e1825]:
+                          - text: The gap (in milliseconds) of this frame from the next one. A value of zero is ignored. Negative values create a
+                          - emphasis [ref=f17e1826]: gapless
+                          - text: frame. If not specified, frames have a default gap of
+                          - code [ref=f17e1827]: 40ms
+                          - text: . The root frame defaults to zero gap.
+                    - row [ref=f17e1828]:
+                      - cell [ref=f17e1829]:
+                        - paragraph [ref=f17e1830]:
+                          - code [ref=f17e1831]: X
+                      - cell [ref=f17e1832]:
+                        - paragraph [ref=f17e1833]: Positive integer
+                      - cell [ref=f17e1834]:
+                        - paragraph [ref=f17e1835]:
+                          - code [ref=f17e1836]: "0"
+                      - cell [ref=f17e1837]:
+                        - paragraph [ref=f17e1838]:
+                          - text: The composition mode for blending pixels when creating a new frame or editing a frame’s data. The default is full alpha blending.
+                          - code [ref=f17e1839]: "1"
+                          - text: means a simple overwrite.
+                    - row [ref=f17e1840]:
+                      - cell [ref=f17e1841]:
+                        - paragraph [ref=f17e1842]:
+                          - code [ref=f17e1843]: "Y"
+                      - cell [ref=f17e1844]:
+                        - paragraph [ref=f17e1845]: Positive integer
+                      - cell [ref=f17e1846]:
+                        - paragraph [ref=f17e1847]:
+                          - code [ref=f17e1848]: "0"
+                      - cell [ref=f17e1849]:
+                        - paragraph [ref=f17e1850]: The background color for pixels not specified in the frame data. Must be in 32-bit RGBA format
+                    - row [ref=f17e1851]:
+                      - cell [ref=f17e1852]:
+                        - paragraph [ref=f17e1853]:
+                          - strong [ref=f17e1854]: Keys for animation frame composition
+                    - row [ref=f17e1855]:
+                      - cell [ref=f17e1856]:
+                        - paragraph [ref=f17e1857]:
+                          - code [ref=f17e1858]: c
+                      - cell [ref=f17e1859]:
+                        - paragraph [ref=f17e1860]: Positive integer
+                      - cell [ref=f17e1861]:
+                        - paragraph [ref=f17e1862]:
+                          - code [ref=f17e1863]: "0"
+                      - cell [ref=f17e1864]:
+                        - paragraph [ref=f17e1865]: The 1-based frame number of the frame that is being edited
+                    - row [ref=f17e1866]:
+                      - cell [ref=f17e1867]:
+                        - paragraph [ref=f17e1868]:
+                          - code [ref=f17e1869]: r
+                      - cell [ref=f17e1870]:
+                        - paragraph [ref=f17e1871]: Positive integer
+                      - cell [ref=f17e1872]:
+                        - paragraph [ref=f17e1873]:
+                          - code [ref=f17e1874]: "0"
+                      - cell [ref=f17e1875]:
+                        - paragraph [ref=f17e1876]: The 1-based frame number of the frame whose image data serves as the overlaid data
+                    - row [ref=f17e1877]:
+                      - cell [ref=f17e1878]:
+                        - paragraph [ref=f17e1879]:
+                          - code [ref=f17e1880]: x
+                      - cell [ref=f17e1881]:
+                        - paragraph [ref=f17e1882]: Positive integer
+                      - cell [ref=f17e1883]:
+                        - paragraph [ref=f17e1884]:
+                          - code [ref=f17e1885]: "0"
+                      - cell [ref=f17e1886]:
+                        - paragraph [ref=f17e1887]: The left edge (in pixels) of the destination rectangle
+                    - row [ref=f17e1888]:
+                      - cell [ref=f17e1889]:
+                        - paragraph [ref=f17e1890]:
+                          - code [ref=f17e1891]: "y"
+                      - cell [ref=f17e1892]:
+                        - paragraph [ref=f17e1893]: Positive integer
+                      - cell [ref=f17e1894]:
+                        - paragraph [ref=f17e1895]:
+                          - code [ref=f17e1896]: "0"
+                      - cell [ref=f17e1897]:
+                        - paragraph [ref=f17e1898]: The top edge (in pixels) of the destination rectangle
+                    - row [ref=f17e1899]:
+                      - cell [ref=f17e1900]:
+                        - paragraph [ref=f17e1901]:
+                          - code [ref=f17e1902]: w
+                      - cell [ref=f17e1903]:
+                        - paragraph [ref=f17e1904]: Positive integer
+                      - cell [ref=f17e1905]:
+                        - paragraph [ref=f17e1906]:
+                          - code [ref=f17e1907]: "0"
+                      - cell [ref=f17e1908]:
+                        - paragraph [ref=f17e1909]: The width (in pixels) of the source and destination rectangles. By default, the entire width is used
+                    - row [ref=f17e1910]:
+                      - cell [ref=f17e1911]:
+                        - paragraph [ref=f17e1912]:
+                          - code [ref=f17e1913]: h
+                      - cell [ref=f17e1914]:
+                        - paragraph [ref=f17e1915]: Positive integer
+                      - cell [ref=f17e1916]:
+                        - paragraph [ref=f17e1917]:
+                          - code [ref=f17e1918]: "0"
+                      - cell [ref=f17e1919]:
+                        - paragraph [ref=f17e1920]: The height (in pixels) of the source and destination rectangles. By default, the entire height is used
+                    - row [ref=f17e1921]:
+                      - cell [ref=f17e1922]:
+                        - paragraph [ref=f17e1923]:
+                          - code [ref=f17e1924]: X
+                      - cell [ref=f17e1925]:
+                        - paragraph [ref=f17e1926]: Positive integer
+                      - cell [ref=f17e1927]:
+                        - paragraph [ref=f17e1928]:
+                          - code [ref=f17e1929]: "0"
+                      - cell [ref=f17e1930]:
+                        - paragraph [ref=f17e1931]: The left edge (in pixels) of the source rectangle
+                    - row [ref=f17e1932]:
+                      - cell [ref=f17e1933]:
+                        - paragraph [ref=f17e1934]:
+                          - code [ref=f17e1935]: "Y"
+                      - cell [ref=f17e1936]:
+                        - paragraph [ref=f17e1937]: Positive integer
+                      - cell [ref=f17e1938]:
+                        - paragraph [ref=f17e1939]:
+                          - code [ref=f17e1940]: "0"
+                      - cell [ref=f17e1941]:
+                        - paragraph [ref=f17e1942]: The top edge (in pixels) of the source rectangle
+                    - row [ref=f17e1943]:
+                      - cell [ref=f17e1944]:
+                        - paragraph [ref=f17e1945]:
+                          - code [ref=f17e1946]: C
+                      - cell [ref=f17e1947]:
+                        - paragraph [ref=f17e1948]: Positive integer
+                      - cell [ref=f17e1949]:
+                        - paragraph [ref=f17e1950]:
+                          - code [ref=f17e1951]: "0"
+                      - cell [ref=f17e1952]:
+                        - paragraph [ref=f17e1953]:
+                          - text: The composition mode for blending pixels. Default is full alpha blending.
+                          - code [ref=f17e1954]: "1"
+                          - text: means a simple overwrite.
+                    - row [ref=f17e1955]:
+                      - cell [ref=f17e1956]:
+                        - paragraph [ref=f17e1957]:
+                          - strong [ref=f17e1958]: Keys for animation control
+                    - row [ref=f17e1959]:
+                      - cell [ref=f17e1960]:
+                        - paragraph [ref=f17e1961]:
+                          - code [ref=f17e1962]: s
+                      - cell [ref=f17e1963]:
+                        - paragraph [ref=f17e1964]: Positive integer
+                      - cell [ref=f17e1965]:
+                        - paragraph [ref=f17e1966]:
+                          - code [ref=f17e1967]: "0"
+                      - cell [ref=f17e1968]:
+                        - paragraph [ref=f17e1969]:
+                          - code [ref=f17e1970]: "1"
+                          - text: "- stop animation,"
+                          - code [ref=f17e1971]: "2"
+                          - text: "- run animation, but wait for new frames,"
+                          - code [ref=f17e1972]: "3"
+                          - text: "- run animation"
+                    - row [ref=f17e1973]:
+                      - cell [ref=f17e1974]:
+                        - paragraph [ref=f17e1975]:
+                          - code [ref=f17e1976]: r
+                      - cell [ref=f17e1977]:
+                        - paragraph [ref=f17e1978]: Positive integer
+                      - cell [ref=f17e1979]:
+                        - paragraph [ref=f17e1980]:
+                          - code [ref=f17e1981]: "0"
+                      - cell [ref=f17e1982]:
+                        - paragraph [ref=f17e1983]: The 1-based frame number of the frame that is being affected
+                    - row [ref=f17e1984]:
+                      - cell [ref=f17e1985]:
+                        - paragraph [ref=f17e1986]:
+                          - code [ref=f17e1987]: z
+                      - cell [ref=f17e1988]:
+                        - paragraph [ref=f17e1989]: 32-bit integer
+                      - cell [ref=f17e1990]:
+                        - paragraph [ref=f17e1991]:
+                          - code [ref=f17e1992]: "0"
+                      - cell [ref=f17e1993]:
+                        - paragraph [ref=f17e1994]:
+                          - text: The gap (in milliseconds) of this frame from the next one. A value of zero is ignored. Negative values create a
+                          - emphasis [ref=f17e1995]: gapless
+                          - text: frame.
+                    - row [ref=f17e1996]:
+                      - cell [ref=f17e1997]:
+                        - paragraph [ref=f17e1998]:
+                          - code [ref=f17e1999]: c
+                      - cell [ref=f17e2000]:
+                        - paragraph [ref=f17e2001]: Positive integer
+                      - cell [ref=f17e2002]:
+                        - paragraph [ref=f17e2003]:
+                          - code [ref=f17e2004]: "0"
+                      - cell [ref=f17e2005]:
+                        - paragraph [ref=f17e2006]: The 1-based frame number of the frame that should be made the current frame
+                    - row [ref=f17e2007]:
+                      - cell [ref=f17e2008]:
+                        - paragraph [ref=f17e2009]:
+                          - code [ref=f17e2010]: v
+                      - cell [ref=f17e2011]:
+                        - paragraph [ref=f17e2012]: Positive integer
+                      - cell [ref=f17e2013]:
+                        - paragraph [ref=f17e2014]:
+                          - code [ref=f17e2015]: "0"
+                      - cell [ref=f17e2016]:
+                        - paragraph [ref=f17e2017]:
+                          - text: The number of loops to play.
+                          - code [ref=f17e2018]: "0"
+                          - text: is ignored,
+                          - code [ref=f17e2019]: "1"
+                          - text: is play infinite and is the default and larger number means play that number
+                          - code [ref=f17e2020]: "-1"
+                          - text: loops
+                    - row [ref=f17e2021]:
+                      - cell [ref=f17e2022]:
+                        - paragraph [ref=f17e2023]:
+                          - strong [ref=f17e2024]: Keys for deleting images
+                    - row [ref=f17e2025]:
+                      - cell [ref=f17e2026]:
+                        - paragraph [ref=f17e2027]:
+                          - code [ref=f17e2028]: d
+                      - cell [ref=f17e2029]:
+                        - paragraph [ref=f17e2030]:
+                          - text: Single character.
+                          - code [ref=f17e2031]: ( a, A, c, C, f, F, n, N, i, I, p, P, q, Q, r, R, x, X, y, Y, z, Z )
+                          - text: .
+                      - cell [ref=f17e2032]:
+                        - paragraph [ref=f17e2033]:
+                          - code [ref=f17e2034]: a
+                      - cell [ref=f17e2035]:
+                        - paragraph [ref=f17e2036]: What to delete.
+              - generic [ref=f17e2037]:
+                - heading "Interaction with other terminal actions" [level=2] [ref=f17e2038]
+                - paragraph [ref=f17e2039]:
+                  - text: When resetting the terminal, all images that are visible on the screen must be cleared. When switching from the main screen to the alternate screen buffer (1049 private mode) all images in the alternate screen must be cleared, just as all text is cleared. The clear screen escape code (usually
+                  - code [ref=f17e2040]: <ESC>[2J
+                  - text: ) should also clear all images. This is so that the clear command works.
+                - paragraph [ref=f17e2041]: The other commands to erase text must have no effect on graphics. The dedicated delete graphics commands must be used for those.
+                - paragraph [ref=f17e2042]: When scrolling the screen (such as when using index cursor movement commands, or scrolling through the history buffer), images must be scrolled along with text. When page margins are defined and the index commands are used, only images that are entirely within the page area (between the margins) must be scrolled. When scrolling them would cause them to extend outside the page area, they must be clipped.
+        - contentinfo [ref=f17e2043]:
+          - generic [ref=f17e2044]:
+            - link "Next Comprehensive keyboard handling in terminals" [ref=f17e2045]:
+              - /url: ../keyboard-protocol/
+              - generic [ref=f17e2046]:
+                - generic [ref=f17e2047]: Next
+                - generic [ref=f17e2049]: Comprehensive keyboard handling in terminals
+            - link "Previous Colored and styled underlines" [ref=f17e2052]:
+              - /url: ../underlines/
+              - generic [ref=f17e2055]:
+                - generic [ref=f17e2056]: Previous
+                - generic [ref=f17e2058]: Colored and styled underlines
+          - generic [ref=f17e2059]:
+            - generic [ref=f17e2060]:
+              - generic [ref=f17e2061]: Copyright © 2026, Kovid Goyal
+              - text: Made with
+              - link "Furo" [ref=f17e2062]:
+                - /url: https://github.com/pradyunsg/furo
+            - link "GitHub" [ref=f17e2065]:
+              - /url: https://github.com/kovidgoyal/kitty
+      - complementary [ref=f17e2068]:
+        - generic [ref=f17e2069]:
+          - generic [ref=f17e2070]: On this page
+          - list [ref=f17e2073]:
+            - listitem [ref=f17e2074]:
+              - list [ref=f17e2075]:
+                - listitem [ref=f17e2076]:
+                  - link "Getting the window size" [ref=f17e2077]:
+                    - /url: "#getting-the-window-size"
+                - listitem [ref=f17e2078]:
+                  - link "A minimal example" [ref=f17e2079]:
+                    - /url: "#a-minimal-example"
+                - listitem [ref=f17e2080]:
+                  - link "The graphics escape code" [ref=f17e2081]:
+                    - /url: "#the-graphics-escape-code"
+                - listitem [ref=f17e2082]:
+                  - link "Transferring pixel data" [ref=f17e2083]:
+                    - /url: "#transferring-pixel-data"
+                  - list [ref=f17e2084]:
+                    - listitem [ref=f17e2085]:
+                      - link "RGB and RGBA data" [ref=f17e2086]:
+                        - /url: "#rgb-and-rgba-data"
+                    - listitem [ref=f17e2087]:
+                      - link "Indexed color data" [ref=f17e2088]:
+                        - /url: "#indexed-color-data"
+                    - listitem [ref=f17e2089]:
+                      - link "PNG data" [ref=f17e2090]:
+                        - /url: "#png-data"
+                    - listitem [ref=f17e2091]:
+                      - link "Compression" [ref=f17e2092]:
+                        - /url: "#compression"
+                    - listitem [ref=f17e2093]:
+                      - link "The transmission medium" [ref=f17e2094]:
+                        - /url: "#the-transmission-medium"
+                      - list [ref=f17e2095]:
+                        - listitem [ref=f17e2096]:
+                          - link "Local client" [ref=f17e2097]:
+                            - /url: "#local-client"
+                        - listitem [ref=f17e2098]:
+                          - link "Remote client" [ref=f17e2099]:
+                            - /url: "#remote-client"
+                    - listitem [ref=f17e2100]:
+                      - link "Querying support and available transmission mediums" [ref=f17e2101]:
+                        - /url: "#querying-support-and-available-transmission-mediums"
+                      - list [ref=f17e2102]:
+                        - listitem [ref=f17e2103]:
+                          - link "Querying support for protocol features" [ref=f17e2104]:
+                            - /url: "#querying-support-for-protocol-features"
+                - listitem [ref=f17e2105]:
+                  - link "Display images on screen" [ref=f17e2106]:
+                    - /url: "#display-images-on-screen"
+                  - list [ref=f17e2107]:
+                    - listitem [ref=f17e2108]:
+                      - link "Controlling displayed image layout" [ref=f17e2109]:
+                        - /url: "#controlling-displayed-image-layout"
+                    - listitem [ref=f17e2110]:
+                      - link "Unicode placeholders" [ref=f17e2111]:
+                        - /url: "#unicode-placeholders"
+                    - listitem [ref=f17e2112]:
+                      - link "Relative placements" [ref=f17e2113]:
+                        - /url: "#relative-placements"
+                - listitem [ref=f17e2114]:
+                  - link "Deleting images" [ref=f17e2115]:
+                    - /url: "#deleting-images"
+                - listitem [ref=f17e2116]:
+                  - link "Suppressing responses from the terminal" [ref=f17e2117]:
+                    - /url: "#suppressing-responses-from-the-terminal"
+                - listitem [ref=f17e2118]:
+                  - link "Requesting image ids from the terminal" [ref=f17e2119]:
+                    - /url: "#requesting-image-ids-from-the-terminal"
+                - listitem [ref=f17e2120]:
+                  - link "Usage hints" [ref=f17e2121]:
+                    - /url: "#usage-hints"
+                - listitem [ref=f17e2122]:
+                  - link "Animation" [ref=f17e2123]:
+                    - /url: "#animation"
+                  - list [ref=f17e2124]:
+                    - listitem [ref=f17e2125]:
+                      - link "Transferring animation frame data" [ref=f17e2126]:
+                        - /url: "#transferring-animation-frame-data"
+                    - listitem [ref=f17e2127]:
+                      - link "Controlling animations" [ref=f17e2128]:
+                        - /url: "#controlling-animations"
+                    - listitem [ref=f17e2129]:
+                      - link "Composing animation frames" [ref=f17e2130]:
+                        - /url: "#composing-animation-frames"
+                - listitem [ref=f17e2131]:
+                  - link "Image persistence and storage quotas" [ref=f17e2132]:
+                    - /url: "#image-persistence-and-storage-quotas"
+                - listitem [ref=f17e2133]:
+                  - link "Control data reference" [ref=f17e2134]:
+                    - /url: "#control-data-reference"
+                - listitem [ref=f17e2135]:
+                  - link "Interaction with other terminal actions" [ref=f17e2136]:
+                    - /url: "#interaction-with-other-terminal-actions"
