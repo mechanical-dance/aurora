@@ -1169,14 +1169,14 @@ impl App {
                     Action::TogglePause => "pause",
                     Action::Next => "next",
                     Action::Prev => "prev",
-                    Action::Mark => "select",
+                    Action::Mark => if self.selection.is_some() { "finish" } else { "select" },
                     Action::CopyTracks => "copy",
                     Action::CycleSort => "sort",
                     Action::ToggleShuffle => "shuffle",
                     Action::ToggleVisualizer => if self.show_visualizer { "art" } else { "visuals" },
                     Action::Help => "help",
                     Action::Quit => "quit",
-                    _ => a.name(),
+                    _ => a.label(),
                 };
                 parts.push(format!("{} {}", label, short));
             }

@@ -20,11 +20,11 @@
 │ │  A             play selected song next          I          full re-index                     │ │
 │ │  enter         play selected track              i          incremental re-index              │ │
 │ │  N b           previous track                   alt+letter jump to the first row starting wi…│ │
-│ │  x             remove selected queue row        shift+down mark current song and move down   │ │
-│ │  : clear-queue remove the whole queue (asks f…  shift+up   mark current song and move up     │ │
-│ │  w             save queue as playlist           r          refresh library                   │ │
-└─│  [             seek back 10 seconds             t          select / hold to select a range   │─┘
-┌─│  ]             seek forward 10 seconds          o          song menu (go to, queue, playlist…│─┐
-│░│  m             toggle mute                      /          toggle search                     │0│
+│ │  x             remove selected queue row        r          refresh library                   │ │
+│ │  : clear-queue remove the whole queue (asks f…  shift+down select the current track and move…│ │
+│ │  w             save queue as playlist           shift+up   select the current track and move…│ │
+└─│  [             seek back 10 seconds             o          song menu (go to, queue, playlist…│─┘
+┌─│  ]             seek forward 10 seconds          /          toggle search                     │─┐
+│░│  m             toggle mute                      t          toggle selection mode (first pres…│0│
 └─└↓ more (j/k) · esc close──────────────────────────────────────────────────────────────────────┘─┘
     enter play · / search · space pause · n next · N prev · t select · Y copy · s sort · ? help

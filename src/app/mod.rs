@@ -35,7 +35,7 @@ use crate::db::Db;
 use crate::indexer;
 use crate::models::{MediaItem, SourceType};
 use crate::orchestrator::PredictiveClock;
-use crate::action::{default_keymap, Action, KeyCombo, Keymap};
+use crate::action::{default_keymap, Action, Keymap};
 use crate::overlay::{self, Overlay};
 use crate::nav::{self, Drill, Nav, RowKind, Section, ViewRow};
 
@@ -146,13 +146,15 @@ pub struct TrackInfo {
     pub credits: Option<Result<Vec<crate::trackinfo::CreditGroup>, String>>,
 }
 
-/// In-progress range mark gesture (mark key held): an anchor (view row),
-/// the marks snapshot from when the hold began, and whether any move happened.
+/// Active selection session (selection mode is on): the anchor is keyed by
+/// track id, never by row, so sorts/filters/sections cannot silently retarget
+/// it. `owned` holds the track ids this session added to `marks`; on reversal
+/// only those rows that just left the span are removed, so independent marks
+/// made before the session are never erased.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RangeGesture {
-    pub anchor: usize,
-    pub snapshot: Vec<String>,
-    pub moved: bool,
+pub struct SelectionSession {
+    pub anchor: String,
+    pub owned: Vec<String>,
 }
 
 pub struct App {
@@ -313,16 +315,12 @@ pub struct App {
     /// Configured jump-to-letter modifier (`None` disables the jump).
     /// `Some(JumpModifier::default())` is the default Alt/Option binding.
     pub jump_modifier: Option<crate::action::JumpModifier>,
-    /// Marked track ids (in mark order). Empty = nothing marked.
+    /// Selected track ids (in selection order). Empty = nothing selected.
     pub marks: Vec<String>,
     /// Track ids yanked by the copy action (non-cutting).
     pub copied: Vec<String>,
-    /// In-progress range gesture, if the mark key is being held.
-    pub gesture: Option<RangeGesture>,
-    /// Whether the terminal reports key-release events (keyboard enhancement
-    /// flags landed). If not, mark presses apply immediately instead of
-    /// starting a hold gesture.
-    pub reports_key_release: bool,
+    /// Active selection session (selection mode on). `None` = selection mode off.
+    pub selection: Option<SelectionSession>,
     /// Start instant for the visualizer animation clock.
     pub anim_start: std::time::Instant,
     /// Cached counts for the top bar — computed once in rebuild_view, not
@@ -491,8 +489,7 @@ impl App {
             jump_modifier: Some(crate::action::JumpModifier::default()),
             marks: Vec::new(),
             copied: Vec::new(),
-            gesture: None,
-            reports_key_release: false,
+            selection: None,
             cached_artist_count: 0,
             cached_album_count: 0,
             cached_art_count: 0,
@@ -561,6 +558,9 @@ impl App {
             self.ensure_selection_visible();
         }
         self.recompute_counts();
+        if self.selection.is_some() {
+            self.reanchor_selection();
+        }
     }
 
     /// Startup sweep: legacy Apple rows keyed by a library-local database ID

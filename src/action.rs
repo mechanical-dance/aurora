@@ -45,17 +45,17 @@ pub enum Action {
     ToggleLibrary,
     ToggleNowPlaying,
     ContextMenu,
-    /// Mark the song under the cursor (tap toggles, hold + arrows = range).
+    /// Toggle selection mode: first press marks the cursor track and anchors there.
     Mark,
-    /// Fallback stepwise range marking: mark current song, move up.
+    /// Fallback stepwise selection: select current track, move up.
     RangeMarkUp,
-    /// Fallback stepwise range marking: mark current song, move down.
+    /// Fallback stepwise selection: select current track, move down.
     RangeMarkDown,
-    /// Yank marks (or the cursor track) into the copy buffer.
+    /// Yank selected tracks (or the cursor track) into the copy buffer.
     CopyTracks,
-    /// Remove all marks.
+    /// Remove all selected tracks.
     ClearMarks,
-    /// Open the destination picker for marked tracks (or the cursor track).
+    /// Open the destination picker for selected tracks (or the cursor track).
     AddToPlaylist,
     /// Open the destination picker for the copied batch.
     PasteCopy,
@@ -120,6 +120,20 @@ pub const ALL: &[Action] = &[
 ];
 
 impl Action {
+
+    /// The human label for display. Internal action names (used for config
+    /// keys, parsing, and matching) never change; the label is what the
+    /// palette, help, and menus show.
+    pub const fn label(&self) -> &'static str {
+        match self {
+            Action::Mark => "select",
+            Action::RangeMarkUp => "select up",
+            Action::RangeMarkDown => "select down",
+            Action::CopyTracks => "copy selection",
+            Action::ClearMarks => "clear selection",
+            _ => self.name(),
+        }
+    }
 
     pub const fn name(&self) -> &'static str {
         match self {
@@ -222,9 +236,9 @@ impl Action {
             Action::ToggleLibrary => "collapse / expand the library",
             Action::ToggleNowPlaying => "collapse / expand now playing",
             Action::ContextMenu => "song menu (go to, queue, playlists, info)",
-            Action::Mark => "select / hold to select a range",
-            Action::RangeMarkUp => "mark current song and move up",
-            Action::RangeMarkDown => "mark current song and move down",
+            Action::Mark => "toggle selection mode (first press selects the cursor track; arrows extend the range; press again to finish)",
+            Action::RangeMarkUp => "select the current track and move up",
+            Action::RangeMarkDown => "select the current track and move down",
             Action::CopyTracks => "copy selected tracks (or cursor track)",
             Action::ClearMarks => "clear all selected",
             Action::AddToPlaylist => "add selected tracks (or the cursor track) to a playlist",

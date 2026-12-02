@@ -19,7 +19,6 @@ fn snap_app(items: Vec<MediaItem>) -> App {
     let _ = std::fs::remove_file(&path);
     let db = Db::open(&path).unwrap();
     let mut app = App::new(db, items, path);
-    app.reports_key_release = true; // gesture-based marking by default in tests
     let (cmd_tx, _cmd_rx) = std::sync::mpsc::channel();
     let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
     app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -706,8 +705,8 @@ fn menu_submenu_arrows_sit_at_the_right_edge() {
     let label_at = go_to.find("go to").unwrap();
     let arrow_at = go_to.rfind("›").expect("submenu arrow present");
     assert!(arrow_at > label_at, "submenu arrow should sit after the label at the right edge:\n{s}");
-    let add_to = s.lines().find(|l| l.contains("add to playlist")).expect("add to playlist row visible");
-    let label_at = add_to.find("add to playlist").unwrap();
+    let add_to = s.lines().find(|l| l.contains("Add to playlist")).expect("Add to playlist row visible");
+    let label_at = add_to.find("Add to playlist").unwrap();
     let arrow_at = add_to.rfind("›").expect("submenu arrow present");
     assert!(arrow_at > label_at, "submenu arrow should sit after the label at the right edge:\n{s}");
     let track_info = s.lines().find(|l| l.contains("track info")).expect("track info row visible");
@@ -814,7 +813,7 @@ fn track_info_apple_cached_credits() {
 fn palette_no_match_renders_no_match_and_stays_open() {
     let mut app = snap_app(items());
     app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));
-    for c in "zzz".chars() {
+    for c in "zzzz".chars() {
         app.handle_key(plain_key(crossterm::event::KeyCode::Char(c)));
     }
     assert!(matches!(app.overlay, Overlay::Palette { .. }), "palette should stay open");
@@ -1792,12 +1791,6 @@ fn overlay_box_paints_theme_background() {
 
 // ---- Phase 6k item 33: mark, yank, add-to-playlist ----
 
-fn release_key(code: crossterm::event::KeyCode) -> crossterm::event::KeyEvent {
-    let mut ev = key_event(code, crossterm::event::KeyModifiers::NONE);
-    ev.kind = crossterm::event::KeyEventKind::Release;
-    ev
-}
-
 /// Uppercase letter as a terminal delivers it: the SHIFT modifier attached.
 fn shift_char(c: char) -> crossterm::event::KeyEvent {
     key_event(crossterm::event::KeyCode::Char(c), crossterm::event::KeyModifiers::SHIFT)
@@ -1809,57 +1802,83 @@ fn marks(app: &App) -> Vec<String> {
 
 
 #[test]
-fn mark_tap_toggles_track() {
+fn selection_toggles_immediately_on_press_without_release() {
     let mut app = snap_app(items());
     let bravo = app.items[1].id.clone();
     app.selected = 1;
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
-    assert!(app.gesture.is_some(), "mark press starts a gesture");
-    assert!(marks(&app).is_empty(), "no mark applied at press time");
-    app.handle_key_release(release_key(crossterm::event::KeyCode::Char('t')));
-    assert_eq!(marks(&app), vec![bravo.clone()], "tap marks the track under the cursor");
+    assert!(marks(&app).contains(&bravo), "first press marks the cursor track");
+    assert!(app.selection.is_some(), "selection mode is visibly on");
+    // Second press exits selection mode and keeps the selected tracks.
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
-    app.handle_key_release(release_key(crossterm::event::KeyCode::Char('t')));
-    assert!(marks(&app).is_empty(), "second tap clears the mark");
+    assert!(app.selection.is_none(), "second press exits selection mode");
+    assert_eq!(marks(&app), vec![bravo], "selected tracks are kept");
 }
 
 #[test]
-fn mark_range_gesture_spans_and_shrinks() {
+fn selection_session_spans_shrinks_and_finishes() {
     let mut app = snap_app(items());
     let alpha = app.items[0].id.clone();
     let bravo = app.items[1].id.clone();
     let charlie = app.items[2].id.clone();
     app.selected = 0;
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
+    assert_eq!(marks(&app), vec![alpha.clone()], "first press selects the cursor track");
     app.handle_key(plain_key(crossterm::event::KeyCode::Down));
+    assert_eq!(marks(&app), vec![alpha.clone(), bravo.clone()]);
     app.handle_key(plain_key(crossterm::event::KeyCode::Down));
     assert_eq!(marks(&app), vec![alpha.clone(), bravo.clone(), charlie.clone()]);
+    // Reverse toward the anchor — only the rows that just left the span drop out.
     app.handle_key(plain_key(crossterm::event::KeyCode::Up));
     assert_eq!(marks(&app), vec![alpha.clone(), bravo.clone()]);
     app.handle_key(plain_key(crossterm::event::KeyCode::Up));
     assert_eq!(marks(&app), vec![alpha.clone()]);
-    app.handle_key_release(release_key(crossterm::event::KeyCode::Char('t')));
-    assert_eq!(marks(&app), vec![alpha]);
-    assert!(app.gesture.is_none(), "gesture ends on release");
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
+    assert!(app.selection.is_none(), "second press exits selection mode");
+    assert_eq!(marks(&app), vec![alpha], "selection kept after finishing");
 }
 
 #[test]
-fn mark_range_gesture_preserves_independent_marks() {
+fn selection_crosses_anchor_without_stray_marks() {
+    let mut app = snap_app(items());
+    let alpha = app.items[0].id.clone();
+    let bravo = app.items[1].id.clone();
+    let charlie = app.items[2].id.clone();
+    app.selected = 1; // anchor on Bravo
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
+    assert_eq!(marks(&app), vec![bravo.clone()]);
+    app.handle_key(plain_key(crossterm::event::KeyCode::Down));
+    assert_eq!(marks(&app), vec![bravo.clone(), charlie.clone()]);
+    // Move back past the anchor to the other side.
+    app.handle_key(plain_key(crossterm::event::KeyCode::Up));
+    assert_eq!(marks(&app), vec![bravo.clone()]);
+    app.handle_key(plain_key(crossterm::event::KeyCode::Up));
+    assert!(marks(&app).contains(&alpha) && marks(&app).contains(&bravo), "span on the other side: {:?}", marks(&app));
+    assert!(!marks(&app).contains(&charlie), "no stray marks after crossing: {:?}", marks(&app));
+}
+
+#[test]
+fn selection_preserves_independent_marks_from_before_the_session() {
     let mut app = snap_app(items());
     let alpha = app.items[0].id.clone();
     let bravo = app.items[1].id.clone();
     let charlie = app.items[2].id.clone();
     app.selected = 0;
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
-    app.handle_key_release(release_key(crossterm::event::KeyCode::Char('t')));
+    assert_eq!(marks(&app), vec![alpha.clone()], "independent mark made first");
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t'))); // finish
     assert_eq!(marks(&app), vec![alpha.clone()]);
-    app.handle_key(plain_key(crossterm::event::KeyCode::Down));
-    app.handle_key(plain_key(crossterm::event::KeyCode::Down));
+    // New session anchored on charlie; the independent mark is preserved.
+    app.selected = 2;
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
-    app.handle_key(plain_key(crossterm::event::KeyCode::Up));
-    assert_eq!(marks(&app), vec![alpha.clone(), bravo.clone(), charlie.clone()]);
-    app.handle_key_release(release_key(crossterm::event::KeyCode::Char('t')));
-    assert_eq!(marks(&app), vec![alpha, bravo, charlie]);
+    assert!(marks(&app).contains(&alpha) && marks(&app).contains(&charlie));
+    assert_eq!(marks(&app).len(), 2);
+    app.handle_key(plain_key(crossterm::event::KeyCode::Up)); // span: bravo, charlie
+    assert!(marks(&app).contains(&alpha), "independent mark survives: {:?}", marks(&app));
+    assert!(marks(&app).contains(&bravo) && marks(&app).contains(&charlie), "span marks: {:?}", marks(&app));
+    // Finish: everything keeps.
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
+    assert_eq!(marks(&app), vec![alpha, charlie, bravo]);
 }
 
 #[test]
@@ -1885,7 +1904,6 @@ fn copy_action_yanks_marks_without_cutting() {
     app.selected = 0;
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
     app.handle_key(plain_key(crossterm::event::KeyCode::Down));
-    app.handle_key_release(release_key(crossterm::event::KeyCode::Char('t')));
     assert_eq!(marks(&app), vec![alpha.clone(), bravo.clone()]);
     app.handle_key(shift_char('Y'));
     assert_eq!(app.copied, vec![alpha, bravo]);
@@ -1901,10 +1919,10 @@ fn p_adds_marks_to_existing_playlist() {
     let pid = app.db.create_playlist("Mix", &[]).unwrap();
     app.selected = 0;
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
-    app.handle_key_release(release_key(crossterm::event::KeyCode::Char('t')));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t'))); // finish
     app.selected = 2;
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
-    app.handle_key_release(release_key(crossterm::event::KeyCode::Char('t')));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t'))); // finish
     assert_eq!(marks(&app), vec![alpha.clone(), charlie.clone()]);
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('p')));
     assert!(matches!(app.overlay, Overlay::Menu { level: crate::overlay::MenuLevel::AddToPlaylist, .. }),
@@ -1918,6 +1936,108 @@ fn p_adds_marks_to_existing_playlist() {
     let items_after = app.db.playlist_items(&pid).unwrap();
     assert_eq!(items_after, vec![alpha.clone(), charlie]);
     assert!(app.status.contains("added 2 tracks to Mix"), "status: {}", app.status);
+}
+
+#[test]
+fn p_captures_full_selection_while_selection_mode_is_on() {
+    // t + arrows, no key release, no second t — p must capture the whole
+    // visible selection in order, not just the highlighted track.
+    let mut app = snap_app(items());
+    for it in items() { app.db.upsert_media(&it).unwrap(); }
+    let its = items();
+    app.queue = Some(crate::queue::Queue::new(vec![its[0].clone()], 0));
+    let alpha = its[0].id.clone();
+    let bravo = its[1].id.clone();
+    let charlie = its[2].id.clone();
+    let q_len0 = app.queue.as_ref().unwrap().items.len();
+    let src_len0 = app.items.len();
+    let pid = app.db.create_playlist("Mix", &[]).unwrap();
+    app.selected = 0;
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t'))); // start (no release)
+    app.handle_key(plain_key(crossterm::event::KeyCode::Down));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Down));
+    assert!(app.selection.is_some(), "selection mode still on");
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('p')));
+    assert!(matches!(app.overlay, Overlay::Menu { level: crate::overlay::MenuLevel::AddToPlaylist, .. }));
+    let batch = match &app.overlay {
+        Overlay::Menu { batch: Some(b), .. } => b.clone(),
+        _ => panic!("picker must carry the selected batch"),
+    };
+    assert_eq!(batch, vec![alpha.clone(), bravo.clone(), charlie.clone()], "selection in order");
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter)); // existing playlist
+    assert_eq!(app.db.playlist_items(&pid).unwrap(), vec![alpha.clone(), bravo.clone(), charlie.clone()]);
+    assert!(app.status.contains("added 3 tracks"), "status: {}", app.status);
+    assert_eq!(app.queue.as_ref().unwrap().items.len(), q_len0, "queue unchanged");
+    assert_eq!(app.items.len(), src_len0, "source unchanged");
+}
+
+#[test]
+fn p_adds_finished_range_to_new_playlist_in_order() {
+    let mut app = snap_app(items());
+    for it in items() { app.db.upsert_media(&it).unwrap(); }
+    let its = items();
+    let alpha = its[0].id.clone();
+    let bravo = its[1].id.clone();
+    let charlie = its[2].id.clone();
+    app.selected = 0;
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Down));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Down));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t'))); // finish
+    assert!(app.selection.is_none());
+    assert_eq!(marks(&app), vec![alpha.clone(), bravo.clone(), charlie.clone()]);
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('p')));
+    assert!(matches!(app.overlay, Overlay::Menu { level: crate::overlay::MenuLevel::AddToPlaylist, .. }));
+    // No existing playlists — the only row is "new playlist…".
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    let label = match &app.overlay {
+        Overlay::Prompt { label, .. } => label.clone(),
+        _ => panic!("new playlist prompt should open"),
+    };
+    assert_eq!(label, "new playlist");
+    for c in ['D', 'e', 'm', 'o'] {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Char(c)));
+    }
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    let sums = app.db.list_playlists().unwrap();
+    let demo = sums.iter().find(|p| p.name == "Demo").map(|p| p.id.clone()).unwrap();
+    let added = app.db.playlist_items(&demo).unwrap();
+    assert_eq!(added, vec![alpha, bravo, charlie], "all tracks in order");
+}
+
+#[test]
+fn o_adds_nonadjacent_marks_via_context_menu() {
+    let mut app = snap_app(items());
+    for it in items() { app.db.upsert_media(&it).unwrap(); }
+    let alpha = app.items[0].id.clone();
+    let charlie = app.items[2].id.clone();
+    let pid = app.db.create_playlist("Mix", &[]).unwrap();
+    // Two nonadjacent selections: alpha and charlie (bravo never touched).
+    app.selected = 0;
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t'))); // finish
+    app.selected = 2;
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t'))); // finish
+    assert_eq!(marks(&app), vec![alpha.clone(), charlie.clone()]);
+
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('o')));
+    let item_id = match &app.overlay {
+        Overlay::Menu { item_id, .. } => item_id.clone(),
+        _ => panic!("context menu should open"),
+    };
+    let entries = crate::overlay::menu_entries(&app, &item_id, crate::overlay::MenuLevel::Root);
+    let add_pos = entries.iter().position(|(e, _)| matches!(e, crate::overlay::MenuEntry::AddToPlaylist)).unwrap();
+    assert_eq!(entries[add_pos].1, "Add selected tracks");
+    for _ in 0..add_pos { app.handle_key(plain_key(crossterm::event::KeyCode::Down)); }
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    let sub_batch = match &app.overlay {
+        Overlay::Menu { batch, .. } => batch.clone(),
+        _ => panic!("picker should be open"),
+    };
+    assert_eq!(sub_batch, Some(vec![alpha.clone(), charlie.clone()]));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    assert_eq!(app.db.playlist_items(&pid).unwrap(), vec![alpha, charlie]);
 }
 
 #[test]
@@ -1962,10 +2082,10 @@ fn clear_marks_empties_marks() {
     app.selected = 0;
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
     app.handle_key(plain_key(crossterm::event::KeyCode::Down));
-    app.handle_key_release(release_key(crossterm::event::KeyCode::Char('t')));
     assert_eq!(marks(&app).len(), 2);
     app.handle_key(shift_char('C'));
     assert!(marks(&app).is_empty());
+    assert!(app.selection.is_none(), "selection mode ends with the clear");
     assert_eq!(app.status, "cleared selection");
 }
 
@@ -1978,10 +2098,10 @@ fn t_then_o_opens_menu_with_marks_entry_and_adds_them() {
     let pid = app.db.create_playlist("Mix", &[]).unwrap();
     app.selected = 0;
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
-    app.handle_key_release(release_key(crossterm::event::KeyCode::Char('t')));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t'))); // finish
     app.selected = 2;
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
-    app.handle_key_release(release_key(crossterm::event::KeyCode::Char('t')));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t'))); // finish
     assert_eq!(marks(&app), vec![alpha.clone(), charlie.clone()]);
 
     // t then o: the context menu opens for the cursor track and offers
@@ -2020,10 +2140,10 @@ fn copy_then_marks_change_then_paste_adds_copied_batch() {
     let charlie = app.items[2].id.clone();
     app.selected = 0;
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
-    app.handle_key_release(release_key(crossterm::event::KeyCode::Char('t')));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t'))); // finish
     app.selected = 2;
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
-    app.handle_key_release(release_key(crossterm::event::KeyCode::Char('t')));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t'))); // finish
     assert_eq!(marks(&app), vec![alpha.clone(), charlie.clone()]);
 
     // Y copies the marks (in mark order) into the buffer.
@@ -2033,7 +2153,7 @@ fn copy_then_marks_change_then_paste_adds_copied_batch() {
     // Marks change afterwards: bravo gets marked too.
     app.selected = 1;
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
-    app.handle_key_release(release_key(crossterm::event::KeyCode::Char('t')));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t'))); // finish
     assert_eq!(marks(&app), vec![alpha.clone(), charlie.clone(), bravo.clone()]);
 
     // P must still add the copied batch, not the new marks.
@@ -2060,10 +2180,10 @@ fn paste_copy_new_playlist_destination_creates_playlist() {
     let bravo = app.items[1].id.clone();
     app.selected = 0;
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
-    app.handle_key_release(release_key(crossterm::event::KeyCode::Char('t')));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t'))); // finish
     app.selected = 1;
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
-    app.handle_key_release(release_key(crossterm::event::KeyCode::Char('t')));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t'))); // finish
     app.handle_key(shift_char('Y'));
     assert_eq!(app.copied, vec![alpha.clone(), bravo.clone()]);
 
@@ -2098,7 +2218,6 @@ fn marks_and_copy_do_not_touch_queue_or_source() {
     let src_len0 = app.items.len();
     app.selected = 0;
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
-    app.handle_key_release(release_key(crossterm::event::KeyCode::Char('t')));
     app.handle_key(shift_char('Y'));
     assert_eq!(app.copied, vec![alpha.clone()]);
     let q_len1 = app.queue.as_ref().unwrap().items.len();
@@ -2275,7 +2394,6 @@ fn marked_tracks_are_indicated_and_counted() {
     let mut app = snap_app(items());
     app.selected = 1;
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
-    app.handle_key_release(release_key(crossterm::event::KeyCode::Char('t')));
     let s = render(&mut app, 150, 30);
     assert!(s.contains("●"), "marked row indicator missing:\n{s}");
     assert!(s.lines().next().unwrap().contains("selected 1"), "selected count missing from the top bar:\n{s}");
@@ -2579,10 +2697,9 @@ fn marked_and_copied_states_are_distinct_without_color() {
 }
 
 #[test]
-fn mark_without_release_events_toggles_immediately() {
+fn selection_is_press_only_and_never_release_based() {
     let its = items();
     let mut app = snap_app(its.clone());
-    app.reports_key_release = false;
     app.selected = 0; // first song row
     app.rebuild_view();
     let alpha_id = {
@@ -2590,11 +2707,11 @@ fn mark_without_release_events_toggles_immediately() {
         app.items[idx].id.clone()
     };
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
-    assert!(app.marks.contains(&alpha_id), "tap should mark immediately");
-    assert!(app.gesture.is_none(), "no gesture left behind");
+    assert!(app.marks.contains(&alpha_id), "press marks immediately");
+    assert!(app.selection.is_some(), "selection mode visible");
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
-    assert!(!app.marks.contains(&alpha_id), "second tap unmarks");
-    assert!(app.gesture.is_none(), "still no gesture");
+    assert!(app.selection.is_none(), "second press exits selection mode");
+    assert!(app.marks.contains(&alpha_id), "the track stays selected");
 }
 
 #[test]

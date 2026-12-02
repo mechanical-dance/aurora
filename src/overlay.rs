@@ -59,7 +59,7 @@ pub fn menu_entries(app: &App, item_id: &str, level: MenuLevel) -> Vec<(MenuEntr
     let s = |e: MenuEntry, l: &str| (e, l.to_string());
     match level {
         MenuLevel::Root => {
-            let marks_label = if app.marks.is_empty() { "add to playlist" } else { "Add selected tracks" };
+            let marks_label = if app.marks.is_empty() { "Add to playlist" } else { "Add selected tracks" };
             let mut v = vec![
                 s(MenuEntry::GoTo, "go to"),
                 s(MenuEntry::PlayNext, "play next"),
@@ -324,7 +324,7 @@ pub fn palette_matches(_app: &App, query: &str, max_rows: usize) -> Vec<(Action,
     let mut buf: Vec<char> = Vec::new();
     let mut out: Vec<(Action, u32)> = Vec::new();
     for a in crate::action::ALL {
-        let hay = format!("{} {}", a.name(), a.describe());
+        let hay = format!("{} {} {}", a.label(), a.name(), a.describe());
         if let Some(score) = p.score(nucleo_matcher::Utf32Str::new(&hay, &mut buf), &mut m) {
             out.push((*a, score));
         }
@@ -438,7 +438,7 @@ pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
             let selected_row = i == selected;
             let fg = if selected_row { crate::theme::color(app.theme.overlay_selected) } else { crate::theme::color(app.theme.overlay_unselected) };
             lines.push(Line::from(vec![
-                Span::styled(format!("{:<16}", a.name()), Style::default().fg(fg).add_modifier(ratatui::style::Modifier::BOLD)),
+                Span::styled(format!("{:<16}", a.label()), Style::default().fg(fg).add_modifier(ratatui::style::Modifier::BOLD)),
                 Span::styled(format!("  {:<22}", a.describe()), Style::default().fg(crate::theme::color(app.theme.overlay_desc))),
                 Span::styled(format!("  {}", keys), Style::default().fg(crate::theme::color(app.theme.search_hint))),
             ]));
@@ -600,7 +600,7 @@ pub fn draw_prompt(f: &mut Frame, area: Rect, app: &App) {
 
 /// Draw the song context menu next to the selected row.
 pub fn draw_menu(f: &mut Frame, area: Rect, app: &mut App) {
-    let Overlay::Menu { item_id, level, selected, .. } = &app.overlay else { return; };
+    let Overlay::Menu { item_id, level, selected, batch, .. } = &app.overlay else { return; };
     let item_id = item_id.clone();
     let level = *level;
     let entries = menu_entries(app, &item_id, level);
@@ -608,7 +608,11 @@ pub fn draw_menu(f: &mut Frame, area: Rect, app: &mut App) {
     let raw_title = match level {
         MenuLevel::Root => app.menu_item(&item_id).map(|it| it.title).unwrap_or_else(|| "menu".to_string()),
         MenuLevel::GoTo => " go to ".to_string(),
-        MenuLevel::AddToPlaylist => " add to playlist ".to_string(),
+        MenuLevel::AddToPlaylist => {
+            // Show the batch size in the picker: the tracks the menu will add.
+            let n = batch.as_ref().map(|b| b.len()).unwrap_or(1);
+            format!(" add to playlist — {n} selected ")
+        }
     };
     let w = entries.iter().map(|(e, l)| {
         // Marker (2) + label + room for a right-edge arrow on submenu rows.
@@ -790,3 +794,4 @@ pub fn draw_track_info(f: &mut Frame, area: Rect, app: &App) -> usize {
     f.render_widget(Paragraph::new(footer), Rect::new(box_area.x + 1, footer_y, box_area.width.saturating_sub(2), 1));
     body_h
 }
+
