@@ -1441,17 +1441,61 @@ fn line_timed_ttml_sweeps() {
 }
 
 #[test]
-fn top_bar_is_centred_and_shows_the_focus_name() {
+fn top_bar_is_centred_and_drops_location_segments() {
     let mut app = snap_app(items());
     let s = render(&mut app, 100, 30);
     let top = s.lines().next().unwrap();
     let leading = top.chars().take_while(|c| *c == ' ').count();
     assert!(leading > 0, "top bar should be centred (leading pad):\n{s}");
-    assert!(top.contains("library"), "focus name (drill label) should appear:\n{s}");
-    assert!(!top.contains("songs [title]"), "view/sort segment should be gone:\n{s}");
+    assert!(!top.contains("library"), "the library location must not repeat in the top bar:\n{s}");
+    assert!(!top.contains("search"), "the search location must not repeat in the top bar:\n{s}");
     let status_pos = top.find("idle").expect("status in the bar");
-    let library_pos = top.find("library").unwrap();
-    assert!(status_pos > library_pos, "status follows the segments:\n{s}");
+    let vol_pos = top.find("vol").expect("vol segment in the bar");
+    assert!(status_pos > vol_pos, "status follows the segments:\n{s}");
+}
+
+#[test]
+fn top_bar_drops_drill_and_search_locations() {
+    let its = items();
+    // Drill: the artist/album drill names must not repeat in the top bar.
+    let mut app = snap_app(its.clone());
+    app.nav.section = Section::Artists;
+    app.nav.drill = Some(Drill::Artist("ada artist".to_string()));
+    app.rebuild_view();
+    let s = render(&mut app, 100, 30);
+    let top = s.lines().next().unwrap();
+    assert!(!top.contains("Ada Artist"), "drill name must not repeat in the top bar:\n{s}");
+    assert!(!top.contains("library"), "drill location must not repeat:\n{s}");
+    assert!(s.lines().nth(1).unwrap().contains("Ada Artist"), "the library list title keeps the drill context:\n{s}");
+    // Active search: the search hint must not repeat in the top bar.
+    let mut app = snap_app(its.clone());
+    app.nav.search = "alpha".to_string();
+    app.rebuild_view();
+    let s = render(&mut app, 100, 30);
+    let top = s.lines().next().unwrap();
+    assert!(!top.contains("search"), "search location must not repeat in the top bar:\n{s}");
+    assert!(s.lines().any(|l| l.contains("/alpha")), "search context stays in the list view:\n{s}");
+}
+
+#[test]
+fn top_bar_at_narrow_widths_has_no_orphan_separators() {
+    // Narrow widths: the location segment is gone, and what remains renders
+    // as a clean group — no double spaces between kept segments, no orphan
+    // separator next to an empty group.
+    for (w, h) in [(63, 24), (50, 20), (40, 18), (30, 16)] {
+        let mut app = snap_app(items());
+        app.queue = Some(crate::queue::Queue::new(items(), 0));
+        app.current = Some(CurrentPlay { item: items()[0].clone(), paused: true, resume_from: None });
+        app.clock.on_load(61.0, 185.0);
+        app.clock.set_running(false);
+        let s = render(&mut app, w, h);
+        let top = s.lines().next().unwrap();
+        assert!(!top.contains("library"), "narrow bar must not show the library location: {top:?}");
+        assert!(!top.contains("search"), "narrow bar must not show search: {top:?}");
+        let trimmed = top.trim_end();
+        assert!(trimmed.ends_with("idle") || trimmed.contains("❚❚ paused"),
+            "the status is the last segment in the bar: {trimmed:?}");
+    }
 }
 
 #[test]

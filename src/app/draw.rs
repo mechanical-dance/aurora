@@ -202,13 +202,6 @@ impl App {
         let artist_count = self.cached_artist_count;
         let album_count = self.cached_album_count;
         let art_count = self.cached_art_count;
-        // Focus name (the drill, or the library) instead of the view/sort
-        // pair: the `queue [queue]` segment duplicated the sidebar.
-        let section_bit = if self.nav.search.is_empty() {
-            self.drill_label().unwrap_or_else(|| "library".to_string())
-        } else {
-            "search".to_string()
-        };
         let status_seg = if self.locked { format!("{} locked", status) } else { status.to_string() };
         // Segments, left to right, priorities (higher = kept longer).
         let left: Vec<(String, u8, ratatui::style::Style)> = vec![
@@ -219,8 +212,6 @@ impl App {
             (self.index_status.to_string(), 1,
                 Style::default().fg(crate::theme::color(self.theme.panel_fg))),
             (vol_bit, 2, Style::default().fg(crate::theme::color(self.theme.label_dim))),
-            (section_bit.clone(), 5,
-                Style::default().fg(crate::theme::color(self.theme.section_header)).add_modifier(Modifier::BOLD)),
         ];
         let mut segs: Vec<(usize, u8)> = Vec::new();
         for (text, prio, _) in &left {
