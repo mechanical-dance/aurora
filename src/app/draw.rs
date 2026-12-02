@@ -834,17 +834,17 @@ impl App {
     }
 
     /// Letter-space a line (for the full-screen current line): one space between
-    /// every character, and bold on every span.
+    /// every grapheme cluster, and bold on every span.
     pub(super) fn letter_spaced_line(&self, line: Line<'static>) -> Line<'static> {
         let mut spans = Vec::new();
         let mut first = true;
         for s in line.spans {
             let mut out = String::new();
-            for c in s.content.chars() {
+            for g in s.content.as_ref().graphemes(true) {
                 if !first {
                     out.push(' ');
                 }
-                out.push(c);
+                out.push_str(g);
                 first = false;
             }
             if out.is_empty() {

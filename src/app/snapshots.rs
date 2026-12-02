@@ -1611,6 +1611,70 @@ fn line_timed_sweep_padded_and_holds() {
         "past begin with no endpoint the fallback sweep completes: {:?}", l);
 }
 
+/// Line-timed sweep over combining kana / mixed script: letter spacing never
+/// cuts a grapheme cluster, and the sung/unsung split never falls between a
+/// base and its combining mark.
+#[test]
+fn line_timed_sweep_never_splits_combining_clusters() {
+    use unicode_segmentation::UnicodeSegmentation;
+    let its = items();
+    let mut app = snap_app(its.clone());
+    let text = "か\u{3099}x e\u{0301}";
+    let graphemes: Vec<&str> = text.graphemes(true).collect();
+    assert_eq!(graphemes, vec!["か\u{3099}", "x", " ", "e\u{0301}"]);
+    // Byte offsets at which graphemes start/end.
+    let mut bounds = vec![0usize];
+    for g in &graphemes {
+        bounds.push(bounds.last().unwrap() + g.len());
+    }
+    assert_eq!(bounds.last().unwrap(), &text.len());
+
+    let line = crate::lyrics::Lyrics::Words(vec![crate::lyrics::WordLine {
+        begin: 0.0,
+        line_only: true,
+        words: vec![crate::lyrics::Word { begin: 0.0, end: 1.0, text: text.to_string() }],
+    }]);
+    app.lyrics = Some(line.clone());
+
+    for pos in [0.0, 0.1, 0.25, 0.5, 0.7, 0.85, 0.95, 1.0] {
+        let spans = app.lyric_spans(&line, 0, pos);
+        // Nothing dropped or added: concatenated spans reproduce the line text.
+        let joined: String = spans.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(joined, text, "sweep must not drop or add chars at pos {pos}");
+        // The sung/unsung split never falls inside a grapheme cluster.
+        let mut off = 0usize;
+        for span in &spans.spans {
+            let content = span.content.as_ref();
+            off += content.len();
+            assert!(bounds.contains(&off),
+                "split at byte {off} is inside a grapheme cluster at pos {pos}");
+        }
+        assert_eq!(off, text.len());
+
+        // Letter-spaced output: one space between grapheme clusters only.
+        let spaced = app.letter_spaced_line(spans);
+        assert!(spaced.spans.iter().all(|s| s.style.add_modifier.contains(ratatui::style::Modifier::BOLD)),
+            "every span stays bold at pos {pos}");
+        let spaced_text: String = spaced.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(spaced_text, graphemes.join(" "),
+            "letter spacing must space clusters, never inside them, at pos {pos}");
+        for (i, c) in spaced_text.char_indices() {
+            if c == '\u{3099}' || c == '\u{0301}' {
+                let prev = spaced_text[..i].chars().last();
+                assert_ne!(prev, Some(' '),
+                    "space directly before a combining mark at pos {pos}: {spaced_text:?}");
+            }
+        }
+        // No characters dropped: removing exactly the inserted spaces recovers
+        // the original text.
+        let stripped: String = spaced_text.chars()
+            .filter(|c| *c != ' ')
+            .collect();
+        let expected: String = text.chars().filter(|c| *c != ' ').collect();
+        assert_eq!(stripped, expected, "nothing may be dropped at pos {pos}");
+    }
+}
+
 #[test]
 fn top_bar_is_centred_and_drops_location_segments() {
     let mut app = snap_app(items());
