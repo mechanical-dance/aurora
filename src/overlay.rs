@@ -34,8 +34,10 @@ pub enum Overlay {
     /// One-line text prompt (e.g. "save queue as: <text>▍").
     Prompt { label: String, text: String, on_enter: PromptAction },
     /// Song context menu (M2). `parent_selected` restores the root
-    /// selection when a submenu is closed.
-    Menu { item_id: String, level: MenuLevel, selected: usize, parent_selected: usize },
+    /// selection when a submenu is closed. `batch` carries the track ids for
+    /// the add-to-playlist flow (marks, or the copied batch); `None` means
+    /// the single-item flow resolved via `item_id`.
+    Menu { item_id: String, level: MenuLevel, selected: usize, parent_selected: usize, batch: Option<Vec<String>> },
     /// Track info for one song (M3).
     TrackInfo { scroll: usize },
 }
@@ -57,11 +59,12 @@ pub fn menu_entries(app: &App, item_id: &str, level: MenuLevel) -> Vec<(MenuEntr
     let s = |e: MenuEntry, l: &str| (e, l.to_string());
     match level {
         MenuLevel::Root => {
+            let marks_label = if app.marks.is_empty() { "add to playlist" } else { "add marked tracks to playlist" };
             let mut v = vec![
                 s(MenuEntry::GoTo, "go to"),
                 s(MenuEntry::PlayNext, "play next"),
                 s(MenuEntry::AddToQueue, "add to queue"),
-                s(MenuEntry::AddToPlaylist, "add to playlist"),
+                s(MenuEntry::AddToPlaylist, marks_label),
             ];
             // Lyrics follow the playing song, so offer them only for it.
             if app.current.as_ref().is_some_and(|c| c.item.id == item_id) && app.lyrics.is_some() {
@@ -98,8 +101,8 @@ pub enum PromptAction {
     SaveQueue,
     /// Masked prompt — the token is never rendered.
     SetAppleToken,
-    /// Create a new playlist and add the given item to it.
-    NewPlaylist(String),
+    /// Create a new playlist and add the given tracks to it.
+    NewPlaylist(Vec<String>),
 }
 
 impl Overlay {

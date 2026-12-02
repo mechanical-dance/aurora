@@ -690,7 +690,14 @@ fn init_terminal() -> Result<Terminal<CrosstermBackend<std::io::Stdout>>> {
     enable_raw_mode()?;
     let mut out = std::io::stdout();
     // Wheel only: no drag/motion reports, which flood in when a drag crosses the pane.
-    execute!(out, crossterm::terminal::EnterAlternateScreen, crossterm::style::Print("\x1b[?1000h\x1b[?1006h"), crossterm::event::EnableBracketedPaste, crossterm::event::PushKeyboardEnhancementFlags(crossterm::event::KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))?;
+    // Keyboard enhancement flags: DISAMBIGUATE for pressure/repeat state,
+    // REPORT_EVENT_TYPES so Release/Repeat events are forwarded (held-mark
+    // gestures need them), and REPORT_ALL_KEYS_AS_ESCAPE_CODES so plain-text
+    // keys like `t` emit repeat/release events too.
+    let kb_flags = crossterm::event::KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+        | crossterm::event::KeyboardEnhancementFlags::REPORT_EVENT_TYPES
+        | crossterm::event::KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES;
+    execute!(out, crossterm::terminal::EnterAlternateScreen, crossterm::style::Print("\x1b[?1000h\x1b[?1006h"), crossterm::event::EnableBracketedPaste, crossterm::event::PushKeyboardEnhancementFlags(kb_flags))?;
     Ok(Terminal::new(CrosstermBackend::new(out))?)
 }
 
@@ -850,17 +857,21 @@ fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App
         if event::poll(tick)? {
             match event::read()? {
                 Event::Key(k) if k.kind == KeyEventKind::Press => app.handle_key(k),
+                Event::Key(k) if k.kind == KeyEventKind::Release => app.handle_key_release(k),
                 Event::Mouse(m) => app.handle_mouse(m),
                 Event::Resize(_, _) => app.note_resize(),
                 Event::Paste(s) => app.handle_paste(s),
+                Event::FocusLost => app.cancel_gesture(),
                 _ => {}
             }
             // Drain any pending events (burst of keys/scroll) before drawing.
             while event::poll(Duration::ZERO)? {
                 match event::read()? {
                     Event::Key(k) if k.kind == KeyEventKind::Press => app.handle_key(k),
+                    Event::Key(k) if k.kind == KeyEventKind::Release => app.handle_key_release(k),
                     Event::Mouse(m) => app.handle_mouse(m),
                     Event::Paste(s) => app.handle_paste(s),
+                    Event::FocusLost => app.cancel_gesture(),
                     _ => {}
                 }
             }

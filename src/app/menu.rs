@@ -2,6 +2,9 @@
 use super::*;
 use crate::overlay::{MenuEntry, MenuLevel};
 
+/// (item_id, level, selected, parent_selected, batch) for the open menu.
+type MenuState = (String, MenuLevel, usize, usize, Option<Vec<String>>);
+
 impl App {
     /// The menu's song by id: the library copy, falling back to the queue.
     pub(crate) fn menu_item(&self, id: &str) -> Option<MediaItem> {
@@ -28,47 +31,60 @@ impl App {
             level: MenuLevel::Root,
             selected: 0,
             parent_selected: 0,
+            batch: None,
         };
     }
 
-    fn set_menu(&mut self, item_id: String, level: MenuLevel, selected: usize, parent_selected: usize) {
-        self.overlay = Overlay::Menu { item_id, level, selected, parent_selected };
+    fn set_menu(&mut self, item_id: String, level: MenuLevel, selected: usize, parent_selected: usize, batch: Option<Vec<String>>) {
+        self.overlay = Overlay::Menu { item_id, level, selected, parent_selected, batch };
     }
 
-    fn menu_state(&self) -> Option<(String, MenuLevel, usize, usize)> {
+    /// (item_id, level, selected, parent_selected, batch) for the open menu.
+    fn menu_state(&self) -> Option<MenuState> {
         match &self.overlay {
-            Overlay::Menu { item_id, level, selected, parent_selected } => {
-                Some((item_id.clone(), *level, *selected, *parent_selected))
+            Overlay::Menu { item_id, level, selected, parent_selected, batch } => {
+                Some((item_id.clone(), *level, *selected, *parent_selected, batch.clone()))
             }
             _ => None,
         }
     }
 
+    /// The track ids for the current playlist-add batch: the picker batch if
+    /// set (marks or copied), else marks, else the menu's single item.
+    fn menu_batch(&self, batch: &Option<Vec<String>>, item_id: &str) -> Option<Vec<String>> {
+        if let Some(b) = batch {
+            if !b.is_empty() { return Some(b.clone()); }
+        }
+        if !self.marks.is_empty() { return Some(self.marks.clone()); }
+        if item_id.is_empty() { return self.cursor_track_batch(); }
+        Some(vec![item_id.to_string()])
+    }
+
     pub(super) fn handle_menu_key(&mut self, key: crossterm::event::KeyEvent) {
-        let Some((item_id, level, selected, parent_selected)) = self.menu_state() else { return; };
+        let Some((item_id, level, selected, parent_selected, batch)) = self.menu_state() else { return; };
         let entries = overlay::menu_entries(self, &item_id, level);
         if entries.is_empty() { self.overlay = Overlay::None; return; }
         let max = entries.len() - 1;
         match key.code {
             crossterm::event::KeyCode::Down | crossterm::event::KeyCode::Char('j') => {
                 let sel = (selected + 1).min(max);
-                self.set_menu(item_id, level, sel, parent_selected);
+                self.set_menu(item_id, level, sel, parent_selected, batch);
             }
             crossterm::event::KeyCode::Up | crossterm::event::KeyCode::Char('k') => {
                 let sel = selected.saturating_sub(1);
-                self.set_menu(item_id, level, sel, parent_selected);
+                self.set_menu(item_id, level, sel, parent_selected, batch);
             }
             crossterm::event::KeyCode::Enter
             | crossterm::event::KeyCode::Char('l')
             | crossterm::event::KeyCode::Right => {
                 let entry = entries[selected.min(max)].0.clone();
-                self.run_menu_entry(&item_id, entry, selected.min(max));
+                self.run_menu_entry(&item_id, entry, selected.min(max), batch.clone());
             }
             crossterm::event::KeyCode::Char('h')
             | crossterm::event::KeyCode::Left
             | crossterm::event::KeyCode::Esc => {
                 if level != MenuLevel::Root {
-                    self.set_menu(item_id, MenuLevel::Root, parent_selected, 0);
+                    self.set_menu(item_id, MenuLevel::Root, parent_selected, 0, batch.clone());
                 } else {
                     self.overlay = Overlay::None;
                 }
@@ -77,19 +93,53 @@ impl App {
         }
     }
 
-    fn run_menu_entry(&mut self, item_id: &str, entry: MenuEntry, selected: usize) {
+    fn run_menu_entry(&mut self, item_id: &str, entry: MenuEntry, selected: usize, batch: Option<Vec<String>>) {
         match entry {
             MenuEntry::GoTo => {
-                self.set_menu(item_id.to_string(), MenuLevel::GoTo, 0, selected);
+                self.set_menu(item_id.to_string(), MenuLevel::GoTo, 0, selected, batch.clone());
                 return;
             }
             MenuEntry::AddToPlaylist => {
-                self.set_menu(item_id.to_string(), MenuLevel::AddToPlaylist, 0, selected);
+                // Marks-in-menu: the submenu works on the marked batch, not
+                // the single menu item.
+                let batch = if self.marks.is_empty() { None } else { Some(self.marks.clone()) };
+                self.set_menu(item_id.to_string(), MenuLevel::AddToPlaylist, 0, selected, batch);
                 return;
             }
             _ => {}
         }
         self.overlay = Overlay::None;
+        match entry {
+            MenuEntry::Playlist { id, name } => {
+                let Some(batch) = self.menu_batch(&batch, item_id) else {
+                    self.status = "select a song first".to_string();
+                    return;
+                };
+                let n = batch.len();
+                match self.db.append_tracks_to_playlist(&id, &batch) {
+                    Ok(()) => {
+                        self.status = format!("added {} track{} to {}", n, if n == 1 { "" } else { "s" }, name);
+                        self.reload_playlists();
+                        self.rebuild_view();
+                    }
+                    Err(e) => self.status = format!("add failed: {}", e),
+                }
+                return;
+            }
+            MenuEntry::NewPlaylist => {
+                let Some(batch) = self.menu_batch(&batch, item_id) else {
+                    self.status = "select a song first".to_string();
+                    return;
+                };
+                self.overlay = Overlay::Prompt {
+                    label: "new playlist".to_string(),
+                    text: String::new(),
+                    on_enter: crate::overlay::PromptAction::NewPlaylist(batch),
+                };
+                return;
+            }
+            _ => {}
+        }
         let Some(item) = self.menu_item(item_id) else {
             self.status = "song not found".to_string();
             return;
@@ -103,23 +153,6 @@ impl App {
             MenuEntry::ClearQueue => self.open_confirm_clear_queue(),
             MenuEntry::Lyrics => self.lyrics_mode = crate::app::LyricsMode::Full,
             MenuEntry::TrackInfo => self.open_track_info(item),
-            MenuEntry::Playlist { id, name } => {
-                match self.db.append_to_playlist(&id, &item.id) {
-                    Ok(()) => {
-                        self.status = format!("added to {}: {}", name, item.title);
-                        self.reload_playlists();
-                        self.rebuild_view();
-                    }
-                    Err(e) => self.status = format!("add failed: {}", e),
-                }
-            }
-            MenuEntry::NewPlaylist => {
-                self.overlay = Overlay::Prompt {
-                    label: "new playlist".to_string(),
-                    text: String::new(),
-                    on_enter: crate::overlay::PromptAction::NewPlaylist(item.id.clone()),
-                };
-            }
             _ => {}
         }
     }
@@ -145,21 +178,22 @@ impl App {
         self.ensure_selection_visible();
     }
 
-    /// Create a new playlist with the given item in it.
-    pub(super) fn new_playlist_with(&mut self, text: String, item_id: String) {
+    /// Create a new playlist with the given tracks in it.
+    pub(super) fn new_playlist_with(&mut self, text: String, batch: Vec<String>) {
         let name = text.trim().to_string();
         if name.is_empty() {
             self.status = "playlist name required".to_string();
             self.overlay = Overlay::Prompt {
                 label: "new playlist".to_string(),
                 text: String::new(),
-                on_enter: crate::overlay::PromptAction::NewPlaylist(item_id),
+                on_enter: crate::overlay::PromptAction::NewPlaylist(batch),
             };
             return;
         }
-        match self.db.create_playlist(&name, std::slice::from_ref(&item_id)) {
+        match self.db.create_playlist(&name, &batch) {
             Ok(_) => {
-                self.status = format!("created playlist {}", name);
+                let n = batch.len();
+                self.status = format!("created playlist {} ({} track{})", name, n, if n == 1 { "" } else { "s" });
                 self.reload_playlists();
                 self.rebuild_view();
             }
@@ -170,7 +204,7 @@ impl App {
                     self.overlay = Overlay::Prompt {
                         label: "new playlist".to_string(),
                         text: name,
-                        on_enter: crate::overlay::PromptAction::NewPlaylist(item_id),
+                        on_enter: crate::overlay::PromptAction::NewPlaylist(batch),
                     };
                 } else {
                     self.status = format!("save failed: {}", msg);

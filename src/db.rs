@@ -509,22 +509,29 @@ impl Db {
         Ok(id)
     }
 
-    /// Append one track to a local playlist and mark it most recent.
-    pub fn append_to_playlist(&mut self, id: &str, media_id: &str) -> Result<()> {
+    /// Append a batch of tracks to a local playlist and mark it most recent.
+    /// `ids` keeps its order; empty batches are a no-op.
+    pub fn append_tracks_to_playlist(&mut self, id: &str, ids: &[String]) -> Result<()> {
+        if ids.is_empty() { return Ok(()); }
         self.in_tx(|db| {
             let src: String = db.conn.query_row(
                 "SELECT source_type FROM playlists WHERE id=?1", params![id], |r| r.get(0))?;
             anyhow::ensure!(src == "local", "apple playlists are read-only");
-            db.conn.execute(
-                "INSERT INTO playlist_items (playlist_id, media_id, position)
-                 VALUES (?1, ?2, (SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_items WHERE playlist_id=?1))",
-                params![id, media_id])?;
+            let base: i64 = db.conn.query_row(
+                "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_items WHERE playlist_id=?1",
+                params![id], |r| r.get(0))?;
+            for (i, media_id) in ids.iter().enumerate() {
+                db.conn.execute(
+                    "INSERT INTO playlist_items (playlist_id, media_id, position) VALUES (?1, ?2, ?3)",
+                    params![id, media_id, base + i as i64])?;
+            }
             db.conn.execute(
                 "UPDATE playlists SET touched_seq=(SELECT COALESCE(MAX(touched_seq), 0) + 1 FROM playlists) WHERE id=?1",
                 params![id])?;
             Ok(())
         })
     }
+
 
     /// Local playlists, most recently created or added to first: (id, name).
     pub fn recent_local_playlists(&self, limit: usize) -> Result<Vec<(String, String)>> {
@@ -842,7 +849,7 @@ mod playlist_tests {
         let b = db.create_playlist("b", &["local:m2".to_string()]).unwrap();
         let recent = db.recent_local_playlists(10).unwrap();
         assert_eq!(recent.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), vec![b.as_str(), a.as_str()]);
-        db.append_to_playlist(&a, "local:m2").unwrap();
+        db.append_tracks_to_playlist(&a, &["local:m2".to_string()]).unwrap();
         let recent = db.recent_local_playlists(10).unwrap();
         assert_eq!(recent.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), vec![a.as_str(), b.as_str()]);
         assert_eq!(db.playlist_items(&a).unwrap(), vec!["local:m1".to_string(), "local:m2".to_string()]);

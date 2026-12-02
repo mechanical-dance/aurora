@@ -125,7 +125,7 @@ impl App {
                         match on_enter {
                             crate::overlay::PromptAction::SaveQueue => { self.save_queue(text); }
                             crate::overlay::PromptAction::SetAppleToken => { self.save_apple_token(text); }
-                            crate::overlay::PromptAction::NewPlaylist(id) => { self.new_playlist_with(text, id); }
+                            crate::overlay::PromptAction::NewPlaylist(batch) => { self.new_playlist_with(text, batch); }
                         }
                     }
                     crossterm::event::KeyCode::Backspace => { text.pop(); }
@@ -210,12 +210,20 @@ impl App {
         let combo = KeyCombo {
             code: key.code,
             ctrl: key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL),
+            shift: key.modifiers.contains(crossterm::event::KeyModifiers::SHIFT),
         };
+        let mark_press = matches!(self.keymap.get(&combo), Some(Action::Mark));
+        let move_key = matches!(
+            self.keymap.get(&combo),
+            Some(Action::MoveUp) | Some(Action::MoveDown)
+        );
         let ctrl_c = key.code == crossterm::event::KeyCode::Char('c')
             && key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL);
 
         // Lock mode: ignore everything except the lock key and Ctrl+C.
+        // A held mark gesture cannot live through lock mode, so cancel it.
         if self.locked {
+            self.cancel_gesture();
             if matches!(self.keymap.get(&combo), Some(Action::ToggleLock)) {
                 self.locked = false;
                 self.last_input = std::time::Instant::now();
@@ -231,6 +239,25 @@ impl App {
             // Ctrl+C falls through to the quit handling below.
         } else {
             self.last_input = std::time::Instant::now();
+        }
+
+        // Mark gestures start on press, extend via arrows, and cancel on any
+        // other key (context/focus loss cancels and restores the snapshot).
+        // Keys while an overlay or the search box owns input are left alone.
+        let gestures_allowed = !self.overlay.is_open() && !self.search_mode;
+        if self.gesture.is_some() && gestures_allowed {
+            if mark_press {
+                // Repeat/duplicate of the mark key: hold state, no-op.
+                return;
+            }
+            if move_key {
+                self.gesture_move(combo);
+                return;
+            }
+            self.cancel_gesture();
+        } else if mark_press && gestures_allowed {
+            self.start_gesture();
+            return;
         }
 
         // Quit is intercepted before any dialog or search-mode handler.
@@ -252,11 +279,13 @@ impl App {
         }
 
         if self.overlay.is_open() {
+            self.cancel_gesture();
             self.handle_overlay_key(key);
             return;
         }
 
         if self.search_mode {
+            self.cancel_gesture();
             match key.code {
                 crossterm::event::KeyCode::Esc => {
                     self.search_mode = false;
@@ -433,6 +462,29 @@ impl App {
             Action::Help => { self.overlay = Overlay::Help { scroll: 0 }; }
             Action::Palette => { self.overlay = Overlay::Palette { query: String::new(), selected: 0 }; }
             Action::ContextMenu => self.open_context_menu(),
+            Action::Mark => {}
+            Action::RangeMarkUp => self.range_mark_step(-1),
+            Action::RangeMarkDown => self.range_mark_step(1),
+            Action::CopyTracks => self.copy_batch(),
+            Action::ClearMarks => {
+                if self.marks.is_empty() {
+                    self.status = "no marks".to_string();
+                } else {
+                    self.marks.clear();
+                    self.status = "cleared marks".to_string();
+                }
+                self.needs_draw = true;
+            }
+            Action::AddToPlaylist => self.open_batch_picker(self.marks_or_cursor_batch()),
+            Action::PasteCopy => {
+                if self.copied.is_empty() {
+                    self.status = "nothing copied".to_string();
+                    self.needs_draw = true;
+                    return;
+                }
+                let batch = self.copied.clone();
+                self.open_batch_picker(Some(batch));
+            }
         }
     }
 
@@ -511,6 +563,163 @@ impl App {
                 self.ensure_selection_visible();
                 return;
             }
+        }
+    }
+
+    /// Start a range-mark gesture: snapshot the marks, anchor on the cursor row.
+    /// No marks are applied at press time; arrows extend the span live.
+    pub fn start_gesture(&mut self) {
+        let Some(row) = self.view.get(self.selected) else { return };
+        if row.kind != RowKind::Song { return; }
+        if self.row_item(row).is_none() { return; }
+        self.gesture = Some(crate::app::RangeGesture {
+            anchor: self.selected,
+            snapshot: self.marks.clone(),
+            moved: false,
+        });
+        self.needs_draw = true;
+    }
+
+    /// Extend the gesture span to the current cursor row: marks = snapshot
+    /// ∪ song rows between the anchor and the cursor. Reversal shrinks the
+    /// span (rows only marked by this gesture drop out).
+    pub fn apply_range_marks(&mut self) {
+        let Some(g) = self.gesture.clone() else { return };
+        let lo = g.anchor.min(self.selected);
+        let hi = g.anchor.max(self.selected);
+        let mut marks = g.snapshot.clone();
+        for idx in lo..=hi {
+            let Some(row) = self.view.get(idx) else { continue };
+            if row.kind != RowKind::Song { continue; }
+            if let Some(it) = self.row_item(row) {
+                if !marks.contains(&it.id) { marks.push(it.id.clone()); }
+            }
+        }
+        if marks != self.marks {
+            self.marks = marks;
+            self.needs_draw = true;
+        }
+    }
+
+    /// Move the selection (skipping headers) and re-apply the gesture span.
+    pub fn gesture_move(&mut self, combo: KeyCombo) {
+        let delta = match self.keymap.get(&combo) {
+            Some(Action::MoveUp) => -1,
+            Some(Action::MoveDown) => 1,
+            _ => return,
+        };
+        let prev = self.selected;
+        self.move_selection(delta);
+        if self.selected != prev {
+            if let Some(g) = &mut self.gesture { g.moved = true; }
+        }
+        self.apply_range_marks();
+    }
+
+    /// Discard the in-progress gesture, restoring the pre-gesture marks.
+    pub fn cancel_gesture(&mut self) {
+        let Some(g) = self.gesture.take() else { return };
+        self.marks = g.snapshot;
+        self.needs_draw = true;
+    }
+
+    /// End the gesture on press-release. A tap (no arrows) toggles the song
+    /// under the anchor cursor; a held gesture keeps the span marks.
+    pub fn finish_gesture(&mut self) {
+        let Some(g) = self.gesture.take() else { return };
+        if !g.moved {
+            if let Some(row) = self.view.get(g.anchor) {
+                if row.kind == RowKind::Song {
+                    if let Some(it) = self.row_item(row) {
+                        if let Some(pos) = self.marks.iter().position(|id| id == &it.id) {
+                            self.marks.remove(pos);
+                        } else {
+                            self.marks.push(it.id.clone());
+                        }
+                    }
+                }
+            }
+        }
+        self.needs_draw = true;
+    }
+
+    /// The batch for `p`: marked tracks, or the cursor track when unmarked.
+    pub(super) fn marks_or_cursor_batch(&self) -> Option<Vec<String>> {
+        if !self.marks.is_empty() { return Some(self.marks.clone()); }
+        self.cursor_track_batch()
+    }
+
+    /// The track under the cursor (song rows only).
+    pub(super) fn cursor_track_batch(&self) -> Option<Vec<String>> {
+        let row = self.view.get(self.selected)?;
+        if row.kind != RowKind::Song { return None; }
+        let it = self.row_item(row)?;
+        Some(vec![it.id])
+    }
+
+    /// Yank the current batch into the copy buffer (non-cutting, no source
+    /// or queue change). Nothing to copy when the cursor has no song and no
+    /// marks are set.
+    fn copy_batch(&mut self) {
+        match self.marks_or_cursor_batch() {
+            Some(batch) if !batch.is_empty() => {
+                let n = batch.len();
+                self.copied = batch;
+                self.status = format!("copied {n} track{}", if n == 1 { "" } else { "s" });
+            }
+            _ => { self.status = "select a song first".to_string(); }
+        }
+        self.needs_draw = true;
+    }
+
+    /// Fallback stepwise range marking: mark the current song, then move.
+    fn range_mark_step(&mut self, delta: i32) {
+        if let Some(row) = self.view.get(self.selected) {
+            if row.kind == RowKind::Song {
+                if let Some(it) = self.row_item(row) {
+                    if !self.marks.contains(&it.id) { self.marks.push(it.id.clone()); }
+                }
+            }
+        }
+        self.move_selection(delta);
+        self.needs_draw = true;
+    }
+
+    /// Open the destination picker (AddToPlaylist overlay) for a batch.
+    /// `Some(batch)` marks the batch is non-cutting and must be used as-is.
+    fn open_batch_picker(&mut self, batch: Option<Vec<String>>) {
+        let Some(batch) = batch else {
+            self.status = "select a song first".to_string();
+            self.needs_draw = true;
+            return;
+        };
+        if batch.is_empty() {
+            self.status = "select a song first".to_string();
+            self.needs_draw = true;
+            return;
+        }
+        self.armed_delete = None;
+        self.overlay = Overlay::Menu {
+            item_id: String::new(),
+            level: crate::overlay::MenuLevel::AddToPlaylist,
+            selected: 0,
+            parent_selected: 0,
+            batch: Some(batch),
+        };
+        self.needs_draw = true;
+    }
+
+    /// Release event for the mark key: end the gesture.
+    pub fn handle_key_release(&mut self, key: crossterm::event::KeyEvent) {
+        if key.kind != crossterm::event::KeyEventKind::Release { return; }
+        self.needs_draw = true;
+        let combo = KeyCombo {
+            code: key.code,
+            ctrl: key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL),
+            shift: key.modifiers.contains(crossterm::event::KeyModifiers::SHIFT),
+        };
+        if matches!(self.keymap.get(&combo), Some(Action::Mark)) {
+            self.finish_gesture();
         }
     }
 

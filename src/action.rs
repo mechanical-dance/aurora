@@ -45,6 +45,20 @@ pub enum Action {
     ToggleLibrary,
     ToggleNowPlaying,
     ContextMenu,
+    /// Mark the song under the cursor (tap toggles, hold + arrows = range).
+    Mark,
+    /// Fallback stepwise range marking: mark current song, move up.
+    RangeMarkUp,
+    /// Fallback stepwise range marking: mark current song, move down.
+    RangeMarkDown,
+    /// Yank marks (or the cursor track) into the copy buffer.
+    CopyTracks,
+    /// Remove all marks.
+    ClearMarks,
+    /// Open the destination picker for marked tracks (or the cursor track).
+    AddToPlaylist,
+    /// Open the destination picker for the copied batch.
+    PasteCopy,
 }
 
 /// All actions, in definition order.
@@ -92,6 +106,13 @@ pub const ALL: &[Action] = &[
     Action::ToggleLibrary,
     Action::ToggleNowPlaying,
     Action::ContextMenu,
+    Action::Mark,
+    Action::RangeMarkUp,
+    Action::RangeMarkDown,
+    Action::CopyTracks,
+    Action::ClearMarks,
+    Action::AddToPlaylist,
+    Action::PasteCopy,
 ];
 
 impl Action {
@@ -141,6 +162,13 @@ impl Action {
             Action::ToggleLibrary => "toggle-library",
             Action::ToggleNowPlaying => "toggle-now-playing",
             Action::ContextMenu => "context-menu",
+            Action::Mark => "mark",
+            Action::RangeMarkUp => "range-mark-up",
+            Action::RangeMarkDown => "range-mark-down",
+            Action::CopyTracks => "copy-tracks",
+            Action::ClearMarks => "clear-marks",
+            Action::AddToPlaylist => "add-to-playlist",
+            Action::PasteCopy => "paste-copied",
         }
     }
 
@@ -189,6 +217,13 @@ impl Action {
             Action::ToggleLibrary => "collapse / expand the library",
             Action::ToggleNowPlaying => "collapse / expand now playing",
             Action::ContextMenu => "song menu (go to, queue, playlists, info)",
+            Action::Mark => "mark / hold to mark a range",
+            Action::RangeMarkUp => "mark current song and move up",
+            Action::RangeMarkDown => "mark current song and move down",
+            Action::CopyTracks => "copy marked tracks (or cursor track)",
+            Action::ClearMarks => "clear all marks",
+            Action::AddToPlaylist => "add marked tracks (or cursor track) to a playlist",
+            Action::PasteCopy => "add the copied batch to a playlist",
         }
     }
 
@@ -198,7 +233,7 @@ impl Action {
             Action::VolumeUp | Action::VolumeDown | Action::ToggleMute | Action::AddToQueue | Action::PlayNext | Action::QueueRemove | Action::QueueMoveUp | Action::QueueMoveDown | Action::SaveQueue | Action::ClearQueue => "playback",
             Action::MoveUp | Action::MoveDown | Action::PageUp | Action::PageDown | Action::Top | Action::Bottom | Action::Left | Action::Right => "navigation",
             Action::Play | Action::TogglePause | Action::Next | Action::Prev | Action::SeekBack | Action::SeekForward | Action::ToggleShuffle | Action::CycleRepeat | Action::ToggleVisualizer | Action::ToggleLyrics => "playback",
-            Action::CycleSort | Action::Search | Action::Index | Action::ForceIndex | Action::Refresh | Action::ContextMenu => "library",
+            Action::CycleSort | Action::Search | Action::Index | Action::ForceIndex | Action::Refresh | Action::ContextMenu | Action::Mark | Action::RangeMarkUp | Action::RangeMarkDown | Action::CopyTracks | Action::ClearMarks | Action::AddToPlaylist | Action::PasteCopy => "library",
             Action::ToggleSidebar | Action::ToggleLibrary | Action::ToggleNowPlaying => "view",
         }
     }
@@ -210,6 +245,7 @@ pub type Keymap = std::collections::HashMap<KeyCombo, Action>;
 pub struct KeyCombo {
     pub code: crossterm::event::KeyCode,
     pub ctrl: bool,
+    pub shift: bool,
 }
 
 pub fn parse_key(s: &str) -> Option<KeyCombo> {
@@ -219,29 +255,35 @@ pub fn parse_key(s: &str) -> Option<KeyCombo> {
         let mut chars = rest.chars();
         let c = chars.next()?;
         if c.is_ascii() && chars.next().is_none() {
-            return Some(KeyCombo { code: crossterm::event::KeyCode::Char(c), ctrl: true });
+            return Some(KeyCombo { code: crossterm::event::KeyCode::Char(c), ctrl: true, shift: false });
         }
         return None;
     }
-    match s {
-        "space" => Some(KeyCombo { code: crossterm::event::KeyCode::Char(' '), ctrl: false }),
-        "enter" | "return" => Some(KeyCombo { code: crossterm::event::KeyCode::Enter, ctrl: false }),
-        "esc" | "escape" => Some(KeyCombo { code: crossterm::event::KeyCode::Esc, ctrl: false }),
-        "tab" => Some(KeyCombo { code: crossterm::event::KeyCode::Tab, ctrl: false }),
-        "backspace" => Some(KeyCombo { code: crossterm::event::KeyCode::Backspace, ctrl: false }),
-        "up" => Some(KeyCombo { code: crossterm::event::KeyCode::Up, ctrl: false }),
-        "down" => Some(KeyCombo { code: crossterm::event::KeyCode::Down, ctrl: false }),
-        "left" => Some(KeyCombo { code: crossterm::event::KeyCode::Left, ctrl: false }),
-        "right" => Some(KeyCombo { code: crossterm::event::KeyCode::Right, ctrl: false }),
-        "pageup" => Some(KeyCombo { code: crossterm::event::KeyCode::PageUp, ctrl: false }),
-        "pagedown" => Some(KeyCombo { code: crossterm::event::KeyCode::PageDown, ctrl: false }),
-        "home" => Some(KeyCombo { code: crossterm::event::KeyCode::Home, ctrl: false }),
-        "end" => Some(KeyCombo { code: crossterm::event::KeyCode::End, ctrl: false }),
+    let (shift, rest) = match s.strip_prefix("shift+") {
+        Some(rest) => (true, rest.trim()),
+        None => (false, s),
+    };
+    match rest {
+        "space" => Some(KeyCombo { code: crossterm::event::KeyCode::Char(' '), ctrl: false, shift }),
+        "enter" | "return" => Some(KeyCombo { code: crossterm::event::KeyCode::Enter, ctrl: false, shift }),
+        "esc" | "escape" => Some(KeyCombo { code: crossterm::event::KeyCode::Esc, ctrl: false, shift }),
+        "tab" => Some(KeyCombo { code: crossterm::event::KeyCode::Tab, ctrl: false, shift }),
+        "backspace" => Some(KeyCombo { code: crossterm::event::KeyCode::Backspace, ctrl: false, shift }),
+        "up" => Some(KeyCombo { code: crossterm::event::KeyCode::Up, ctrl: false, shift }),
+        "down" => Some(KeyCombo { code: crossterm::event::KeyCode::Down, ctrl: false, shift }),
+        "left" => Some(KeyCombo { code: crossterm::event::KeyCode::Left, ctrl: false, shift }),
+        "right" => Some(KeyCombo { code: crossterm::event::KeyCode::Right, ctrl: false, shift }),
+        "pageup" => Some(KeyCombo { code: crossterm::event::KeyCode::PageUp, ctrl: false, shift }),
+        "pagedown" => Some(KeyCombo { code: crossterm::event::KeyCode::PageDown, ctrl: false, shift }),
+        "home" => Some(KeyCombo { code: crossterm::event::KeyCode::Home, ctrl: false, shift }),
+        "end" => Some(KeyCombo { code: crossterm::event::KeyCode::End, ctrl: false, shift }),
         _ => {
-            let mut chars = s.chars();
+            let mut chars = rest.chars();
             let c = chars.next()?;
             if chars.next().is_none() {
-                Some(KeyCombo { code: crossterm::event::KeyCode::Char(c), ctrl: false })
+                // Crossterm reports shift+letter as an uppercase char, so an
+                // uppercase letter means the combo carries shift.
+                Some(KeyCombo { code: crossterm::event::KeyCode::Char(c), ctrl: false, shift: shift || c.is_ascii_uppercase() })
             } else {
                 None
             }
@@ -279,10 +321,12 @@ pub fn key_label(k: &KeyCombo) -> String {
         _ => "?".to_string(),
     };
     if k.ctrl {
-        format!("ctrl+{}", base.to_lowercase())
-    } else {
-        base
+        return format!("ctrl+{}", base.to_lowercase());
     }
+    if k.shift && !matches!(k.code, crossterm::event::KeyCode::Char(c) if c.is_ascii_uppercase()) {
+        return format!("shift+{}", base.to_lowercase());
+    }
+    base
 }
 
 pub fn default_keymap() -> Keymap {
@@ -301,8 +345,8 @@ pub fn default_keymap() -> Keymap {
     put(&["l", "right"], Action::Right);
     put(&["enter"], Action::Play);
     put(&["space"], Action::TogglePause);
-    put(&["n", "N"], Action::Next);
-    put(&["b", "p"], Action::Prev);
+    put(&["n"], Action::Next);
+    put(&["N", "b"], Action::Prev);
     put(&["["], Action::SeekBack);
     put(&["]"], Action::SeekForward);
     put(&["s"], Action::CycleSort);
@@ -334,5 +378,12 @@ pub fn default_keymap() -> Keymap {
     put(&["2"], Action::ToggleLibrary);
     put(&["3"], Action::ToggleNowPlaying);
     put(&["o"], Action::ContextMenu);
+    put(&["t"], Action::Mark);
+    put(&["shift+up"], Action::RangeMarkUp);
+    put(&["shift+down"], Action::RangeMarkDown);
+    put(&["Y"], Action::CopyTracks);
+    put(&["C"], Action::ClearMarks);
+    put(&["p"], Action::AddToPlaylist);
+    put(&["P"], Action::PasteCopy);
     m
 }

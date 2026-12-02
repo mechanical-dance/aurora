@@ -12,19 +12,19 @@
 │ │  R             cycle repeat mode                pageup   move selection up a page            │ │
 │ │  -             decrease volume                  l right  next section / drill in             │ │
 │ │  + =           increase volume                  library                                      │ │
-│ │  y             lyrics: off → mini → full        s cycle sort order                           │ │
-│ │  J             move selected queue row down     I full re-index                              │ │
-│ │  K             move selected queue row up       i incremental re-index                       │ │
-│ │  N n           next track                       r refresh library                            │ │
-│ │  space         pause or resume playback         o song menu (go to, queue, playlists, inf…   │ │
-│ │  A             play selected song next          / toggle search                              │ │
-│ │  enter         play selected track              view                                         │ │
-│ │  b p           previous track                   3 collapse / expand now playing              │ │
-│ │  x             remove selected queue row        2 collapse / expand the library              │ │
-│ │  : clear-queue remove the whole queue (asks f…  1 collapse / expand the sidebar              │ │
-│ │  w             save queue as playlist           search box                                   │ │
-└─│  [             seek back 10 seconds             enter /   keep the search                    │─┘
-┌─│  ]             seek forward 10 seconds          esc       clear the search                   │─┐
-│░│  m             toggle mute                      backspace delete a character                 │0│
+│ │  y             lyrics: off → mini → full        p          add marked tracks (or cursor trac…│ │
+│ │  J             move selected queue row down     P          add the copied batch to a playlist│ │
+│ │  K             move selected queue row up       C          clear all marks                   │ │
+│ │  n             next track                       Y          copy marked tracks (or cursor tra…│ │
+│ │  space         pause or resume playback         s          cycle sort order                  │ │
+│ │  A             play selected song next          I          full re-index                     │ │
+│ │  enter         play selected track              i          incremental re-index              │ │
+│ │  N b           previous track                   t          mark / hold to mark a range       │ │
+│ │  x             remove selected queue row        shift+down mark current song and move down   │ │
+│ │  : clear-queue remove the whole queue (asks f…  shift+up   mark current song and move up     │ │
+│ │  w             save queue as playlist           r          refresh library                   │ │
+└─│  [             seek back 10 seconds             o          song menu (go to, queue, playlist…│─┘
+┌─│  ]             seek forward 10 seconds          /          toggle search                     │─┐
+│░│  m             toggle mute                      view                                         │0│
 └─└↓ more (j/k) · esc close──────────────────────────────────────────────────────────────────────┘─┘
-   / j move · enter play · / search · space pause · N next · b prev · s sort · S shuffle · ? help
+    / j move · enter play · / search · space pause · n next · N prev · t mark · Y copy · ? help

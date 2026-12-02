@@ -204,7 +204,9 @@ impl App {
         let art_count = self.cached_art_count;
         let status_seg = if self.locked { format!("{} locked", status) } else { status.to_string() };
         // Segments, left to right, priorities (higher = kept longer).
+        let marks_seg = if self.marks.is_empty() { String::new() } else { format!("marked {}", self.marks.len()) };
         let left: Vec<(String, u8, ratatui::style::Style)> = vec![
+            (marks_seg, 1, Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)),
             (format!("aurora v{}", env!("CARGO_PKG_VERSION")), 4,
                 Style::default().fg(crate::theme::color(self.theme.title)).add_modifier(Modifier::BOLD)),
             (format!("{} tracks, {} artists, {} albums, {} art", compact(track_count), compact(artist_count), compact(album_count), compact(art_count)), 3,
@@ -513,7 +515,7 @@ impl App {
                         if cur < w as usize { t.push_str(&" ".repeat(w as usize - cur)); }
                         t
                     };
-                    let (text, _) = if cols.artist > 0 {
+                    let (mut text, _) = if cols.artist > 0 {
                         (
                             format!("{} {}  {}  {}  {}", marker, pad(&title, cols.title), pad(&artist, cols.artist), pad(&album, cols.album), dur),
                             (),
@@ -524,6 +526,22 @@ impl App {
                             (),
                         )
                     };
+                    // On-row indicators for marked / copied tracks. The
+                    // suffix is appended after truncation so it never loses
+                    // its slot to a long album/duration tail.
+                    if let Some(it) = item {
+                        let marked = self.marks.iter().any(|m| m == &it.id);
+                        let copied = self.copied.iter().any(|m| m == &it.id);
+                        let mut suffix = String::new();
+                        if marked { suffix.push('●'); }
+                        if copied { suffix.push('◆'); }
+                        if !suffix.is_empty() {
+                            let avail = (area.width.saturating_sub(2))
+                                .saturating_sub(suffix.len() as u16);
+                            text = truncate_to_width(&text, avail);
+                            text = format!("{}  {}", text, suffix);
+                        }
+                    }
                     (
                         text,
                         if playing {
@@ -1030,6 +1048,8 @@ impl App {
             Action::TogglePause,
             Action::Next,
             Action::Prev,
+            Action::Mark,
+            Action::CopyTracks,
             Action::CycleSort,
             Action::ToggleShuffle,
             Action::ToggleVisualizer,
@@ -1050,6 +1070,8 @@ impl App {
                     Action::TogglePause => "pause",
                     Action::Next => "next",
                     Action::Prev => "prev",
+                    Action::Mark => "mark",
+                    Action::CopyTracks => "copy",
                     Action::CycleSort => "sort",
                     Action::ToggleShuffle => "shuffle",
                     Action::ToggleVisualizer => if self.show_visualizer { "art" } else { "visuals" },
@@ -1060,7 +1082,9 @@ impl App {
                 parts.push(format!("{} {}", label, short));
             }
         }
-        let parts = fit_hints(parts, help_idx, " · ", area.width.saturating_sub(2) as usize);
+        // Leave room for the leading "/ " prefix and a couple of spaces, so
+        // the centred line always has real margin.
+        let parts = fit_hints(parts, help_idx, " · ", area.width.saturating_sub(4) as usize);
         let hint_text = parts.join(" · ");
         // Centre the hints as a group.
         let prefix = "/ ";

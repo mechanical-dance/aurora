@@ -146,6 +146,15 @@ pub struct TrackInfo {
     pub credits: Option<Result<Vec<crate::trackinfo::CreditGroup>, String>>,
 }
 
+/// In-progress range mark gesture (mark key held): an anchor (view row),
+/// the marks snapshot from when the hold began, and whether any move happened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RangeGesture {
+    pub anchor: usize,
+    pub snapshot: Vec<String>,
+    pub moved: bool,
+}
+
 pub struct App {
     pub db: Db,
     /// Path to the SQLite database (reopened by the lyrics thread for TTML cache).
@@ -301,6 +310,12 @@ pub struct App {
     /// Original theme + name while the palette is live-previewing a theme.
     pub palette_preview_orig: Option<(crate::theme::Theme, String)>,
     pub keymap: Keymap,
+    /// Marked track ids (in mark order). Empty = nothing marked.
+    pub marks: Vec<String>,
+    /// Track ids yanked by the copy action (non-cutting).
+    pub copied: Vec<String>,
+    /// In-progress range gesture, if the mark key is being held.
+    pub gesture: Option<RangeGesture>,
     /// Start instant for the visualizer animation clock.
     pub anim_start: std::time::Instant,
     /// Cached counts for the top bar — computed once in rebuild_view, not
@@ -466,6 +481,9 @@ impl App {
             theme_name: "default".to_string(),
             palette_preview_orig: None,
             keymap: default_keymap(),
+            marks: Vec::new(),
+            copied: Vec::new(),
+            gesture: None,
             cached_artist_count: 0,
             cached_album_count: 0,
             cached_art_count: 0,
