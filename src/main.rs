@@ -465,7 +465,7 @@ fn run_mpv_events(cfg: &Config) -> Result<()> {
     );
     driver.load_and_play(&item)?;
     let (tx, rx) = std::sync::mpsc::channel();
-    let (stop_flag, _reader_handle) = player::spawn_reader(driver.socket_path(), tx);
+    let (stop_flag, _reader_handle) = player::spawn_reader(driver.socket_path(), tx, 0);
     let start = std::time::Instant::now();
     let mut counts = std::collections::HashMap::<String, usize>::new();
     let mut paused_once = false;
@@ -944,7 +944,7 @@ fn run_mpv_respawn(cfg: &Config) -> Result<()> {
     );
     driver.load_and_play(&item)?;
     let (tx, rx) = std::sync::mpsc::channel();
-    let (stop_flag, _handle) = player::spawn_reader(driver.socket_path(), tx.clone());
+    let (stop_flag, _handle) = player::spawn_reader(driver.socket_path(), tx.clone(), 0);
     let mut reader_stop = Some(stop_flag);
     let initial_gen = driver.generation();
 
@@ -966,7 +966,7 @@ fn run_mpv_respawn(cfg: &Config) -> Result<()> {
     // Reconnect the reader if the driver respawned mpv.
     if driver.generation() != initial_gen {
         if let Some(s) = reader_stop.take() { s.store(true, std::sync::atomic::Ordering::Release); }
-        let (stop2, _h2) = player::spawn_reader(driver.socket_path(), tx.clone());
+        let (stop2, _h2) = player::spawn_reader(driver.socket_path(), tx.clone(), 0);
         reader_stop = Some(stop2);
     }
 

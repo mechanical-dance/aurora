@@ -191,9 +191,26 @@ pub struct App {
     pub players: crate::player::PlayerHandle,
     /// Play command in flight: an event has not arrived yet.
     pub pending_load: Option<MediaItem>,
-    /// End-file arrived before the Loaded event (sub-second local files).
-    /// Consumed by the Loaded handler, which then calls auto_next.
-    pub pending_eof: bool,
+    /// Supersession token for the in-flight load dispatched at play_item.
+    /// Any Loaded/TrackEnd event whose seq is older is discarded — a late
+    /// event from a superseded load must never apply or advance the queue.
+    pub pending_load_seq: Option<u64>,
+    /// Supersession token of the load currently confirmed as `current`.
+    pub current_load_seq: Option<u64>,
+    /// Identity of the load most recently superseded by the current
+    /// dispatch. A tick carrying this identity belongs to a dead load —
+    /// it must be discarded entirely, never followed, confirmed, or
+    /// counted toward the pending load's attempts.
+    superseded_ids: Vec<String>,
+    /// Monotonic per-load sequence source (never reused within a session).
+    load_seq_counter: u64,
+    /// Token of the track whose Apple `stopped` tick has already been
+    /// consumed; a repeat/late stopped tick must never re-arm the advance.
+    apple_end_consumed_for: Option<u64>,
+    /// End-file arrived before the Loaded event (sub-second local files),
+    /// tagged with the load seq it belongs to. Consumed by the Loaded
+    /// handler, which then calls auto_next.
+    pub pending_eof: Option<u64>,
     /// Snapshot request in flight.
     pub pending_snapshot: bool,
     /// Last time-pos tick applied to the clock (local event throttle).
@@ -431,7 +448,12 @@ impl App {
             clock: PredictiveClock::new(),
             players: crate::player::spawn(),
             pending_load: None,
-            pending_eof: false,
+            pending_load_seq: None,
+            current_load_seq: None,
+            superseded_ids: Vec::new(),
+            load_seq_counter: 0,
+            apple_end_consumed_for: None,
+            pending_eof: None,
             pending_seek: None,
             pending_snapshot: false,
             needs_draw: true,
@@ -664,6 +686,13 @@ impl App {
         self.mirror_epoch
     }
 
+    /// Allocate a fresh per-load sequence token. Every dispatched load
+    /// carries it; late events with an older token are discarded.
+    pub(super) fn bump_load_seq(&mut self) -> u64 {
+        self.load_seq_counter += 1;
+        self.load_seq_counter
+    }
+
     /// Find the queue position of `pid` IF it occurs exactly once.
     /// Returns None for zero or multiple occurrences — never guess
     /// which duplicate played.
@@ -694,7 +723,10 @@ impl App {
         self.lyrics_last_id = None;
         self.last_watcher_state = None;
         self.apple_end_since = None;
-        self.pending_eof = false;
+        self.pending_eof = None;
+        self.current_load_seq = None;
+        self.apple_end_consumed_for = None;
+        self.superseded_ids.clear();
     }
 
     /// Surface an error: write it to the log file and keep it visible in

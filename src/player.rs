@@ -10,13 +10,15 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use anyhow::Context;
-use crate::driver::{apple::AppleDriver, local::MpvDriver, Driver, QueueSyncReport};
+use crate::driver::{apple::AppleDriver, local::MpvDriver, Driver};
 use crate::models::{MediaItem, SourceType};
 
 #[derive(Clone, Debug)]
 #[allow(dead_code)]
 pub enum Command {
-    LoadAndPlay(MediaItem),
+    /// Per-request sequence: the UI only accepts the Loaded event for
+    /// the newest pending load.
+    LoadAndPlay(MediaItem, u64),
     Stop,
     Pause,
     Resume,
@@ -34,7 +36,7 @@ pub enum Command {
     QueueSync(Vec<String>, u64),
     /// Start an item from Music.app's `aurora queue` playlist. `pids` is the
     /// forward window from the item to the end of the queue.
-    LoadInQueue(MediaItem, Vec<String>),
+    LoadInQueue(MediaItem, Vec<String>, u64),
     /// Set output volume (0–100).
     SetVolume(u8),
     /// Mute/unmute output.
@@ -54,7 +56,9 @@ pub enum Event {
     /// Emitted after a successful LoadAndPlay.
     /// `mirror` carries the LoadInQueue path's expected window plus the
     /// mirror report (None for plain loads and for local items).
-    Loaded { item: MediaItem, position: f64, duration: f64, mirror: Option<(Vec<String>, crate::driver::QueueSyncReport)> },
+    /// `seq` is the per-load sequence the UI tagged this load with; any
+    /// event whose seq is stale (not the newest pending load) is discarded.
+    Loaded { seq: u64, item: MediaItem, position: f64, duration: f64, mirror: Option<(Vec<String>, crate::driver::QueueSyncReport)> },
     /// Emitted after Pause/Resume/Seek/Snapshot/Stop.
     Snapshot { position: f64, duration: f64, paused: bool, state: String },
     /// Emitted on a command failure. `context` names the failing command.
@@ -65,7 +69,7 @@ pub enum Event {
     PauseChanged { paused: bool },
     /// Local-path stream: mpv finished a track. `reason` is "eof", "stop",
     /// "quit", or "error".
-    TrackEnd { reason: String },
+    TrackEnd { reason: String, seq: u64 },
     /// Local-path stream: mpv reported a duration change.
     Duration { secs: f64 },
     /// Apple-path watch tick: position/duration/state from the persistent
@@ -107,7 +111,7 @@ pub fn spawn() -> PlayerHandle {
 /// Unix-socket connection. The main command stream stays on its own
 /// connection; this reader classifies raw event lines into Event variants.
 /// Returns the stop flag (set it to end the reader) and its handle.
-pub(crate) fn spawn_reader(sock_path: PathBuf, tx: Sender<Event>) -> (Arc<AtomicBool>, JoinHandle<()>) {
+pub(crate) fn spawn_reader(sock_path: PathBuf, tx: Sender<Event>, seq: u64) -> (Arc<AtomicBool>, JoinHandle<()>) {
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let handle = std::thread::spawn(move || {
@@ -146,7 +150,7 @@ pub(crate) fn spawn_reader(sock_path: PathBuf, tx: Sender<Event>) -> (Arc<Atomic
                     buf.push_str(&String::from_utf8_lossy(&tmp[..n]));
                     while let Some(pos) = buf.find('\n') {
                         let line: String = buf.drain(..pos + 1).collect();
-                        handle_event(&tx, line.trim());
+                        handle_event(&tx, line.trim(), seq);
                     }
                 }
                 Err(e)
@@ -167,7 +171,7 @@ pub(crate) fn spawn_reader(sock_path: PathBuf, tx: Sender<Event>) -> (Arc<Atomic
     (stop, handle)
 }
 
-fn handle_event(tx: &Sender<Event>, line: &str) {
+fn handle_event(tx: &Sender<Event>, line: &str, seq: u64) {
     if line.is_empty() { return; }
     let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { return };
     // Reply lines to the observe_property commands carry no event field.
@@ -197,7 +201,7 @@ fn handle_event(tx: &Sender<Event>, line: &str) {
         }
         "end-file" => {
             let reason = v.get("reason").and_then(|r| r.as_str()).unwrap_or("").to_string();
-            let _ = tx.send(Event::TrackEnd { reason });
+            let _ = tx.send(Event::TrackEnd { reason, seq });
         }
         "client-message" => {
             let args = v.get("args").and_then(|a| a.as_array());
@@ -354,6 +358,8 @@ struct PlayerCtx<'a, A: Driver> {
     // mpv generation at the start of the loop; when it increases, the
     // driver respawned mpv and the event reader must reconnect.
     last_gen: u64,
+    /// Seq of the load in flight (most recent LoadAndPlay/LoadInQueue).
+    current_seq: u64,
     watcher_spawn: SpawnWatcher,
     tx: &'a Sender<Event>,
 }
@@ -376,7 +382,7 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
         if gen != self.last_gen {
             self.last_gen = gen;
             self.kill_reader();
-            let (stop, handle) = spawn_reader(self.mpv.socket_path(), self.tx.clone());
+            let (stop, handle) = spawn_reader(self.mpv.socket_path(), self.tx.clone(), self.current_seq);
             self.reader_stop = Some(stop);
             self.reader_handle = Some(handle);
         }
@@ -390,7 +396,7 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
                 self.kill_watcher();
                 return false;
             }
-            Command::LoadAndPlay(item) => {
+            Command::LoadAndPlay(item, seq) => {
                 self.kill_reader();
                 self.kill_watcher();
                 if let Some(s) = self.current_source.clone() {
@@ -405,8 +411,9 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
                 };
                 match result {
                     Ok(()) => {
+                        self.current_seq = seq;
                         if item.source_type == SourceType::Local {
-                            let (stop, handle) = spawn_reader(self.mpv.socket_path(), self.tx.clone());
+                            let (stop, handle) = spawn_reader(self.mpv.socket_path(), self.tx.clone(), seq);
                             self.reader_stop = Some(stop);
                             self.reader_handle = Some(handle);
                             self.last_gen = self.mpv.generation();
@@ -435,7 +442,7 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
                             // trust the immediate state (see play_item).
                             SourceType::AppleMusic => (0.0, item.duration_secs as f64),
                         };
-                        let _ = self.tx.send(Event::Loaded { item, position, duration, mirror: None });
+                        let _ = self.tx.send(Event::Loaded { seq, item, position, duration, mirror: None });
                     }
                     Err(e) => {
                         let _ = self.tx.send(Event::Error { message: e.to_string(), context: "load_and_play" });
@@ -445,6 +452,7 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
             Command::Stop => {
                 self.kill_reader();
                 self.kill_watcher();
+                self.current_seq = 0;
                 let was_local = self.current_source.as_ref() == Some(&SourceType::Local);
                 if let Some(s) = self.current_source.clone() {
                     if let Err(e) = stop_source(&s, &mut self.mpv, &mut self.apple) {
@@ -486,7 +494,7 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
                     }
                 }
             }
-            Command::LoadInQueue(item, pids) => {
+            Command::LoadInQueue(item, pids, seq) => {
                 self.kill_reader();
                 self.kill_watcher();
                 if let Some(s) = self.current_source.clone() {
@@ -516,8 +524,9 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
                         // Deferred confirmation is the UI's job — do not
                         // trust the immediate state (see play_item).
                         let duration = item.duration_secs as f64;
+                        self.current_seq = seq;
                         let mirror = report.map(|r| (pids.clone(), r));
-                        let _ = self.tx.send(Event::Loaded { item, position: 0.0, duration, mirror });
+                        let _ = self.tx.send(Event::Loaded { seq, item, position: 0.0, duration, mirror });
                     }
                     Err(e) => {
                         let _ = self.tx.send(Event::Error { message: e.to_string(), context: "load_and_play" });
@@ -583,6 +592,7 @@ fn run_player_with<A: Driver>(rx: Receiver<Command>, tx: Sender<Event>, mpv: Mpv
         watcher_spawn,
         tx: &tx,
         current_source: None,
+        current_seq: 0,
         reader_stop: None,
         reader_handle: None,
         watcher_stop: None,
@@ -601,7 +611,7 @@ fn run_player_with<A: Driver>(rx: Receiver<Command>, tx: Sender<Event>, mpv: Mpv
             for c in to_run.drain(..) {
                 match c {
                     Command::QueueSync(pids, epoch) => newest = Some((pids, epoch)),
-                    Command::LoadAndPlay(_) | Command::LoadInQueue(_, _) => {
+                    Command::LoadAndPlay(..) | Command::LoadInQueue(..) => {
                         saw_load = true;
                         others.push(c);
                     }
@@ -806,10 +816,10 @@ mod apple_command_tests {
         fn current_path(&self) -> Option<&std::path::PathBuf> { None }
         fn set_volume(&mut self, _v: u8) -> anyhow::Result<()> { Ok(()) }
         fn set_mute(&mut self, _m: bool) -> anyhow::Result<()> { Ok(()) }
-        fn queue_sync(&mut self, pids: &[String]) -> anyhow::Result<QueueSyncReport> {
+        fn queue_sync(&mut self, pids: &[String]) -> anyhow::Result<crate::driver::QueueSyncReport> {
             self.calls.lock().unwrap().push(format!("sync:{:?}", pids));
             if self.slow_sync { std::thread::sleep(Duration::from_secs(2)); }
-            Ok(QueueSyncReport { actual: pids.to_vec(), missing: Vec::new() })
+            Ok(crate::driver::QueueSyncReport { actual: pids.to_vec(), missing: Vec::new() })
         }
     }
 
@@ -830,7 +840,7 @@ mod apple_command_tests {
         for i in 0..5 {
             let item = MediaItem::new(format!("T{i}"), "A".into(), "AL".into(), 60, SourceType::AppleMusic, None);
             let t0 = Instant::now();
-            cmd_tx.send(Command::LoadAndPlay(item)).unwrap();
+            cmd_tx.send(Command::LoadAndPlay(item, 1)).unwrap();
             loop {
                 match evt_rx.recv_timeout(Duration::from_secs(5)) {
                     Ok(Event::Loaded { .. }) => break,
@@ -862,13 +872,13 @@ mod apple_command_tests {
         });
 
         let item = MediaItem::new("T".into(), "A".into(), "AL".into(), 60, SourceType::AppleMusic, None);
-        cmd_tx.send(Command::LoadAndPlay(item.clone())).unwrap();
+        cmd_tx.send(Command::LoadAndPlay(item.clone(), 1)).unwrap();
         started_rx.recv_timeout(Duration::from_secs(3)).expect("first load started in driver");
 
         // Queue a sync chain behind the blocked first load.
         cmd_tx.send(Command::QueueSync(vec!["a".to_string()], 1)).unwrap();
         cmd_tx.send(Command::QueueSync(vec!["b".to_string()], 2)).unwrap();
-        cmd_tx.send(Command::LoadAndPlay(item)).unwrap();
+        cmd_tx.send(Command::LoadAndPlay(item, 1)).unwrap();
 
         release_tx.send(()).unwrap();
 
@@ -944,7 +954,7 @@ mod apple_command_tests {
         });
 
         let item = MediaItem::new("T".into(), "A".into(), "AL".into(), 60, SourceType::AppleMusic, None);
-        cmd_tx.send(Command::LoadAndPlay(item)).unwrap();
+        cmd_tx.send(Command::LoadAndPlay(item, 1)).unwrap();
 
         let mut loaded = false;
         let deadline = Instant::now() + Duration::from_secs(3);

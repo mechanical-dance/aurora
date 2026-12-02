@@ -13,6 +13,28 @@ impl App {
     /// First Apple watcher tick after a load confirms playback; later
     /// ticks update the clock like a hard sync.
     pub(super) fn handle_apple_state(&mut self, position: f64, duration: f64, state: String, paused: bool, persistent_id: String) {
+        // A tick carrying a superseded load's identity belongs to a dead
+        // load: drop it entirely — never follow it, confirm it or count it
+        // toward the pending load's attempts.
+        if !persistent_id.is_empty()
+            && self.superseded_ids.iter().any(|id| id.eq_ignore_ascii_case(&persistent_id))
+        {
+            return;
+        }
+        // A late `stopped` tick whose payload does not match the current
+        // track is stale — it belongs to a superseded load, never to the
+        // track that replaced it. Drop it without arming the advance.
+        if state == "stopped" {
+            if let Some(c) = self.current.as_ref() {
+                let cur_id = c.item.music_id.as_deref().unwrap_or("");
+                if !cur_id.is_empty()
+                    && !persistent_id.is_empty()
+                    && !persistent_id.eq_ignore_ascii_case(cur_id)
+                {
+                    return;
+                }
+            }
+        }
         self.last_watcher_state = Some(state.clone());
         // A6: Music.app is not running — freeze the clock, send Detach.
         if state == "notrunning" {
@@ -48,6 +70,9 @@ impl App {
                 );
                 self.clock.on_load(position, duration);
                 self.current = Some(CurrentPlay { item: item.clone(), paused, resume_from: None });
+                self.last_watcher_state = None;
+                self.current_load_seq = self.pending_load_seq;
+                self.pending_load_seq = None;
                 self.status = format!("playing: {}", item.title);
                 if let Some(pos) = self.pending_seek.take() {
                     let _ = self.players.tx.send(crate::player::Command::Seek(pos));
@@ -68,6 +93,7 @@ impl App {
                 );
                 if self.pending_confirm_attempts >= 3 {
                     self.pending_load = None;
+                    self.pending_load_seq = None;
                     self.pending_confirm_attempts = 0;
                     self.set_error(
                         "play",
@@ -487,6 +513,25 @@ impl App {
         // Local advance is driven by the end-file event; keep the estimated-
         // clock heuristic for Apple only (no event stream there).
         if self.pending_load.is_some() { return; }
+
+        // A stopped tick is the authoritative end of the current track —
+        // advance exactly once, even when the payload carries no current
+        // track or position info. Consume it so a late/repeat stopped tick
+        // cannot re-arm the advance. Natural ends must advance once.
+        let stopped_tick = self.last_watcher_state.as_deref() == Some("stopped");
+        if stopped_tick {
+            let seq = self.current_load_seq;
+            self.last_watcher_state = None;
+            if seq.is_some() && self.apple_end_consumed_for == seq {
+                return;  // already advanced once for this track
+            }
+            if seq.is_some() {
+                self.apple_end_consumed_for = seq;
+            }
+            self.auto_next();
+            return;
+        }
+
         let Some(c) = &self.current else { return };
         if !matches!(c.item.source_type, SourceType::AppleMusic) { return; }
         let paused = c.paused;

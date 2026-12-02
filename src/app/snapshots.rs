@@ -3002,3 +3002,39 @@ fn fullscreen_falls_back_to_regular_layout_when_library_visible() {
     let s = render(&mut app, 120, 30);
     assert!(s.contains("up next"), "regular layout shows the rule:\n{s}");
 }
+
+
+#[test]
+fn up_next_repeat_one_signals_replay_never_a_different_song() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    let mut q = crate::queue::Queue::new(its.clone(), 0);
+    q.repeat = crate::queue::RepeatMode::One;
+    app.queue = Some(q);
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    let s = render(&mut app, 100, 30);
+    assert!(s.contains("up next"), "up-next heading must still render:\n{s}");
+    assert!(s.contains("repeat one — replaying"), "repeat-one must signal a replay:\n{s}");
+    // The whole up-next section is the replay signal — no other song row follows it.
+    let up_next_pos = s.find("up next").unwrap();
+    let tail = &s[up_next_pos..];
+    assert!(!tail.contains("Bravo Tune") && !tail.contains("Charlie Track"),
+        "repeat-one must not list a different song in the up-next section:\n{s}");
+}
+
+#[test]
+fn up_next_repeat_all_previews_wrap() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    let mut q = crate::queue::Queue::new(its.clone(), 2);
+    q.repeat = crate::queue::RepeatMode::All;
+    app.queue = Some(q);
+    app.current = Some(CurrentPlay { item: its[2].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 61.0);
+    app.clock.set_running(false);
+    let s = render(&mut app, 100, 30);
+    assert!(s.contains("up next"), "heading must render:\n{s}");
+    assert!(s.contains("Alpha Song"), "Repeat All previews wrap to the top entries:\n{s}");
+}

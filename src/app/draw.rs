@@ -614,6 +614,17 @@ impl App {
         ])
     }
 
+    /// The queue's Up Next section: `(repeat_one, upcoming)`. In Repeat One
+    /// the section signals that the current track will replay — never a
+    /// different song. The upcoming list previews the wrap for Repeat All.
+    pub(super) fn up_next_section(&self) -> (bool, Vec<crate::models::MediaItem>) {
+        let Some(q) = self.queue.as_ref() else { return (false, Vec::new()) };
+        if q.repeat == crate::queue::RepeatMode::One {
+            return (true, Vec::new());
+        }
+        (false, q.upcoming_items())
+    }
+
     pub(super) fn draw_right(&mut self, f: &mut Frame, area: Rect) {
         let (border, focused) = self.pane_chrome(Pane::Right);
         let block = Block::default()
@@ -630,10 +641,8 @@ impl App {
             && self.collapsed.sidebar
             && !self.collapsed.now_playing
             && self.lyrics_view() != crate::app::LyricsMode::Full;
-        let upcoming: Vec<crate::models::MediaItem> = self.queue.as_ref()
-            .map(|q| q.upcoming_items())
-            .unwrap_or_default();
-        let has_upcoming = !upcoming.is_empty();
+        let (is_replay, upcoming) = self.up_next_section();
+        let has_upcoming = is_replay || !upcoming.is_empty();
         // Wide fullscreen with upcoming tracks: two columns — cover and
         // visualizer with centered details on the left, Up Next on the
         // right, a subtle vertical line between them. Otherwise stack
@@ -659,7 +668,9 @@ impl App {
         // many upcoming rows as fit, so the artwork never crowds the queue.
         let mut reserve = info_min;
         if fullscreen && !wide_fullscreen && has_upcoming {
-            reserve += 2 + upcoming.len().min(6) as u16;
+            // Repeat-one draws one signal row even with an empty upcoming list.
+            let rows = if is_replay { 1 } else { upcoming.len().min(6) } as u16;
+            reserve += 2 + rows;
         }
         let want = (left_area.width as u32 * cw.max(1) as u32 / ch.max(1) as u32) as u16;
         let art_h = if left_area.height >= reserve {
@@ -778,8 +789,12 @@ impl App {
                 if has_upcoming && row_capacity >= 1 {
                     lines.push(Line::default());
                     lines.push(self.up_next_rule(details_w));
-                    for it in upcoming.iter().take(row_capacity) {
-                        lines.push(Line::from(Span::styled(truncate_to_width(&format!("{} · {}", it.title, it.artist), details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
+                    if is_replay {
+                        lines.push(Line::from(Span::styled(truncate_to_width("repeat one — replaying", details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
+                    } else {
+                        for it in upcoming.iter().take(row_capacity) {
+                            lines.push(Line::from(Span::styled(truncate_to_width(&format!("{} · {}", it.title, it.artist), details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
+                        }
                     }
                 }
             }
@@ -805,11 +820,19 @@ impl App {
             qlines.push(Line::default());
             qlines.push(self.up_next_rule(right.width));
             let remaining = right.height.saturating_sub(2) as usize; // spacer + rule
-            for it in upcoming.iter().take(remaining) {
+            if is_replay {
+                let _ = remaining;
                 qlines.push(Line::from(Span::styled(
-                    truncate_to_width(&format!("{} · {}", it.title, it.artist), right.width),
+                    truncate_to_width("repeat one — replaying", right.width),
                     Style::default().fg(crate::theme::color(self.theme.dim)),
                 )));
+            } else {
+                for it in upcoming.iter().take(remaining) {
+                    qlines.push(Line::from(Span::styled(
+                        truncate_to_width(&format!("{} · {}", it.title, it.artist), right.width),
+                        Style::default().fg(crate::theme::color(self.theme.dim)),
+                    )));
+                }
             }
             f.render_widget(Paragraph::new(qlines), right);
             if let Some(divider) = divider_area {

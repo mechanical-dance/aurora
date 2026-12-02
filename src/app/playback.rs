@@ -49,6 +49,13 @@ impl App {
         // keys advance within the mirrored window (spec M3). Local items
         // keep the direct load path.
         self.record("cmd-load-play", &format!("{} ({})", item.title, item.source_type));
+        // A monotonic per-load sequence token: any Loaded/TrackEnd event
+        // carrying an older seq is stale and is discarded.
+        let seq = self.bump_load_seq();
+        // Capture the identity of the load this dispatch supersedes. A tick
+        // carrying it belongs to a dead load — it must be discarded, never
+        // followed, confirmed or counted toward the new pending load.
+        let superseded_id = self.pending_load.as_ref().and_then(|i| i.music_id.clone());
         if item.source_type == SourceType::AppleMusic {
             // A new load supersedes any in-flight mirror of an older window —
             // the sync waits for the load, even though the load itself
@@ -56,16 +63,23 @@ impl App {
             self.bump_mirror_epoch();
             let start = self.queue.as_ref().map(|q| q.pos).unwrap_or(0);
             let window = self.mirrored_window_from(start);
-            let _ = self.players.tx.send(crate::player::Command::LoadInQueue(item.clone(), window));
+            let _ = self.players.tx.send(crate::player::Command::LoadInQueue(item.clone(), window, seq));
         } else {
-            let _ = self.players.tx.send(crate::player::Command::LoadAndPlay(item.clone()));
+            let _ = self.players.tx.send(crate::player::Command::LoadAndPlay(item.clone(), seq));
         }
         self.pending_load = Some(item.clone());
-        self.pending_eof = false;
+        self.pending_load_seq = Some(seq);
+        self.last_watcher_state = None;
+        self.apple_end_consumed_for = None;
         self.apple_end_since = None;
         self.pending_confirm_attempts = 0;
         self.pending_snapshot = false;
         self.clear_current_belief();
+        // clear_current_belief() cleared the superseded-identity record;
+        // restore the identity this dispatch superseded.
+        if let Some(id) = superseded_id {
+            self.superseded_ids = vec![id];
+        }
     }
 
     /// Apply an event from the player-core thread.
@@ -79,7 +93,10 @@ impl App {
                 _ => {}
             }
             match evt {
-                crate::player::Event::Loaded { item, position, duration, mirror } => {
+                crate::player::Event::Loaded { seq, item, position, duration, mirror } => {
+                    // Superseded load — the load is older than the newest
+                    // in-flight one, so its Loaded event is discarded.
+                    if self.pending_load_seq != Some(seq) { continue; }
                     self.needs_draw = true;
                     self.record("play", &format!("load_and_play ok: {}", item.title));
                     // The load mirrored the window inside Music.app before
@@ -106,6 +123,8 @@ impl App {
                         continue;
                     }
                     self.pending_load = None;
+                    self.pending_load_seq = None;
+                    self.current_load_seq = Some(seq);
                     // Local playback: trust the player's reported position.
                     let mut dur = item.duration_secs as f64;
                     if duration > 0.0 { dur = duration; }
@@ -119,9 +138,11 @@ impl App {
                     }
                     // End-file fired while the load was in flight (sub-second
                     // file): advance the queue now that the track is set.
-                    if self.pending_eof {
-                        self.pending_eof = false;
-                        self.auto_next();
+                    if let Some(eof_seq) = self.pending_eof {
+                        self.pending_eof = None;
+                        if eof_seq == seq {
+                            self.auto_next();
+                        }
                     }
                 }
                 crate::player::Event::Snapshot { position, duration, paused, state } => {
@@ -176,12 +197,17 @@ impl App {
                     self.clock.set_duration(secs);
                     self.needs_draw = true;
                 }
-                crate::player::Event::TrackEnd { reason } => {
+                crate::player::Event::TrackEnd { reason, seq } => {
+                    // Superseded event — the load it belongs to is older than
+                    // the newest in-flight load (or no longer current).
+                    if self.pending_load_seq != Some(seq) && self.current_load_seq != Some(seq) {
+                        continue;
+                    }
                     // A sub-second local file can hit end-file before the
                     // Loaded event lands: remember it; the Loaded handler
                     // below advances the queue once the load is confirmed.
                     if reason == "eof" && self.pending_load.as_ref().map(|i| i.source_type != SourceType::AppleMusic).unwrap_or(false) {
-                        self.pending_eof = true;
+                        self.pending_eof = Some(seq);
                         continue;
                     }
                     if self.pending_load.is_some() { continue; }

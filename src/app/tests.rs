@@ -154,9 +154,10 @@
             app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
             app.queue = Some(crate::queue::Queue::new(vec![item.clone(), next.clone()], 0));
             app.pending_load = Some(item.clone());
-            app.pending_eof = false;
-            let loaded = crate::player::Event::Loaded { item: item.clone(), position: 0.0, duration: 0.1, mirror: None };
-            let eof = crate::player::Event::TrackEnd { reason: "eof".to_string() };
+            app.pending_load_seq = Some(1);
+            app.pending_eof = None;
+            let loaded = crate::player::Event::Loaded { seq: 1, item: item.clone(), position: 0.0, duration: 0.1, mirror: None };
+            let eof = crate::player::Event::TrackEnd { reason: "eof".to_string(), seq: 1 };
             if order == 0 {
                 // end-file before Loaded
                 let _ = evt_tx.send(eof);
@@ -169,7 +170,7 @@
             app.poll_player_events();
             let cmds: Vec<_> = cmd_rx.try_iter().collect();
             assert!(
-                cmds.iter().any(|c| matches!(c, crate::player::Command::LoadAndPlay(_))),
+                cmds.iter().any(|c| matches!(c, crate::player::Command::LoadAndPlay(..))),
                 "order {}: expected LoadAndPlay for the next track, sent: {:?}", order, cmds
             );
             assert_eq!(app.queue.as_ref().unwrap().pos, 1, "order {}: expected queue to advance", order);
@@ -434,7 +435,7 @@
         let cmds: Vec<_> = cmd_rx.try_iter().collect();
         assert_eq!(cmds.len(), 1, "expected a single LoadInQueue, sent: {:?}", cmds);
         match &cmds[0] {
-            crate::player::Command::LoadInQueue(item, window) => {
+            crate::player::Command::LoadInQueue(item, window, _seq) => {
                 assert_eq!(item.id, "next-id");
                 assert_eq!(window, &vec!["NEXT-PID".to_string(), "THIRD-PID".to_string()]);
             }
@@ -1282,15 +1283,17 @@ fn album_done_lands_in_items_and_db() {
 
         // Verified load mirror.
         let (mut app, evt_tx, _cmd_rx) = q_app();
+        app.pending_load_seq = Some(1);
         let report = crate::driver::QueueSyncReport { actual: pids.clone(), missing: Vec::new() };
-        let _ = evt_tx.send(crate::player::Event::Loaded { item: item.clone(), position: 0.0, duration: 10.0, mirror: Some((pids.clone(), report)) });
+        let _ = evt_tx.send(crate::player::Event::Loaded { seq: 1, item: item.clone(), position: 0.0, duration: 10.0, mirror: Some((pids.clone(), report)) });
         app.poll_player_events();
         assert_eq!(app.mirror_sync_key, Some(pids.clone()));
 
         // Partial load mirror — never trusted.
         let (mut app, evt_tx, _cmd_rx) = q_app();
+        app.pending_load_seq = Some(1);
         let report = crate::driver::QueueSyncReport { actual: pids[..1].to_vec(), missing: vec![pids[1].clone()] };
-        let _ = evt_tx.send(crate::player::Event::Loaded { item: item2.clone(), position: 0.0, duration: 10.0, mirror: Some((pids.clone(), report)) });
+        let _ = evt_tx.send(crate::player::Event::Loaded { seq: 1, item: item2.clone(), position: 0.0, duration: 10.0, mirror: Some((pids.clone(), report)) });
         app.poll_player_events();
         assert_eq!(app.mirror_sync_key, None);
         assert!(app.status.contains("queue mirror incomplete"), "status: {}", app.status);
@@ -1429,4 +1432,257 @@ fn album_done_lands_in_items_and_db() {
         app.handle_apple_state(3.0, 180.0, "playing".to_string(), false, "B-PID".to_string());
         assert!(app.current.is_none(), "unverified adopt must not stand in for the queue");
         assert!(app.status.contains("B-PID") || app.status.contains("unverified"), "status: {}", app.status);
+    }
+
+    // --- Q3: one next-track decision; stale loads/EOFs are discarded ---
+
+    #[test]
+    fn stale_loaded_and_eof_are_discarded_after_final_control() {
+        let first = local_item("first", 60);
+        let second = local_item("second", 120);
+        let third = local_item("third", 90);
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, first.clone());
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(vec![first.clone(), second.clone(), third.clone()], 0));
+
+        // Two fast dispatches — the second supersedes the first load.
+        app.play_item(&first, None);
+        app.play_item(&second, None);
+        let pending = app.pending_load.as_ref().map(|i| i.id.clone());
+        assert_eq!(pending.as_deref(), Some(second.id.as_str()));
+        assert_eq!(app.pending_load_seq, Some(2));
+
+        // A stale Loaded from the superseded first load must be discarded.
+        let seq1_loaded = crate::player::Event::Loaded { seq: 1, item: first.clone(), position: 0.0, duration: 60.0, mirror: None };
+        let _ = evt_tx.send(seq1_loaded);
+        app.poll_player_events();
+        assert!(app.current.is_none(), "stale Loaded must not set current");
+        assert_eq!(app.pending_load.as_ref().map(|i| i.id.as_str()), Some(second.id.as_str()));
+
+        // A stale TrackEnd from the superseded load must not arms pending_eof.
+        let stale_eof = crate::player::Event::TrackEnd { reason: "eof".to_string(), seq: 1 };
+        let _ = evt_tx.send(stale_eof);
+        app.poll_player_events();
+        assert!(app.pending_eof.is_none(), "stale TrackEnd must not arm pending_eof");
+
+        // The real load lands — current is set.
+        let real_loaded = crate::player::Event::Loaded { seq: 2, item: second.clone(), position: 0.0, duration: 120.0, mirror: None };
+        let _ = evt_tx.send(real_loaded);
+        app.poll_player_events();
+        assert_eq!(app.current.as_ref().map(|c| c.item.id.as_str()), Some(second.id.as_str()));
+        assert!(app.pending_load.is_none(), "pending_load must clear on the real Loaded");
+
+        // A late TrackEnd from the superseded first load must never advance.
+        let late_eof = crate::player::Event::TrackEnd { reason: "eof".to_string(), seq: 1 };
+        let _ = evt_tx.send(late_eof);
+        app.poll_player_events();
+        assert_eq!(app.current.as_ref().map(|c| c.item.id.as_str()), Some(second.id.as_str()));
+        assert_eq!(app.queue.as_ref().unwrap().pos, 1, "stale TrackEnd must not advance the queue");
+        let _ = cmd_rx.try_iter().collect::<Vec<_>>();
+    }
+
+    #[test]
+    fn apple_stopped_tick_advances_once_and_ignores_stale_tick() {
+        let current = apple_item();
+        let mut next = apple_item();
+        next.id = "next-id".to_string();
+        next.title = "next".to_string();
+        next.music_id = Some("NEXT-PID".to_string());
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, current.clone());
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(vec![current.clone(), next.clone()], 0));
+        app.current = Some(CurrentPlay { item: current.clone(), paused: false, resume_from: None });
+        app.current_load_seq = Some(1);
+
+        // A stopped tick from a superseded load (old/mismatched id) must be dropped.
+        app.handle_apple_state(0.0, 180.0, "stopped".to_string(), false, "OLD-PID".to_string());
+        assert!(app.current.is_some(), "stale stopped tick must not advance the queue");
+        let mut cmds: Vec<_> = cmd_rx.try_iter().collect();
+        assert!(cmds.iter().all(|c| !matches!(c, crate::player::Command::LoadInQueue(..) | crate::player::Command::LoadAndPlay(..))),
+            "stale stopped tick must not dispatch a load: {:?}", cmds);
+
+        // The real stopped tick advances the queue exactly once.
+        app.last_watcher_state = Some("stopped".to_string());
+        app.auto_advance_if_needed();
+        cmds.clear();
+        cmds = cmd_rx.try_iter().collect();
+        assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::LoadInQueue(..))),
+            "expected a LoadInQueue for the next track, sent: {:?}", cmds);
+
+        // A repeat/late stopped tick must not re-arm the advance.
+        app.last_watcher_state = Some("stopped".to_string());
+        app.auto_advance_if_needed();
+        let cmds: Vec<_> = cmd_rx.try_iter().collect();
+        assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::LoadInQueue(..) | crate::player::Command::LoadAndPlay(..))),
+            "repeat/late stopped tick must not re-arm: {:?}", cmds);
+    }
+
+    #[test]
+    fn apple_50th_to_51st_entry_is_not_dropped_by_the_window() {
+        // 52 Apple items; position at the 50th — the window must still
+        // carry the 51st when the natural end dispatches the next load.
+        let items: Vec<MediaItem> = (0..52).map(|i| {
+            let mut it = apple_item();
+            it.id = format!("a-{i}");
+            it.title = format!("track {i}");
+            it.music_id = Some(format!("PID-{i}"));
+            it
+        }).collect();
+        let (db, dbf) = test_db();
+        let mut app = App::new(db, items.clone(), dbf);
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(items.clone(), 49));
+        app.current = Some(CurrentPlay { item: items[49].clone(), paused: false, resume_from: None });
+        let next = &items[50];
+        app.play_item(next, Some(50));
+        let cmds: Vec<_> = cmd_rx.try_iter().collect();
+        let load = cmds.iter().find_map(|c| match c {
+            crate::player::Command::LoadInQueue(item, window, _seq) => Some((item.id.clone(), window.clone())),
+            _ => None,
+        }).unwrap_or_else(|| panic!("expected a LoadInQueue command, sent: {:?}", cmds));
+        assert_eq!(load.0, "a-50");
+        assert!(load.1.contains(&"PID-50".to_string()) && load.1.contains(&"PID-51".to_string()),
+            "the window from the 50th must carry the 51st entry, got {:?}", load.1);
+    }
+
+    #[test]
+    fn superseded_load_tick_is_discarded_entirely() {
+        // Two dispatches: load A, then load B (A superseded). A tick carrying
+        // A's identity must be dropped entirely — it must not count toward
+        // B's pending confirmation, never be followed and never advance the
+        // queue. B must still confirm from its own tick.
+        let first = apple_item();   // music_id 5818CD3F...
+        let mut second = apple_item();
+        second.id = "second-id".to_string();
+        second.title = "second".to_string();
+        second.music_id = Some("SECOND-PID".to_string());
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, first.clone());
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(vec![first.clone(), second.clone()], 0));
+
+        // First dispatch: load the first item.
+        app.play_item(&first, Some(0));
+        let _ = cmd_rx.try_iter().count();
+        // Second dispatch: load the second item — the first becomes dead.
+        app.play_item(&second, Some(1));
+        let _ = cmd_rx.try_iter().count();
+
+        // A tick from the superseded first load is dropped entirely.
+        app.handle_apple_state(10.0, 180.0, "playing".to_string(), false, "5818CD3F0E2640D4".to_string());
+        assert!(app.current.is_none(), "superseded tick must not set current");
+        assert!(app.pending_load.is_some(), "superseded tick must not clear the pending load");
+        assert!(app.pending_load_seq.is_some(), "superseded tick must not clear the pending seq");
+        let cmds: Vec<_> = cmd_rx.try_iter().collect();
+        assert!(cmds.is_empty(), "superseded tick must dispatch nothing: {:?}", cmds);
+
+        // B confirms from its own tick.
+        app.handle_apple_state(10.0, 180.0, "playing".to_string(), false, "SECOND-PID".to_string());
+        let confirmed = app.current.as_ref().map(|c| c.item.id.clone());
+        assert_eq!(confirmed.as_deref(), Some("second-id"), "pending load must confirm");
+    }
+
+    #[test]
+    fn apple_to_local_handoff_discards_apple_ticks_and_local_loaded() {
+        // Apple load dispatched → superseded by a local load. The Apple
+        // watcher must not confirm or advance the local load; the local
+        // Loaded event must win.
+        let apple = apple_item();
+        let local = local_item("local-third", 90);
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, apple.clone());
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(vec![apple.clone(), local.clone()], 0));
+
+        // Dispatch Apple.
+        app.play_item(&apple, Some(0));
+        let _ = cmd_rx.try_iter().count();
+        // Dispatch local — supersedes the Apple load.
+        app.play_item(&local, Some(1));
+        let _ = cmd_rx.try_iter().count();
+
+        // A tick from the dead Apple load is dropped entirely.
+        app.handle_apple_state(10.0, 180.0, "playing".to_string(), false, "5818CD3F0E2640D4".to_string());
+        assert!(app.pending_load.as_ref().map(|i| i.id.as_str()) == Some(local.id.as_str()),
+            "superseded Apple tick must not disturb the local pending load");
+        assert!(app.current.is_none(), "superseded Apple tick must not confirm");
+
+        // The local Loaded event wins.
+        let loaded = crate::player::Event::Loaded { seq: 2, item: local.clone(), position: 0.0, duration: 90.0, mirror: None };
+        let _ = evt_tx.send(loaded);
+        app.poll_player_events();
+        assert_eq!(app.current.as_ref().map(|c| c.item.id.as_str()), Some(local.id.as_str()),
+            "local Loaded must set current after the handoff");
+    }
+
+    #[test]
+    fn local_to_apple_handoff_discards_stale_local_loaded() {
+        // Local load dispatched → superseded by an Apple load. The stale
+        // local Loaded must be discarded; the Apple confirm must win.
+        let local = local_item("local-first", 60);
+        let apple = apple_item();
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, local.clone());
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(vec![local.clone(), apple.clone()], 0));
+
+        // Dispatch local.
+        app.play_item(&local, Some(0));
+        let _ = cmd_rx.try_iter().count();
+        // Dispatch Apple — supersedes the local load (superseded id is None).
+        app.play_item(&apple, Some(1));
+        let _ = cmd_rx.try_iter().count();
+
+        // The stale local Loaded (seq 1) is discarded.
+        let stale_loaded = crate::player::Event::Loaded { seq: 1, item: local.clone(), position: 0.0, duration: 60.0, mirror: None };
+        let _ = evt_tx.send(stale_loaded);
+        app.poll_player_events();
+        assert!(app.current.is_none(), "stale local Loaded must be discarded");
+        assert!(app.pending_load.as_ref().map(|i| i.id.as_str()) == Some(apple.id.as_str()),
+            "Apple pending load must survive a stale local Loaded");
+
+        // The Apple confirm sets current.
+        app.handle_apple_state(10.0, 180.0, "playing".to_string(), false, "5818CD3F0E2640D4".to_string());
+        let confirmed = app.current.as_ref().map(|c| c.item.id.clone());
+        assert_eq!(confirmed.as_deref(), Some(apple.id.as_str()), "Apple confirm must set current");
+    }
+
+    #[test]
+    fn paused_tick_does_not_trigger_track_change() {
+        // A paused tick for the current track must not trigger a follow,
+        // an advance, or a track change.
+        let current = apple_item();
+        let mut next = apple_item();
+        next.id = "next-id".to_string();
+        next.music_id = Some("NEXT-PID".to_string());
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, current.clone());
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(vec![current.clone(), next.clone()], 0));
+        app.current = Some(CurrentPlay { item: current.clone(), paused: false, resume_from: None });
+        app.current_load_seq = Some(1);
+
+        app.handle_apple_state(179.9, 180.0, "paused".to_string(), true, "5818CD3F0E2640D4".to_string());
+        let cmds: Vec<_> = cmd_rx.try_iter().collect();
+        assert!(cmds.is_empty(), "paused tick must not dispatch a load: {:?}", cmds);
+        assert!(app.current.is_some(), "paused tick must not clear the current track");
+        assert_eq!(app.queue.as_ref().unwrap().pos, 0, "paused tick must not advance the queue");
+        assert!(app.current.as_ref().map(|c| c.paused).unwrap_or(false),
+            "paused state must be preserved on the current track");
     }
