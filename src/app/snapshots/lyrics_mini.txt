@@ -17,7 +17,7 @@
 │                    ││                                                  ││      First Album 󰆼     │
 │                    ││                                                  ││            ▶           │
 │                    ││                                                  ││                        │
-│                    ││                                                  ││         up next        │
+│                    ││                                                  ││ ────── up next ─────── │
 │                    ││                                                  ││  Bravo Tune · Bo Band  │
 │                    ││                                                  ││Charlie Track · Ada Art…│
 │                    ││                                                  ││                        │

@@ -585,6 +585,26 @@ impl App {
         f.render_widget(widget, area);
     }
 
+    /// A themed horizontal rule around the "up next" label, like
+    /// "── up next ──", spanning `width` columns.
+    pub(super) fn up_next_rule(&self, width: u16) -> Line<'static> {
+        let label = "up next";
+        let w = width.saturating_sub(1).max(1);
+        let label_w = 2 + label.chars().count() as u16 + 1; // " label " spaced
+        if w < label_w + 2 {
+            return Line::from(Span::styled(label.to_string(), Style::default().fg(crate::theme::color(self.theme.section_header))));
+        }
+        let dashes = w - label_w;
+        let left = dashes / 2;
+        let right = dashes - left;
+        let dim = Style::default().fg(crate::theme::color(self.theme.border));
+        Line::from(vec![
+            Span::styled("─".repeat(left as usize), dim),
+            Span::styled(format!(" {label} "), Style::default().fg(crate::theme::color(self.theme.section_header))),
+            Span::styled("─".repeat(right as usize), dim),
+        ])
+    }
+
     pub(super) fn draw_right(&mut self, f: &mut Frame, area: Rect) {
         let (border, focused) = self.pane_chrome(Pane::Right);
         let block = Block::default()
@@ -702,11 +722,16 @@ impl App {
             }
             // --- up next ---
             if let Some(q) = &self.queue {
-                let up: Vec<&crate::models::MediaItem> = q.items.iter().skip(q.pos + 1).take(info_area.height as usize).collect();
-                if !up.is_empty() {
+                let up: Vec<&crate::models::MediaItem> = q.items.iter().skip(q.pos + 1).collect();
+                // Heading + at least one row must fit in the info area;
+                // otherwise the section is omitted entirely (not a heading
+                // with clipped rows).
+                let room = info_area.height as usize;
+                let row_capacity = room.saturating_sub(2); // spacer + rule
+                if !up.is_empty() && row_capacity >= 1 {
                     lines.push(Line::default());
-                    lines.push(Line::from(Span::styled("up next", Style::default().fg(crate::theme::color(self.theme.section_header)))));
-                    for it in up {
+                    lines.push(self.up_next_rule(details_w));
+                    for it in up.iter().take(row_capacity) {
                         lines.push(Line::from(Span::styled(truncate_to_width(&format!("{} · {}", it.title, it.artist), details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
                     }
                 }

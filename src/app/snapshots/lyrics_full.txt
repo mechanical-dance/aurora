@@ -17,7 +17,7 @@
 │                    ││                      line 7                      ││      First Album 󰆼     │
 │                    ││                      line 8                      ││      ▶ 0:45 / 3:20     │
 │                    ││                      line 9                      ││                        │
-│                    ││                                                  ││         up next        │
+│                    ││                                                  ││ ────── up next ─────── │
 │                    ││                                                  ││  Bravo Tune · Bo Band  │
 │                    ││                                                  ││Charlie Track · Ada Art…│
 │                    ││                                                  ││                        │

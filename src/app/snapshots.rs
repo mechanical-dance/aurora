@@ -2646,3 +2646,57 @@ fn prompt_ignores_ctrl_chord() {
     }
 }
 
+
+#[test]
+fn up_next_shows_rule_in_small_pane() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    let s = render(&mut app, 100, 30);
+    assert!(s.contains("up next"), "up-next rule should render:\n{s}");
+    assert!(s.contains("─"), "rule should use dashes:\n{s}");
+}
+
+#[test]
+fn up_next_omitted_when_pane_too_small_for_heading() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    let s = render(&mut app, 100, 14);
+    assert!(!s.contains("up next"), "heading must be omitted when no room:\n{s}");
+}
+
+#[test]
+fn up_next_omitted_at_end_of_queue() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 2));
+    app.current = Some(CurrentPlay { item: its[2].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 61.0);
+    app.clock.set_running(false);
+    let s = render(&mut app, 100, 30);
+    assert!(!s.contains("up next"), "no upcoming rows → no heading:\n{s}");
+}
+
+
+#[test]
+fn up_next_omitted_when_details_fill_info_area() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    // 100x22: the details render, but no room for heading + a row.
+    let s = render(&mut app, 100, 22);
+    assert!(s.contains("Alpha Song"), "details should render:\n{s}");
+    assert!(!s.contains("up next"), "heading must be omitted when it does not fit:\n{s}");
+}
+
+

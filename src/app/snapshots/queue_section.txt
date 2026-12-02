@@ -17,7 +17,7 @@
 │                    ││                                                  ││     Second Album 󰆼     │
 │                    ││                                                  ││     ❚❚ 0:00 / 4:02     │
 │                    ││                                                  ││                        │
-│                    ││                                                  ││         up next        │
+│                    ││                                                  ││ ────── up next ─────── │
 │                    ││                                                  ││Charlie Track · Ada Art…│
 │                    ││                                                  ││                        │
 │                    ││                                                  ││                        │
