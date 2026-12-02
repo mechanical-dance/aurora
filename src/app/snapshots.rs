@@ -1839,6 +1839,62 @@ fn selection_session_spans_shrinks_and_finishes() {
 }
 
 #[test]
+fn wheel_scroll_in_selection_mode_clamps_cursor_and_span_follows() {
+    let its: Vec<MediaItem> = (0..60).map(|i| MediaItem::new(
+        format!("Song {i:03}"), "Ada Artist".into(), "First Album".into(), 100,
+        SourceType::Local, None)).collect();
+    let mut app = snap_app(its);
+    render(&mut app, 100, 30);
+    let h = app.list_height;
+    assert!(h > 5, "viewport should hold several rows");
+    app.selected = 10;
+    let anchor_id = app.items[app.view[app.selected].item_idx.unwrap()].id.clone();
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
+    assert!(app.selection.is_some(), "selection mode on");
+    assert_eq!(marks(&app), vec![anchor_id.clone()]);
+    // Wheel down well past the end: the viewport clamps and the cursor is
+    // dragged into the rendered rows.
+    for _ in 0..100 { app.wheel_scroll(3); }
+    let cur = app.selected;
+    assert!(cur >= app.list_start && cur < app.list_start + h,
+        "cursor clamped into the viewport: {cur} in {:?}", app.list_start..(app.list_start + h));
+    assert!(cur != 10, "the clamp moved the cursor off its original row");
+    assert_ne!(app.view[cur].kind, RowKind::Header, "headers never selected");
+    let cur_id = app.items[app.view[cur].item_idx.unwrap()].id.clone();
+    // The span follows the cursor: anchor through cursor, in view order.
+    let mut expected = Vec::new();
+    for pos in 10..=cur {
+        expected.push(app.items[app.view[pos].item_idx.unwrap()].id.clone());
+    }
+    assert_eq!(marks(&app), expected, "span follows the clamped cursor");
+    assert!(marks(&app).contains(&anchor_id), "the span keeps the anchor");
+    assert!(marks(&app).contains(&cur_id), "the span reaches the cursor track");
+}
+
+#[test]
+fn wheel_scroll_without_moving_cursor_keeps_marks() {
+    let its: Vec<MediaItem> = (0..60).map(|i| MediaItem::new(
+        format!("Song {i:03}"), "Ada Artist".into(), "First Album".into(), 100,
+        SourceType::Local, None)).collect();
+    let mut app = snap_app(its);
+    render(&mut app, 100, 30);
+    let h = app.list_height;
+    let mid = h / 2;
+    app.selected = mid;
+    let anchor_id = app.items[app.view[app.selected].item_idx.unwrap()].id.clone();
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
+    assert_eq!(marks(&app), vec![anchor_id.clone()]);
+    // The cursor sits comfortably inside the viewport: the scroll moves the
+    // viewport, never the cursor, and marks must stay unchanged.
+    app.wheel_scroll(3);
+    assert_eq!(app.selected, mid, "cursor stays put on a plain scroll");
+    assert_eq!(marks(&app), vec![anchor_id.clone()], "marks unchanged by viewport scroll");
+    app.wheel_scroll(-3);
+    assert_eq!(app.selected, mid);
+    assert_eq!(marks(&app), vec![anchor_id.clone()], "marks still unchanged on scroll back");
+}
+
+#[test]
 fn selection_crosses_anchor_without_stray_marks() {
     let mut app = snap_app(items());
     let alpha = app.items[0].id.clone();
