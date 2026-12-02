@@ -30,6 +30,7 @@ impl App {
             rows = self.items.clone();
             start = rows.iter().position(|it| it.id == current_item_id).unwrap_or(0);
         }
+        self.queue_cleared = false;
         self.queue = Some(crate::queue::Queue::new(rows, start));
     }
 
@@ -219,7 +220,13 @@ impl App {
         let started = self.current.as_ref()
             .map(|c| c.item.source_type == SourceType::AppleMusic)
             .unwrap_or(false);
+        // A pending load belonged to the order the user just discarded —
+        // cancel it so it cannot confirm/advance into a stale queue.
+        self.pending_load = None;
+        self.pending_load_seq = None;
+        self.superseded_ids.clear();
         self.queue = None;
+        self.queue_cleared = true;
         if started {
             let epoch = self.bump_mirror_epoch();
             let _ = self.players.tx.send(crate::player::Command::QueueSync(Vec::new(), epoch));

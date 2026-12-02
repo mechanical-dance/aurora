@@ -419,6 +419,7 @@ impl App {
             items, original_ids, pos, state.shuffle, repeat,
         );
         queue.pos = pos;
+        self.queue_cleared = false;
         self.queue = Some(queue);
 
         // Keep the selected row pointed at the restored track.
@@ -570,7 +571,13 @@ impl App {
             }
             return;
         }
-        // Fallback: no queue — wrap through full library
+        // Fallback: no queue — wrap through full library. A cleared queue
+        // is not a "nothing loaded" state: the user explicitly discarded
+        // the order, so do not resurrect stale entries through the fallback.
+        if self.queue_cleared {
+            self.status = "queue cleared".to_string();
+            return;
+        }
         if self.items.is_empty() { return; }
         let pos = match &self.current {
             Some(c) => self.items.iter().position(|i| i.id == c.item.id).unwrap_or(0),
@@ -597,6 +604,10 @@ impl App {
                 self.play_item(&item, pos);
                 self.sync_selection_to_current();
             }
+            return;
+        }
+        if self.queue_cleared {
+            self.status = "queue cleared".to_string();
             return;
         }
         if self.items.is_empty() { return; }

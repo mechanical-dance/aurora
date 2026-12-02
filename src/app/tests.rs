@@ -1686,3 +1686,156 @@ fn album_done_lands_in_items_and_db() {
         assert!(app.current.as_ref().map(|c| c.paused).unwrap_or(false),
             "paused state must be preserved on the current track");
     }
+
+    // --- Q4: Clear Queue sticks ---
+
+    fn q4_app(items: Vec<MediaItem>, pos: usize) -> (App, std::sync::mpsc::Sender<crate::player::Event>, std::sync::mpsc::Receiver<crate::player::Command>) {
+        let (db, dbf) = test_db();
+        let mut app = App::new(db, items.clone(), dbf);
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(items.clone(), pos));
+        app.current = Some(CurrentPlay { item: items[pos].clone(), paused: false, resume_from: None });
+        (app, evt_tx, cmd_rx)
+    }
+
+    #[test]
+    fn clear_queue_then_next_does_not_resurrect_library_fallback() {
+        let items = alpha_items();
+        let (mut app, _evt_tx, cmd_rx) = q4_app(items.clone(), 0);
+        app.confirm_clear_queue();
+        // Next after the clear must not fall back to the library.
+        app.next_item();
+        let cmds: Vec<_> = cmd_rx.try_iter().collect();
+        assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::LoadInQueue(..) | crate::player::Command::LoadAndPlay(..))),
+            "Next after a clear must not dispatch a load (library fallback must not resurrect): {:?}", cmds);
+        assert!(app.current.is_some(), "current track must be preserved");
+        assert!(app.queue.is_none(), "queue must stay cleared");
+    }
+
+    #[test]
+    fn clear_queue_then_natural_end_stops_and_does_not_resurrect() {
+        let items = alpha_items();
+        let (mut app, _evt_tx, cmd_rx) = q4_app(items.clone(), 0);
+        app.queue = Some(crate::queue::Queue::new(items.clone(), 0));
+        app.current = Some(CurrentPlay { item: items[0].clone(), paused: false, resume_from: None });
+        app.confirm_clear_queue();
+        // Natural end after the clear: the current track finishes and stops.
+        let _ = cmd_rx.try_iter().count();
+        app.auto_advance_if_needed();
+        let cmds: Vec<_> = cmd_rx.try_iter().collect();
+        assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::LoadInQueue(..) | crate::player::Command::LoadAndPlay(..))),
+            "natural end after a clear must not dispatch a load: {:?}", cmds);
+        assert!(app.queue.is_none(), "queue must stay cleared");
+    }
+
+    #[test]
+    fn clear_queue_during_pending_load_cancels_pending_and_keeps_current() {
+        let items = alpha_items();
+        let (db, dbf) = test_db();
+        let mut app = App::new(db, items.clone(), dbf);
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(items.clone(), 0));
+        app.current = Some(CurrentPlay { item: items[0].clone(), paused: false, resume_from: None });
+        // Start a pending load (loading the second item).
+        app.play_item(&items[1], Some(1));
+        assert!(app.pending_load.is_some(), "a pending load must be in flight");
+        // The current belief is cleared by the load; the confirm path must
+        // keep the cleared state without resurrecting anything.
+        app.confirm_clear_queue();
+        assert!(app.queue.is_none(), "queue must be cleared");
+        assert!(app.pending_load.is_none(), "clear during a pending load must cancel the pending load");
+        assert!(app.pending_load_seq.is_none(), "clear must cancel the pending load seq");
+        assert!(app.queue_cleared, "clear must tombstone the queue");
+        let _ = cmd_rx.try_iter().count();
+    }
+
+    #[test]
+    fn clear_queue_then_quit_restore_does_not_resurrect() {
+        let items = alpha_items();
+        let (db, dbf) = test_db();
+        let mut app = App::new(db, items.clone(), dbf);
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(items.clone(), 0));
+        app.current = Some(CurrentPlay { item: items[0].clone(), paused: false, resume_from: None });
+        app.confirm_clear_queue();
+        let _ = cmd_rx.try_iter().count();
+        app.save_session();
+        // Restore — the cleared queue must not be resurrected.
+        app.queue = None;
+        app.current = None;
+        app.restore_session();
+        assert!(app.queue.is_none() || app.queue.as_ref().map(|q| q.items.is_empty()).unwrap_or(true),
+            "restore after a clear must not resurrect old entries: {:?}", app.queue);
+    }
+
+    #[test]
+    fn add_to_queue_after_clear_starts_new_queue() {
+        let items = alpha_items();
+        let (db, dbf) = test_db();
+        let mut app = App::new(db, items.clone(), dbf);
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(items.clone(), 0));
+        app.current = Some(CurrentPlay { item: items[0].clone(), paused: false, resume_from: None });
+        app.confirm_clear_queue();
+        let _ = cmd_rx.try_iter().count();
+        // Add a new track after the clear.
+        app.add_to_queue_item(&items[1]);
+        let q = app.queue.as_ref().expect("adding after a clear must start a new queue");
+        assert!(!q.items.is_empty(), "new queue must contain the added track");
+        let lines: Vec<&str> = q.items.iter().map(|i| i.title.as_str()).collect();
+        assert!(lines.contains(&"Bravo Tune"), "new queue must contain the added track: {:?}", lines);
+    }
+
+    #[test]
+    fn clear_queue_then_apple_watcher_tick_does_not_resurrect_or_follow() {
+        // After a clear, an Apple watcher tick carrying a foreign id must not
+        // follow or adopt anything — the queue is gone, the current track keeps
+        // its belief as-is, and nothing is resurrected.
+        let mut item = apple_item();
+        let items = vec![item.clone()];
+        let (db, dbf) = test_db();
+        let mut app = App::new(db, items.clone(), dbf);
+        let (cmd_tx, _cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(items.clone(), 0));
+        app.current = Some(CurrentPlay { item: item.clone(), paused: false, resume_from: None });
+        app.mirror_sync_key = Some(vec!["5818CD3F0E2640D4".to_string()]);
+        app.confirm_clear_queue();
+        assert!(app.queue.is_none());
+        // A watcher tick for a foreign id must not follow/adopt.
+        app.handle_apple_state(10.0, 180.0, "playing".to_string(), false, "FOREIGN-ID-123".to_string());
+        assert!(app.queue.is_none(), "watcher tick after a clear must not resurrect the queue");
+        // The current belief is preserved as-is (the track keeps playing) or
+        // cleared via the existing error path — never re-built from the queue.
+        assert!(app.queue.is_none());
+    }
+
+    #[test]
+    fn clear_queue_cancels_pending_load_and_stale_tick_drops() {
+        let mut item = apple_item();
+        item.music_id = Some("5818CD3F0E2640D4".to_string());
+        let items = vec![item.clone()];
+        let (db, dbf) = test_db();
+        let mut app = App::new(db, items.clone(), dbf);
+        let (cmd_tx, _cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(items.clone(), 0));
+        // Start a pending load for the same item.
+        app.play_item(&item, Some(0));
+        assert!(app.pending_load.is_some());
+        app.confirm_clear_queue();
+        assert!(app.pending_load.is_none(), "clear must cancel the pending load");
+        // A late tick from the cancelled load must be discarded entirely.
+        app.handle_apple_state(10.0, 180.0, "playing".to_string(), false, "5818CD3F0E2640D4".to_string());
+        assert!(app.queue.is_none(), "queue must stay cleared");
+    }

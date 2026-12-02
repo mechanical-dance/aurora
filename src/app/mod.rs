@@ -197,6 +197,10 @@ pub struct App {
     pub pending_load_seq: Option<u64>,
     /// Supersession token of the load currently confirmed as `current`.
     pub current_load_seq: Option<u64>,
+    /// Set when the user cleared the queue: the Next/Previous library
+    /// fallback must not resurrect entries the user explicitly discarded.
+    /// Cleared whenever a new, non-empty queue is built or restored.
+    pub queue_cleared: bool,
     /// Identity of the load most recently superseded by the current
     /// dispatch. A tick carrying this identity belongs to a dead load —
     /// it must be discarded entirely, never followed, confirmed, or
@@ -450,6 +454,7 @@ impl App {
             pending_load: None,
             pending_load_seq: None,
             current_load_seq: None,
+            queue_cleared: false,
             superseded_ids: Vec::new(),
             load_seq_counter: 0,
             apple_end_consumed_for: None,
