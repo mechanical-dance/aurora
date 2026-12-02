@@ -246,49 +246,97 @@ pub struct KeyCombo {
     pub code: crossterm::event::KeyCode,
     pub ctrl: bool,
     pub shift: bool,
+    pub alt: bool,
 }
 
-pub fn parse_key(s: &str) -> Option<KeyCombo> {
-    let s = s.trim();
-    if s.is_empty() { return None; }
-    if let Some(rest) = s.strip_prefix("ctrl+") {
-        let mut chars = rest.chars();
-        let c = chars.next()?;
-        if c.is_ascii() && chars.next().is_none() {
-            return Some(KeyCombo { code: crossterm::event::KeyCode::Char(c), ctrl: true, shift: false });
-        }
-        return None;
+/// Build a `KeyCombo` from a raw event. `alt` maps to Option/Alt on
+/// macOS (terminals deliver Option as `KeyModifiers::ALT`).
+pub fn combo_from_event(code: crossterm::event::KeyCode, modifiers: crossterm::event::KeyModifiers) -> KeyCombo {
+    KeyCombo {
+        code,
+        ctrl: modifiers.contains(crossterm::event::KeyModifiers::CONTROL),
+        shift: modifiers.contains(crossterm::event::KeyModifiers::SHIFT),
+        alt: modifiers.contains(crossterm::event::KeyModifiers::ALT),
     }
-    let (shift, rest) = match s.strip_prefix("shift+") {
-        Some(rest) => (true, rest.trim()),
-        None => (false, s),
-    };
-    match rest {
-        "space" => Some(KeyCombo { code: crossterm::event::KeyCode::Char(' '), ctrl: false, shift }),
-        "enter" | "return" => Some(KeyCombo { code: crossterm::event::KeyCode::Enter, ctrl: false, shift }),
-        "esc" | "escape" => Some(KeyCombo { code: crossterm::event::KeyCode::Esc, ctrl: false, shift }),
-        "tab" => Some(KeyCombo { code: crossterm::event::KeyCode::Tab, ctrl: false, shift }),
-        "backspace" => Some(KeyCombo { code: crossterm::event::KeyCode::Backspace, ctrl: false, shift }),
-        "up" => Some(KeyCombo { code: crossterm::event::KeyCode::Up, ctrl: false, shift }),
-        "down" => Some(KeyCombo { code: crossterm::event::KeyCode::Down, ctrl: false, shift }),
-        "left" => Some(KeyCombo { code: crossterm::event::KeyCode::Left, ctrl: false, shift }),
-        "right" => Some(KeyCombo { code: crossterm::event::KeyCode::Right, ctrl: false, shift }),
-        "pageup" => Some(KeyCombo { code: crossterm::event::KeyCode::PageUp, ctrl: false, shift }),
-        "pagedown" => Some(KeyCombo { code: crossterm::event::KeyCode::PageDown, ctrl: false, shift }),
-        "home" => Some(KeyCombo { code: crossterm::event::KeyCode::Home, ctrl: false, shift }),
-        "end" => Some(KeyCombo { code: crossterm::event::KeyCode::End, ctrl: false, shift }),
-        _ => {
-            let mut chars = rest.chars();
-            let c = chars.next()?;
-            if chars.next().is_none() {
-                // Crossterm reports shift+letter as an uppercase char, so an
-                // uppercase letter means the combo carries shift.
-                Some(KeyCombo { code: crossterm::event::KeyCode::Char(c), ctrl: false, shift: shift || c.is_ascii_uppercase() })
-            } else {
-                None
+}
+
+/// Parse a key spec like `"j"`, `"ctrl+l"`, `"shift+up"`, `"alt+enter"`,
+/// `"f1"` or `"alt+f5"`. Modifier prefixes (`ctrl`, `alt`, `shift`;
+/// `meta`/`option` are accepted aliases of `alt`) may appear in any order.
+/// Uppercase letters carry shift (crossterm reports shift+letter as an
+/// uppercase char). The macOS Option key is spelled `alt` or `meta`
+/// (terminals report Option as `KeyModifiers::ALT`).
+pub fn parse_key(s: &str) -> Option<KeyCombo> {
+    let mut text = s.trim();
+    if text.is_empty() { return None; }
+    let mut ctrl = false;
+    let mut shift = false;
+    let mut alt = false;
+    loop {
+        let before = text;
+        for (prefix, flip) in [
+            ("ctrl+", "ctrl"),
+            ("alt+", "alt"),
+            ("meta+", "alt"),
+            ("option+", "alt"),
+            ("shift+", "shift"),
+        ] {
+            if before.len() >= prefix.len() && before[..prefix.len()].eq_ignore_ascii_case(prefix) {
+                text = before[prefix.len()..].trim();
+                match flip {
+                    "ctrl" => ctrl = true,
+                    "alt" => alt = true,
+                    "shift" => shift = true,
+                    _ => {}
+                }
+                break;
             }
         }
+        if text == before { break; }
     }
+    let base = text.to_lowercase();
+    let code = match base.as_str() {
+        "space" => Some(crossterm::event::KeyCode::Char(' ')),
+        "enter" | "return" => Some(crossterm::event::KeyCode::Enter),
+        "esc" | "escape" => Some(crossterm::event::KeyCode::Esc),
+        "tab" => Some(crossterm::event::KeyCode::Tab),
+        "backspace" => Some(crossterm::event::KeyCode::Backspace),
+        "up" => Some(crossterm::event::KeyCode::Up),
+        "down" => Some(crossterm::event::KeyCode::Down),
+        "left" => Some(crossterm::event::KeyCode::Left),
+        "right" => Some(crossterm::event::KeyCode::Right),
+        "pageup" => Some(crossterm::event::KeyCode::PageUp),
+        "pagedown" => Some(crossterm::event::KeyCode::PageDown),
+        "home" => Some(crossterm::event::KeyCode::Home),
+        "end" => Some(crossterm::event::KeyCode::End),
+        "insert" => Some(crossterm::event::KeyCode::Insert),
+        "delete" => Some(crossterm::event::KeyCode::Delete),
+        _ => {
+            // Function keys: f1 .. f12.
+            if let Some(rest) = base.strip_prefix('f') {
+                if let Ok(n) = rest.parse::<u8>() {
+                    if (1..=12).contains(&n) {
+                        return Some(KeyCombo { code: crossterm::event::KeyCode::F(n), ctrl, alt, shift });
+                    }
+                }
+            }
+            None
+        }
+    };
+    if let Some(code) = code {
+        return Some(KeyCombo { code, ctrl, alt, shift });
+    }
+    let mut chars = text.chars();
+    let c = chars.next()?;
+    if chars.next().is_some() { return None; }
+    // Uppercase letters carry shift (crossterm reports shift+letter as an
+    // uppercase char).
+    Some(KeyCombo {
+        code: crossterm::event::KeyCode::Char(c),
+        ctrl,
+        alt,
+        shift: shift || c.is_ascii_uppercase(),
+    })
 }
 
 /// Return the sorted list of label strings for the given action (by label length, then label).
@@ -318,15 +366,45 @@ pub fn key_label(k: &KeyCombo) -> String {
         crossterm::event::KeyCode::PageDown => "pagedown".to_string(),
         crossterm::event::KeyCode::Home => "home".to_string(),
         crossterm::event::KeyCode::End => "end".to_string(),
+        crossterm::event::KeyCode::Insert => "insert".to_string(),
+        crossterm::event::KeyCode::Delete => "delete".to_string(),
+        crossterm::event::KeyCode::F(n) => format!("f{n}"),
         _ => "?".to_string(),
     };
-    if k.ctrl {
-        return format!("ctrl+{}", base.to_lowercase());
+    // Uppercase letters already carry shift semantics in the base itself.
+    let bare_upper = matches!(k.code, crossterm::event::KeyCode::Char(c) if c.is_ascii_uppercase());
+    let mut parts: Vec<&str> = Vec::new();
+    if k.alt { parts.push("alt"); }
+    if k.ctrl { parts.push("ctrl"); }
+    if k.shift && !bare_upper { parts.push("shift"); }
+    if parts.is_empty() { return base; }
+    let mut out = parts.join("+");
+    out.push_str(&format!("+{}", if bare_upper { base } else { base.to_lowercase() }));
+    out
+}
+
+/// Resolve an action by name, accepting common spellings: exact names
+/// (case-insensitive, hyphens/underscores/spaces ignored) plus short
+/// aliases ("up" → "move-up", "pause" → "toggle-pause", …).
+pub fn action_by_name(name: &str) -> Option<Action> {
+    let key = name.trim().to_lowercase().replace(['-', '_', ' '], "");
+    if key.is_empty() { return None; }
+    for a in ALL {
+        if a.name().replace(['-', '_', ' '], "") == key {
+            return Some(*a);
+        }
     }
-    if k.shift && !matches!(k.code, crossterm::event::KeyCode::Char(c) if c.is_ascii_uppercase()) {
-        return format!("shift+{}", base.to_lowercase());
+    match key.as_str() {
+        "up" => Some(Action::MoveUp),
+        "down" => Some(Action::MoveDown),
+        "pause" => Some(Action::TogglePause),
+        "mute" => Some(Action::ToggleMute),
+        "copy" => Some(Action::CopyTracks),
+        "context" => Some(Action::ContextMenu),
+        "playnext" => Some(Action::PlayNext),
+        "queue" => Some(Action::AddToQueue),
+        _ => None,
     }
-    base
 }
 
 pub fn default_keymap() -> Keymap {
@@ -386,4 +464,87 @@ pub fn default_keymap() -> Keymap {
     put(&["p"], Action::AddToPlaylist);
     put(&["P"], Action::PasteCopy);
     m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn label_of(spec: &str) -> String {
+        key_label(&parse_key(spec).unwrap())
+    }
+
+    #[test]
+    fn parse_key_modifier_prefixes_in_any_order() {
+        for spec in ["ctrl+alt+f1", "alt+ctrl+f1", "shift+ctrl+f1"] {
+            let k = parse_key(spec).expect(spec);
+            assert!(k.ctrl, "{spec}");
+            assert_eq!(k.code, crossterm::event::KeyCode::F(1));
+        }
+        assert!(parse_key("alt+f12").unwrap().alt);
+        assert!(parse_key("meta+enter").unwrap().alt);
+        assert!(parse_key("option+up").unwrap().alt);
+        let k = parse_key("ctrl+shift+up").unwrap();
+        assert!(k.ctrl && k.shift);
+    }
+
+    #[test]
+    fn parse_key_supports_shifted_and_named_bases() {
+        assert!(parse_key("shift+enter").unwrap().shift);
+        let k = parse_key("f1").unwrap();
+        assert_eq!(k.code, crossterm::event::KeyCode::F(1));
+        let k = parse_key("f12").unwrap();
+        assert_eq!(k.code, crossterm::event::KeyCode::F(12));
+        assert_eq!(label_of("f1"), "f1");
+        assert_eq!(label_of("shift+enter"), "shift+enter");
+        assert_eq!(label_of("alt+enter"), "alt+enter");
+        assert_eq!(label_of("alt+f5"), "alt+f5");
+        assert_eq!(label_of("shift+up"), "shift+up");
+        assert_eq!(label_of("alt+up"), "alt+up");
+        assert_eq!(label_of("ctrl+l"), "ctrl+l");
+        assert_eq!(label_of("space"), "space");
+        assert_eq!(label_of("esc"), "esc");
+        // Unparseable / empty specs return None rather than panic.
+        assert!(parse_key("").is_none());
+        assert!(parse_key("f13").is_none());
+        assert!(parse_key("shift+whizzle").is_none());
+    }
+
+    #[test]
+    fn uppercase_letters_carry_shift() {
+        assert!(parse_key("A").unwrap().shift);
+        assert!(!parse_key("a").unwrap().shift);
+        assert_eq!(label_of("A"), "A");
+    }
+
+    #[test]
+    fn action_by_name_accepts_aliases_and_spellings() {
+        assert_eq!(action_by_name("move-up"), Some(Action::MoveUp));
+        assert_eq!(action_by_name("move-down"), Some(Action::MoveDown));
+        assert_eq!(action_by_name("up"), Some(Action::MoveUp));
+        assert_eq!(action_by_name("down"), Some(Action::MoveDown));
+        assert_eq!(action_by_name("pause"), Some(Action::TogglePause));
+        assert_eq!(action_by_name("toggle-pause"), Some(Action::TogglePause));
+        assert_eq!(action_by_name("toggle_pause"), Some(Action::TogglePause));
+        assert_eq!(action_by_name("context-menu"), Some(Action::ContextMenu));
+        assert_eq!(action_by_name("context"), Some(Action::ContextMenu));
+        assert_eq!(action_by_name("play-next"), Some(Action::PlayNext));
+        assert_eq!(action_by_name("playnext"), Some(Action::PlayNext));
+        assert_eq!(action_by_name("next"), Some(Action::Next));
+        assert_eq!(action_by_name("prev"), Some(Action::Prev));
+        assert_eq!(action_by_name("toggle-lock"), Some(Action::ToggleLock));
+        assert_eq!(action_by_name("bogus"), None);
+        assert_eq!(action_by_name(""), None);
+    }
+
+    #[test]
+    fn default_keymap_has_no_duplicate_combos() {
+        let km = default_keymap();
+        let mut seen: std::collections::HashSet<KeyCombo> = Default::default();
+        for c in km.keys() {
+            assert!(seen.insert(*c), "duplicate combo in default_keymap: {:?}", c);
+        }
+        assert!(!km.contains_key(&parse_key("shift+enter").unwrap()), "shift+enter is not a library action");
+        assert!(km.contains_key(&parse_key("ctrl+l").unwrap()));
+    }
 }

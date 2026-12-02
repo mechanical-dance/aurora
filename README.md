@@ -84,8 +84,10 @@ visualizer = "highres"         # "highres" (kitty graphics) | "aurora" (half-blo
 art_protocol = "auto"          # "auto" | "kitty-classic" | "halfblocks" | "ratatui"
 
 [keys]                          # override any binding; see `aurora --print-config`
-"q" = ["q"]                     # keep / change keys
-"i" = ["F5"]                    # re-bind the re-index key
+"quit" = ["q"]                  # keep / change keys (action name, not a key)
+"index" = ["F5"]                # re-bind the re-index key
+"move-up" = []                  # unbind (empty list) — any combination of modifiers:
+"toggle-pause" = ["alt+space"]  # "alt+", "ctrl+", "shift+", "meta+", "option+" prefixes
 
 [theme]                         # whole-UI background: "default" (terminal) or "#rrggbb"
 background = "default"        # whole-UI background ("default" = terminal, or "#rrggbb")

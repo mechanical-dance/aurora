@@ -1072,3 +1072,4 @@ fn album_done_lands_in_items_and_db() {
     fn default_keymap_for_test() -> crate::action::Keymap {
         crate::action::default_keymap()
     }
+

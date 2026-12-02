@@ -103,31 +103,48 @@ fn parse_args() -> Result<CliArgs> {
     })
 }
 
-fn print_config(cfg: &Config) {
+fn config_print_lines(cfg: &Config) -> Vec<String> {
     let mut by_action: std::collections::BTreeMap<&'static str, Vec<String>> = std::collections::BTreeMap::new();
     for (combo, action) in cfg.keymap.iter() {
         by_action.entry(action.name()).or_default().push(crate::action::key_label(combo));
     }
     for keys in by_action.values_mut() { keys.sort_by(|a, b| (a.len(), a).cmp(&(b.len(), b))); }
 
-    println!("# aurora — effective config (printed by `aurora --print-config`)");
-    println!("local_dirs = [{}]", cfg.local_dirs.iter().map(|p| format!("\"{}\"", p.display())).collect::<Vec<_>>().join(", "));
-    println!("index_apple_music = {}", cfg.index_apple_music);
-    println!("db_path = \"{}\"", cfg.db_path.display());
-    println!("art_cache_dir = \"{}\"", cfg.art_cache_dir.display());
-    println!("log_path = \"{}\"", cfg.log_path.display());
-    println!("telemetry_path = \"{}\"", cfg.telemetry_path.display());
-    println!("art_protocol = \"{}\"", cfg.art_protocol);
-    println!("visualizer = \"{}\"", cfg.visualizer);
-    println!();
-    println!("[keys]");
-    for (name, keys) in by_action {
-        println!("{} = [{}]", name, keys.iter().map(|k| format!("\"{}\"", k)).collect::<Vec<_>>().join(", "));
+    let mut lines: Vec<String> = vec![
+        "# aurora — effective config (printed by `aurora --print-config`)".to_string(),
+        format!("local_dirs = [{}]", cfg.local_dirs.iter().map(|p| format!("\"{}\"", p.display())).collect::<Vec<_>>().join(", ")),
+        format!("index_apple_music = {}", cfg.index_apple_music),
+        format!("db_path = \"{}\"", cfg.db_path.display()),
+        format!("art_cache_dir = \"{}\"", cfg.art_cache_dir.display()),
+        format!("log_path = \"{}\"", cfg.log_path.display()),
+        format!("telemetry_path = \"{}\"", cfg.telemetry_path.display()),
+        format!("art_protocol = \"{}\"", cfg.art_protocol),
+        format!("visualizer = \"{}\"", cfg.visualizer),
+        String::new(),
+        "[keys]".to_string(),
+    ];
+    // Every action, bound or not, so an unbound action shows as `"name" = []`.
+    let mut printed = std::collections::HashSet::new();
+    for (name, keys) in &by_action {
+        lines.push(format!("{} = [{}]", name, keys.iter().map(|k| format!("\"{}\"", k)).collect::<Vec<_>>().join(", ")));
+        printed.insert(*name);
     }
-    println!();
-    println!("[theme]");
+    for a in crate::action::ALL {
+        if printed.insert(a.name()) {
+            lines.push(format!("{} = []", a.name()));
+        }
+    }
+    lines.push(String::new());
+    lines.push("[theme]".to_string());
     for (name, hex) in cfg.theme.to_hex() {
-        println!("{} = \"{}\"", name, hex);
+        lines.push(format!("{} = \"{}\"", name, hex));
+    }
+    lines
+}
+
+fn print_config(cfg: &Config) {
+    for line in config_print_lines(cfg) {
+        println!("{}", line);
     }
 }
 
@@ -971,6 +988,21 @@ fn run_mpv_respawn(cfg: &Config) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn print_config_lists_every_action_bound_or_not() {
+        let cfg = crate::config::Config::default();
+        let lines = config_print_lines(&cfg);
+        for a in crate::action::ALL {
+            assert!(
+                lines.iter().any(|l| l.starts_with(&format!("{} = ", a.name()))),
+                "action {} missing from --print-config output",
+                a.name()
+            );
+        }
+        // Spot-check a known bound action renders its label.
+        assert!(lines.iter().any(|l| l.starts_with("quit = [")));
+    }
 
     /// The acceptance check: a panic on a named background thread must not
     /// run the main-thread cleanup path. A test with the hook installed

@@ -2004,12 +2004,93 @@ fn context_menu_toggles_from_root_and_submenu() {
 }
 
 #[test]
+fn emacs_style_alt_remap_moves_selection_and_unbinds_defaults() {
+    let mut app = snap_app(items());
+    let mut km = crate::action::default_keymap();
+    km.retain(|_, v| *v != crate::action::Action::MoveDown && *v != crate::action::Action::MoveUp);
+    km.insert(crate::action::parse_key("alt+n").unwrap(), crate::action::Action::MoveDown);
+    km.insert(crate::action::parse_key("alt+p").unwrap(), crate::action::Action::MoveUp);
+    app.keymap = km;
+
+    let start = app.selected;
+    app.handle_key(plain_key(crossterm::event::KeyCode::Down));
+    assert_eq!(app.selected, start, "unbound down key must not move");
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('j')));
+    assert_eq!(app.selected, start, "unbound j must not move");
+
+    app.handle_key(key_event(crossterm::event::KeyCode::Char('n'), crossterm::event::KeyModifiers::ALT));
+    assert!(app.selected > start, "alt+n moves down");
+    app.handle_key(key_event(crossterm::event::KeyCode::Char('p'), crossterm::event::KeyModifiers::ALT));
+    assert_eq!(app.selected, start, "alt+p moves up again");
+}
+
+#[test]
+fn vim_style_remap_moves_via_new_binding() {
+    let mut app = snap_app(items());
+    let mut km = crate::action::default_keymap();
+    km.retain(|_, v| *v != crate::action::Action::MoveDown && *v != crate::action::Action::MoveUp);
+    km.insert(crate::action::parse_key("down").unwrap(), crate::action::Action::MoveDown);
+    km.insert(crate::action::parse_key("up").unwrap(), crate::action::Action::MoveUp);
+    app.keymap = km;
+
+    let start = app.selected;
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('j')));
+    assert_eq!(app.selected, start, "unbound j must not move");
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('k')));
+    assert_eq!(app.selected, start, "unbound k must not move");
+    app.handle_key(plain_key(crossterm::event::KeyCode::Down));
+    assert!(app.selected > start, "arrow-down remap moves down");
+    app.handle_key(plain_key(crossterm::event::KeyCode::Up));
+    assert_eq!(app.selected, start, "arrow-up remap moves back");
+}
+
+#[test]
+fn palette_typing_ignores_remapped_keys_and_keeps_text_input_unchanged() {
+    // Typing text must never be consumed by the keymap, even for letters bound to actions.
+    let mut app = snap_app(items());
+    app.dispatch(Action::Palette);
+    for c in "picker".chars() { app.handle_key(plain_key(crossterm::event::KeyCode::Char(c))); }
+    match &app.overlay {
+        Overlay::Palette { query, .. } => assert_eq!(query, "picker"),
+        other => panic!("expected palette, got {other:?}"),
+    }
+    // arrow-downs mapped to an action must not move the selection while typing.
+    let sel = app.selected;
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('j')));
+    assert_eq!(app.selected, sel, "typing j in the palette must not move the cursor");
+}
+
+#[test]
+fn quit_key_does_not_intercept_text_input_while_typing_search() {
+    let mut app = snap_app(items());
+    app.dispatch(Action::Search);
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('q')));
+    assert!(matches!(app.overlay, Overlay::None), "quit key must not close the search box");
+    assert_eq!(app.nav.search, "q", "typed text must reach the search box");
+    app.handle_key(plain_key(crossterm::event::KeyCode::Esc));
+}
+
+#[test]
+fn help_overlay_renders_effective_keymap_labels() {
+    let mut app = snap_app(items());
+    // remap the pause toggle away from space
+    let mut km = crate::action::default_keymap();
+    km.retain(|_, v| *v != crate::action::Action::TogglePause);
+    km.insert(crate::action::parse_key("alt+space").unwrap(), crate::action::Action::TogglePause);
+    app.keymap = km;
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('?')));
+    let s = render(&mut app, 100, 30);
+    assert!(s.contains("alt+space"), "help footer must show the remapped pause binding: {s}");
+    assert!(!s.contains("space         pause"), "help must not advertise the unbound space: {s}");
+}
+
+#[test]
 fn context_menu_toggle_respects_remaps() {
     let mut app = snap_app(items());
     let mut km = crate::action::default_keymap();
-    let o_combo = crate::action::KeyCombo { code: crossterm::event::KeyCode::Char('o'), ctrl: false, shift: false };
+    let o_combo = crate::action::KeyCombo { code: crossterm::event::KeyCode::Char('o'), ctrl: false, shift: false, alt: false };
     km.remove(&o_combo);
-    let m_combo = crate::action::KeyCombo { code: crossterm::event::KeyCode::Char('m'), ctrl: false, shift: false };
+    let m_combo = crate::action::KeyCombo { code: crossterm::event::KeyCode::Char('m'), ctrl: false, shift: false, alt: false };
     km.insert(m_combo, crate::action::Action::ContextMenu);
     app.keymap = km;
     app.selected = 0;
@@ -2086,8 +2167,8 @@ fn default_keymap_remaps_next_prev_and_marks() {
     assert_eq!(labels(crate::action::Action::ClearMarks), vec!["C"]);
     assert_eq!(labels(crate::action::Action::AddToPlaylist), vec!["p"]);
     assert_eq!(labels(crate::action::Action::PasteCopy), vec!["P"]);
-    let down = crate::action::KeyCombo { code: crossterm::event::KeyCode::Down, ctrl: false, shift: true };
-    let up = crate::action::KeyCombo { code: crossterm::event::KeyCode::Up, ctrl: false, shift: true };
+    let down = crate::action::KeyCombo { code: crossterm::event::KeyCode::Down, ctrl: false, shift: true, alt: false };
+    let up = crate::action::KeyCombo { code: crossterm::event::KeyCode::Up, ctrl: false, shift: true, alt: false };
     assert_eq!(km.get(&down), Some(&crate::action::Action::RangeMarkDown));
     assert_eq!(km.get(&up), Some(&crate::action::Action::RangeMarkUp));
 }

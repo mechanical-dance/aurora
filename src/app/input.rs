@@ -19,89 +19,110 @@ impl App {
         let mut needs_theme_restore = false;
         match &mut self.overlay {
             Overlay::Help { scroll } => {
-                match key.code {
-                    crossterm::event::KeyCode::Down | crossterm::event::KeyCode::Char('j') => {
-                        *scroll = (*scroll + 1).min(max_scroll);
+                // Help navigation runs through the same actions as the library,
+                // so Vim/Emacs style remaps apply inside the help too.
+                let action = self.keymap.get(&crate::action::combo_from_event(key.code, key.modifiers)).copied();
+                match action {
+                    Some(Action::MoveDown) => { *scroll = (*scroll + 1).min(max_scroll); }
+                    Some(Action::MoveUp) => { *scroll = scroll.saturating_sub(1); }
+                    Some(Action::PageDown) => { *scroll = (*scroll + 8).min(max_scroll); }
+                    Some(Action::PageUp) => { *scroll = scroll.saturating_sub(8); }
+                    Some(Action::Help) => { self.overlay = Overlay::None; }
+                    _ => {
+                        if key.code == crossterm::event::KeyCode::Esc {
+                            self.overlay = Overlay::None;
+                        }
                     }
-                    crossterm::event::KeyCode::Up | crossterm::event::KeyCode::Char('k') => {
-                        *scroll = scroll.saturating_sub(1);
+                }
+            }
+            Overlay::Palette { .. } => {
+                // Local copies: the overlay borrow ends immediately so the
+                // action/key logic can call self-mutating methods freely.
+                let (mut query, mut selected) = {
+                    let Overlay::Palette { query, selected } = &self.overlay else { unreachable!() };
+                    (query.clone(), *selected)
+                };
+                let mut leave = false;
+                let theme_active = theme_cmd.is_some();
+                let max = if theme_active { theme_names.len().saturating_sub(1) } else { rows.len().saturating_sub(1) };
+                let combo = crate::action::combo_from_event(key.code, key.modifiers);
+                let action = self.keymap.get(&combo).copied();
+                // Navigation runs through the configured actions (Vim/Emacs
+                // style remaps included); Enter/Esc/backspace stay conventional.
+                let mut preview_name: Option<String> = None;
+                match action {
+                    Some(Action::MoveUp) => {
+                        selected = selected.saturating_sub(1);
+                        if theme_active {
+                            if let Some(name) = theme_names.get(selected) { preview_name = Some(name.clone()); }
+                        }
                     }
-                    crossterm::event::KeyCode::PageDown => { *scroll = (*scroll + 8).min(max_scroll); }
-                    crossterm::event::KeyCode::PageUp => { *scroll = scroll.saturating_sub(8); }
-                    crossterm::event::KeyCode::Esc | crossterm::event::KeyCode::Char('?') | crossterm::event::KeyCode::Char('q') => {
-                        self.overlay = Overlay::None;
+                    Some(Action::MoveDown) => {
+                        selected = (selected + 1).min(max);
+                        if theme_active {
+                            if let Some(name) = theme_names.get(selected) { preview_name = Some(name.clone()); }
+                        }
                     }
                     _ => {}
                 }
-            }
-            Overlay::Palette { query, selected } => {
-                let theme_active = theme_cmd.is_some();
-                let max = if theme_active { theme_names.len().saturating_sub(1) } else { rows.len().saturating_sub(1) };
+                if let Some(name) = preview_name { self.preview_theme(&name); }
                 match key.code {
                     crossterm::event::KeyCode::Esc => {
                         self.restore_theme_preview();
                         self.overlay = Overlay::None;
+                        leave = true;
                     }
                     crossterm::event::KeyCode::Enter => {
                         if theme_active {
-                            if let Some(name) = theme_names.get(*selected) {
+                            if let Some(name) = theme_names.get(selected) {
                                 let name = name.clone();
                                 self.apply_theme_choice(&name);
                                 self.overlay = Overlay::None;
+                                leave = true;
                             }
                         } else {
                             // Leaving the theme preview: revert it before
                             // dispatching (or closing the palette) — an action
                             // must not leak the previewed theme.
-                            let idx = *selected;
+                            let idx = selected;
                             self.restore_theme_preview();
                             if let Some((a, _)) = rows.get(idx) {
                                 self.overlay = Overlay::None;
                                 self.dispatch(*a);
-                            }
-                        }
-                    }
-                    crossterm::event::KeyCode::Up => {
-                        *selected = selected.saturating_sub(1);
-                        if theme_active {
-                            if let Some(name) = theme_names.get(*selected) {
-                                let name = name.clone();
-                                self.preview_theme(&name);
-                            }
-                        }
-                    }
-                    crossterm::event::KeyCode::Down => {
-                        *selected = (*selected + 1).min(max);
-                        if theme_active {
-                            if let Some(name) = theme_names.get(*selected) {
-                                let name = name.clone();
-                                self.preview_theme(&name);
+                                leave = true;
                             }
                         }
                     }
                     crossterm::event::KeyCode::Backspace => {
                         query.pop();
-                        *selected = 0;
-                        needs_theme_restore = overlay::palette_command(query).is_none()
+                        selected = 0;
+                        needs_theme_restore = overlay::palette_command(&query).is_none()
                             && self.palette_preview_orig.is_some();
                     }
                     crossterm::event::KeyCode::Char(c) => {
                         query.push(c);
-                        *selected = 0;
-                        needs_theme_restore = overlay::palette_command(query).is_none()
+                        selected = 0;
+                        needs_theme_restore = overlay::palette_command(&query).is_none()
                             && self.palette_preview_orig.is_some();
                     }
                     _ => {}
                 }
+                if !leave && matches!(self.overlay, Overlay::Palette { .. }) {
+                    self.overlay = Overlay::Palette { query, selected };
+                }
             }
             Overlay::None => {}
             Overlay::Quit => {
-                match key.code {
-                    crossterm::event::KeyCode::Enter
-                    | crossterm::event::KeyCode::Char('y')
-                    | crossterm::event::KeyCode::Char('Y')
-                        => self.confirm_quit(),
-                    _ => { self.restore_theme_preview(); self.overlay = Overlay::None; }
+                let combo = crate::action::combo_from_event(key.code, key.modifiers);
+                let action = self.keymap.get(&combo).copied();
+                match action {
+                    Some(Action::Quit) => self.confirm_quit(),
+                    _ => match key.code {
+                        crossterm::event::KeyCode::Enter
+                        | crossterm::event::KeyCode::Char('y')
+                        | crossterm::event::KeyCode::Char('Y') => self.confirm_quit(),
+                        _ => { self.restore_theme_preview(); self.overlay = Overlay::None; }
+                    },
                 }
             }
             Overlay::ClearQueueConfirm => {
@@ -207,11 +228,7 @@ impl App {
         self.needs_draw = true;
         self.clear_error();
 
-        let combo = KeyCombo {
-            code: key.code,
-            ctrl: key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL),
-            shift: key.modifiers.contains(crossterm::event::KeyModifiers::SHIFT),
-        };
+        let combo = crate::action::combo_from_event(key.code, key.modifiers);
         let mark_press = matches!(self.keymap.get(&combo), Some(Action::Mark));
         let move_key = matches!(
             self.keymap.get(&combo),
@@ -261,10 +278,11 @@ impl App {
         }
 
         // Quit is intercepted before any dialog or search-mode handler.
-        // Ctrl+C always intercepts; the Quit key intercepts unless the user
-        // is typing in the search box (where 'q' is a valid search char).
+        // Ctrl+C always intercepts. The Quit key intercepts everywhere except
+        // while typing in the search box — then it is an ordinary search char.
+        let typing_search = self.search_mode && !self.overlay.is_open();
         let is_quit = ctrl_c
-            || matches!(self.keymap.get(&combo), Some(Action::Quit));
+            || (!typing_search && matches!(self.keymap.get(&combo), Some(Action::Quit)));
         let prompt_open = matches!(self.overlay, Overlay::Prompt { .. } | Overlay::Palette { .. });
         if is_quit && (ctrl_c || !prompt_open) {
             if matches!(self.overlay, Overlay::Quit) {
@@ -314,7 +332,7 @@ impl App {
         }
 
         // Shift+Enter (kitty keyboard protocol) opens the song menu; plain
-        // Enter stays `play`. KeyCombo has no shift flag, so check it here.
+        // Enter stays `play`. Shift is now part of KeyCombo, but keep this Enter/Shift special case: it opens the song menu.
         if key.code == crossterm::event::KeyCode::Enter
             && key.modifiers.contains(crossterm::event::KeyModifiers::SHIFT)
         {
@@ -733,11 +751,7 @@ impl App {
     pub fn handle_key_release(&mut self, key: crossterm::event::KeyEvent) {
         if key.kind != crossterm::event::KeyEventKind::Release { return; }
         self.needs_draw = true;
-        let combo = KeyCombo {
-            code: key.code,
-            ctrl: key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL),
-            shift: key.modifiers.contains(crossterm::event::KeyModifiers::SHIFT),
-        };
+        let combo = crate::action::combo_from_event(key.code, key.modifiers);
         if matches!(self.keymap.get(&combo), Some(Action::Mark)) {
             self.finish_gesture();
         }
@@ -796,22 +810,27 @@ impl App {
         let Overlay::TrackInfo { scroll } = &self.overlay else { return };
         let mut scroll = *scroll;
         let prev = scroll;
-        match key.code {
-            crossterm::event::KeyCode::Down | crossterm::event::KeyCode::Char('j') => {
-                scroll = (scroll + 1).min(max_scroll);
-            }
-            crossterm::event::KeyCode::Up | crossterm::event::KeyCode::Char('k') => {
-                scroll = scroll.saturating_sub(1);
-            }
-            crossterm::event::KeyCode::PageDown => { scroll = (scroll + 8).min(max_scroll); }
-            crossterm::event::KeyCode::PageUp => { scroll = scroll.saturating_sub(8); }
-            crossterm::event::KeyCode::Esc | crossterm::event::KeyCode::Char('h') | crossterm::event::KeyCode::Left => {
+        let combo = crate::action::combo_from_event(key.code, key.modifiers);
+        let action = self.keymap.get(&combo).copied();
+        match action {
+            Some(Action::MoveDown) => scroll = (scroll + 1).min(max_scroll),
+            Some(Action::MoveUp) => scroll = scroll.saturating_sub(1),
+            Some(Action::PageDown) => scroll = (scroll + 8).min(max_scroll),
+            Some(Action::PageUp) => scroll = scroll.saturating_sub(8),
+            Some(Action::Left) => {
                 self.overlay = Overlay::None;
                 self.track_info = None;
                 self.track_info_rx = None;
                 return;
             }
-            _ => {}
+            _ => {
+                if key.code == crossterm::event::KeyCode::Esc {
+                    self.overlay = Overlay::None;
+                    self.track_info = None;
+                    self.track_info_rx = None;
+                    return;
+                }
+            }
         }
         if scroll != prev {
             self.overlay = Overlay::TrackInfo { scroll };

@@ -248,22 +248,42 @@ impl PartialToml {
             cfg.theme_overrides = t;
         }
         if let Some(keys) = self.keys {
+            // Deterministic order (action name), so which binding wins on a
+            // collision is stable even though the TOML table is a HashMap.
+            let mut keys: Vec<(String, Vec<String>)> = keys.into_iter().collect();
+            keys.sort_by(|a, b| a.0.cmp(&b.0));
             for (name, key_strs) in keys {
-                // Find the action by name
-                let action = action::ALL.iter().copied().find(|a| a.name() == name);
-                let action = match action {
+                // Aliases accepted (exact name, normalized spelling, or the
+                // short aliases in `action::action_by_name`).
+                let action = match action::action_by_name(&name) {
                     Some(a) => a,
                     None => {
                         cfg.warnings.push(format!("unknown action '{}'", name));
                         continue;
                     }
                 };
-                // Remove this action's existing combos
+                // Remove this action's existing combos — with an empty list
+                // this unbinds the action entirely.
                 cfg.keymap.retain(|_, v| *v != action);
                 for key_str in key_strs {
-                    match action::parse_key(&key_str) {
-                        Some(combo) => { cfg.keymap.insert(combo, action); }
-                        None => cfg.warnings.push(format!("unknown key '{}' for action '{}'", key_str, name)),
+                    let key_str = key_str.trim();
+                    if key_str.is_empty() { continue; }
+                    match action::parse_key(key_str) {
+                        Some(combo) => {
+                            // Same-context collision: report both actions
+                            // instead of silently choosing a winner.
+                            // Actions are applied alphabetically, so the
+                            // alphabetically last one wins.
+                            if let Some(existing) = cfg.keymap.get(&combo) {
+                                if *existing != action {
+                                    cfg.warnings.push(format!(
+                                        "key '{}' bound to both '{}' and '{}' ('{}' wins)",
+                                        action::key_label(&combo), action.name(), existing.name(), action.name()));
+                                }
+                            }
+                            cfg.keymap.insert(combo, action);
+                        }
+                        None => cfg.warnings.push(format!("unknown key '{}' for action '{}'", key_str, action.name())),
                     }
                 }
             }
@@ -555,5 +575,62 @@ mod theme_file_tests {
         let names = list_themes(&dir);
         assert_eq!(names, vec!["alpha".to_string(), "zeta".to_string()]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod keys_tests {
+    use super::*;
+    use crate::action::{Action, key_labels, parse_key};
+
+    fn apply_keys(toml_str: &str) -> Config {
+        let over: PartialToml = toml::from_str(toml_str).unwrap();
+        let mut cfg = Config::default();
+        over.apply(&mut cfg).unwrap();
+        cfg
+    }
+
+    #[test]
+    fn keys_aliases_and_shorthands_resolve() {
+        let cfg = apply_keys("[keys]\n\"up\" = [\"space\"]\n\"pause\" = [\"shift+space\"]\n");
+        assert_eq!(key_labels(&cfg.keymap, Action::MoveUp), vec!["space".to_string()]);
+        assert_eq!(key_labels(&cfg.keymap, Action::TogglePause), vec!["shift+space".to_string()]);
+        assert!(cfg.warnings.is_empty(), "{:?}", cfg.warnings);
+    }
+
+    #[test]
+    fn keys_empty_list_unbinds_action() {
+        let cfg = apply_keys("[keys]\n\"quit\" = []\n");
+        assert!(key_labels(&cfg.keymap, Action::Quit).is_empty(), "quit should be unbound");
+        // unbinding one action must not drop others
+        assert!(!key_labels(&cfg.keymap, Action::MoveDown).is_empty());
+        assert!(!cfg.warnings.iter().any(|w| w.contains("quit")), "unbinding is not a warning: {:?}", cfg.warnings);
+    }
+
+    #[test]
+    fn keys_collision_reports_both_actions() {
+        let toml_str = "[keys]\n\"move-up\" = [\"q\"]\n\"toggle-pause\" = [\"q\"]\n";
+        let cfg = apply_keys(toml_str);
+        let combo = parse_key("q").unwrap();
+        // Alphabetically-last action wins; both names appear in the warning.
+        assert_eq!(cfg.keymap.get(&combo), Some(&Action::TogglePause));
+        let w = cfg.warnings.iter().find(|w| w.contains("move-up") && w.contains("toggle-pause"));
+        assert!(w.is_some(), "warning should name both actions: {:?}", cfg.warnings);
+    }
+
+    #[test]
+    fn keys_ctrl_alt_shift_combination_accepted() {
+        let cfg = apply_keys("[keys]\n\"next\" = [\"alt+f5\", \"shift+ctrl+enter\"]\n");
+        let mut labels: Vec<String> = key_labels(&cfg.keymap, Action::Next);
+        labels.sort();
+        assert_eq!(labels, vec!["alt+f5".to_string(), "ctrl+shift+enter".to_string()]);
+    }
+
+    #[test]
+    fn keys_unknown_action_warns_and_continues() {
+        let cfg = apply_keys("[keys]\n\"not-an-action\" = [\"q\"]\n\"quit\" = [\"escape\"]\n");
+        assert!(cfg.warnings.iter().any(|w| w.contains("not-an-action")));
+        // the remap that follows still applies
+        assert!(!key_labels(&cfg.keymap, Action::Quit).is_empty());
     }
 }

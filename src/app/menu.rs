@@ -65,31 +65,46 @@ impl App {
         let entries = overlay::menu_entries(self, &item_id, level);
         if entries.is_empty() { self.overlay = Overlay::None; return; }
         let max = entries.len() - 1;
-        match key.code {
-            crossterm::event::KeyCode::Down | crossterm::event::KeyCode::Char('j') => {
+        let combo = crate::action::combo_from_event(key.code, key.modifiers);
+        let action = self.keymap.get(&combo).copied();
+        match action {
+            Some(crate::action::Action::MoveDown) => {
                 let sel = (selected + 1).min(max);
                 self.set_menu(item_id, level, sel, parent_selected, batch);
             }
-            crossterm::event::KeyCode::Up | crossterm::event::KeyCode::Char('k') => {
+            Some(crate::action::Action::MoveUp) => {
                 let sel = selected.saturating_sub(1);
                 self.set_menu(item_id, level, sel, parent_selected, batch);
             }
-            crossterm::event::KeyCode::Enter
-            | crossterm::event::KeyCode::Char('l')
-            | crossterm::event::KeyCode::Right => {
+            Some(crate::action::Action::Right) => {
                 let entry = entries[selected.min(max)].0.clone();
                 self.run_menu_entry(&item_id, entry, selected.min(max), batch.clone());
             }
-            crossterm::event::KeyCode::Char('h')
-            | crossterm::event::KeyCode::Left
-            | crossterm::event::KeyCode::Esc => {
+            Some(crate::action::Action::Left) => {
                 if level != MenuLevel::Root {
                     self.set_menu(item_id, MenuLevel::Root, parent_selected, 0, batch.clone());
                 } else {
                     self.overlay = Overlay::None;
                 }
             }
-            _ => {}
+            _ => {
+                // Conventional accept/back — every menu level uses Enter to
+                // run and Esc to close.
+                match key.code {
+                    crossterm::event::KeyCode::Enter => {
+                        let entry = entries[selected.min(max)].0.clone();
+                        self.run_menu_entry(&item_id, entry, selected.min(max), batch.clone());
+                    }
+                    crossterm::event::KeyCode::Esc => {
+                        if level != MenuLevel::Root {
+                            self.set_menu(item_id, MenuLevel::Root, parent_selected, 0, batch.clone());
+                        } else {
+                            self.overlay = Overlay::None;
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
     }
 

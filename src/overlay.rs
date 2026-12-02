@@ -112,15 +112,50 @@ impl Overlay {
 }
 
 /// Mode-key groups shown in the help overlay after the action groups.
-const MODE_KEYS: &[(&str, &[(&str, &str)])] = &[
-    ("search box", &[("enter /", "keep the search"), ("esc", "clear the search"), ("backspace", "delete a character")]),
-    ("palette", &[("type", "filter actions"), ("theme <name>", "apply a theme"), ("up down", "select"), ("enter", "run"), ("esc", "close")]),
-    ("song menu", &[("shift+enter o", "open"), ("j k", "move"), ("enter l", "open / run"), ("h esc", "back / close")]),
-    ("track info", &[("j k", "scroll"), ("esc h", "close")]),
-    ("text prompt", &[("enter", "save"), ("esc", "cancel"), ("backspace", "delete a character")]),
-    ("quit dialog", &[("y enter", "quit"), ("other keys", "stay")]),
-    ("help", &[("j k up down", "scroll"), ("pageup pagedown", "scroll a page"), ("esc ?", "close")]),
-];
+/// Labels come from the effective keymap, so the help shows the same bindings
+/// that actually work.
+fn mode_keys(app: &App) -> Vec<(&'static str, Vec<(String, String)>)> {
+    let labels = |a: crate::action::Action| crate::action::key_labels(&app.keymap, a).join(" ");
+    let first = |a: crate::action::Action| crate::action::key_labels(&app.keymap, a).first().cloned().unwrap_or_default();
+    vec![
+        ("search box", vec![
+            ("enter /".to_string(), "keep the search".to_string()),
+            ("esc".to_string(), "clear the search".to_string()),
+            ("backspace".to_string(), "delete a character".to_string()),
+        ]),
+        ("palette", vec![
+            ("type".to_string(), "filter actions".to_string()),
+            ("theme <name>".to_string(), "apply a theme".to_string()),
+            (format!("{} {}", first(crate::action::Action::MoveUp), first(crate::action::Action::MoveDown)), "select".to_string()),
+            ("enter".to_string(), "run".to_string()),
+            ("esc".to_string(), "close".to_string()),
+        ]),
+        ("song menu", vec![
+            (format!("shift+enter {}", labels(crate::action::Action::ContextMenu)), "open".to_string()),
+            (format!("{} {}", first(crate::action::Action::MoveDown), first(crate::action::Action::MoveUp)), "move".to_string()),
+            (format!("enter {}", labels(crate::action::Action::Right)), "open / run".to_string()),
+            (format!("{} esc", labels(crate::action::Action::Left)), "back / close".to_string()),
+        ]),
+        ("track info", vec![
+            (format!("{} {}", first(crate::action::Action::MoveDown), first(crate::action::Action::MoveUp)), "scroll".to_string()),
+            (format!("{} esc", labels(crate::action::Action::Left)), "close".to_string()),
+        ]),
+        ("text prompt", vec![
+            ("enter".to_string(), "save".to_string()),
+            ("esc".to_string(), "cancel".to_string()),
+            ("backspace".to_string(), "delete a character".to_string()),
+        ]),
+        ("quit dialog", vec![
+            ("y enter".to_string(), "quit".to_string()),
+            ("other keys".to_string(), "stay".to_string()),
+        ]),
+        ("help", vec![
+            (format!("{} {} {}", first(crate::action::Action::MoveDown), first(crate::action::Action::MoveUp), first(crate::action::Action::PageUp)), "scroll".to_string()),
+            (format!("{} {}", first(crate::action::Action::PageUp), first(crate::action::Action::PageDown)), "scroll a page".to_string()),
+            (format!("esc {}", labels(crate::action::Action::Help)), "close".to_string()),
+        ]),
+    ]
+}
 
 /// The help layout: a group per action group + each mode group, with a
 /// fixed-width key column (widest key in the group, max 14) and a truncated
@@ -156,11 +191,8 @@ pub fn help_sections(app: &App) -> Vec<HelpSection> {
         actions.sort_by(|a, b| a.1.cmp(&b.1));
         out.push(HelpSection { name: g, rows: actions });
     }
-    for (name, mode_rows) in MODE_KEYS {
-        out.push(HelpSection {
-            name,
-            rows: mode_rows.iter().map(|(k, d)| (k.to_string(), d.to_string())).collect(),
-        });
+    for (name, mode_rows) in mode_keys(app) {
+        out.push(HelpSection { name, rows: mode_rows });
     }
     out
 }
@@ -258,16 +290,17 @@ pub fn draw_help(f: &mut Frame, area: Rect, app: &App) -> usize {
         f.render_widget(para, Rect::new(col_x, inner.y, col_width, body_h as u16));
     }
 
-    // Footer
+    // Footer — shows the effective bindings so the user sees what works.
     let more = scroll < total.saturating_sub(page);
     let footer_y = box_area.y + box_area.height.saturating_sub(1);
+    let first = |a: crate::action::Action| crate::action::key_labels(&app.keymap, a).first().cloned().unwrap_or_else(|| "?".to_string());
     let footer_text = if more {
-        "↓ more (j/k) · esc close"
+        format!("↓ more ({}/{}) · esc close", first(crate::action::Action::MoveDown), first(crate::action::Action::MoveUp))
     } else {
-        "esc close"
+        "esc close".to_string()
     };
     let footer = Line::from(Span::styled(
-        truncate_to_width(footer_text, box_area.width as usize),
+        truncate_to_width(&footer_text, box_area.width as usize),
         Style::default().fg(crate::theme::color(app.theme.overlay_outline)),
     ));
     f.render_widget(Paragraph::new(footer), Rect::new(box_area.x + 1, footer_y, box_area.width.saturating_sub(2), 1));
@@ -730,9 +763,14 @@ pub fn draw_track_info(f: &mut Frame, area: Rect, app: &App) -> usize {
 
     let more = scroll < total.saturating_sub(body_h);
     let footer_y = box_area.y + box_area.height.saturating_sub(1);
-    let footer_text = if more { "↓ more (j/k) · esc close" } else { "esc close" };
+    let first = |a: crate::action::Action| crate::action::key_labels(&app.keymap, a).first().cloned().unwrap_or_else(|| "?".to_string());
+    let footer_text = if more {
+        format!("↓ more ({}/{}) · esc close", first(crate::action::Action::MoveDown), first(crate::action::Action::MoveUp))
+    } else {
+        "esc close".to_string()
+    };
     let footer = Line::from(Span::styled(
-        truncate_to_width(footer_text, box_area.width as usize),
+        truncate_to_width(&footer_text, box_area.width as usize),
         Style::default().fg(crate::theme::color(app.theme.overlay_outline)),
     ));
     f.render_widget(Paragraph::new(footer), Rect::new(box_area.x + 1, footer_y, box_area.width.saturating_sub(2), 1));
