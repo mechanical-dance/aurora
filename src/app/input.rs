@@ -428,8 +428,16 @@ impl App {
             Action::ToggleSidebar | Action::ToggleLibrary | Action::ToggleNowPlaying => {
                 self.toggle_collapsed(a);
             }
-            Action::AddToQueue => { self.add_to_queue(); }
-            Action::PlayNext => { self.play_next(); }
+            Action::AddToQueue => {
+                let Some(row) = self.view.get(self.selected).cloned() else { return };
+                let Some(item) = self.row_item(&row) else { return };
+                self.add_to_queue_item(&item);
+            }
+            Action::PlayNext => {
+                let Some(row) = self.view.get(self.selected).cloned() else { return };
+                let Some(item) = self.row_item(&row) else { return };
+                self.play_next_item(&item);
+            }
             Action::QueueRemove => {
                 if self.nav.section == Section::Playlists { self.playlist_remove(); } else { self.queue_remove(); }
             }

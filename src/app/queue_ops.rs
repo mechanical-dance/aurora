@@ -103,32 +103,33 @@ impl App {
         self.queue_sync_window();
     }
 
-    pub(super) fn add_to_queue(&mut self) {
-        let Some(row) = self.view.get(self.selected).cloned() else { return };
-        let Some(item) = self.row_item(&row) else { return };
+    /// Insert `item` immediately after the current track (or play it when
+    /// the queue is empty). The menu passes its captured song; the `A` /
+    /// `enter` paths pass the current cursor song.
+    pub(super) fn play_next_item(&mut self, item: &MediaItem) {
         if self.queue.as_ref().map(|q| q.items.is_empty()).unwrap_or(true) {
-            self.play_item(&item);
-            return;
-        }
-        if let Some(q) = self.queue.as_mut() {
-            q.append(item.clone());
-        }
-        self.status = format!("added to queue: {}", item.title);
-        self.rebuild_view();
-        self.queue_sync_window_if_current_apple();
-    }
-
-    pub(super) fn play_next(&mut self) {
-        let Some(row) = self.view.get(self.selected).cloned() else { return };
-        let Some(item) = self.row_item(&row) else { return };
-        if self.queue.as_ref().map(|q| q.items.is_empty()).unwrap_or(true) {
-            self.play_item(&item);
+            self.play_item(item);
             return;
         }
         if let Some(q) = self.queue.as_mut() {
             q.insert_next(item.clone());
         }
         self.status = format!("playing next: {}", item.title);
+        self.rebuild_view();
+        self.queue_sync_window_if_current_apple();
+    }
+
+    /// Append `item` to the current queue (or play it when the queue is
+    /// empty). Shares the same insertion path contract as `play_next_item`.
+    pub(super) fn add_to_queue_item(&mut self, item: &MediaItem) {
+        if self.queue.as_ref().map(|q| q.items.is_empty()).unwrap_or(true) {
+            self.play_item(item);
+            return;
+        }
+        if let Some(q) = self.queue.as_mut() {
+            q.append(item.clone());
+        }
+        self.status = format!("added to queue: {}", item.title);
         self.rebuild_view();
         self.queue_sync_window_if_current_apple();
     }

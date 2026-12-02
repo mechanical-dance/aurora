@@ -2023,6 +2023,48 @@ fn context_menu_toggle_respects_remaps() {
 }
 
 #[test]
+fn menu_play_next_targets_menu_song_after_apple_sync_moves_cursor() {
+    let mut its = items();
+    for it in its.iter_mut() {
+        it.source_type = SourceType::AppleMusic;
+        it.music_id = Some(format!("MID-{}", it.title));
+    }
+    let (mut app, _evt_tx) = snap_app_live(its.clone());
+    app.queue = Some(crate::queue::Queue::new(vec![its[0].clone(), its[1].clone()], 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: false, resume_from: None });
+    app.selected = 0;
+    app.handle_key(shift_enter());
+    assert!(matches!(app.overlay, Overlay::Menu { level: crate::overlay::MenuLevel::Root, .. }));
+    // Apple queue sync: Music.app moved to Bravo — the follower advances
+    // the cursor to Bravo while the menu stays open.
+    app.handle_apple_state(12.0, 180.0, "playing".to_string(), false, format!("MID-{}", its[1].title));
+    assert!(matches!(app.overlay, Overlay::Menu { .. }), "menu stays open on sync");
+    assert_eq!(app.selected, 1, "cursor follows Apple sync to Bravo");
+    // The menu's Play Next must insert the menu's captured song (Alpha)
+    // immediately after the current track (Bravo), not the live cursor song.
+    app.handle_key(plain_key(crossterm::event::KeyCode::Down));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    let q = app.queue.as_ref().unwrap();
+    assert_eq!(q.items[1].id, its[1].id);
+    assert_eq!(q.pos, 1);
+    assert_eq!(q.items[2].id, its[0].id, "captured song inserted after the current track: {:?}", q.items.iter().map(|i| i.id.clone()).collect::<Vec<_>>());
+    assert!(app.status.contains("playing next: Alpha Song"), "status: {}", app.status);
+}
+
+#[test]
+fn play_next_action_targets_cursor_song_matching_menu() {
+    let mut app = snap_app(items());
+    let its = items();
+    app.queue = Some(crate::queue::Queue::new(vec![its[0].clone(), its[1].clone(), its[2].clone()], 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: false, resume_from: None });
+    app.selected = 1;
+    app.handle_key(shift_char('A'));
+    let q = app.queue.as_ref().unwrap();
+    assert_eq!(q.items.len(), 4, "queue unchanged except insertion: {:?}", q.items.iter().map(|i| i.title.clone()).collect::<Vec<_>>());
+    assert_eq!(q.items[1].id, its[1].id, "cursor song (Bravo) inserted after the current track");
+}
+
+#[test]
 fn marked_tracks_are_indicated_and_counted() {
     let mut app = snap_app(items());
     app.selected = 1;
