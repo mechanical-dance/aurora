@@ -347,6 +347,7 @@ impl App {
     /// Rung 3 — background restart via the MusicProcess seam.
     fn rung3_restart(&mut self, reason: &'static str) {
         if self.cursor_apple_item().is_none() {
+            if let Some(l) = self.loss.as_mut() { l.last_rung_at = Some(std::time::Instant::now()); }
             self.record("loss-rung", "rung 3: no Apple cursor — skipped");
             return;
         }

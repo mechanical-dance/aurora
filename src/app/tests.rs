@@ -2701,6 +2701,40 @@ fn seeded_paused_episode_never_fires_a_rung() {
 }
 
 #[test]
+fn rung3_skip_stamps_backoff_without_advancing_the_rung() {
+    let (mut app, _cmd_rx) = apple_queue_app();
+    app.queue.as_mut().unwrap().items[0].source_type = SourceType::Local;
+    app.playlist_probe = std::sync::Arc::new(|| Some("aurora queue".to_string()));
+    app.mirror_failure = None;
+    app.mirror_sync_key = Some(vec!["PID_A".to_string(), "PID_B".to_string()]);
+    app.music_process = FakeProcess::always_responsive().as_trait();
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let telemetry = std::env::temp_dir().join(format!("aurora-rung3-skip-{}-{}.log", std::process::id(), seq));
+    app.telemetry_path = telemetry.clone();
+    app.loss = Some(crate::app::recovery::LossState {
+        since: std::time::Instant::now() - std::time::Duration::from_secs(10),
+        primary_reason: None,
+        playlist_mismatch: false,
+        last_rung: 2,
+        last_rung_at: Some(std::time::Instant::now() - std::time::Duration::from_secs(21)),
+    });
+    let count_rung3 = || {
+        std::fs::read_to_string(&telemetry).map(|c| c.matches("rung 3: no Apple cursor").count()).unwrap_or(0)
+    };
+    app.maybe_check_loss();
+    let last_rung_at = app.loss.as_ref().unwrap().last_rung_at.unwrap();
+    assert!(last_rung_at.elapsed() < std::time::Duration::from_secs(1), "skip branch must stamp the backoff");
+    assert_eq!(app.loss.as_ref().unwrap().last_rung, 2, "last_rung must stay 2");
+    assert!(!app.restart_in_flight, "skip branch must not start a restart");
+    let entries = count_rung3();
+    assert_eq!(entries, 1, "exactly one skip telemetry entry, got {entries}");
+    app.maybe_check_loss();
+    assert_eq!(app.loss.as_ref().unwrap().last_rung_at, Some(last_rung_at), "backoff must suppress a second entry");
+    assert_eq!(count_rung3(), entries, "no new skip telemetry entry on the second tick");
+    let _ = std::fs::remove_file(&telemetry);
+}
+
+#[test]
 fn verified_mirror_and_playlist_clear_the_episode() {
     let (mut app, _cmd_rx) = apple_queue_app();
     app.playlist_probe = std::sync::Arc::new(|| Some("aurora queue".to_string()));
