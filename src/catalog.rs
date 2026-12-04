@@ -61,9 +61,9 @@ fn norm(s: &str) -> String {
 
 /// URL of Apple's documented song-artwork endpoint.
 /// https://developer.apple.com/documentation/applemusicapi/songs/attributes-data.dictionary
-pub fn song_artwork_url(catalog_id: &str, locale: &str, width: u32, height: u32) -> String {
+pub fn song_artwork_url(catalog_id: &str, locale: &str) -> String {
     format!(
-        "https://amp-api.music.apple.com/v1/catalog/us/songs/{catalog_id}/artwork?l={locale}&width={width}&height={height}"
+        "https://amp-api.music.apple.com/v1/catalog/us/songs/{catalog_id}?l={locale}"
     )
 }
 
@@ -75,6 +75,7 @@ pub fn parse_song_artwork_url(body: &str) -> Option<String> {
     let entry = if let Some(arr) = data.as_array() { arr.first()? } else { data };
     entry
         .get("attributes")
+        .and_then(|a| a.get("artwork"))
         .and_then(|a| a.get("url"))
         .and_then(|u| u.as_str())
         .map(String::from)
