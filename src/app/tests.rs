@@ -2647,6 +2647,50 @@ fn playlist_mismatch_starts_a_loss_episode() {
 }
 
 #[test]
+fn paused_start_never_starts_a_loss_episode() {
+    let (mut app, _cmd_rx) = apple_queue_app();
+    app.playlist_probe = std::sync::Arc::new(|| Some("Something Else".to_string()));
+    app.mirror_failure = None;
+    app.mirror_sync_key = Some(vec!["PID_A".to_string(), "PID_B".to_string()]);
+    if let Some(c) = app.current.as_mut() { c.paused = true; }
+    app.loss = None;
+    app.maybe_check_loss();
+    assert!(app.loss.is_none(), "paused intent must not start a playlist-mismatch episode");
+}
+
+#[test]
+fn local_current_never_starts_a_loss_episode() {
+    let (mut app, _cmd_rx) = apple_queue_app();
+    app.playlist_probe = std::sync::Arc::new(|| Some("Library".to_string()));
+    app.mirror_failure = None;
+    app.mirror_sync_key = Some(vec!["PID_A".to_string(), "PID_B".to_string()]);
+    if let Some(c) = app.current.as_mut() { c.item.source_type = SourceType::Local; }
+    app.loss = None;
+    app.maybe_check_loss();
+    assert!(app.loss.is_none(), "local current must not start a playlist-mismatch episode");
+}
+
+#[test]
+fn seeded_paused_episode_never_fires_a_rung() {
+    let (mut app, _cmd_rx) = apple_queue_app();
+    app.playlist_probe = std::sync::Arc::new(|| Some("Something Else".to_string()));
+    app.mirror_failure = None;
+    app.mirror_sync_key = Some(vec!["PID_A".to_string(), "PID_B".to_string()]);
+    if let Some(c) = app.current.as_mut() { c.paused = true; }
+    app.loss = Some(crate::app::recovery::LossState {
+        since: std::time::Instant::now() - std::time::Duration::from_secs(10),
+        primary_reason: None,
+        playlist_mismatch: false,
+        last_rung: 0,
+        last_rung_at: None,
+    });
+    app.music_process = FakeProcess::always_responsive().as_trait();
+    app.maybe_check_loss();
+    assert!(app.loss.is_none(), "a paused episode must be closed, not carried");
+    assert!(!app.restart_in_flight, "no rung may fire while paused");
+}
+
+#[test]
 fn verified_mirror_and_playlist_clear_the_episode() {
     let (mut app, _cmd_rx) = apple_queue_app();
     app.playlist_probe = std::sync::Arc::new(|| Some("aurora queue".to_string()));

@@ -174,7 +174,7 @@ impl App {
     /// call, never per tick). True only when Music.app is not on the `aurora
     /// queue` playlist.
     fn playlist_mismatch(&self) -> bool {
-        if !self.has_queue() { return false; }
+        if !self.has_queue() || !self.apple_intent_playing() { return false; }
         (self.playlist_probe)()
             .map(|name| name != "aurora queue")
             .unwrap_or(false)
@@ -185,6 +185,7 @@ impl App {
     pub(super) fn maybe_check_loss(&mut self) {
         if self.quit || self.locked || self.restart_in_flight { return; }
         if self.pending_load.is_some() { return; } // never mid-load
+        if self.loss.is_some() && !self.apple_intent_playing() { self.end_loss_episode(); return; }
         let primary_reason = self.loss_reason();
         let episode_same = self.loss.as_ref()
             .map(|l| l.primary_reason == primary_reason)
@@ -316,6 +317,10 @@ impl App {
 
     /// Rung 3 — background restart via the MusicProcess seam.
     fn rung3_restart(&mut self, reason: &'static str) {
+        if self.cursor_apple_item().is_none() {
+            self.record("loss-rung", "rung 3: no Apple cursor — skipped");
+            return;
+        }
         self.note_rung(3);
         self.record("loss-rung", &format!("rung 3 ({}): restart Music.app", reason));
         self.run_restart(reason, false);
