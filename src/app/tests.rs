@@ -2885,3 +2885,105 @@ fn palette_restart_runs_in_manual_mode_without_rate_limit() {
         assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::Respawn)),
             "rung 1 for a mirror failure must respawn the JXA helper: {:?}", cmds);
     }
+
+#[cfg(test)]
+mod song_art_fallback_tests {
+    use super::*;
+
+    fn song_test_app(catalog_id: Option<&str>) -> (App, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "aurora-songart-app-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::SeqCst)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut app, _cmd_rx) = apple_queue_app();
+        let mut item = app.items[0].clone();
+        item.catalog_id = catalog_id.map(String::from);
+        app.current = Some(CurrentPlay { item: item.clone(), paused: false, resume_from: None });
+        app.items[0] = item.clone();
+        app.art_cache_dir = dir.clone();
+        (app, dir)
+    }
+
+    #[test]
+    fn uses_cached_song_art_on_apple_miss() {
+        let (mut app, dir) = song_test_app(Some("song-1"));
+        // The album fetch already failed — the song cache file is the
+        // fallback and must be picked up without any request.
+        let album_key = crate::art::album_art_key(&app.items[0].artist, &app.items[0].album);
+        app.art_key = Some(format!("apple-album-none:{album_key}"));
+        std::fs::write(dir.join("apple-song-song-1.img"), b"x").unwrap();
+        // Retry until the draw path is not blocked by another test's JXA_LOCK.
+        for _ in 0..120 {
+            app.ensure_art();
+            if app.art_key.as_deref().unwrap_or("").contains("apple-song-song-1.img") { break; }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(
+            app.art_key.as_deref().unwrap_or("").contains("apple-song-song-1.img"),
+            "song cache file must be reused on the Apple miss: {:?}",
+            app.art_key
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn no_catalog_id_leaves_visualizer_fallback() {
+        let (mut app, dir) = song_test_app(None);
+        let album_key = crate::art::album_art_key(&app.items[0].artist, &app.items[0].album);
+        app.art_key = Some(format!("apple-album-none:{album_key}"));
+        for _ in 0..120 {
+            app.ensure_art();
+            if app.art_key.as_deref() == Some("_none_") { break; }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_eq!(
+            app.art_key.as_deref(),
+            Some("_none_"),
+            "no catalog id must fall back to the visualizer: {:?}",
+            app.art_key
+        );
+        assert!(app.art_rx.is_none(), "no request may start for a track with no catalog id");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn failed_song_fetch_marks_visualizer_fallback() {
+        let (mut app, _dir) = song_test_app(Some("song-1"));
+        // Keep a fake player's event sender alive: dropping it would make
+        // poll_messages report a disconnect and clear current belief.
+        let (evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players.rx = evt_rx;
+        // Healthy mirror so the loss ladder stays out of the way.
+        app.mirror_sync_key = Some(vec!["PID_A".to_string(), "PID_B".to_string(), "PID_C".to_string()]);
+        let cid = "song-1";
+        let pending = format!("apple-song-pending:{cid}");
+        app.art_key = Some(pending.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send((pending, Err(anyhow::anyhow!("fetch failed")))).ok());
+        app.art_rx = Some(rx);
+        let mut seen_none = false;
+        for _ in 0..100 {
+            app.poll_messages();
+            if app.art_key.as_deref() == Some(format!("apple-song-none:{cid}").as_str()) { seen_none = true; break; }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(seen_none, "failed song fetch must mark the song art-less so ensure_art doesn't respawn; got key {:?}", app.art_key);
+        assert!(app.current.is_some(), "a failed art fetch must not clear the current track");
+        // evt_tx must live until the end of the test so poll_messages never
+        // reports a disconnect.
+        let _evt = evt_tx;
+    }
+
+    #[test]
+    fn pending_song_fetch_is_not_re_requested() {
+        let (mut app, dir) = song_test_app(Some("song-1"));
+        let song_pending = "apple-song-pending:song-1";
+        app.art_key = Some(song_pending.to_string());
+        app.ensure_art();
+        assert!(app.art_rx.is_none(), "an in-flight song fetch must not be re-spawned");
+        assert_eq!(app.art_key.as_deref(), Some(song_pending), "art_key must stay on the pending fetch");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

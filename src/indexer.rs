@@ -110,12 +110,19 @@ fn probe_file(path: &Path) -> Result<LocalMeta> {
     ))
 }
 
-/// Extract embedded artwork to the cache dir. Returns art path or None.
-///
-/// The cache key is derived from (path, mtime, size) so two files that happen
-/// to share a filename (e.g. every "01 Intro.mp3" in a collection) never
-/// collide, and a changed file gets a fresh cache entry.
+/// Extract artwork for `path`: the embedded picture first (copied into the
+/// cache dir), then a sidecar — `cover.jpg`, then `folder.jpg` beside the
+/// audio file. The sidecar path is returned as-is (the file is read-only,
+/// never copied or modified). Unreadable or unusable sidecars are skipped;
+/// if neither works the file is simply art-less (None).
 fn extract_art(path: &Path, cache_dir: &Path) -> Option<PathBuf> {
+    embedded_art(path, cache_dir).or_else(|| sidecar_image(path))
+}
+
+/// The cache key is derived from (path, mtime, size) so two files that
+/// happen to share a filename (e.g. every "01 Intro.mp3" in a collection)
+/// never collide, and a changed file gets a fresh cache entry.
+fn embedded_art(path: &Path, cache_dir: &Path) -> Option<PathBuf> {
     let meta = std::fs::metadata(path).ok()?;
     let key = art_cache_key(path, &meta);
     let out_dir = cache_dir.to_path_buf();
@@ -129,6 +136,26 @@ fn extract_art(path: &Path, cache_dir: &Path) -> Option<PathBuf> {
     } else {
         None
     }
+}
+
+/// First usable image sidecar beside the audio file: `cover.jpg`, then
+/// `folder.jpg`. Returns the sidecar's path or None.
+fn sidecar_image(path: &Path) -> Option<PathBuf> {
+    let dir = path.parent()?;
+    for name in ["cover.jpg", "folder.jpg"] {
+        let sidecar = dir.join(name);
+        let Ok(meta) = std::fs::metadata(&sidecar) else { continue };
+        if !meta.is_file() { continue; }
+        let usable = image::ImageReader::open(&sidecar)
+            .and_then(|r| r.with_guessed_format())
+            .map(|r| r.decode())
+            .map(|res| res.is_ok())
+            .unwrap_or(false);
+        if usable {
+            return Some(sidecar);
+        }
+    }
+    None
 }
 
 /// FNV-1a over (path, modified-time nanos, size) — deterministic, no deps.
@@ -588,5 +615,135 @@ mod apple_bulk_tests {
         let items = apple_bulk().expect("bulk failed");
         assert!(!items.is_empty(), "expected at least one track");
         assert!(items.iter().all(|i| !i.title.is_empty()));
+    }
+}
+
+#[cfg(test)]
+mod sidecar_tests {
+    use super::*;
+
+    /// Tiny valid PNG generated in-memory.
+    fn png_bytes() -> Vec<u8> {
+        let mut img = image::RgbaImage::from_pixel(2, 2, image::Rgba([10, 20, 30, 255]));
+        img.put_pixel(1, 1, image::Rgba([200, 200, 200, 255]));
+        let mut cur = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut cur, image::ImageFormat::Png).unwrap();
+        cur.into_inner()
+    }
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "aurora-sidecar-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A "tagless audio file": a fake path that cannot be read by lofty.
+    fn fake_audio(dir: &Path) -> std::path::PathBuf {
+        let audio = dir.join("track.mp3");
+        std::fs::write(&audio, b"not a real audio file").unwrap();
+        audio
+    }
+
+    #[test]
+    fn sidecar_falls_back_to_cover_then_folder() {
+        let dir = temp_dir("order");
+        let audio = fake_audio(&dir);
+        let _cache = dir.join("cache");
+        std::fs::write(dir.join("folder.jpg"), png_bytes()).unwrap();
+        assert_eq!(sidecar_image(&audio).as_deref(), Some(dir.join("folder.jpg").as_path()),
+            "folder.jpg must be used when cover.jpg is missing");
+        std::fs::write(dir.join("cover.jpg"), png_bytes()).unwrap();
+        assert_eq!(sidecar_image(&audio).as_deref(), Some(dir.join("cover.jpg").as_path()),
+            "cover.jpg must win over folder.jpg");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn sidecar_skips_unreadable_images() {
+        let dir = temp_dir("unreadable");
+        let audio = fake_audio(&dir);
+        let _cache = dir.join("cache");
+        std::fs::write(dir.join("cover.jpg"), b"not an image").unwrap();
+        std::fs::write(dir.join("folder.jpg"), png_bytes()).unwrap();
+        assert_eq!(sidecar_image(&audio).as_deref(), Some(dir.join("folder.jpg").as_path()),
+            "unreadable cover.jpg must be skipped for folder.jpg");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn sidecar_image_distinct_from_embedded() {
+        // The sidecar path is returned as-is, never copied to the cache.
+        let dir = temp_dir("copy");
+        let audio = fake_audio(&dir);
+        std::fs::write(dir.join("cover.jpg"), png_bytes()).unwrap();
+        let cache = dir.join("cache");
+        let got = extract_art(&audio, &cache).unwrap();
+        assert_eq!(got, dir.join("cover.jpg"));
+        assert!(!cache.join("cover.jpg").exists(), "sidecar must not be copied");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn no_sidecar_leaves_art_absent() {
+        let dir = temp_dir("none");
+        let audio = fake_audio(&dir);
+        let cache = dir.join("cache");
+        assert!(extract_art(&audio, &cache).is_none(), "no sidecar must leave the file art-less");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+#[cfg(test)]
+mod embedded_tests {
+    use super::*;
+
+    fn png_bytes() -> Vec<u8> {
+        let mut img = image::RgbaImage::from_pixel(3, 3, image::Rgba([0, 0, 0, 255]));
+        img.put_pixel(1, 1, image::Rgba([80, 80, 80, 255]));
+        let mut cur = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut cur, image::ImageFormat::Png).unwrap();
+        cur.into_inner()
+    }
+
+    #[test]
+    fn embedded_art_wins_over_sidecars() {
+        let dir = std::env::temp_dir().join(format!(
+            "aurora-embed-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cover_png = dir.join("cover.png");
+        std::fs::write(&cover_png, png_bytes()).unwrap();
+        let audio = dir.join("embedded.mp3");
+        let status = std::process::Command::new("ffmpeg")
+            .args([
+                "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=0.1",
+                "-i", cover_png.to_str().unwrap(),
+                "-c:a", "libmp3lame", "-c:v", "mjpeg", "-disposition:v", "attached_pic",
+                "-map", "0:a", "-map", "1:v",
+                audio.to_str().unwrap(),
+            ])
+            .status();
+        let ffmpeg_ok = matches!(status, Ok(s) if s.success());
+        if !ffmpeg_ok {
+            eprintln!("ffmpeg unavailable or failed; skipping embedded-art test");
+            std::fs::remove_dir_all(&dir).ok();
+            return;
+        }
+        let cache = dir.join("cache");
+        std::fs::write(dir.join("cover.jpg"), png_bytes()).unwrap();
+        std::fs::write(dir.join("folder.jpg"), png_bytes()).unwrap();
+        let got = extract_art(&audio, &cache);
+        assert!(got.is_some(), "audio carrying embedded art must produce art");
+        let got = got.unwrap();
+        assert!(
+            got.starts_with(&cache),
+            "embedded art must be copied to the cache dir: {got:?}"
+        );
+        assert!(got.exists(), "cache file must exist: {got:?}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -37,16 +37,33 @@ impl App {
             } else {
                 let pending = format!("apple-album-pending:{album_key}");
                 let none = format!("apple-album-none:{album_key}");
-                if matches!(self.art_key.as_deref(), Some(k) if k == pending || k == none) {
+                let catalog_id = item
+                    .catalog_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from);
+                let song_file = catalog_id.as_ref().map(|cid| self.art_cache_dir.join(format!("apple-song-{cid}.img")));
+                let song_pending = catalog_id.as_ref().map(|cid| format!("apple-song-pending:{cid}"));
+                let song_none = catalog_id.as_ref().map(|cid| format!("apple-song-none:{cid}"));
+                // No second request while any fetch is in flight (album or
+                // song) or already recorded as failed: return with art untouched.
+                if matches!(self.art_key.as_deref(), Some(k) if k == pending
+                    || song_pending.as_deref() == Some(k)
+                    || song_none.as_deref() == Some(k))
+                {
                     return;
-                } else {
-                    match crate::art::try_music_is_running() {
-                        None => {
-                            // Draw path must not block on the mirror edit's JXA_LOCK.
-                            // Leave art_key untouched so the next draw retries.
-                            return;
-                        }
-                        Some(true) => {
+                }
+                match crate::art::try_music_is_running() {
+                    None => {
+                        // Draw path must not block on the mirror edit's JXA_LOCK.
+                        // Leave art_key untouched so the next draw retries.
+                        return;
+                    }
+                    Some(true) => {
+                        // Album fetch already failed for this album? Fall
+                        // through to the song fallback instead of respawning.
+                        if !matches!(self.art_key.as_deref(), Some(k) if k == none) {
                             let pid2 = pid.clone();
                             let album_file2 = album_file.clone();
                             let pending2 = pending.clone();
@@ -56,7 +73,24 @@ impl App {
                             self.art_key = Some(pending);
                             return;
                         }
-                        Some(false) => {}
+                        // fall through to the song fallback below
+                    }
+                    Some(false) => {}
+                }
+                // Music.app is absent, or the album fetch had already failed:
+                // try the song artwork fallback. No catalog id (or no usable
+                // result) leaves the existing visualizer fallback.
+                if let (Some(cid), Some(song_file), Some(song_pending)) =
+                    (catalog_id, song_file, song_pending)
+                {
+                    if song_file.exists() {
+                        art_path = Some(song_file);
+                    } else {
+                        let token = self.db.get_meta("amp_token");
+                        self.clear_art_pipeline();
+                        self.art_rx = Some(spawn_song_art(song_file.clone(), cid, token, song_pending.clone()));
+                        self.art_key = Some(song_pending);
+                        return;
                     }
                 }
             }

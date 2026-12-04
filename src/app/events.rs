@@ -371,6 +371,9 @@ impl App {
                             } else if let Some(pid) = key.strip_prefix("apple-pending:") {
                                 let cache_file = self.art_cache_dir.join(format!("apple-{pid}.img"));
                                 self.art_key = Some(cache_file.to_string_lossy().into_owned());
+                            } else if let Some(cid) = key.strip_prefix("apple-song-pending:") {
+                                let cache_file = self.art_cache_dir.join(format!("apple-song-{cid}.img"));
+                                self.art_key = Some(cache_file.to_string_lossy().into_owned());
                             }
                         }
                         self.needs_draw = true;
@@ -384,6 +387,8 @@ impl App {
                                 self.art_key = Some(format!("apple-album-none:{album_key}"));
                             } else if let Some(pid) = key.strip_prefix("apple-pending:") {
                                 self.art_key = Some(format!("apple-none:{pid}"));
+                            } else if let Some(cid) = key.strip_prefix("apple-song-pending:") {
+                                self.art_key = Some(format!("apple-song-none:{cid}"));
                             }
                         }
                         /* keep previous art */

@@ -59,6 +59,27 @@ fn norm(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase()
 }
 
+/// URL of Apple's documented song-artwork endpoint.
+/// https://developer.apple.com/documentation/applemusicapi/songs/attributes-data.dictionary
+pub fn song_artwork_url(catalog_id: &str, locale: &str, width: u32, height: u32) -> String {
+    format!(
+        "https://amp-api.music.apple.com/v1/catalog/us/songs/{catalog_id}/artwork?l={locale}&width={width}&height={height}"
+    )
+}
+
+/// Parses a song-artwork response and returns the image URL (first data hit).
+/// Tolerates both the array-of-hits and the single-object `data` shape.
+pub fn parse_song_artwork_url(body: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    let data = v.get("data")?;
+    let entry = if let Some(arr) = data.as_array() { arr.first()? } else { data };
+    entry
+        .get("attributes")
+        .and_then(|a| a.get("url"))
+        .and_then(|u| u.as_str())
+        .map(String::from)
+}
+
 /// Fetch a web-player bearer token from music.apple.com (docs/PHASE6.md M3).
 pub fn fetch_amp_token() -> Result<String> {
     let page = curl_get_full(

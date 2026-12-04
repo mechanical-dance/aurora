@@ -175,3 +175,207 @@ pub fn fetch_apple_art(cache_file: &std::path::Path, pid: &str) -> Result<Dynami
         .with_context(|| format!("decoding {}", cache_file.display()))?;
     Ok(img)
 }
+
+/// Plain curl download of one image URL (no auth headers).
+fn download_image_bytes(url: &str) -> Result<Vec<u8>> {
+    let out = std::process::Command::new("curl")
+        .args(["-sS", "-L", url])
+        .output()
+        .context("running curl for artwork")?;
+    if !out.status.success() {
+        anyhow::bail!(
+            "curl failed (exit {:?}): {}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    Ok(out.stdout)
+}
+
+/// The JSON transport passed to `fetch_song_artwork`: `get` receives the
+/// url and (constant, empty) headers and returns the response, or `None`
+/// when the request could not complete.
+type SongArtGet<'a> = &'a dyn Fn(&str, &[(&str, &str)]) -> Result<Option<crate::catalog::HttpResult>>;
+/// Image byte transport: downloads one image url, returns raw bytes.
+type ImageDownload<'a> = &'a dyn Fn(&str) -> Result<Vec<u8>>;
+
+/// Fetch the Apple Music song artwork for `catalog_id` and write it to
+/// `cache_file`. `get` performs the JSON request (headers supplied by the
+/// caller); `download` fetches the raw image bytes. The caller passes the
+/// real transports in production and fakes in tests.
+pub fn fetch_song_artwork(
+    cache_file: &std::path::Path,
+    catalog_id: &str,
+    locale: &str,
+    width: u32,
+    height: u32,
+    get: SongArtGet,
+    download: ImageDownload,
+) -> Result<DynamicImage> {
+    let catalog_id = catalog_id.trim();
+    if catalog_id.is_empty() {
+        anyhow::bail!("song artwork: no catalog id");
+    }
+    let url = crate::catalog::song_artwork_url(catalog_id, locale, width, height);
+    let result = get(&url, &[])?
+        .ok_or_else(|| anyhow::anyhow!("song artwork: request failed"))?;
+    if result.status != 200 {
+        anyhow::bail!("song artwork: status {}", result.status);
+    }
+    let Some(img_url) = crate::catalog::parse_song_artwork_url(&result.body) else {
+        anyhow::bail!("song artwork: no image url in response");
+    };
+    let bytes = download(&img_url)?;
+    if bytes.is_empty() {
+        anyhow::bail!("song artwork: empty image bytes");
+    }
+    if let Some(parent) = cache_file.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("creating {}", parent.display()))?;
+    }
+    std::fs::write(cache_file, &bytes)?;
+    let img = image::ImageReader::open(cache_file)
+        .with_context(|| format!("opening {}", cache_file.display()))?
+        .with_guessed_format()
+        .with_context(|| format!("guessing format of {}", cache_file.display()))?
+        .decode()
+        .with_context(|| format!("decoding {}", cache_file.display()))?;
+    Ok(img)
+}
+
+/// Spawn a background fetch of Apple Music artwork for the song with
+/// `catalog_id`, writing to `cache_file` then decoding the image.
+///
+/// `token` is the Apple web-player JWT used for the JSON request; a missing
+/// or empty token means no `Authorization` header is sent.
+pub fn spawn_song_art(
+    cache_file: std::path::PathBuf,
+    catalog_id: String,
+    token: Option<String>,
+    key: String,
+) -> std::sync::mpsc::Receiver<(String, Result<DynamicImage>)> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let token = token.filter(|t| !t.trim().is_empty());
+        let auth = token.as_ref().map(|t| format!("Bearer {t}"));
+        let get = |url: &str, _headers: &[(&str, &str)]| -> Result<Option<crate::catalog::HttpResult>> {
+            let mut headers: Vec<(&str, &str)> = vec![
+                ("Origin", "https://music.apple.com"),
+                ("User-Agent", "Apple Music/19.0 (iPhone11,2; U; CPU iPhone OS 17_0 like Mac OS X)"),
+            ];
+            if let Some(a) = auth.as_deref() {
+                headers.push(("Authorization", a));
+            }
+            Ok(Some(crate::catalog::curl_get_full(url, &headers)?))
+        };
+        let download = |url: &str| download_image_bytes(url);
+        let result = fetch_song_artwork(
+            &cache_file, &catalog_id, "en-US", 600, 600, &get, &download,
+        );
+        let _ = tx.send((key, result));
+    });
+    rx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::GenericImageView;
+
+    /// A tiny 3x2 PNG generated in-memory (no binary fixtures).
+    fn png_bytes() -> Vec<u8> {
+        let mut img = image::RgbaImage::from_pixel(3, 2, image::Rgba([200, 40, 40, 255]));
+        img.put_pixel(1, 0, image::Rgba([40, 40, 200, 255]));
+        let mut cur = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut cur, image::ImageFormat::Png).unwrap();
+        cur.into_inner()
+    }
+
+    /// Sidecar-unique unique temp dir.
+    fn temp_dir() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("aurora-songart-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()))
+    }
+
+    const RECORDED: &str = r#"{"data":[{"type":"artwork","id":"400x400","attributes":{"url":"https://img.example/art.png","width":400,"height":400}}]}"#;
+
+    #[test]
+    fn song_artwork_url_builds_documented_url() {
+        assert_eq!(
+            crate::catalog::song_artwork_url("12345", "en-US", 600, 600),
+            "https://amp-api.music.apple.com/v1/catalog/us/songs/12345/artwork?l=en-US&width=600&height=600"
+        );
+    }
+
+    #[test]
+    fn parse_song_artwork_url_reads_recorded_response() {
+        assert_eq!(
+            crate::catalog::parse_song_artwork_url(RECORDED),
+            Some("https://img.example/art.png".to_string())
+        );
+    }
+
+    #[test]
+    fn parse_song_artwork_url_reads_object_shape() {
+        let body = r#"{"data":{"type":"artwork","id":"400x400","attributes":{"url":"https://img.example/obj.png"}}}"#;
+        assert_eq!(
+            crate::catalog::parse_song_artwork_url(body),
+            Some("https://img.example/obj.png".to_string())
+        );
+    }
+
+    #[test]
+    fn parse_song_artwork_url_none_on_garbage() {
+        assert_eq!(crate::catalog::parse_song_artwork_url("not json"), None);
+        assert_eq!(crate::catalog::parse_song_artwork_url("{}"), None);
+    }
+
+    #[test]
+    fn fetch_song_artwork_writes_cache_and_decodes() {
+        let dir = temp_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = dir.join("song-12345.img");
+        let seen = std::cell::RefCell::new(Vec::new());
+        let get = |url: &str, _headers: &[(&str, &str)]| -> anyhow::Result<Option<crate::catalog::HttpResult>> {
+            seen.borrow_mut().push(url.to_string());
+            Ok(Some(crate::catalog::HttpResult { status: 200, body: RECORDED.to_string() }))
+        };
+        let dl_bytes = png_bytes();
+        let download = move |_url: &str| -> anyhow::Result<Vec<u8>> { Ok(dl_bytes.clone()) };
+        let img = fetch_song_artwork(
+            &cache, "12345", "en-US", 600, 600, &get, &download,
+        ).unwrap();
+        assert_eq!(seen.borrow()[0], crate::catalog::song_artwork_url("12345", "en-US", 600, 600));
+        assert!(cache.exists(), "cache file must be written");
+        assert_eq!(img.dimensions(), (3, 2));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn fetch_song_artwork_empty_id_errors() {
+        let dir = temp_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = dir.join("song-.img");
+        let get = |_url: &str, _headers: &[(&str, &str)]| -> anyhow::Result<Option<crate::catalog::HttpResult>> {
+            Ok(Some(crate::catalog::HttpResult { status: 200, body: RECORDED.to_string() }))
+        };
+        let download = |_url: &str| -> anyhow::Result<Vec<u8>> { Ok(png_bytes()) };
+        let r = fetch_song_artwork(&cache, "", "en-US", 600, 600, &get, &download);
+        assert!(r.is_err(), "empty catalog id must fail");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn fetch_song_artwork_errors_on_unusable_result() {
+        let dir = temp_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = dir.join("song-no-url.img");
+        let get = |_url: &str, _headers: &[(&str, &str)]| -> anyhow::Result<Option<crate::catalog::HttpResult>> {
+            Ok(Some(crate::catalog::HttpResult { status: 200, body: r#"{"data":[]}"#.to_string() }))
+        };
+        let download = |_url: &str| -> anyhow::Result<Vec<u8>> { Ok(png_bytes()) };
+        let r = fetch_song_artwork(&cache, "12345", "en-US", 600, 600, &get, &download);
+        assert!(r.is_err(), "no artwork url must fail");
+        assert!(!cache.exists(), "cache must not be written on a miss");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

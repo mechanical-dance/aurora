@@ -28,7 +28,7 @@ use ratatui::{
     Frame,
 };
 
-use crate::art::{spawn_load, spawn_apple_art, music_is_running, album_art_key, fetch_apple_art};
+use crate::art::{spawn_load, spawn_apple_art, spawn_song_art, music_is_running, album_art_key, fetch_apple_art};
 use crate::catalog::{self, CatalogMsg};
 use crate::lyrics::{self, Lyrics, LyricsMsg};
 use ratatui_image::protocol::StatefulProtocol;
