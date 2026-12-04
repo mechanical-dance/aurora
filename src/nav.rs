@@ -128,6 +128,47 @@ impl Default for Nav {
 
 struct Grouped { label: String, count: usize, canonical: String }
 
+/// Normalize a display name for comparison: trim, lowercase, strip a
+/// trailing parenthesized suffix (e.g. "(2018 Remaster)"), strip a trailing
+/// " - suffix", and strip a leading article ("the/a/an").
+fn normalize_name(name: &str) -> String {
+    let mut s = name.trim().to_lowercase();
+    loop {
+        if !s.is_empty() && s.ends_with(')') {
+            if let Some(close) = s.rfind(')') {
+                if let Some(open) = s.rfind('(') {
+                    if open < close {
+                        s = s[..open].trim_end().to_string();
+                        continue;
+                    }
+                }
+            }
+        }
+        break;
+    }
+    if let Some(idx) = s.rfind(" - ") {
+        s = s[..idx].trim_end().to_string();
+    }
+    for a in ["the ", "a ", "an "] {
+        if let Some(rest) = s.strip_prefix(a) {
+            s = rest.trim_start().to_string();
+            break;
+        }
+    }
+    s
+}
+
+/// Strength of a name's match against the normalized needle:
+/// 2 = equal, 1 = starts with (query of 2+ characters), None = no match.
+fn name_match_strength(name: &str, needle: &str) -> Option<u8> {
+    if needle.is_empty() { return None; }
+    let n = normalize_name(name);
+    if n.is_empty() { return None; }
+    if n == needle { return Some(2); }
+    if needle.chars().count() >= 2 && n.starts_with(needle) { return Some(1); }
+    None
+}
+
 
 /// Score a display-name (artist/album) group name against the needle.
 /// Match songs against the needle: returns (index, score), best first.
@@ -293,7 +334,7 @@ pub fn view(
         }
     }
     if !needle.is_empty() {
-        return search_view(items, &needle);
+        return search_view(items, &needle, playlists);
     }
     if matches!(nav.drill, Some(Drill::Artist(_)) | Some(Drill::Album(_))) {
         return song_view(items, nav);
@@ -335,53 +376,159 @@ pub fn view(
     }
 }
 
-fn search_view(items: &[MediaItem], needle: &str) -> Vec<ViewRow> {
-    let mut rows = Vec::new();
+fn search_view(items: &[MediaItem], needle_raw: &str, playlists: &[crate::db::PlaylistSummary]) -> Vec<ViewRow> {
+    let needle = normalize_name(needle_raw);
+    let mut rows: Vec<ViewRow> = Vec::new();
 
-    let mut scored: Vec<(usize, u32)> = fuzzy_song_matches(items, needle);
+    // Top matches: rows whose own name equals the query (ignoring case,
+    // a trailing "(...)" / " - suffix" and a leading article) or starts
+    // with it (queries of 2+ characters). Capped at 8 and ordered by
+    // match strength, then artist, album, playlist, song on ties.
+    let mut tops: Vec<(u8, u8, String, ViewRow)> = Vec::new(); // (strength, kind_order, tie_label, row)
+    {
+        // Artists
+        for g in group_by_artist(items, "") {
+            if let Some(s) = name_match_strength(&g.label, &needle) {
+                tops.push((s, 0, g.label.to_lowercase(), ViewRow {
+                    kind: RowKind::Artist,
+                    label: g.label.clone(),
+                    detail: format!("{} tracks", g.count),
+                    item_idx: None, queue_idx: None,
+                    drill: Some(Drill::Artist(g.canonical.clone())),
+                }));
+            }
+        }
+        // Albums
+        for g in group_by_album(items, "") {
+            if let Some(s) = name_match_strength(&g.label, &needle) {
+                tops.push((s, 1, g.label.to_lowercase(), ViewRow {
+                    kind: RowKind::Album,
+                    label: g.label.clone(),
+                    detail: format!("{} tracks", g.count),
+                    item_idx: None, queue_idx: None,
+                    drill: Some(Drill::Album(g.canonical.clone())),
+                }));
+            }
+        }
+        // Playlists
+        for p in playlists {
+            if let Some(s) = name_match_strength(&p.name, &needle) {
+                tops.push((s, 2, p.name.to_lowercase(), ViewRow {
+                    kind: RowKind::Playlist,
+                    label: p.name.clone(),
+                    detail: format!("{} track{} · {}", p.count, if p.count == 1 { "" } else { "s" }, playlist_source_label(&p.source_type)),
+                    item_idx: None, queue_idx: None,
+                    drill: Some(Drill::Playlist(p.id.clone())),
+                }));
+            }
+        }
+        // Songs
+        for (i, it) in items.iter().enumerate() {
+            if let Some(s) = name_match_strength(&it.title, &needle) {
+                tops.push((s, 3, it.title.to_lowercase(), ViewRow {
+                    kind: RowKind::Song,
+                    label: it.title.clone(),
+                    detail: format!("{} · {}", artist_display(it), album_display(it)),
+                    item_idx: Some(i), queue_idx: None,
+                    drill: None,
+                }));
+            }
+        }
+    }
+    tops.sort_by(|(sa, ka, la, _), (sb, kb, lb, _)| sb.cmp(sa).then(ka.cmp(kb)).then(la.cmp(lb)));
+    let top_count = tops.len().min(8);
+    let mut top_song_idxs = std::collections::HashSet::new();
+    let mut top_artist_canons = std::collections::HashSet::new();
+    let mut top_album_canons = std::collections::HashSet::new();
+    let mut top_playlist_ids = std::collections::HashSet::new();
+    if top_count > 0 {
+        rows.push(ViewRow { kind: RowKind::Header, label: "top matches".to_string(), detail: String::new(), item_idx: None, queue_idx: None, drill: None });
+        for (_, _, _, row) in tops.iter().take(top_count) {
+            match row.kind {
+                RowKind::Song => { if let Some(i) = row.item_idx { top_song_idxs.insert(i); } }
+                RowKind::Artist => { if let Some(Drill::Artist(c)) = &row.drill { top_artist_canons.insert(c.clone()); } }
+                RowKind::Album => { if let Some(Drill::Album(c)) = &row.drill { top_album_canons.insert(c.clone()); } }
+                RowKind::Playlist => { if let Some(Drill::Playlist(id)) = &row.drill { top_playlist_ids.insert(id.clone()); } }
+                _ => {}
+            }
+            rows.push(row.clone());
+        }
+    }
+    let top_exists = top_count > 0;
+
+    // Songs section (fuzzy matches not already in the top block).
+    let scored = fuzzy_song_matches(items, &needle);
     let song_title = |i: usize| items[i].title.to_lowercase();
+    let mut scored: Vec<(usize, u32)> = scored;
     if !needle.is_empty() {
         scored.sort_by(|(a, sa), (b, sb)| sb.cmp(sa).then(song_title(*a).cmp(&song_title(*b))));
     }
-    let song_idxs: Vec<usize> = scored.into_iter().map(|(i, _)| i).collect();
-    rows.push(ViewRow { kind: RowKind::Header, label: format!("songs ({})", song_idxs.len()), detail: String::new(), item_idx: None, queue_idx: None, drill: None });
-    for i in song_idxs {
-        let it = &items[i];
-        rows.push(ViewRow {
-            kind: RowKind::Song,
-            label: it.title.clone(),
-            detail: format!("{} · {}", artist_display(it), album_display(it)),
-            item_idx: Some(i),
-            queue_idx: None,
-            drill: None,
-        });
+    let song_idxs: Vec<usize> = scored.into_iter().map(|(i, _)| i).filter(|i| !top_song_idxs.contains(i)).collect();
+    if !(top_exists && song_idxs.is_empty()) {
+        rows.push(ViewRow { kind: RowKind::Header, label: format!("songs ({})", song_idxs.len()), detail: String::new(), item_idx: None, queue_idx: None, drill: None });
+        for i in song_idxs {
+            let it = &items[i];
+            rows.push(ViewRow {
+                kind: RowKind::Song,
+                label: it.title.clone(),
+                detail: format!("{} · {}", artist_display(it), album_display(it)),
+                item_idx: Some(i), queue_idx: None, drill: None,
+            });
+        }
     }
 
-    let artists = group_by_artist(items, needle);
-    rows.push(ViewRow { kind: RowKind::Header, label: format!("artists ({})", artists.len()), detail: String::new(), item_idx: None, queue_idx: None, drill: None });
-    for g in artists {
-        rows.push(ViewRow {
-            kind: RowKind::Artist,
-            label: g.label,
-            detail: format!("{} tracks", g.count),
-            item_idx: None,
-            queue_idx: None,
-            drill: Some(Drill::Artist(g.canonical)),
-        });
+    // Artists section (not already in the top block).
+    let artists: Vec<Grouped> = group_by_artist(items, &needle).into_iter()
+        .filter(|g| !top_artist_canons.contains(&g.canonical)).collect();
+    if !(top_exists && artists.is_empty()) {
+        rows.push(ViewRow { kind: RowKind::Header, label: format!("artists ({})", artists.len()), detail: String::new(), item_idx: None, queue_idx: None, drill: None });
+        for g in artists {
+            rows.push(ViewRow {
+                kind: RowKind::Artist,
+                label: g.label,
+                detail: format!("{} tracks", g.count),
+                item_idx: None, queue_idx: None,
+                drill: Some(Drill::Artist(g.canonical)),
+            });
+        }
     }
 
-    let albums = group_by_album(items, needle);
-    rows.push(ViewRow { kind: RowKind::Header, label: format!("albums ({})", albums.len()), detail: String::new(), item_idx: None, queue_idx: None, drill: None });
-    for g in albums {
-        rows.push(ViewRow {
-            kind: RowKind::Album,
-            label: g.label,
-            detail: format!("{} tracks", g.count),
-            item_idx: None,
-            queue_idx: None,
-            drill: Some(Drill::Album(g.canonical)),
-        });
+    // Albums section (not already in the top block).
+    let albums: Vec<Grouped> = group_by_album(items, &needle).into_iter()
+        .filter(|g| !top_album_canons.contains(&g.canonical)).collect();
+    if !(top_exists && albums.is_empty()) {
+        rows.push(ViewRow { kind: RowKind::Header, label: format!("albums ({})", albums.len()), detail: String::new(), item_idx: None, queue_idx: None, drill: None });
+        for g in albums {
+            rows.push(ViewRow {
+                kind: RowKind::Album,
+                label: g.label,
+                detail: format!("{} tracks", g.count),
+                item_idx: None, queue_idx: None,
+                drill: Some(Drill::Album(g.canonical)),
+            });
+        }
     }
+
+    // Playlists section (searchable; not already in the top block).
+    let mut playlist_matches: Vec<(&crate::db::PlaylistSummary, u32)> = playlists.iter()
+        .filter(|p| fuzzy_display_matches(&needle, p.name.as_str(), p.name.as_str()))
+        .map(|p| (p, display_score(&needle, p.name.as_str(), p.name.as_str())))
+        .filter(|(p, _)| !top_playlist_ids.contains(&p.id))
+        .collect();
+    playlist_matches.sort_by(|(a, sa), (b, sb)| sb.cmp(sa).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    if !(top_exists && playlist_matches.is_empty()) {
+        rows.push(ViewRow { kind: RowKind::Header, label: format!("playlists ({})", playlist_matches.len()), detail: String::new(), item_idx: None, queue_idx: None, drill: None });
+        for (p, _) in playlist_matches {
+            rows.push(ViewRow {
+                kind: RowKind::Playlist,
+                label: p.name.clone(),
+                detail: format!("{} track{} · {}", p.count, if p.count == 1 { "" } else { "s" }, playlist_source_label(&p.source_type)),
+                item_idx: None, queue_idx: None,
+                drill: Some(Drill::Playlist(p.id.clone())),
+            });
+        }
+    }
+
     rows
 }
 
@@ -606,7 +753,64 @@ mod tests {
         let nav = Nav { search: "hello".to_string(), ..Nav::default() };
         let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new());
         let headers: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Header).map(|r| r.label.as_str()).collect();
-        assert_eq!(headers, vec!["songs (3)", "artists (1)", "albums (1)"]);
+        // Top matches (Hello Artist, Hello Album, Hello World) then the
+        // remaining songs; the sections emptied by the top block are omitted.
+        assert_eq!(headers, vec!["top matches", "songs (2)"]);
+        let top_pos = rows.iter().position(|r| r.kind == RowKind::Header && r.label == "top matches").unwrap();
+        let top_end = rows.iter().enumerate().skip(top_pos + 1)
+            .find(|(_, r)| r.kind == RowKind::Header).map(|(i, _)| i).unwrap_or(rows.len());
+        let top_labels: Vec<&str> = rows[top_pos + 1..top_end].iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(top_labels, vec!["Hello Artist", "Hello Album", "Hello World"]);
+        let songs_header_pos = rows.iter().position(|r| r.kind == RowKind::Header && r.label.starts_with("songs")).unwrap();
+        let song_labels: Vec<&str> = rows[songs_header_pos + 1..].iter().filter(|r| r.kind == RowKind::Song).map(|r| r.label.as_str()).collect();
+        assert_eq!(song_labels, vec!["Other", "Third"]);
+    }
+
+    #[test]
+    fn top_matches_ignores_case_suffix_and_article() {
+        let items = vec![
+            item("The Dreaming", "Kate Bush", "The Dreaming", 1),
+            item("Other Track", "Kate Bush", "The Dreaming", 1),
+            item("The Dreaming (2018 Remaster)", "Kate Bush", "The Dreaming (2018 Remaster)", 1),
+            item("The Dreaming - Live (2018)", "Kate Bush", "The Dreaming - Live (2018)", 1),
+        ];
+        let nav = Nav { search: "the dreaming".to_string(), ..Nav::default() };
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new());
+        assert!(rows.iter().any(|r| r.kind == RowKind::Header && r.label == "top matches"));
+        // exact-ish matches (normalized): The Dreaming song AND Kate Bush
+        // artist AND The Dreaming album, in artist/album/song order.
+        let top_pos = rows.iter().position(|r| r.kind == RowKind::Header && r.label == "top matches").unwrap();
+        let top_end = rows.iter().enumerate().skip(top_pos + 1)
+            .find(|(_, r)| r.kind == RowKind::Header).map(|(i, _)| i).unwrap_or(rows.len());
+        let top_labels: Vec<&str> = rows[top_pos + 1..top_end].iter().map(|r| r.label.as_str()).collect();
+        assert!(top_labels.contains(&"The Dreaming"));
+        assert!(!top_labels.contains(&"Kate Bush"));
+    }
+
+    #[test]
+    fn playlists_are_searchable() {
+        let items = vec![item("Hello World", "Some Artist", "Album X", 1)];
+        let playlists: Vec<crate::db::PlaylistSummary> = vec![
+            crate::db::PlaylistSummary { id: "pl1".to_string(), name: "Hello Playlist".to_string(), source_type: "local".to_string(), count: 3 },
+            crate::db::PlaylistSummary { id: "pl2".to_string(), name: "Other Playlist".to_string(), source_type: "local".to_string(), count: 1 },
+        ];
+        let nav = Nav { search: "hello".to_string(), ..Nav::default() };
+        let rows = view(&items, &nav, None, &playlists, &std::collections::HashMap::new());
+        // Hello Playlist tops the block, and the remaining playlist does not repeat.
+        let playlist_labels: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Playlist).map(|r| r.label.as_str()).collect();
+        assert_eq!(playlist_labels, vec!["Hello Playlist"]);
+    }
+
+    #[test]
+    fn top_matches_cap_and_order() {
+        let items: Vec<MediaItem> = (0..12).map(|i| item(&format!("Hello {i:02}"), "Artist A", "Album A", 1)).collect();
+        let nav = Nav { search: "hello".to_string(), ..Nav::default() };
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new());
+        let top_pos = rows.iter().position(|r| r.kind == RowKind::Header && r.label == "top matches").unwrap();
+        let top_end = rows.iter().enumerate().skip(top_pos + 1)
+            .find(|(_, r)| r.kind == RowKind::Header).map(|(i, _)| i).unwrap_or(rows.len());
+        let top_len = top_end - top_pos - 1;
+        assert!(top_len <= 8, "top block capped at 8, got {top_len}");
     }
 }
 
