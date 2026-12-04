@@ -6,6 +6,7 @@ mod input;
 mod media;
 mod playback;
 mod queue_ops;
+mod recovery;
 mod util;
 mod visualizer;
 #[cfg(test)]
@@ -407,6 +408,36 @@ pub struct App {
     /// used by flush_kitty to decide whether to hide the art behind it.
     /// None when no overlay is drawn this frame.
     pub fade_overlay_rect: Option<ratatui::layout::Rect>,
+    /// Active loss-of-control episode (C3 ladder). None while healthy.
+    pub loss: Option<recovery::LossState>,
+    /// Controlled playback (rung 2): plain single-track loads, no mirror
+    /// window. Cleared when a mirror verifies again.
+    pub controlled_mode: bool,
+    /// Consecutive JXA timeouts surfaced through Error/QueueSyncFailed.
+    pub consecutive_timeouts: u32,
+    /// Last mirror failure message (cleared on a verified mirror).
+    pub mirror_failure: Option<String>,
+    /// True while a rung-3 restart is in flight.
+    pub restart_in_flight: bool,
+    /// Outcome channel for the in-flight restart.
+    pub restart_rx: Option<Receiver<recovery::RestartOutcome>>,
+    /// Pre-restart snapshot for the post-restart restore.
+    pub(crate) restart_pre: Option<recovery::PreRestartState>,
+    /// Reason of the in-flight restart (telemetry).
+    pub(crate) restart_reason: Option<String>,
+    /// When the last rung-3 restart dispatched — 10-minute rate guard.
+    pub rung3_last: Option<std::time::Instant>,
+    /// When rung-3 restarts were dispatched in the last hour — 3/hour cap.
+    pub rung3_history: Vec<std::time::Instant>,
+    /// Background process control seam (fake in tests).
+    pub(crate) music_process: std::sync::Arc<dyn crate::music_process::MusicProcess + Send + Sync>,
+    /// Test-overridable probe for Music.app's current playlist (one-shot
+    /// JXA call by default).
+    pub(crate) playlist_probe: std::sync::Arc<dyn Fn() -> Option<String> + Send + Sync>,
+    /// Rung-3 timing knobs; tests shrink them.
+    pub(crate) restart_timing: crate::app::recovery::RestartTiming,
+    /// Whether rungs may fire without user confirmation (auto).
+    pub reclaim_auto: bool,
 }
 
 /// A small fading message box (volume, mute, token feedback).
@@ -555,6 +586,20 @@ impl App {
             has_apple_token: false,
             fade_overlay: None,
             fade_overlay_rect: None,
+            loss: None,
+            controlled_mode: false,
+            consecutive_timeouts: 0,
+            mirror_failure: None,
+            restart_in_flight: false,
+            restart_rx: None,
+            restart_pre: None,
+            restart_reason: None,
+            rung3_last: None,
+            rung3_history: Vec::new(),
+            music_process: std::sync::Arc::new(crate::music_process::LiveMusicProcess),
+            playlist_probe: std::sync::Arc::new(crate::art::apple_current_playlist),
+            restart_timing: crate::app::recovery::RestartTiming::default(),
+            reclaim_auto: true,
         };
         // Load persisted volume (default 100). Mute is not persisted —
         // it starts off each launch.

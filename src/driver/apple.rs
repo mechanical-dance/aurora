@@ -376,9 +376,14 @@ impl AppleDriver {
         AppleDriver { last_path: None, persistent: None }
     }
 
+    fn spawn_helper(&mut self) -> Result<()> {
+        self.persistent = Some(PersistentJxa::spawn()?);
+        Ok(())
+    }
+
     fn call(&mut self, cmd: &str, extra: Option<serde_json::Value>) -> Result<serde_json::Value> {
         if self.persistent.is_none() {
-            self.persistent = Some(PersistentJxa::spawn()?);
+            self.spawn_helper()?;
         }
         let res = { let p = self.persistent.as_mut().unwrap(); p.send(cmd, extra.clone()) };
         match res {
@@ -409,6 +414,18 @@ impl AppleDriver {
 
 impl Driver for AppleDriver {
     fn name(&self) -> &'static str { "apple_music (persistent JXA)" }
+
+    /// Kill and respawn the persistent JXA helper. Best effort: if the
+    /// fresh spawn fails, the helper stays dead and the next call respawns
+    /// it (call() respawns on timeout/dead process).
+    fn respawn(&mut self) {
+        if let Some(mut p) = self.persistent.take() {
+            p.kill_and_wait();
+        }
+        if let Err(e) = self.spawn_helper() {
+            eprintln!("aurora: JXA helper respawn failed: {}", e);
+        }
+    }
 
     fn load_and_play(&mut self, item: &crate::models::MediaItem) -> Result<()> {
         let id = item.music_id.as_deref().unwrap_or("").trim().to_string();

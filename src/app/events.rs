@@ -139,9 +139,16 @@ impl App {
                             .map(|v| v.contains(&new_id))
                             .unwrap_or(false);
                         if !verified {
-                            self.record("follow", &format!("unverified: {} (not in verified mirror — not following)", new_id));
-                            self.status = format!("Music.app moved to {} — order unverified — not following", new_id);
-                            self.needs_draw = true;
+                            // The recovery ladder owns the status line while
+                            // a loss episode is active — don't repeat the
+                            // dead-end line per tick.
+                            if self.loss.is_none() {
+                                self.record("follow", &format!("unverified: {} (not in verified mirror — not following)", new_id));
+                                self.status = format!("Music.app moved to {} — order unverified — not following", new_id);
+                                self.needs_draw = true;
+                            } else {
+                                self.record("follow", &format!("unverified while ladder engaged: {} — not following", new_id));
+                            }
                             return;
                         }
                         let (item, _) = {
@@ -193,9 +200,15 @@ impl App {
                     .map(|v| v.contains(&new_id))
                     .unwrap_or(false);
             let item = if !verified {
-                self.record("adopt", &format!("unverified: {} — not adopting (order unproven)", new_id));
-                self.status = format!("Music.app is playing {} — order unverified — not adopting", new_id);
-                self.needs_draw = true;
+                // The recovery ladder owns the status line while a loss
+                // episode is active.
+                if self.loss.is_none() {
+                    self.record("adopt", &format!("unverified: {} — not adopting (order unproven)", new_id));
+                    self.status = format!("Music.app is playing {} — order unverified — not adopting", new_id);
+                    self.needs_draw = true;
+                } else {
+                    self.record("adopt", &format!("unverified while ladder engaged: {} — not adopting", new_id));
+                }
                 None
             } else {
                 match match_qi {
@@ -506,6 +519,7 @@ impl App {
         self.ensure_lyrics();
         self.maybe_refresh_position();
         self.auto_advance_if_needed();
+        self.end_of_update();
     }
 
     /// Handle the deferred play-confirmation after load_and_play.
@@ -535,6 +549,9 @@ impl App {
 
         let Some(c) = &self.current else { return };
         if !matches!(c.item.source_type, SourceType::AppleMusic) { return; }
+        // Controlled playback: no native advance — the track ends on
+        // Aurora's own authoritative `stopped` tick, above.
+        if self.controlled_mode { return; }
         let paused = c.paused;
         let (dur, pos) = (self.clock.duration(), self.clock.estimated_position());
         if paused {
@@ -580,6 +597,29 @@ impl App {
         } else {
             self.apple_end_since = None;
         }
+    }
+
+    /// C3: drain the background restart outcome, then check the loss ladder.
+    fn drain_restart_outcome(&mut self) {
+        if let Some(rx) = self.restart_rx.as_ref() {
+            match rx.try_recv() {
+                Ok(outcome) => {
+                    self.restart_rx = None;
+                    self.apply_restart_outcome(outcome.ok);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(_) => {
+                    // Thread died without sending — treat as failure.
+                    self.restart_rx = None;
+                    self.apply_restart_outcome(false);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn end_of_update(&mut self) {
+        self.drain_restart_outcome();
+        self.maybe_check_loss();
     }
 
 }

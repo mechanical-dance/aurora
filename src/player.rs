@@ -37,6 +37,9 @@ pub enum Command {
     /// Start an item from Music.app's `aurora queue` playlist. `pids` is the
     /// forward window from the item to the end of the queue.
     LoadInQueue(MediaItem, Vec<String>, u64),
+    /// Kill and respawn the persistent JXA helper (rung 1 of the loss
+    /// ladder — the helper may be stuck; the re-mirror must not wait on it).
+    Respawn,
     /// Set output volume (0–100).
     SetVolume(u8),
     /// Mute/unmute output.
@@ -484,6 +487,9 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
                     apple_pause_or_report(&s, r, &mut self.mpv, &mut self.apple, self.tx);
                     self.respawn_reader_if_needed(&s);
                 }
+            }
+            Command::Respawn => {
+                self.apple.respawn();
             }
             Command::QueueSync(pids, epoch) => {
                 match self.apple.queue_sync(&pids) {

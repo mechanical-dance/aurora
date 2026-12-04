@@ -51,6 +51,8 @@ pub trait Driver {
     fn set_volume(&mut self, _v: u8) -> Result<()>;
     /// Mute/unmute output.
     fn set_mute(&mut self, _m: bool) -> Result<()>;
+    /// Kill and respawn the persistent JXA helper (Apple only; no-op elsewhere).
+    fn respawn(&mut self) {}
     /// Mirror a queue window into Music.app's `aurora queue` playlist.
     /// Returns what is actually in the playlist after the sync.
     fn queue_sync(&mut self, _pids: &[String]) -> Result<QueueSyncReport> {

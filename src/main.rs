@@ -19,6 +19,7 @@ mod lyrics;
 mod trackinfo;
 mod catalog;
 mod picker_cache;
+mod music_process;
 
 use std::time::Duration;
 
@@ -308,6 +309,7 @@ fn run_shot(cfg: &Config) -> Result<()> {
     app.theme_name = theme_name;
     app.theme_overrides = cfg.theme_overrides.clone();
     app.auto_lock_secs = cfg.auto_lock_secs;
+    app.reclaim_auto = cfg.reclaim_auto;
     app.visualizer_style = cfg.visualizer.clone();
     let pick = app.items.iter().find(|it| it.art_path.is_some()).cloned()
         .or_else(|| app.items.first().cloned());
@@ -650,6 +652,7 @@ fn main() -> Result<()> {
     app.theme_name = theme_name;
     app.theme_overrides = cfg.theme_overrides.clone();
     app.auto_lock_secs = cfg.auto_lock_secs;
+    app.reclaim_auto = cfg.reclaim_auto;
     app.visualizer_style = cfg.visualizer.clone();
     if !cfg.warnings.is_empty() {
         app.status = format!("config warnings: {}", cfg.warnings.join("; "));

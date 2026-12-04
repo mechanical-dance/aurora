@@ -2096,3 +2096,416 @@ fn album_done_lands_in_items_and_db() {
         assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::Attach(_))),
             "reattach must send Attach: {:?}", cmds);
     }
+
+// -- C3: loss-of-control ladder -------------------------------------------
+
+use std::sync::{Arc, Mutex};
+
+struct FakeProcess {
+    calls: Arc<Mutex<Vec<&'static str>>>,
+    /// Running flag the fake simulates.
+    running: Arc<std::sync::atomic::AtomicBool>,
+    responsive: Arc<std::sync::atomic::AtomicBool>,
+    quit_stops: Arc<std::sync::atomic::AtomicBool>,
+    terminate_stops: Arc<std::sync::atomic::AtomicBool>,
+    kill_stops: Arc<std::sync::atomic::AtomicBool>,
+    launch_ok: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl FakeProcess {
+    fn always_responsive() -> Self {
+        let running = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let responsive = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        FakeProcess {
+            calls: Arc::new(Mutex::new(Vec::new())),
+            running: running.clone(),
+            responsive: responsive.clone(),
+            quit_stops: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            terminate_stops: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            kill_stops: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            launch_ok: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        }
+    }
+
+    fn no_stop_sequence() -> Self {
+        let mut p = Self::always_responsive();
+        p.quit_stops = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        p.terminate_stops = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        p
+    }
+
+    fn kill_order() -> Self {
+        let mut p = Self::always_responsive();
+        p.quit_stops = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        p.terminate_stops = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        p.kill_stops = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        p
+    }
+
+    fn launch_fails() -> Self {
+        let mut p = Self::always_responsive();
+        p.launch_ok = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        p
+    }
+
+    fn calls(&self) -> Vec<&'static str> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    fn as_trait(&self) -> Arc<dyn crate::music_process::MusicProcess + Send + Sync> {
+        Arc::new(self.clone())
+    }
+}
+
+impl Clone for FakeProcess {
+    fn clone(&self) -> Self {
+        FakeProcess {
+            calls: self.calls.clone(),
+            running: self.running.clone(),
+            responsive: self.responsive.clone(),
+            quit_stops: self.quit_stops.clone(),
+            terminate_stops: self.terminate_stops.clone(),
+            kill_stops: self.kill_stops.clone(),
+            launch_ok: self.launch_ok.clone(),
+        }
+    }
+}
+
+impl crate::music_process::MusicProcess for FakeProcess {
+    fn running(&self) -> bool { self.running.load(std::sync::atomic::Ordering::Relaxed) }
+    fn responsive(&self) -> bool { self.responsive.load(std::sync::atomic::Ordering::Relaxed) }
+    fn quit(&self) -> std::io::Result<()> {
+        self.calls.lock().unwrap().push("quit");
+        if self.quit_stops.load(std::sync::atomic::Ordering::Relaxed) {
+            self.running.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
+        Ok(())
+    }
+    fn terminate(&self) -> std::io::Result<()> {
+        self.calls.lock().unwrap().push("terminate");
+        if self.terminate_stops.load(std::sync::atomic::Ordering::Relaxed) {
+            self.running.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
+        Ok(())
+    }
+    fn kill(&self) -> std::io::Result<()> {
+        self.calls.lock().unwrap().push("kill");
+        if self.kill_stops.load(std::sync::atomic::Ordering::Relaxed) {
+            self.running.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
+        Ok(())
+    }
+    fn launch_hidden(&self) -> std::io::Result<()> {
+        self.calls.lock().unwrap().push("launch_hidden");
+        if self.launch_ok.load(std::sync::atomic::Ordering::Relaxed) {
+            self.responsive.store(true, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        } else {
+            Err(std::io::Error::other("launch failed"))
+        }
+    }
+}
+
+fn apple_queue_app() -> (App, std::sync::mpsc::Receiver<crate::player::Command>) {
+    let items = vec![
+        mk_apple_item("A", "PID_A", 180),
+        mk_apple_item("B", "PID_B", 190),
+        mk_apple_item("C", "PID_C", 200),
+    ];
+    let (mut app, cmd_rx) = cmd_app(items.clone());
+    app.queue = Some(crate::queue::Queue::from_parts(
+        items.clone(),
+        None,
+        0,
+        false,
+        crate::queue::RepeatMode::Off,
+    ));
+    app.current = Some(CurrentPlay { item: items[0].clone(), paused: false, resume_from: None });
+    app.volume = 42;
+    (app, cmd_rx)
+}
+
+fn held_episode(since_secs: u64, last_rung: u8, since_rung_secs: Option<u64>) -> crate::app::recovery::LossState {
+    use std::time::{Duration, Instant};
+    crate::app::recovery::LossState {
+        since: Instant::now() - Duration::from_secs(since_secs),
+        primary_reason: Some("mirror failed"),
+        playlist_mismatch: false,
+        last_rung,
+        last_rung_at: since_rung_secs.map(|s| Instant::now() - Duration::from_secs(s)),
+    }
+}
+
+#[test]
+fn rung_1_remirrors_and_plays_on_lost_mirror() {
+    let (mut app, cmd_rx) = apple_queue_app();
+    app.mirror_failure = Some("no answer".to_string());
+    app.loss = Some(held_episode(10, 0, None));
+    app.maybe_check_loss();
+    let cmds: Vec<_> = cmd_rx.try_iter().collect();
+    assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::LoadInQueue(..))),
+        "rung 1 must reload the cursor: {:?}", cmds);
+    assert!(app.pending_load.is_some());
+}
+
+#[test]
+fn rung_1_respects_the_hold() {
+    let (mut app, cmd_rx) = apple_queue_app();
+    app.mirror_failure = Some("no answer".to_string());
+    app.loss = Some(held_episode(1, 0, None)); // only 1 s held < 5 s hold
+    app.maybe_check_loss();
+    assert!(cmd_rx.try_iter().collect::<Vec<_>>().is_empty());
+    assert!(!app.pending_load.is_some());
+}
+
+#[test]
+fn rung_2_enters_controlled_playback_after_backoff() {
+    let (mut app, _cmd_rx) = apple_queue_app();
+    app.mirror_failure = Some("no answer".to_string());
+    app.loss = Some(held_episode(20, 1, Some(15))); // rung 1, 15 s ago (>= 10 s backoff)
+    app.maybe_check_loss();
+    assert!(app.controlled_mode, "rung 2 must enter controlled playback");
+    assert_eq!(app.status, "controlled playback — mirror unavailable");
+}
+
+#[test]
+fn controlled_mode_plays_without_mirror() {
+    let (mut app, cmd_rx) = apple_queue_app();
+    app.controlled_mode = true;
+    app.play_item(&app.items[1].clone(), Some(1));
+    let cmds: Vec<_> = cmd_rx.try_iter().collect();
+    assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::LoadAndPlay(..))),
+        "controlled mode must load without a mirror: {:?}", cmds);
+    assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::LoadInQueue(..))));
+}
+
+#[test]
+fn rung_3_dispatches_restart_and_restores_on_success() {
+    let (mut app, cmd_rx) = apple_queue_app();
+    let fake = FakeProcess::always_responsive();
+    app.music_process = fake.as_trait();
+    app.restart_timing = crate::app::recovery::RestartTiming {
+        quit_wait: std::time::Duration::from_millis(20),
+        term_wait: std::time::Duration::from_millis(20),
+        kill_wait: std::time::Duration::from_millis(20),
+        launch_wait: std::time::Duration::from_millis(50),
+    };
+    app.mirror_failure = Some("no answer".to_string());
+    app.loss = Some(held_episode(25, 2, Some(25)));
+    app.maybe_check_loss();
+    assert!(app.restart_in_flight, "rung 3 must dispatch a background restart");
+    // Wait for the background thread to send the outcome and the app to apply it.
+    for _ in 0..80 {
+        if !app.restart_in_flight { break; }
+        app.end_of_update();
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert!(!app.restart_in_flight, "restart must be applied");
+    assert_eq!(fake.calls(), vec!["quit", "launch_hidden"]);
+    let cmds: Vec<_> = cmd_rx.try_iter().collect();
+    assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::SetVolume(42))),
+        "restore must re-send the captured volume: {:?}", cmds);
+    assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::SetMute(false))));
+    assert!(app.pending_load.is_some(), "restore must re-load the cursor item");
+    assert!(!app.controlled_mode, "controlled mode must be cleared after a successful restart");
+}
+
+#[test]
+fn rung_3_retries_with_terminate_then_kill_when_quit_fails() {
+    let (mut app, _cmd_rx) = apple_queue_app();
+    let fake = FakeProcess::no_stop_sequence();
+    app.music_process = fake.as_trait();
+    app.restart_timing = crate::app::recovery::RestartTiming {
+        quit_wait: std::time::Duration::from_millis(20),
+        term_wait: std::time::Duration::from_millis(20),
+        kill_wait: std::time::Duration::from_millis(20),
+        launch_wait: std::time::Duration::from_millis(50),
+    };
+    app.mirror_failure = Some("no answer".to_string());
+    app.loss = Some(held_episode(25, 2, Some(25)));
+    app.maybe_check_loss();
+    for _ in 0..80 {
+        if !app.restart_in_flight { break; }
+        app.end_of_update();
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert_eq!(fake.calls().join(" "), "quit terminate launch_hidden");
+}
+
+#[test]
+fn rung_3_kill_when_terminate_also_fails() {
+    let (mut app, _cmd_rx) = apple_queue_app();
+    let fake = FakeProcess::kill_order();
+    app.music_process = fake.as_trait();
+    app.restart_timing = crate::app::recovery::RestartTiming {
+        quit_wait: std::time::Duration::from_millis(20),
+        term_wait: std::time::Duration::from_millis(20),
+        kill_wait: std::time::Duration::from_millis(20),
+        launch_wait: std::time::Duration::from_millis(50),
+    };
+    app.mirror_failure = Some("no answer".to_string());
+    app.loss = Some(held_episode(25, 2, Some(25)));
+    app.maybe_check_loss();
+    for _ in 0..80 {
+        if !app.restart_in_flight { break; }
+        app.end_of_update();
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert!(fake.calls().contains(&"kill"), "SIGKILL must be used when quit and TERM fail");
+}
+
+#[test]
+fn rung_3_failure_is_reported_and_does_not_restore() {
+    let (mut app, _cmd_rx) = apple_queue_app();
+    let fake = FakeProcess::launch_fails();
+    app.music_process = fake.as_trait();
+    app.restart_timing = crate::app::recovery::RestartTiming {
+        quit_wait: std::time::Duration::from_millis(20),
+        term_wait: std::time::Duration::from_millis(20),
+        kill_wait: std::time::Duration::from_millis(20),
+        launch_wait: std::time::Duration::from_millis(50),
+    };
+    app.mirror_failure = Some("no answer".to_string());
+    app.loss = Some(held_episode(25, 2, Some(25)));
+    app.maybe_check_loss();
+    for _ in 0..80 {
+        if !app.restart_in_flight { break; }
+        app.end_of_update();
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert!(!app.restart_in_flight);
+    assert_eq!(app.status, "Music.app restart failed");
+    assert!(app.pending_load.is_none(), "failure must not reload the cursor");
+}
+
+#[test]
+fn manual_mode_never_restarts_and_offers_palette_command() {
+    let (mut app, _cmd_rx) = apple_queue_app();
+    app.reclaim_auto = false;
+    app.run_restart("manual", false);
+    assert!(!app.restart_in_flight);
+    assert!(app.status.contains("palette apple-restart"));
+}
+
+#[test]
+fn rate_limited_restart_does_not_fire() {
+    let (mut app, _cmd_rx) = apple_queue_app();
+    app.rung3_last = Some(std::time::Instant::now() - std::time::Duration::from_secs(60));
+    app.run_restart("x", false);
+    assert!(!app.restart_in_flight);
+    assert!(app.status.contains("rate-limited"));
+}
+
+#[test]
+fn no_rungs_during_user_pause() {
+    let (mut app, _cmd_rx) = apple_queue_app();
+    if let Some(c) = app.current.as_mut() { c.paused = true; }
+    app.mirror_failure = Some("no answer".to_string());
+    app.loss = Some(held_episode(10, 2, Some(15)));
+    app.maybe_check_loss();
+    assert!(app.loss.is_none(), "paused intent must clear the episode");
+    assert!(!app.controlled_mode);
+    assert!(!app.restart_in_flight);
+}
+
+#[test]
+fn verified_mirror_clears_controlled_mode_and_episode() {
+    let (mut app, _cmd_rx) = apple_queue_app();
+    app.controlled_mode = true;
+    app.mirror_sync_key = Some(vec!["PID_A".to_string(), "PID_B".to_string()]);
+    app.loss = Some(held_episode(10, 1, Some(15)));
+    app.maybe_check_loss();
+    assert!(app.loss.is_none(), "verified mirror must close the episode");
+    assert!(!app.controlled_mode, "verified mirror must resume mirrored playback");
+}
+
+#[test]
+fn palette_apple_restart_parses() {
+    assert_eq!(overlay::palette_command("apple-restart"), Some(("apple-restart", "")));
+    assert_eq!(overlay::palette_command("apple-restart oops"), Some(("apple-restart", "oops")));
+    assert_eq!(overlay::palette_command("apple-restartx"), None);
+    assert_eq!(overlay::palette_command("theme"), Some(("theme", "")));
+    assert_eq!(overlay::palette_command("theme nord"), Some(("theme", "nord")));
+}
+
+#[test]
+fn apple_restart_palette_command_runs_without_rate_limit() {
+    let (mut app, _cmd_rx) = apple_queue_app();
+    app.music_process = FakeProcess::always_responsive().as_trait();
+    app.rung3_last = Some(std::time::Instant::now() - std::time::Duration::from_secs(30));
+    app.run_restart("oops", true);
+    assert!(app.restart_in_flight, "palette restart must ignore the rate limit");
+}
+
+#[test]
+fn hourly_cap_blocks_the_restart() {
+    let (mut app, _cmd_rx) = apple_queue_app();
+    app.rung3_history = vec![
+        std::time::Instant::now() - std::time::Duration::from_secs(10),
+        std::time::Instant::now() - std::time::Duration::from_secs(20),
+        std::time::Instant::now() - std::time::Duration::from_secs(30),
+    ];
+    app.run_restart("x", false);
+    assert!(!app.restart_in_flight);
+    assert!(app.status.contains("capped"));
+}
+
+#[test]
+fn pause_state_is_restored_after_restart() {
+    // Paused session + explicit palette restart: the restart restores the
+    // paused state (pause intent) for the reloaded session.
+    let (mut app, _cmd_rx) = apple_queue_app();
+    if let Some(c) = app.current.as_mut() { c.paused = true; }
+    app.pause_intent = None;
+    app.music_process = FakeProcess::always_responsive().as_trait();
+    app.restart_timing = crate::app::recovery::RestartTiming {
+        quit_wait: std::time::Duration::from_millis(20),
+        term_wait: std::time::Duration::from_millis(20),
+        kill_wait: std::time::Duration::from_millis(20),
+        launch_wait: std::time::Duration::from_millis(50),
+    };
+    app.run_restart("manual", true);
+    assert!(app.restart_in_flight, "the palette restart must dispatch");
+    for _ in 0..80 {
+        if !app.restart_in_flight { break; }
+        app.end_of_update();
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert!(app.pause_intent.is_some(), "was-paused state must be restored");
+}
+
+#[test]
+fn playlist_mismatch_starts_a_loss_episode() {
+    let (mut app, _cmd_rx) = apple_queue_app();
+    app.playlist_probe = std::sync::Arc::new(|| Some("Something Else".to_string()));
+    app.loss = None; // let the fresh-episode path run (no sticky primary condition)
+    app.loss = None; // ensure no episode at start
+    app.mirror_failure = None;
+    app.mirror_sync_key = Some(vec!["PID_A".to_string(), "PID_B".to_string()]); // verified mirror
+    // The primary loss conditions are clear (verified mirror, track inside it):
+    // only the playlist condition can start an episode.
+    app.maybe_check_loss();
+    assert!(app.loss.is_some(), "playlist mismatch alone must start a loss episode");
+    assert!(app.loss.as_ref().map(|l| l.playlist_mismatch).unwrap_or(false));
+}
+
+#[test]
+fn verified_mirror_and_playlist_clear_the_episode() {
+    let (mut app, _cmd_rx) = apple_queue_app();
+    app.playlist_probe = std::sync::Arc::new(|| Some("aurora queue".to_string()));
+    app.mirror_failure = None;
+    app.mirror_sync_key = Some(vec!["PID_A".to_string(), "PID_B".to_string()]);
+    app.loss = Some(held_episode(10, 0, None));
+    app.maybe_check_loss();
+    assert!(app.loss.is_none(), "verified mirror and aurora-queue playlist must end the episode");
+}
+
+#[test]
+fn palette_restart_runs_in_manual_mode_without_rate_limit() {
+    let (mut app, _cmd_rx) = apple_queue_app();
+    app.music_process = FakeProcess::always_responsive().as_trait();
+    app.reclaim_auto = false;
+    app.rung3_last = Some(std::time::Instant::now() - std::time::Duration::from_secs(30));
+    app.run_restart("oops", true);
+    assert!(app.restart_in_flight, "palette restart must run in manual mode even with a recent rung");
+}

@@ -56,7 +56,7 @@ impl App {
         // carrying it belongs to a dead load — it must be discarded, never
         // followed, confirmed or counted toward the new pending load.
         let superseded_id = self.pending_load.as_ref().and_then(|i| i.music_id.clone());
-        if item.source_type == SourceType::AppleMusic {
+        if item.source_type == SourceType::AppleMusic && !self.controlled_mode {
             // A new load supersedes any in-flight mirror of an older window —
             // the sync waits for the load, even though the load itself
             // mirrors the window before playing it.
@@ -109,9 +109,12 @@ impl App {
                     if let Some((pids, report)) = mirror {
                         if report.missing.is_empty() && report.actual == pids {
                             self.mirror_sync_key = Some(pids.clone());
+                            self.mirror_failure = None;
+                            self.consecutive_timeouts = 0;
                             self.record("mirror", "applied");
                         } else {
                             self.mirror_sync_key = None;
+                            self.mirror_failure = Some(format!("partial: {} requested, {} mirrored, missing {:?}", pids.len(), report.actual.len(), report.missing));
                             self.record("mirror", &format!("partial: {} requested, {} mirrored, missing {:?}", pids.len(), report.actual.len(), report.missing));
                             self.status = format!("queue mirror incomplete: {} requested, {} mirrored, missing {:?}", pids.len(), report.actual.len(), report.missing);
                         }
@@ -248,9 +251,12 @@ impl App {
                     }
                     if actual == pids && missing.is_empty() {
                         self.mirror_sync_key = Some(pids.clone());
+                        self.mirror_failure = None;
+                        self.consecutive_timeouts = 0;
                         self.record("mirror", "applied");
                     } else {
                         self.mirror_sync_key = None;
+                        self.mirror_failure = Some(format!("partial: {} requested, {} mirrored, missing {:?}", pids.len(), actual.len(), missing));
                         self.record("mirror", &format!("partial: {} requested, {} mirrored, missing {:?}", pids.len(), actual.len(), missing));
                         self.status = format!("queue mirror incomplete: {} requested, {} mirrored, missing {:?}", pids.len(), actual.len(), missing);
                         self.needs_draw = true;
@@ -261,12 +267,21 @@ impl App {
                         continue;
                     }
                     self.mirror_sync_key = None;
+                    self.mirror_failure = Some(message.clone());
+                    if message.contains("JXA did not answer") {
+                        self.consecutive_timeouts += 1;
+                    }
                     self.record("mirror", &format!("failed: {}", message));
                     self.status = "queue mirror failed — playlist may not reflect the queue".to_string();
                     self.needs_draw = true;
                 }
                 crate::player::Event::Error { message, context } => {
                     self.needs_draw = true;
+                    if message.contains("JXA did not answer") {
+                        self.consecutive_timeouts += 1;
+                    } else {
+                        self.consecutive_timeouts = 0;
+                    }
                     if context == "load_and_play" || context == "apple watcher" {
                         self.pending_load = None;
                     }

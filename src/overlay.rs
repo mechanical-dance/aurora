@@ -334,16 +334,21 @@ pub fn palette_matches(_app: &App, query: &str, max_rows: usize) -> Vec<(Action,
     out
 }
 
-/// A leading `theme` word followed by a space or end of query: the palette
-/// shows themes instead of actions. Returns ("theme", argument) where the
-/// argument is the text after the space (empty when the query is exactly
-/// `theme`).
+/// A leading command word followed by a space or end of query. The
+/// supported commands:
+///   * `theme <arg>` — shows themes instead of actions (argument is the text
+///     after the space; empty when the query is exactly `theme`).
+///   * `apple-restart [<reason>]` — shows the restart row, on-demand
+///     Music.app restart (argument is the reason; empty = manual palette).
+///
+/// Returns ("theme", argument) or ("apple-restart", argument).
 pub fn palette_command(query: &str) -> Option<(&'static str, &str)> {
-    let word = "theme";
-    let rest = query.strip_prefix(word)?;
-    if rest.is_empty() { return Some(("theme", "")); }
-    if let Some(after) = rest.strip_prefix(' ') {
-        return Some(("theme", after.trim_start()));
+    for word in ["apple-restart", "theme"] {
+        let Some(rest) = query.strip_prefix(word) else { continue };
+        if rest.is_empty() { return Some((word, "")); }
+        if let Some(after) = rest.strip_prefix(' ') {
+            return Some((word, after.trim_start()));
+        }
     }
     None
 }
@@ -363,15 +368,28 @@ pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
         Overlay::Palette { query, .. } => query.clone(),
         _ => String::new(),
     };
-    let theme_cmd = palette_command(&query).map(|(_, arg)| arg.to_string());
+    let palette_cmd = palette_command(&query);
+    let theme_cmd = palette_cmd.filter(|(cmd, _)| *cmd == "theme").map(|(_, arg)| arg.to_string());
+    let apple_cmd = palette_cmd.filter(|(cmd, _)| *cmd == "apple-restart").map(|(_, arg)| arg.to_string());
     let theme_list: Option<Vec<String>> = theme_cmd.as_deref().map(theme_rows);
-    let rows = match &theme_list {
-        Some(_) => Vec::new(), // actions are not used in theme mode
-        None => palette_matches(app, &query, 10),
+    let rows = match (&theme_list, &apple_cmd) {
+        (Some(_), _) => Vec::new(), // actions are not used in theme mode
+        (None, Some(_)) => Vec::new(), // single apple row, drawn separately
+        (None, None) => palette_matches(app, &query, 10),
     };
-    let n_rows = match &theme_list {
-        Some(r) => r.len(),
-        None => rows.len(),
+    let apple_rows: Option<Vec<String>> = apple_cmd.as_ref().map(|reason| {
+        let reason = reason.trim();
+        let suffix = if reason.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", reason)
+        };
+        vec![format!("apple-restart — restart Music.app to regain control{}", suffix)]
+    });
+    let n_rows = match (&theme_list, &apple_rows) {
+        (Some(r), _) => r.len(),
+        (None, Some(r)) => r.len(),
+        (None, None) => rows.len(),
     };
     let selected = match &app.overlay {
         Overlay::Palette { selected, .. } => *selected,
@@ -390,7 +408,23 @@ pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
 
     let inner = Rect::new(box_area.x + 1, box_area.y + 1, box_area.width.saturating_sub(2), box_area.height.saturating_sub(2));
     let mut lines: Vec<Line> = Vec::new();
-    if let Some(theme_names) = &theme_list {
+    if let Some(apple_rows) = &apple_rows {
+        if apple_rows.is_empty() {
+            lines.push(Line::from(Span::styled(
+                "  no match",
+                Style::default().fg(crate::theme::color(app.theme.dim)),
+            )));
+        }
+        for (i, row) in apple_rows.iter().enumerate() {
+            let selected_row = i == selected;
+            let fg = if selected_row { crate::theme::color(app.theme.overlay_selected) } else { crate::theme::color(app.theme.overlay_unselected) };
+            let marker = if selected_row { "▶ " } else { "  " };
+            lines.push(Line::from(Span::styled(
+                format!("{marker}{row}"),
+                Style::default().fg(fg).add_modifier(ratatui::style::Modifier::BOLD),
+            )));
+        }
+    } else if let Some(theme_names) = &theme_list {
         if theme_names.is_empty() {
             lines.push(Line::from(Span::styled(
                 "  no match",

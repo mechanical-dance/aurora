@@ -10,9 +10,12 @@ impl App {
             match &self.overlay { Overlay::Palette { query, .. } => query.clone(), _ => String::new() }
         } else { String::new() };
         let theme_cmd: Option<String> = if is_palette {
-            overlay::palette_command(&query).map(|(_, arg)| arg.to_string())
+            overlay::palette_command(&query).filter(|(cmd, _)| *cmd == "theme").map(|(_, arg)| arg.to_string())
         } else { None };
-        let rows = if is_palette && theme_cmd.is_none() { overlay::palette_matches(self, &query, 10) } else { Vec::new() };
+        let apple_cmd: Option<String> = if is_palette {
+            overlay::palette_command(&query).filter(|(cmd, _)| *cmd == "apple-restart").map(|(_, arg)| arg.to_string())
+        } else { None };
+        let rows = if is_palette && theme_cmd.is_none() && apple_cmd.is_none() { overlay::palette_matches(self, &query, 10) } else { Vec::new() };
         let theme_names = if let Some(arg) = theme_cmd.as_deref() { overlay::theme_rows(arg) } else { Vec::new() };
         let total = if is_help { overlay::help_lines(self).len() } else { 0usize };
         let max_scroll = total.saturating_sub(self.help_page.max(1));
@@ -44,7 +47,8 @@ impl App {
                 };
                 let mut leave = false;
                 let theme_active = theme_cmd.is_some();
-                let max = if theme_active { theme_names.len().saturating_sub(1) } else { rows.len().saturating_sub(1) };
+                let apple_active = apple_cmd.is_some();
+                let max = if theme_active { theme_names.len().saturating_sub(1) } else if apple_active { 0 } else { rows.len().saturating_sub(1) };
                 // Only consult the keymap for navigation when the key is not a
                 // plain printable: plain characters always type, whatever any
                 // remap says (j/k must type letters in the palette).
@@ -78,7 +82,16 @@ impl App {
                         leave = true;
                     }
                     crossterm::event::KeyCode::Enter => {
-                        if theme_active {
+                        if apple_active {
+                            // `apple-restart` palette command: run the restart
+                            // on demand (no rate limit).
+                            let reason = apple_cmd.clone().unwrap_or_default();
+                            self.overlay = Overlay::None;
+                            let reason = reason.trim().to_string();
+                            let reason = if reason.is_empty() { "manual palette".to_string() } else { reason };
+                            self.run_restart(&reason, true);
+                            leave = true;
+                        } else if theme_active {
                             if let Some(name) = theme_names.get(selected) {
                                 let name = name.clone();
                                 self.apply_theme_choice(&name);

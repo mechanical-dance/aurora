@@ -36,6 +36,10 @@ pub struct Config {
     /// Configured jump-to-letter modifier (`None` disables the jump).
     /// Parsed from `[keys] jump-to-letter = ["alt"]` (a modifier-only spec).
     pub jump_modifier: Option<crate::action::JumpModifier>,
+    /// Whether Aurora may restart Music.app automatically (rung 3 of the
+    /// control ladder). `[apple] reclaim = "auto" | "manual"` (default
+    /// auto). Unknown values warn and fall back to "auto".
+    pub reclaim_auto: bool,
 }
 
 fn home() -> PathBuf {
@@ -57,6 +61,7 @@ impl Default for Config {
             auto_lock_secs: 0,
             visualizer: "highres".to_string(),
             jump_modifier: Some(crate::action::JumpModifier::default()),
+            reclaim_auto: true,
             keymap: action::default_keymap(),
             theme: crate::theme::Theme::default(),
             theme_overrides: PartialTheme::default(),
@@ -175,6 +180,13 @@ struct PartialToml {
     #[serde(default)] visualizer: Option<String>,
     #[serde(default)] keys: Option<HashMap<String, Vec<String>>>,
     #[serde(default)] theme: Option<PartialTheme>,
+    #[serde(default)] apple: Option<PartialApple>,
+}
+
+/// `[apple]` table: rung-3 reclaim behavior.
+#[derive(Debug, Default, Deserialize)]
+struct PartialApple {
+    #[serde(default)] reclaim: Option<String>,
 }
 
 /// `[theme]` overrides. Every field optional, values `"#rrggbb"`.
@@ -247,6 +259,19 @@ impl PartialToml {
             }
         }
 
+        if let Some(apple) = self.apple {
+            if let Some(v) = apple.reclaim {
+                let v = v.trim().to_ascii_lowercase();
+                match v.as_str() {
+                    "auto" => cfg.reclaim_auto = true,
+                    "manual" => cfg.reclaim_auto = false,
+                    other => {
+                        cfg.warnings.push(format!("unknown [apple] reclaim '{}' — using 'auto'", other));
+                        cfg.reclaim_auto = true;
+                    }
+                }
+            }
+        }
         if let Some(t) = self.theme {
             apply_theme(cfg, &t);
             cfg.theme_overrides = t;
