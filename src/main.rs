@@ -20,6 +20,7 @@ mod trackinfo;
 mod catalog;
 mod picker_cache;
 mod music_process;
+mod ytm;
 
 use std::time::Duration;
 
