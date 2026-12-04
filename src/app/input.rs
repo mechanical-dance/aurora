@@ -172,6 +172,14 @@ impl App {
     /// On the quit dialog, "Yes": stop the player and its driver, remove the
     /// Apple marker, save the session, record the final telemetry line, quit.
     pub(super) fn confirm_quit(&mut self) {
+        self.shutdown("quit");
+    }
+
+    /// Clean shutdown: stop the drivers, save the session, record the final
+    /// telemetry line and set the quit flag. `reason` is logged as
+    /// `session-save` (quit, signal, ...) and the path is shared with the
+    /// signal-driven shutdown so terminal restore stays on the normal path.
+    pub fn shutdown(&mut self, reason: &str) {
         self.overlay = Overlay::None;
         // Apple Music: pause and detach so Music.app stays on the track,
         // paused. Local: full stop as before.
@@ -183,7 +191,7 @@ impl App {
             let _ = self.players.tx.send(crate::player::Command::Stop);
         }
         remove_apple_marker();
-        self.save_session();
+        self.save_session(reason);
         self.record("session-end", "");
         self.quit = true;
     }

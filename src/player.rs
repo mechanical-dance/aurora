@@ -52,6 +52,7 @@ pub enum MediaKey {
 }
 
 #[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum Event {
     /// Emitted after a successful LoadAndPlay.
     /// `mirror` carries the LoadInQueue path's expected window plus the

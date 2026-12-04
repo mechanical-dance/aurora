@@ -846,6 +846,26 @@ fn pid_alive(pid: u32) -> bool {
         .unwrap_or(false)
 }
 
+/// Set by the signal handler installed in `run`; the main loop polls it and
+/// takes the normal quit path (save session, clean exit). The signal
+/// handler only sets this flag — it never blocks or touches the terminal.
+static SHUTDOWN_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Catch SIGINT/SIGTERM/SIGHUP and record that a shutdown was requested.
+/// The handler is installed once per process and never blocks; the main
+/// loop polls the flag and exits through the normal clean-shutdown path
+/// (terminal restore included).
+fn install_shutdown_handler() {
+    unsafe {
+        let sigs = [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM, signal_hook::consts::SIGHUP];
+        for sig in sigs {
+            let _ = signal_hook::low_level::register(sig, || {
+                SHUTDOWN_REQUESTED.store(true, std::sync::atomic::Ordering::Relaxed);
+            });
+        }
+    }
+}
+
 fn restore_terminal(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>) -> Result<()> {
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), crossterm::event::PopKeyboardEnhancementFlags, crossterm::event::DisableBracketedPaste, crossterm::event::DisableFocusChange, crossterm::terminal::LeaveAlternateScreen, crossterm::event::DisableMouseCapture)?;
@@ -854,6 +874,7 @@ fn restore_terminal(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>) 
 }
 
 fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App) -> Result<()> {
+    install_shutdown_handler();
     let mut last_draw = std::time::Instant::now();
     // 66 ms heartbeat while the visualizer is on screen and playing;
     // 250 ms otherwise.
@@ -868,6 +889,12 @@ fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App
         }
     };
     loop {
+        // Shutdown requested by SIGINT/SIGTERM/SIGHUP: take the clean-quit
+        // path (save session, stop the drivers) and exit.
+        if SHUTDOWN_REQUESTED.load(std::sync::atomic::Ordering::Relaxed) {
+            app.shutdown("signal");
+            break;
+        }
         app.poll_messages();
         // Draw only on dirty marks or a slow heartbeat; TimePos events set
         // needs_draw only when the on-screen second changes.

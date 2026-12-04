@@ -1131,6 +1131,91 @@ fn album_done_lands_in_items_and_db() {
         assert_eq!(q.pos, 0, "queue must start at the pressed (first) row, got pos {}", q.pos);
     }
 
+    // --- C1: session persistence on every exit path ---
+
+    #[test]
+    fn quit_with_pending_load_saves_session() {
+        // Quit lands while the load is still in flight: the queue and the
+        // pending item must survive in the session, not vanish.
+        let items = alpha_items();
+        let mut app = multi_app(items.clone());
+        app.queue = Some(crate::queue::Queue::new(items.clone(), 0));
+        app.pending_load = Some(items[1].clone());
+        app.pending_load_seq = Some(1);
+        app.shutdown("quit");
+        let saved = crate::session::load(&app.db).expect("session must be saved during a pending load");
+        assert_eq!(saved.queue_ids, items.iter().map(|i| i.id.clone()).collect::<Vec<_>>());
+        assert_eq!(saved.item_id, items[1].id, "the pending load's item must be the saved item");
+        assert_eq!(saved.pos, 0);
+    }
+
+    #[test]
+    fn quit_after_apple_stopped_detach_saves_queue() {
+        // Quit after an Apple `stopped` detach (current is None): the queue
+        // is still saved; the cursor's item is the saved session item.
+        let items = alpha_items();
+        let mut app = multi_app(items.clone());
+        app.queue = Some(crate::queue::Queue::new(items.clone(), 1));
+        app.current = None;
+        app.shutdown("quit");
+        let saved = crate::session::load(&app.db).expect("session must be saved after a stopped detach");
+        assert_eq!(saved.queue_ids.len(), 3, "the queue must survive the quit");
+        assert_eq!(saved.pos, 1, "the cursor's position must survive");
+        assert_eq!(saved.item_id, items[1].id, "the queue cursor's item must be the saved item");
+    }
+
+    #[test]
+    fn quit_during_music_app_closed_saves_queue() {
+        // Music.app closed: the app freezes the clock and keeps `current`
+        // with the resume point. Quit must still save the session.
+        let item = apple_item();
+        let mut app = multi_app(vec![item.clone()]);
+        app.queue = Some(crate::queue::Queue::new(vec![item.clone()], 0));
+        app.current = Some(CurrentPlay { item: item.clone(), paused: true, resume_from: Some(30.0) });
+        app.shutdown("quit");
+        let saved = crate::session::load(&app.db).expect("session must save while Music.app is closed");
+        assert_eq!(saved.item_id, item.id);
+        assert_eq!(saved.queue_ids, vec![item.id]);
+    }
+
+    #[test]
+    fn autosave_after_queue_edit_survives_app_drop() {
+        // A queue change with no quit at all must persist the session — a
+        // kill or terminal close loses at most seconds.
+        let items = alpha_items();
+        let mut app = multi_app(items.clone());
+        app.queue = Some(crate::queue::Queue::new(items.clone(), 0));
+        app.current = Some(CurrentPlay { item: items[0].clone(), paused: false, resume_from: None });
+        app.add_to_queue_item(&items[1]);
+        let saved = crate::session::load(&app.db).expect("session must survive a kill without quit");
+        assert_eq!(saved.queue_ids.len(), 4, "the appended track must survive the app without quit");
+    }
+
+    #[test]
+    fn autosave_after_track_change_survives_app_drop() {
+        // A track change (load dispatched) must persist the session with the
+        // new queue/position, even if the app is dropped mid-load.
+        let items = alpha_items();
+        let mut app = multi_app(items.clone());
+        app.current = Some(CurrentPlay { item: items[0].clone(), paused: false, resume_from: None });
+        app.play_item(&items[1], None);
+        let saved = crate::session::load(&app.db).expect("session must survive a kill during a load");
+        assert_eq!(saved.item_id, items[1].id, "the new track must be the saved item");
+    }
+
+    #[test]
+    fn clear_queue_then_quit_deletes_session() {
+        // The cleared queue must stay cleared across a quit — the saved
+        // session is deleted, not resurrected.
+        let items = alpha_items();
+        let mut app = multi_app(items.clone());
+        app.queue = Some(crate::queue::Queue::new(items.clone(), 0));
+        app.current = Some(CurrentPlay { item: items[0].clone(), paused: false, resume_from: None });
+        app.confirm_clear_queue();
+        app.shutdown("quit");
+        assert!(crate::session::load(&app.db).is_none(), "a cleared queue must delete the saved session");
+    }
+
     #[test]
     fn clear_queue_opens_confirm_then_empties_keeping_current_track() {
         let items = alpha_items();
@@ -1765,7 +1850,7 @@ fn album_done_lands_in_items_and_db() {
         app.current = Some(CurrentPlay { item: items[0].clone(), paused: false, resume_from: None });
         app.confirm_clear_queue();
         let _ = cmd_rx.try_iter().count();
-        app.save_session();
+        app.save_session("test");
         // Restore — the cleared queue must not be resurrected.
         app.queue = None;
         app.current = None;
@@ -1799,7 +1884,7 @@ fn album_done_lands_in_items_and_db() {
         // After a clear, an Apple watcher tick carrying a foreign id must not
         // follow or adopt anything — the queue is gone, the current track keeps
         // its belief as-is, and nothing is resurrected.
-        let mut item = apple_item();
+        let item = apple_item();
         let items = vec![item.clone()];
         let (db, dbf) = test_db();
         let mut app = App::new(db, items.clone(), dbf);

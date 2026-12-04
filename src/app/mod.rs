@@ -219,6 +219,10 @@ pub struct App {
     /// tagged with the load seq it belongs to. Consumed by the Loaded
     /// handler, which then calls auto_next.
     pub pending_eof: Option<u64>,
+    /// Last auto-save wall-clock time (queue-change throttle, 5 s).
+    pub last_session_save: Option<std::time::Instant>,
+    /// Last position-refresh wall-clock time (15 s while playing).
+    pub last_position_save: Option<std::time::Instant>,
     /// Snapshot request in flight.
     pub pending_snapshot: bool,
     /// Last time-pos tick applied to the clock (local event throttle).
@@ -464,6 +468,8 @@ impl App {
             load_seq_counter: 0,
             apple_end_consumed_for: None,
             pending_eof: None,
+            last_session_save: None,
+            last_position_save: None,
             pending_seek: None,
             pending_snapshot: false,
             needs_draw: true,

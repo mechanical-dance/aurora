@@ -206,7 +206,7 @@ impl Queue {
                 .zip(self.occs.iter())
                 .enumerate()
                 .filter(|(i, _)| *i != self.pos)
-                .map(|(_, (it, occ))| (it.clone(), occ.clone()))
+                .map(|(_, (it, occ))| (it.clone(), *occ))
                 .collect();
             let mut rng = rand::rng();
             others.shuffle(&mut rng);

@@ -80,6 +80,9 @@ impl App {
         if let Some(id) = superseded_id {
             self.superseded_ids = vec![id];
         }
+        // Track change: persist shortly after (throttled to at most once
+        // per 5 s) so a kill during the load loses at most seconds.
+        self.maybe_save_session_throttled("track-change");
     }
 
     /// Apply an event from the player-core thread.
@@ -398,6 +401,7 @@ impl App {
         let saved_play_idx = state.pos.min(state.queue_ids.len().saturating_sub(1));
         let Some((_, playing)) = surviving.iter().find(|(saved_idx, _)| *saved_idx == saved_play_idx).cloned() else { return };
 
+        let restored_len = surviving.len();
         let items: Vec<MediaItem> = surviving.iter().map(|(_, it)| it.clone()).collect();
         let live_of_saved: std::collections::HashMap<usize, usize> = surviving.iter()
             .enumerate()
@@ -405,7 +409,7 @@ impl App {
             .collect();
         let pos = live_of_saved[&saved_play_idx];
         let item = playing.clone();
-        let original_ids = state.original_ids.as_ref().map(|v| v.iter().cloned().collect::<Vec<String>>());
+        let original_ids = state.original_ids.as_ref().map(|v| v.to_vec());
         let repeat = match state.repeat.as_str() {
             "all" => crate::queue::RepeatMode::All,
             "one" => crate::queue::RepeatMode::One,
@@ -431,6 +435,13 @@ impl App {
             && crate::art::music_is_running()
             && apple_pid.as_deref().and_then(|p| crate::art::apple_current_track_pid().map(|cur| cur == p)).unwrap_or(false);
 
+        self.record("session-restore", &format!(
+            "queue={} pos={} ({})",
+            restored_len,
+            pos,
+            if reattach { "reattach" } else { "paused" },
+        ));
+
         if reattach {
             // Paused at the saved position; the watcher corrects if Music is
             // actually playing. The clock starts stopped.
@@ -450,33 +461,78 @@ impl App {
         self.sync_selection_to_current();
     }
 
-    pub(super) fn save_session(&mut self) {
-        match self.current.clone() {
-            Some(c) => {
-                let queue_ids: Vec<String> = self.queue.as_ref().map(|q| q.items.iter().map(|i| i.id.clone()).collect()).unwrap_or_default();
-                let original_ids = self.queue.as_ref().and_then(|q| q.original_ids());
-                let pos = self.queue.as_ref().map(|q| q.pos).unwrap_or(0);
-                let shuffle = self.queue.as_ref().map(|q| q.shuffle).unwrap_or(false);
-                let repeat = self.queue.as_ref().map(|q| q.repeat.label().to_string()).unwrap_or_else(|| "off".to_string());
-                let state = crate::session::SessionState {
-                    item_id: c.item.id.clone(),
-                    position: self.clock.estimated_position(),
-                    duration: self.clock.duration(),
-                    queue_ids,
-                    original_ids,
-                    pos,
-                    shuffle,
-                    repeat,
-                    volume: self.volume,
-                    muted: self.muted,
-                    locked: self.locked,
-                };
-                let _ = crate::session::save(&mut self.db, &state);
-            }
-            None => {
-                let _ = crate::session::delete(&mut self.db);
-            }
+    /// Save the queue (and, when possible, the playing item) to the session
+    /// meta store. A pending load survives the empty `current`: the pending
+    /// item is used so the queue does not vanish when the user quits while
+    /// the load is still in flight. The session is deleted only when there
+    /// is no queue or the queue was cleared. `reason` is logged to telemetry
+    /// so a report can tell ‘quit’ from ‘autosave’ from ‘signal’.
+    pub(super) fn save_session(&mut self, reason: &str) {
+        let queue_ids: Vec<String> = self.queue.as_ref().map(|q| q.items.iter().map(|i| i.id.clone()).collect()).unwrap_or_default();
+        // No queue, or the user cleared it: the session is gone.
+        if self.queue_cleared || queue_ids.is_empty() {
+            let _ = crate::session::delete(&mut self.db);
+            self.record("session-save", &format!("removed ({})", reason));
+            return;
         }
+        // The item to persist: `pending_load` first (a dispatched load makes
+        // the stale `current` the previous track), then the current belief,
+        // then the queue cursor's item.
+        let item = self.pending_load.clone()
+            .or_else(|| self.current.as_ref().map(|c| c.item.clone()))
+            .or_else(|| self.queue.as_ref().and_then(|q| q.items.get(q.pos)).cloned());
+        let Some(item) = item else {
+            let _ = crate::session::delete(&mut self.db);
+            self.record("session-save", &format!("removed ({})", reason));
+            return;
+        };
+        let original_ids = self.queue.as_ref().and_then(|q| q.original_ids());
+        let pos = self.queue.as_ref().map(|q| q.pos).unwrap_or(0);
+        let shuffle = self.queue.as_ref().map(|q| q.shuffle).unwrap_or(false);
+        let repeat = self.queue.as_ref().map(|q| q.repeat.label().to_string()).unwrap_or_else(|| "off".to_string());
+        let state = crate::session::SessionState {
+            item_id: item.id.clone(),
+            position: self.clock.estimated_position(),
+            duration: self.clock.duration(),
+            queue_ids,
+            original_ids,
+            pos,
+            shuffle,
+            repeat,
+            volume: self.volume,
+            muted: self.muted,
+            locked: self.locked,
+        };
+        if crate::session::save(&mut self.db, &state).is_ok() {
+            self.last_session_save = Some(std::time::Instant::now());
+            self.record("session-save", &format!("{} (queue={} pos={})", reason, state.queue_ids.len(), state.pos));
+        } else {
+            self.record("session-save", &format!("FAILED ({})", reason));
+        }
+    }
+
+    /// Throttled auto-save for queue changes and track changes (at most one
+    /// save per 5 s): a kill, crash or terminal close loses at most seconds.
+    pub(super) fn maybe_save_session_throttled(&mut self, reason: &str) {
+        let elapsed = self.last_session_save
+            .map(|t| t.elapsed())
+            .unwrap_or(std::time::Duration::from_secs(60));
+        if elapsed < std::time::Duration::from_secs(5) { return; }
+        // Telemetry reason is always "autosave" — the sub-reason names the
+        // trigger (queue-change, track-change, position).
+        self.save_session(&format!("autosave ({})", reason));
+    }
+
+    /// Refresh the saved position every 15 s while playing.
+    pub(super) fn maybe_refresh_position(&mut self) {
+        let Some(c) = self.current.as_ref() else { return };
+        if c.paused && self.pending_load.is_none() { return; }
+        let elapsed = self.last_position_save
+            .map(|t| t.elapsed())
+            .unwrap_or(std::time::Duration::from_secs(60));
+        if elapsed < std::time::Duration::from_secs(15) { return; }
+        self.last_position_save = Some(std::time::Instant::now());
+        self.save_session("autosave (position)");
     }
 
 
@@ -626,6 +682,7 @@ impl App {
             q.toggle_shuffle();
             self.status = format!("queue: {}", q.label());
             self.queue_sync_window_if_current_apple();
+            self.maybe_save_session_throttled("queue-change");
         } else {
             self.status = "nothing loaded".to_string();
         }
@@ -636,6 +693,7 @@ impl App {
         if let Some(q) = self.queue.as_mut() {
             q.cycle_repeat();
             self.status = format!("repeat: {}", q.repeat.label());
+            self.maybe_save_session_throttled("queue-change");
         } else {
             self.status = "nothing loaded".to_string();
         }

@@ -135,6 +135,7 @@ impl App {
         self.status = format!("playing next: {}", item.title);
         self.rebuild_view();
         self.queue_sync_window_if_current_apple();
+        self.maybe_save_session_throttled("queue-change");
     }
 
     /// Append `item` to the current queue (or play it when the queue is
@@ -150,6 +151,7 @@ impl App {
         self.status = format!("added to queue: {}", item.title);
         self.rebuild_view();
         self.queue_sync_window_if_current_apple();
+        self.maybe_save_session_throttled("queue-change");
     }
 
     pub(super) fn queue_remove(&mut self) {
@@ -169,6 +171,7 @@ impl App {
         }
         self.rebuild_view();
         self.queue_sync_window_if_current_apple();
+        self.maybe_save_session_throttled("queue-change");
     }
 
     pub(super) fn queue_move(&mut self, delta: isize) {
@@ -184,6 +187,7 @@ impl App {
         self.selected = target as usize;
         self.rebuild_view();
         self.queue_sync_window_if_current_apple();
+        self.maybe_save_session_throttled("queue-change");
     }
 
     pub(super) fn open_prompt_save_queue(&mut self) {
@@ -233,6 +237,9 @@ impl App {
         }
         self.rebuild_view();
         self.status = "queue cleared".to_string();
+        // A cleared queue must delete the saved session immediately — a
+        // throttled auto-save would leave the stale queue behind.
+        self.save_session("autosave (clear)");
     }
 
     /// Open the masked "apple token:" prompt (palette-only).

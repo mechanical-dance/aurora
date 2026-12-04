@@ -504,6 +504,7 @@ impl App {
             }
         }
         self.ensure_lyrics();
+        self.maybe_refresh_position();
         self.auto_advance_if_needed();
     }
 
