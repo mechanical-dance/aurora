@@ -2933,15 +2933,12 @@ mod song_art_fallback_tests {
         let (mut app, dir) = song_test_app(None);
         let album_key = crate::art::album_art_key(&app.items[0].artist, &app.items[0].album);
         app.art_key = Some(format!("apple-album-none:{album_key}"));
-        for _ in 0..120 {
-            app.ensure_art();
-            if app.art_key.as_deref() == Some("_none_") { break; }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
+        app.ensure_art();
+        app.ensure_art();
         assert_eq!(
             app.art_key.as_deref(),
-            Some("_none_"),
-            "no catalog id must fall back to the visualizer: {:?}",
+            Some(format!("apple-album-none:{album_key}").as_str()),
+            "no catalog id must keep the album-none key: {:?}",
             app.art_key
         );
         assert!(app.art_rx.is_none(), "no request may start for a track with no catalog id");

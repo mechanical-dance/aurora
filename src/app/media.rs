@@ -50,7 +50,8 @@ impl App {
                 // song) or already recorded as failed: return with art untouched.
                 if matches!(self.art_key.as_deref(), Some(k) if k == pending
                     || song_pending.as_deref() == Some(k)
-                    || song_none.as_deref() == Some(k))
+                    || song_none.as_deref() == Some(k)
+                    || (catalog_id.is_none() && k == none))
                 {
                     return;
                 }
