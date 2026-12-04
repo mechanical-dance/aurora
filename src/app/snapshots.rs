@@ -1761,16 +1761,36 @@ fn top_bar_playing_paused_idle_locked() {
 
 #[test]
 fn top_bar_compact_and_locked_states_do_not_overlap() {
+    // Every status state at regular and compact widths: the left label sits
+    // flush left, the status flush right, and no version leaks in.
     for (w, h) in [(100, 30), (64, 24), (50, 20), (40, 18), (30, 16)] {
-        for locked in [false, true] {
+        for (paused, locked, expected) in [
+            (false, false, "▶ playing"),
+            (false, true, "▶ playing locked"),
+            (true, false, "❚❚ paused"),
+            (true, true, "❚❚ paused locked"),
+        ] {
             let mut app = snap_app(items());
-            app.current = Some(CurrentPlay { item: items()[0].clone(), paused: false, resume_from: None });
+            app.current = Some(CurrentPlay { item: items()[0].clone(), paused, resume_from: None });
             app.locked = locked;
             let s = render(&mut app, w, h);
             let top = s.lines().next().unwrap();
-            assert!(top.starts_with("aurora"), "aurora at left edge at {w}x{h} (locked={locked}):\n{s}");
-            assert!(top.trim_end().ends_with(if locked { "▶ playing locked" } else { "▶ playing" }),
-                "status flush right at {w}x{h} (locked={locked}):\n{s}");
+            assert!(top.starts_with("aurora"), "aurora at left edge at {w}x{h} (paused={paused} locked={locked}):\n{s}");
+            assert!(!top.contains(env!("CARGO_PKG_VERSION")), "no version at {w}x{h}:\n{s}");
+            assert!(top.trim_end().ends_with(expected),
+                "status {expected:?} flush right at {w}x{h} (paused={paused} locked={locked}):\n{s}");
+        }
+        // Idle (nothing loaded), locked and unlocked.
+        for locked in [false, true] {
+            let mut app = snap_app(items());
+            app.locked = locked;
+            let s = render(&mut app, w, h);
+            let top = s.lines().next().unwrap();
+            assert!(top.starts_with("aurora"), "aurora at left edge at {w}x{h} (idle locked={locked}):\n{s}");
+            assert!(!top.contains(env!("CARGO_PKG_VERSION")), "no version at {w}x{h} (idle):\n{s}");
+            let expected = if locked { "idle locked" } else { "idle" };
+            assert!(top.trim_end().ends_with(expected),
+                "status {expected:?} flush right at {w}x{h} (idle locked={locked}):\n{s}");
         }
     }
 }
