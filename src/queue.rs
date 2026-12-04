@@ -371,6 +371,7 @@ mod tests {
             disc_no: None,
             track_no: None,
             album_artist: None,
+        yt_video_id: None,
         }
     }
 
@@ -452,6 +453,7 @@ mod tests {
             id: "z".to_string(), title: "zed".to_string(), artist: "x".to_string(),
             album: "y".to_string(), duration_secs: 1, source_type: crate::models::SourceType::Local,
             file_path: None, art_path: None, music_id: None, catalog_id: None, disc_no: None, track_no: None, album_artist: None,
+        yt_video_id: None,
         };
         q.append(extra.clone());
         assert_eq!(q.items.len(), 4);
@@ -466,6 +468,7 @@ mod tests {
             id: "z".to_string(), title: "zed".to_string(), artist: "x".to_string(),
             album: "y".to_string(), duration_secs: 1, source_type: crate::models::SourceType::Local,
             file_path: None, art_path: None, music_id: None, catalog_id: None, disc_no: None, track_no: None, album_artist: None,
+        yt_video_id: None,
         };
         let before = q.pos;
         q.insert_next(extra.clone());
@@ -521,6 +524,7 @@ mod tests {
             disc_no: None,
             track_no: None,
             album_artist: None,
+        yt_video_id: None,
         }
     }
 

@@ -735,6 +735,7 @@ pub fn track_info_lines(app: &App) -> Vec<(String, String)> {
             let pending = match item.source_type {
                 crate::models::SourceType::Local => "reading tags…",
                 crate::models::SourceType::AppleMusic => "asking music.app…",
+                crate::models::SourceType::YouTubeMusic => "loading youtube music metadata…",
             };
             out.push(("".to_string(), pending.to_string()));
         }

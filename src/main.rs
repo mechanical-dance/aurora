@@ -41,7 +41,7 @@ fn print_usage() {
         "aurora v{} — unified macOS TUI music player\n\
          \n\
          USAGE:\n  aurora [OPTIONS]\n\n\
-         OPTIONS:\n  --selftest    Run headless sanity checks (db, index, artifacts) and exit\n  --no-apple    Skip Apple Music indexing\n  --no-local    Skip local file indexing\n  --dirs DIR[,DIR]  Override local directories to scan\n  --apple-cmd-bench  Bench persistent JXA vs one-shot osascript\n  --print-config  Print the effective config as TOML and exit\n  --help         Show this help",
+         OPTIONS:\n  --selftest    Run headless sanity checks (db, index, artifacts) and exit\n  --no-apple    Skip Apple Music indexing\n  --no-local    Skip local file indexing\n  --no-ytm      Skip YouTube Music indexing\n  --dirs DIR[,DIR]  Override local directories to scan\n  --apple-cmd-bench  Bench persistent JXA vs one-shot osascript\n  --print-config  Print the effective config as TOML and exit\n  --help         Show this help",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -56,6 +56,7 @@ fn parse_args() -> Result<CliArgs> {
     let mut selftest = false;
     let mut no_apple = false;
     let mut no_local = false;
+    let mut no_ytm = false;
     let mut draw_once = false;
     let mut shot = false;
     let mut mpv_smoke = false;
@@ -79,6 +80,7 @@ fn parse_args() -> Result<CliArgs> {
             "--apple-cmd-bench" => apple_cmd_bench = true,
             "--no-apple" => no_apple = true,
             "--no-local" => no_local = true,
+            "--no-ytm" => no_ytm = true,
             "--dirs" => {
                 let vals: Vec<std::path::PathBuf> = args
                     .next()
@@ -99,6 +101,7 @@ fn parse_args() -> Result<CliArgs> {
     }
     let mut cfg = Config::load()?;
     if no_apple { cfg.index_apple_music = false; }
+    if no_ytm { cfg.index_youtube_music = false; }
     if let Some(d) = dirs { cfg.local_dirs = d; }
     Ok(CliArgs {
         cfg, selftest, no_local, draw_once, shot, mpv_smoke, mpv_events,
@@ -117,6 +120,7 @@ fn config_print_lines(cfg: &Config) -> Vec<String> {
         "# aurora — effective config (printed by `aurora --print-config`)".to_string(),
         format!("local_dirs = [{}]", cfg.local_dirs.iter().map(|p| format!("\"{}\"", p.display())).collect::<Vec<_>>().join(", ")),
         format!("index_apple_music = {}", cfg.index_apple_music),
+        format!("index_youtube_music = {}", cfg.index_youtube_music),
         format!("db_path = \"{}\"", cfg.db_path.display()),
         format!("art_cache_dir = \"{}\"", cfg.art_cache_dir.display()),
         format!("log_path = \"{}\"", cfg.log_path.display()),
@@ -406,6 +410,7 @@ fn run_headless_index(cfg: &Config, no_local: bool) -> Result<()> {
     println!("  db: {}", cfg.db_path.display());
     println!("  local dirs: {}", cfg.local_dirs.len());
     println!("  apple: {}", cfg.index_apple_music);
+    println!("  youtube_music: {}", cfg.index_youtube_music);
 
     // Fresh apple cache: drop old apple rows so deleted tracks don't linger.
     if cfg.index_apple_music {

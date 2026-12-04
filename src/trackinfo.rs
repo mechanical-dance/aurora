@@ -321,6 +321,7 @@ pub fn spawn(item: MediaItem, db_path: PathBuf, skip_credits: bool) -> std::sync
                 Some(pid) => apple_props(pid),
                 None => Err("no music.app id".into()),
             },
+            SourceType::YouTubeMusic => Err("no track info for this song".into()),
         };
         let _ = tx.send(TrackInfoMsg::Props(id.clone(), props));
         if item.source_type == SourceType::AppleMusic && !skip_credits {

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 pub enum SourceType {
     AppleMusic,
     Local,
+    YouTubeMusic,
 }
 
 impl std::fmt::Display for SourceType {
@@ -13,6 +14,19 @@ impl std::fmt::Display for SourceType {
         match self {
             SourceType::AppleMusic => write!(f, "apple_music"),
             SourceType::Local => write!(f, "local"),
+            SourceType::YouTubeMusic => write!(f, "youtube_music"),
+        }
+    }
+}
+
+impl SourceType {
+    /// Parse the canonical string form.
+    pub fn from_str_canonical(s: &str) -> Option<SourceType> {
+        match s {
+            "apple_music" => Some(SourceType::AppleMusic),
+            "local" => Some(SourceType::Local),
+            "youtube_music" => Some(SourceType::YouTubeMusic),
+            _ => None,
         }
     }
 }
@@ -40,4 +54,8 @@ pub struct MediaItem {
     /// The album artist tag (Apple Music / local). NULL = not read;
     /// used by the artist-grouping key, falling back to `artist`.
     pub album_artist: Option<String>,
+    /// YouTube Music video id (YouTube Music only). Used to play and to
+    /// resolve history — the column is never overloaded with music_id or
+    /// catalog_id.
+    pub yt_video_id: Option<String>,
 }

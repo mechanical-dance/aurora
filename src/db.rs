@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS media_items (
     catalog_id TEXT,
     disc_no INTEGER,
     track_no INTEGER,
-    album_artist TEXT
+    album_artist TEXT,
+    yt_video_id TEXT
 );
 CREATE TABLE IF NOT EXISTS playlists (
     id TEXT PRIMARY KEY,
@@ -150,6 +151,9 @@ impl Db {
         }
         if !media_cols.contains(&"album_artist".to_string()) {
             conn.execute("ALTER TABLE media_items ADD COLUMN album_artist TEXT", [])?;
+        }
+        if !media_cols.contains(&"yt_video_id".to_string()) {
+            conn.execute("ALTER TABLE media_items ADD COLUMN yt_video_id TEXT", [])?;
         }
         // Existing rows are not re-read by an ALTER; flag a one-time
         // re-read so the app can populate disc/track without pressing I.
@@ -311,15 +315,16 @@ impl Db {
             None => (None, None),
         };
         self.conn.execute(
-            "INSERT INTO media_items(id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,mtime,size,disc_no,track_no,album_artist)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
+            "INSERT INTO media_items(id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,mtime,size,disc_no,track_no,album_artist,yt_video_id)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
              ON CONFLICT(id) DO UPDATE SET title=excluded.title, artist=excluded.artist,
                album=excluded.album, duration_secs=excluded.duration_secs,
                file_path=excluded.file_path, art_path=COALESCE(excluded.art_path, media_items.art_path), music_id=excluded.music_id,
                mtime=excluded.mtime, size=excluded.size,
                disc_no=COALESCE(excluded.disc_no, media_items.disc_no),
                track_no=COALESCE(excluded.track_no, media_items.track_no),
-               album_artist=excluded.album_artist",
+               album_artist=excluded.album_artist,
+               yt_video_id=excluded.yt_video_id",
             params![
                 item.id, item.title, item.artist, item.album, item.duration_secs,
                 item.source_type.to_string(),
@@ -329,6 +334,7 @@ impl Db {
                 mtime, size,
                 item.disc_no.map(|n| n as i64), item.track_no.map(|n| n as i64),
                 item.album_artist.clone(),
+                item.yt_video_id.clone(),
             ],
         )?;
         Ok(())
@@ -486,7 +492,7 @@ impl Db {
     pub fn list(&self, filter: &str) -> Result<Vec<MediaItem>> {
         let needle = format!("%{}%", filter.to_lowercase());
         let mut stmt = self.conn.prepare(
-            "SELECT id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,catalog_id,disc_no,track_no,album_artist
+            "SELECT id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,catalog_id,disc_no,track_no,album_artist,yt_video_id
              FROM media_items
              WHERE lower(title||' '||artist||' '||album) LIKE ?1
              ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE, title COLLATE NOCASE",
@@ -685,7 +691,7 @@ impl Db {
 
 fn row_to_item(r: &rusqlite::Row) -> rusqlite::Result<MediaItem> {
     let st: String = r.get(5)?;
-    let source_type = if st == "apple_music" { SourceType::AppleMusic } else { SourceType::Local };
+    let source_type = SourceType::from_str_canonical(&st).unwrap_or(SourceType::Local);
     let fp: Option<String> = r.get(6)?;
     let ap: Option<String> = r.get(7)?;
     let mid: Option<String> = r.get::<_, Option<String>>(8).ok().flatten().filter(|s| !s.is_empty());
@@ -693,6 +699,7 @@ fn row_to_item(r: &rusqlite::Row) -> rusqlite::Result<MediaItem> {
     let disc: Option<i64> = r.get::<_, Option<i64>>(10).ok().flatten();
     let track: Option<i64> = r.get::<_, Option<i64>>(11).ok().flatten();
     let album_artist: Option<String> = r.get::<_, Option<String>>(12).ok().flatten().filter(|s| !s.trim().is_empty());
+    let yt_video_id: Option<String> = r.get::<_, Option<String>>(13).ok().flatten().filter(|s| !s.trim().is_empty());
     Ok(MediaItem {
         id: r.get(0)?,
         title: r.get(1)?,
@@ -707,6 +714,7 @@ fn row_to_item(r: &rusqlite::Row) -> rusqlite::Result<MediaItem> {
         disc_no: disc.filter(|&n| n > 0).map(|n| n as u32),
         track_no: track.filter(|&n| n > 0).map(|n| n as u32),
         album_artist,
+        yt_video_id,
     })
 }
 
@@ -724,6 +732,7 @@ impl MediaItem {
                 }
             }
             SourceType::AppleMusic => format!("apple:{}|{}", title, artist),
+            SourceType::YouTubeMusic => format!("yt:{}|{}|{}", title, artist, album),
         };
         MediaItem {
             id, title, artist, album, duration_secs, source_type, file_path,
@@ -733,6 +742,7 @@ impl MediaItem {
             disc_no: None,
             track_no: None,
             album_artist: None,
+            yt_video_id: None,
         }
     }
 
@@ -969,6 +979,7 @@ mod playlist_tests {
             disc_no: None,
             track_no: None,
             album_artist: None,
+        yt_video_id: None,
         }
     }
 
@@ -1026,6 +1037,7 @@ mod playlist_tests {
             duration_secs: 60, source_type: SourceType::AppleMusic,
             file_path: None, art_path: None, music_id: Some("sid".to_string()),
             catalog_id: None, disc_no: None, track_no: None, album_artist: None,
+        yt_video_id: None,
         }).unwrap();
         let pid_import = ApplePlaylistImport {
             pid: "pl1".to_string(),

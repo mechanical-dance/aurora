@@ -5,6 +5,7 @@ pub(super) fn source_label(s: SourceType) -> &'static str {
     match s {
         SourceType::AppleMusic => "\u{F8FF}",
         SourceType::Local => "\u{F01BC}",
+        SourceType::YouTubeMusic => "\u{F06FE}",
     }
 }
 

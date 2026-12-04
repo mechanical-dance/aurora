@@ -125,6 +125,7 @@ pub fn load(item: &MediaItem, db_path: &std::path::Path) -> (Option<Lyrics>, Opt
     match item.source_type {
         SourceType::Local => load_local(item),
         SourceType::AppleMusic => load_apple(item, db_path),
+        SourceType::YouTubeMusic => (None, Some("no lyrics for this song".to_string())),
     }
 }
 

@@ -189,6 +189,16 @@ impl MpvDriver {
         Ok(0.0)
     }
 
+    /// Load and play a URL instead of a file path (used for YouTube Music,
+    /// where the item has a video id, not a file). mpv plays the URL directly.
+    pub fn loadfile_url(&mut self, url: &str) -> Result<()> {
+        self.call(vec![
+            serde_json::json!("loadfile"),
+            serde_json::json!(url),
+        ])?;
+        Ok(())
+    }
+
     fn get_bool(&mut self, prop: &str) -> Result<bool> {
         let v = self.call(vec![
             serde_json::json!("get_property"),

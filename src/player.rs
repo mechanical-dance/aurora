@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use anyhow::Context;
-use crate::driver::{apple::AppleDriver, local::MpvDriver, Driver};
+use crate::driver::{apple::AppleDriver, local::MpvDriver, ytm::YtmDriver, Driver};
 use crate::models::{MediaItem, SourceType};
 
 #[derive(Clone, Debug)]
@@ -314,10 +314,12 @@ fn stop_source<A: Driver>(
     source: &SourceType,
     mpv: &mut MpvDriver,
     apple: &mut A,
+    ytm: &mut dyn Driver,
 ) -> anyhow::Result<()> {
     match source {
         SourceType::Local => mpv.stop(),
         SourceType::AppleMusic => apple.stop(),
+        SourceType::YouTubeMusic => ytm.stop(),
     }
 }
 
@@ -325,12 +327,20 @@ fn query_state<A: Driver>(
     source: &SourceType,
     mpv: &mut MpvDriver,
     apple: &mut A,
+    ytm: &mut dyn Driver,
 ) -> (f64, f64, bool, String) {
     match source {
         SourceType::Local => {
             let p = mpv.position().unwrap_or(0.0);
             let d = mpv.duration().unwrap_or(0.0);
             let paused = mpv.is_paused().unwrap_or(false);
+            let state = if paused { "paused".to_string() } else { "playing".to_string() };
+            (p, d, paused, state)
+        }
+        SourceType::YouTubeMusic => {
+            let p = ytm.position().unwrap_or(0.0);
+            let d = ytm.duration().unwrap_or(0.0);
+            let paused = ytm.is_paused().unwrap_or(false);
             let state = if paused { "paused".to_string() } else { "playing".to_string() };
             (p, d, paused, state)
         }
@@ -347,12 +357,13 @@ fn query_state<A: Driver>(
 type SpawnWatcher = fn(Sender<Event>) -> anyhow::Result<(Arc<AtomicBool>, std::process::Child, JoinHandle<()>)>;
 
 fn run_player(rx: Receiver<Command>, tx: Sender<Event>) {
-    run_player_with(rx, tx, MpvDriver::new(), AppleDriver::new(), spawn_apple_watcher)
+    run_player_with(rx, tx, MpvDriver::new(), AppleDriver::new(), Box::new(YtmDriver::new()), spawn_apple_watcher)
 }
 
 struct PlayerCtx<'a, A: Driver> {
     mpv: MpvDriver,
     apple: A,
+    ytm: Box<dyn Driver>,
     current_source: Option<SourceType>,
     reader_stop: Option<Arc<AtomicBool>>,
     reader_handle: Option<JoinHandle<()>>,
@@ -404,7 +415,7 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
                 self.kill_reader();
                 self.kill_watcher();
                 if let Some(s) = self.current_source.clone() {
-                    if let Err(e) = stop_source(&s, &mut self.mpv, &mut self.apple) {
+                    if let Err(e) = stop_source(&s, &mut self.mpv, &mut self.apple, self.ytm.as_mut()) {
                         let _ = self.tx.send(Event::Error { message: e.to_string(), context: "stop previous" });
                     }
                 }
@@ -412,6 +423,7 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
                 let result = match item.source_type {
                     SourceType::Local => self.mpv.load_and_play(&item),
                     SourceType::AppleMusic => self.apple.load_and_play(&item),
+                    SourceType::YouTubeMusic => self.ytm.load_and_play(&item),
                 };
                 match result {
                     Ok(()) => {
@@ -442,6 +454,11 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
                                 let d = self.mpv.duration().unwrap_or(0.0);
                                 (p, d)
                             }
+                            SourceType::YouTubeMusic => {
+                                let p = self.ytm.position().unwrap_or(0.0);
+                                let d = self.ytm.duration().unwrap_or(0.0);
+                                (p, d)
+                            }
                             // Deferred confirmation is the UI's job — do not
                             // trust the immediate state (see play_item).
                             SourceType::AppleMusic => (0.0, item.duration_secs as f64),
@@ -459,7 +476,7 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
                 self.current_seq = 0;
                 let was_local = self.current_source.as_ref() == Some(&SourceType::Local);
                 if let Some(s) = self.current_source.clone() {
-                    if let Err(e) = stop_source(&s, &mut self.mpv, &mut self.apple) {
+                    if let Err(e) = stop_source(&s, &mut self.mpv, &mut self.apple, self.ytm.as_mut()) {
                         let _ = self.tx.send(Event::Error { message: e.to_string(), context: "stop" });
                     }
                 }
@@ -469,22 +486,22 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
             }
             Command::Pause => {
                 if let Some(s) = self.current_source.clone() {
-                    let r = match s { SourceType::Local => self.mpv.pause(), SourceType::AppleMusic => self.apple.pause() };
-                    apple_pause_or_report(&s, r, &mut self.mpv, &mut self.apple, self.tx);
+                    let r = match s { SourceType::Local => self.mpv.pause(), SourceType::AppleMusic => self.apple.pause(), SourceType::YouTubeMusic => self.ytm.pause() };
+                    apple_pause_or_report(&s, r, &mut self.mpv, &mut self.apple, self.ytm.as_mut(), self.tx);
                     self.respawn_reader_if_needed(&s);
                 }
             }
             Command::Resume => {
                 if let Some(s) = self.current_source.clone() {
-                    let r = match s { SourceType::Local => self.mpv.resume(), SourceType::AppleMusic => self.apple.resume() };
-                    apple_pause_or_report(&s, r, &mut self.mpv, &mut self.apple, self.tx);
+                    let r = match s { SourceType::Local => self.mpv.resume(), SourceType::AppleMusic => self.apple.resume(), SourceType::YouTubeMusic => self.ytm.resume() };
+                    apple_pause_or_report(&s, r, &mut self.mpv, &mut self.apple, self.ytm.as_mut(), self.tx);
                     self.respawn_reader_if_needed(&s);
                 }
             }
             Command::Seek(secs) => {
                 if let Some(s) = self.current_source.clone() {
-                    let r = match s { SourceType::Local => self.mpv.seek(secs), SourceType::AppleMusic => self.apple.seek(secs) };
-                    apple_pause_or_report(&s, r, &mut self.mpv, &mut self.apple, self.tx);
+                    let r = match s { SourceType::Local => self.mpv.seek(secs), SourceType::AppleMusic => self.apple.seek(secs), SourceType::YouTubeMusic => self.ytm.seek(secs) };
+                    apple_pause_or_report(&s, r, &mut self.mpv, &mut self.apple, self.ytm.as_mut(), self.tx);
                     self.respawn_reader_if_needed(&s);
                 }
             }
@@ -506,14 +523,22 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
                 self.kill_reader();
                 self.kill_watcher();
                 if let Some(s) = self.current_source.clone() {
-                    if let Err(e) = stop_source(&s, &mut self.mpv, &mut self.apple) {
+                    if let Err(e) = stop_source(&s, &mut self.mpv, &mut self.apple, self.ytm.as_mut()) {
                         let _ = self.tx.send(Event::Error { message: e.to_string(), context: "stop previous" });
                     }
                 }
                 self.current_source = Some(item.source_type.clone());
-                let result = {
-                    let _jxa_guard = crate::art::JXA_LOCK.lock().unwrap();
-                    self.apple.load_in_queue(&item, &pids)
+                // LoadInQueue mirrors an Apple window before playing — it is
+                // Apple-only. Other sources load directly (no mirror).
+                let result = match item.source_type {
+                    SourceType::Local | SourceType::YouTubeMusic => {
+                        let r = if item.source_type == SourceType::Local { self.mpv.load_and_play(&item) } else { self.ytm.load_and_play(&item) };
+                        r.map(|_| None)
+                    }
+                    SourceType::AppleMusic => {
+                        let _jxa_guard = crate::art::JXA_LOCK.lock().unwrap();
+                        self.apple.load_in_queue(&item, &pids)
+                    }
                 };
                 match result {
                     Ok(report) => {
@@ -564,13 +589,13 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
             }
             Command::SetVolume(v) => {
                 if let Some(s) = self.current_source.clone() {
-                    let r = match s { SourceType::Local => self.mpv.set_volume(v), SourceType::AppleMusic => self.apple.set_volume(v) };
+                    let r = match s { SourceType::Local => self.mpv.set_volume(v), SourceType::AppleMusic => self.apple.set_volume(v), SourceType::YouTubeMusic => self.ytm.set_volume(v) };
                     if let Err(e) = r { let _ = self.tx.send(Event::Error { message: e.to_string(), context: "set_volume" }); }
                 }
             }
             Command::SetMute(m) => {
                 if let Some(s) = self.current_source.clone() {
-                    let r = match s { SourceType::Local => self.mpv.set_mute(m), SourceType::AppleMusic => self.apple.set_mute(m) };
+                    let r = match s { SourceType::Local => self.mpv.set_mute(m), SourceType::AppleMusic => self.apple.set_mute(m), SourceType::YouTubeMusic => self.ytm.set_mute(m) };
                     if let Err(e) = r { let _ = self.tx.send(Event::Error { message: e.to_string(), context: "set_mute" }); }
                 }
             }
@@ -581,8 +606,8 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
             }
             Command::Snapshot => {
                 if let Some(s) = self.current_source.clone() {
-                    if s == SourceType::Local {
-                        let (p, d, paused, state) = query_state(&s, &mut self.mpv, &mut self.apple);
+                    if s == SourceType::Local || s == SourceType::YouTubeMusic {
+                        let (p, d, paused, state) = query_state(&s, &mut self.mpv, &mut self.apple, self.ytm.as_mut());
                         let _ = self.tx.send(Event::Snapshot { position: p, duration: d, paused, state });
                     }
                     // Apple: the watcher reports state every second — no
@@ -595,11 +620,12 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
     }
 }
 
-fn run_player_with<A: Driver>(rx: Receiver<Command>, tx: Sender<Event>, mpv: MpvDriver, apple: A, watcher_spawn: SpawnWatcher) {
+fn run_player_with<A: Driver>(rx: Receiver<Command>, tx: Sender<Event>, mpv: MpvDriver, apple: A, ytm: Box<dyn Driver>, watcher_spawn: SpawnWatcher) {
     let mut ctx = PlayerCtx {
         last_gen: mpv.generation(),
         mpv,
         apple,
+        ytm,
         watcher_spawn,
         tx: &tx,
         current_source: None,
@@ -651,6 +677,7 @@ fn apple_pause_or_report<A: Driver>(
     r: anyhow::Result<()>,
     mpv: &mut MpvDriver,
     apple: &mut A,
+    ytm: &mut dyn Driver,
     tx: &Sender<Event>,
 ) {
     match source {
@@ -660,7 +687,8 @@ fn apple_pause_or_report<A: Driver>(
                 let _ = tx.send(Event::Error { message: e.to_string(), context: "command" });
             }
         },
-        SourceType::Local => report_and_snapshot(r, source, mpv, apple, tx),
+        SourceType::Local => report_and_snapshot(r, source, mpv, apple, ytm, tx),
+        SourceType::YouTubeMusic => report_and_snapshot(r, source, mpv, apple, ytm, tx),
     }
 }
 
@@ -669,11 +697,12 @@ fn report_and_snapshot<A: Driver>(
     source: &SourceType,
     mpv: &mut MpvDriver,
     apple: &mut A,
+    ytm: &mut dyn Driver,
     tx: &Sender<Event>,
 ) {
     match r {
         Ok(()) => {
-            let (p, d, paused, state) = query_state(source, mpv, apple);
+            let (p, d, paused, state) = query_state(source, mpv, apple, ytm);
             let _ = tx.send(Event::Snapshot { position: p, duration: d, paused, state });
         }
         Err(e) => {
@@ -796,6 +825,30 @@ mod apple_command_tests {
         Ok((Arc::new(AtomicBool::new(false)), child, handle))
     }
 
+    struct FakeYtmDriver {
+        loads: Arc<AtomicUsize>,
+    }
+
+    impl Driver for FakeYtmDriver {
+        fn name(&self) -> &'static str { "fake-ytm" }
+        fn load_and_play(&mut self, _item: &MediaItem) -> anyhow::Result<()> {
+            self.loads.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+        fn pause(&mut self) -> anyhow::Result<()> { Ok(()) }
+        fn resume(&mut self) -> anyhow::Result<()> { Ok(()) }
+        fn stop(&mut self) -> anyhow::Result<()> { Ok(()) }
+        fn next(&mut self) -> anyhow::Result<()> { Ok(()) }
+        fn previous(&mut self) -> anyhow::Result<()> { Ok(()) }
+        fn seek(&mut self, _secs: f64) -> anyhow::Result<()> { Ok(()) }
+        fn duration(&mut self) -> anyhow::Result<f64> { Ok(0.0) }
+        fn position(&mut self) -> anyhow::Result<f64> { Ok(0.0) }
+        fn is_paused(&mut self) -> anyhow::Result<bool> { Ok(true) }
+        fn current_path(&self) -> Option<&std::path::PathBuf> { None }
+        fn set_volume(&mut self, _v: u8) -> anyhow::Result<()> { Ok(()) }
+        fn set_mute(&mut self, _m: bool) -> anyhow::Result<()> { Ok(()) }
+    }
+
     struct GatedApple {
         calls: Arc<Mutex<Vec<String>>>,
         gate: Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
@@ -846,7 +899,7 @@ mod apple_command_tests {
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (evt_tx, evt_rx) = mpsc::channel();
         let handle = std::thread::spawn(move || {
-            run_player_with(cmd_rx, evt_tx, MpvDriver::new(), fake, stub_watcher);
+            run_player_with(cmd_rx, evt_tx, MpvDriver::new(), fake, Box::new(YtmDriver::new()), stub_watcher);
         });
         for i in 0..5 {
             let item = MediaItem::new(format!("T{i}"), "A".into(), "AL".into(), 60, SourceType::AppleMusic, None);
@@ -879,7 +932,7 @@ mod apple_command_tests {
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (evt_tx, _evt_rx) = mpsc::channel();
         let handle = std::thread::spawn(move || {
-            run_player_with(cmd_rx, evt_tx, MpvDriver::new(), fake, stub_watcher);
+            run_player_with(cmd_rx, evt_tx, MpvDriver::new(), fake, Box::new(YtmDriver::new()), stub_watcher);
         });
 
         let item = MediaItem::new("T".into(), "A".into(), "AL".into(), 60, SourceType::AppleMusic, None);
@@ -926,7 +979,7 @@ mod apple_command_tests {
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (evt_tx, _evt_rx) = mpsc::channel();
         let handle = std::thread::spawn(move || {
-            run_player_with(cmd_rx, evt_tx, MpvDriver::new(), fake, stub_watcher);
+            run_player_with(cmd_rx, evt_tx, MpvDriver::new(), fake, Box::new(YtmDriver::new()), stub_watcher);
         });
 
         cmd_tx.send(Command::QueueSync(vec!["a".to_string()], 1)).unwrap();
@@ -964,7 +1017,7 @@ mod apple_command_tests {
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (evt_tx, evt_rx) = mpsc::channel();
         let handle = std::thread::spawn(move || {
-            run_player_with(cmd_rx, evt_tx, MpvDriver::new(), fake, stub_watcher);
+            run_player_with(cmd_rx, evt_tx, MpvDriver::new(), fake, Box::new(YtmDriver::new()), stub_watcher);
         });
 
         let pids = vec!["A".to_string(), "B".to_string()];
@@ -999,6 +1052,7 @@ mod apple_command_tests {
                 evt_tx,
                 MpvDriver::new(),
                 FakeAppleDriver { pauses: p },
+                Box::new(YtmDriver::new()),
                 stub_watcher,
             );
         });
@@ -1031,5 +1085,36 @@ mod apple_command_tests {
         cmd_tx.send(Command::Shutdown).unwrap();
         let _ = handle.join();
         let _: Option<PathBuf> = None;
+    }
+
+    #[test]
+    fn you_tube_music_load_and_plays_through_ytm_driver() {
+        let loads = Arc::new(AtomicUsize::new(0));
+        let fake = FakeYtmDriver { loads: loads.clone() };
+        let apple = FakeAppleDriver { pauses: Arc::new(AtomicUsize::new(0)) };
+        let (cmd_tx, cmd_rx) = mpsc::channel();
+        let (evt_tx, evt_rx) = mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            run_player_with(cmd_rx, evt_tx, MpvDriver::new(), apple, Box::new(fake), stub_watcher);
+        });
+
+        let item = MediaItem::new("T".into(), "A".into(), "AL".into(), 60, SourceType::YouTubeMusic, None);
+        cmd_tx.send(Command::LoadAndPlay(item, 1)).unwrap();
+
+        let mut loaded = false;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            match evt_rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(Event::Loaded { .. }) => { loaded = true; break; }
+                Ok(_) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        assert!(loaded, "no Loaded event within 3s");
+        assert_eq!(loads.load(Ordering::Relaxed), 1, "YTM driver loaded exactly once");
+
+        cmd_tx.send(Command::Shutdown).unwrap();
+        let _ = handle.join();
     }
 }

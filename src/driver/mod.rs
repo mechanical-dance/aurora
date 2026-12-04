@@ -2,6 +2,7 @@ use anyhow::Result;
 
 pub mod apple;
 pub mod local;
+pub mod ytm;
 
 /// Report from a mirror sync — what the shared playlist contains after
 /// the sync. Never trust an unverified report: an applied order is only

@@ -93,6 +93,7 @@ impl SourceSet {
         match it.source_type {
             crate::models::SourceType::AppleMusic => self.apple,
             crate::models::SourceType::Local => self.local,
+            crate::models::SourceType::YouTubeMusic => self.youtube_music,
         }
     }
 
