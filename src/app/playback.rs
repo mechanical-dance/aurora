@@ -374,19 +374,64 @@ impl App {
 
     
 
-    // R2: write session state to meta (or delete it when nothing is playing).
     /// Restore the session saved on quit (R3): rebuild the queue from the
-    /// saved ids and either re-attach to Music.app or set the current track
-    /// paused with `resume_from`. Skips silently when the session is missing
-    /// or unparsable or the playing entry is gone from the library.
+    /// saved ids and re-attach to Music.app when it is playing an
+    /// in-queue track at or after the saved cursor, otherwise take control
+    /// (stop it when it is foreign, restore the queue paused, re-load at the
+    /// cursor when the saved state was playing). Skips silently when the
+    /// session is missing or unparsable or the playing entry is gone from
+    /// the library.
     ///
     /// The saved queue is an ordered list of occurrences, so entries are
     /// kept in saved order and the playing occurrence (the saved position)
     /// is mapped through the surviving-entry filter — earlier entries that
     /// vanished from the library do not lose the saved occurrence. Duplicate
     /// ids are never merged or resolved by id.
+    /// Restore the saved queue on startup. Prefers re-attaching to the
+    /// native track Music.app is currently playing; takes control otherwise.
     pub fn restore_session(&mut self) {
-        let Some(state) = crate::session::load(&self.db) else { return };
+        let Some(state) = crate::session::load(&self.db) else {
+            // No saved session: if Music.app is playing the mirror playlist
+            // after an unclean exit, take control instead of leaving it
+            // running.
+            let running = crate::art::music_is_running();
+            let mirror_playing = running
+                && crate::art::apple_current_playlist().as_deref() == Some("aurora queue");
+            self.restore_session_with(None, running, None, mirror_playing);
+            return;
+        };
+        // Local-file sessions never involve Music.app; skip the live queries.
+        let item_source = Some(state.item_id.as_str())
+            .and_then(|id| self.items.iter().find(|i| i.id == id))
+            .map(|i| i.source_type.clone());
+        if item_source == Some(crate::models::SourceType::AppleMusic) {
+            let running = crate::art::music_is_running();
+            let current_pid = if running { crate::art::apple_current_track_pid() } else { None };
+            self.restore_session_with(Some(state), running, current_pid, false);
+        } else {
+            self.restore_session_with(Some(state), false, None, false);
+        }
+    }
+
+    /// The testable core of restore_session: `music_running` /
+    /// `current_pid` / `mirror_playlist_playing` are the scratch driver
+    /// inputs (real values come from src/art.rs on the live path).
+    pub(super) fn restore_session_with(
+        &mut self,
+        state: Option<crate::session::SessionState>,
+        music_running: bool,
+        current_pid: Option<String>,
+        mirror_playlist_playing: bool,
+    ) {
+        let Some(state) = state else {
+            if !mirror_playlist_playing { return; }
+            // The mirror playlist survived an unclean exit. Take control.
+            self.record("session-restore", "no session, mirror playlist playing - stopping Music.app");
+            let _ = self.players.tx.send(crate::player::Command::Pause);
+            let _ = self.players.tx.send(crate::player::Command::Detach);
+            self.status = "stopped aurora queue from Music.app".to_string();
+            return;
+        };
 
         // Surviving entries, keeping their saved position alongside them.
         let mut surviving: Vec<(usize, MediaItem)> = Vec::new();
@@ -395,7 +440,23 @@ impl App {
                 surviving.push((saved_idx, it.clone()));
             }
         }
-        if surviving.is_empty() { return; }
+        // Whether the saved session is an Apple Music session: local sessions
+        // never own Music.app.
+        let is_apple_session = Some(state.item_id.as_str())
+            .and_then(|id| self.items.iter().find(|i| i.id == id))
+            .map(|i| i.source_type == crate::models::SourceType::AppleMusic)
+            .unwrap_or(false);
+        if surviving.is_empty() {
+            // Everything vanished; take control instead of leaving Music.app
+            // playing something Aurora cannot account for.
+            if music_running && is_apple_session {
+                self.record("session-restore", "queue empty - stopping Music.app");
+                let _ = self.players.tx.send(crate::player::Command::Pause);
+                let _ = self.players.tx.send(crate::player::Command::Detach);
+                self.status = "queue vanished - stopped Music.app".to_string();
+            }
+            return;
+        }
 
         // The saved playing occurrence: its saved position must survive.
         let saved_play_idx = state.pos.min(state.queue_ids.len().saturating_sub(1));
@@ -407,7 +468,7 @@ impl App {
             .enumerate()
             .map(|(live_idx, (saved_idx, _))| (*saved_idx, live_idx))
             .collect();
-        let pos = live_of_saved[&saved_play_idx];
+        let saved_cursor_live = live_of_saved[&saved_play_idx];
         let item = playing.clone();
         let original_ids = state.original_ids.as_ref().map(|v| v.to_vec());
         let repeat = match state.repeat.as_str() {
@@ -420,9 +481,9 @@ impl App {
         // path must be re-verified.
         self.bump_mirror_epoch();
         let mut queue = crate::queue::Queue::from_parts(
-            items, original_ids, pos, state.shuffle, repeat,
+            items.clone(), original_ids, saved_cursor_live, state.shuffle, repeat,
         );
-        queue.pos = pos;
+        queue.pos = saved_cursor_live;
         self.queue_cleared = false;
         self.queue = Some(queue);
 
@@ -430,32 +491,91 @@ impl App {
         self.selected = 0;
         self.rebuild_view();
 
-        let apple_pid = item.music_id.clone();
-        let reattach = item.source_type == crate::models::SourceType::AppleMusic
-            && crate::art::music_is_running()
-            && apple_pid.as_deref().and_then(|p| crate::art::apple_current_track_pid().map(|cur| cur == p)).unwrap_or(false);
+        let is_apple = is_apple_session;
 
-        self.record("session-restore", &format!(
-            "queue={} pos={} ({})",
-            restored_len,
-            pos,
-            if reattach { "reattach" } else { "paused" },
-        ));
+        // Native track at-or-after the saved cursor. Duplicates are never
+        // resolved by id alone — the first occurrence at/after the cursor wins.
+        let native_match = if is_apple && music_running {
+            current_pid.as_deref().filter(|p| !p.trim().is_empty()).and_then(|pid| {
+                let matches: Vec<usize> = items.iter().enumerate()
+                    .filter(|(live_idx, it)| {
+                        *live_idx >= saved_cursor_live && it.music_id.as_deref() == Some(pid)
+                    })
+                    .map(|(live_idx, _)| live_idx)
+                    .collect();
+                // First at/after the saved cursor — never resolved by id alone.
+                matches.first().copied()
+            })
+        } else { None };
 
-        if reattach {
-            // Paused at the saved position; the watcher corrects if Music is
-            // actually playing. The clock starts stopped.
-            self.current = Some(CurrentPlay { item: item.clone(), paused: true, resume_from: None });
+        if let Some(live_match) = native_match {
+            // Music.app is playing an in-queue track at or after the saved
+            // cursor — re-attach to that occurrence. Move the cursor there and
+            // leave the clock stopped; the watcher corrects the position.
+            if let Some(q) = self.queue.as_mut() { q.pos = live_match; }
+            let matched = items[live_match].clone();
+            self.record("session-restore", &format!(
+                "queue={} pos={} (reattach, live pos {live_match})",
+                restored_len,
+                live_match,
+            ));
+            self.current = Some(CurrentPlay { item: matched.clone(), paused: true, resume_from: None });
             self.clock.hard_sync(state.position, state.duration);
             self.clock.set_running(false);
-            let _ = self.players.tx.send(crate::player::Command::Attach(item.clone()));
+            let _ = self.players.tx.send(crate::player::Command::Attach(matched));
             self.status = "reattached to Music.app".to_string();
-        } else {
-            self.current = Some(CurrentPlay { item: item.clone(), paused: true, resume_from: Some(state.position) });
-            self.clock.hard_sync(state.position, state.duration);
-            self.clock.set_running(false);
-            self.status = "restored — space to resume".to_string();
+            self.locked = state.locked;
+            self.last_input = std::time::Instant::now();
+            self.sync_selection_to_current();
+            return;
         }
+
+        // Music.app is not resuming/re-attaching to a known in-queue track:
+        // take control. If it is playing something foreign, stop it — never
+        // leave it running. Local sessions never own Music.app.
+        let take_control = music_running && is_apple;
+        if take_control {
+            self.record("session-restore", &format!(
+                "queue={} pos={} (take control: stopping Music.app)",
+                restored_len,
+                saved_cursor_live,
+            ));
+            let _ = self.players.tx.send(crate::player::Command::Pause);
+            let _ = self.players.tx.send(crate::player::Command::Detach);
+        }
+
+        let was_playing = !state.paused;
+        if was_playing {
+            // Re-load at the cursor; seek back to the saved position.
+            let cursor_item = items[saved_cursor_live].clone();
+            self.pending_seek = Some(state.position);
+            self.record("session-restore", &format!(
+                "queue={} pos={} (re-load at cursor)",
+                restored_len,
+                saved_cursor_live,
+            ));
+            self.play_item(&cursor_item, Some(saved_cursor_live));
+            self.locked = state.locked;
+            self.last_input = std::time::Instant::now();
+            self.sync_selection_to_current();
+            return;
+        }
+
+        // Paused restore: stop tracking Music.app and show the saved track,
+        // waiting to resume from the saved position.
+        self.record("session-restore", &format!(
+            "queue={} pos={} (take control: paused)",
+            restored_len,
+            saved_cursor_live,
+        ));
+        self.current = Some(CurrentPlay { item: item.clone(), paused: true, resume_from: Some(state.position) });
+        self.clock.hard_sync(state.position, state.duration);
+        self.clock.set_running(false);
+        self.status = if take_control {
+            "stopped Music.app — restored queue".to_string()
+        } else {
+            "restored — space to resume".to_string()
+        };
         self.locked = state.locked;
         self.last_input = std::time::Instant::now();
         self.sync_selection_to_current();
@@ -490,6 +610,13 @@ impl App {
         let pos = self.queue.as_ref().map(|q| q.pos).unwrap_or(0);
         let shuffle = self.queue.as_ref().map(|q| q.shuffle).unwrap_or(false);
         let repeat = self.queue.as_ref().map(|q| q.repeat.label().to_string()).unwrap_or_else(|| "off".to_string());
+        // Pending load means the user intent is to keep playing; otherwise
+        // trust the current belief; otherwise assume paused.
+        let paused = if self.pending_load.is_some() {
+            false
+        } else {
+            self.current.as_ref().map(|c| c.paused).unwrap_or(true)
+        };
         let state = crate::session::SessionState {
             item_id: item.id.clone(),
             position: self.clock.estimated_position(),
@@ -502,6 +629,7 @@ impl App {
             volume: self.volume,
             muted: self.muted,
             locked: self.locked,
+            paused,
         };
         if crate::session::save(&mut self.db, &state).is_ok() {
             self.last_session_save = Some(std::time::Instant::now());

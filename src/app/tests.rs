@@ -931,6 +931,7 @@ fn album_done_lands_in_items_and_db() {
             volume: 70,
             muted: false,
             locked: false,
+            paused: true,
         };
         crate::session::save(&mut app.db, &state).unwrap();
         app.restore_session();
@@ -962,6 +963,7 @@ fn album_done_lands_in_items_and_db() {
             volume: 70,
             muted: false,
             locked: false,
+            paused: true,
         };
         crate::session::save(&mut app.db, &state).unwrap();
         app.items.retain(|i| i.id != items[1].id);
@@ -1001,6 +1003,7 @@ fn album_done_lands_in_items_and_db() {
             volume: 70,
             muted: false,
             locked: false,
+            paused: true,
         };
         crate::session::save(&mut app.db, &state).unwrap();
         app.restore_session();
@@ -1923,4 +1926,173 @@ fn album_done_lands_in_items_and_db() {
         // A late tick from the cancelled load must be discarded entirely.
         app.handle_apple_state(10.0, 180.0, "playing".to_string(), false, "5818CD3F0E2640D4".to_string());
         assert!(app.queue.is_none(), "queue must stay cleared");
+    }
+
+    // -- C2: startup restore re-attaches or takes control -------------------
+
+    fn mk_apple_item(title: &str, music_id: &str, dur: i64) -> MediaItem {
+        let mut it = MediaItem::new(
+            title.to_string(), "a".to_string(), "b".to_string(), dur,
+            SourceType::AppleMusic, None,
+        );
+        it.music_id = Some(music_id.to_string());
+        it
+    }
+
+    fn session_for(items: &[MediaItem], cursor: usize, position: f64, paused: bool) -> crate::session::SessionState {
+        crate::session::SessionState {
+            item_id: items[cursor].id.clone(),
+            position,
+            duration: 180.0,
+            queue_ids: items.iter().map(|i| i.id.clone()).collect(),
+            original_ids: None,
+            pos: cursor,
+            shuffle: false,
+            repeat: "off".to_string(),
+            volume: 70,
+            muted: false,
+            locked: false,
+            paused,
+        }
+    }
+
+    fn cmd_app(items: Vec<MediaItem>) -> (App, std::sync::mpsc::Receiver<crate::player::Command>) {
+        let dir = std::env::temp_dir().join(format!(
+            "aurora-app-test-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::SeqCst)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.db");
+        let _ = std::fs::remove_file(&path);
+        let db = Db::open(&path).unwrap();
+        let mut app = App::new(db, items, path);
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        (app, cmd_rx)
+    }
+
+    #[test]
+    fn restore_reattaches_native_track_at_or_after_saved_cursor() {
+        // Music advanced natively past B: it is on C. Re-attach at that
+        // occurrence instead of rewinding the cursor to the saved position.
+        let items = vec![
+            mk_apple_item("A", "PID_A", 180),
+            mk_apple_item("B", "PID_B", 180),
+            mk_apple_item("C", "PID_C", 180),
+        ];
+        let state = session_for(&items, 1, 42.0, true);
+        let (mut app, cmd_rx) = cmd_app(items.clone());
+        app.restore_session_with(Some(state), true, Some("PID_C".to_string()), false);
+        let q = app.queue.as_ref().expect("queue must be restored");
+        assert_eq!(q.pos, 2, "cursor must move to the native track occurrence");
+        assert_eq!(q.items[2].id, items[2].id);
+        let cur = app.current.as_ref().expect("current must be set");
+        assert_eq!(cur.item.music_id.as_deref(), Some("PID_C"), "the native track must be current");
+        let cmds: Vec<_> = cmd_rx.try_iter().collect();
+        assert_eq!(cmds.len(), 1, "exactly Attach must be sent");
+        assert!(matches!(cmds[0], crate::player::Command::Attach(_)), "Attach sent: {:?}", cmds[0]);
+    }
+
+    #[test]
+    fn restore_takes_control_when_music_on_foreign_track() {
+        // Music.app is playing something not in the queue (foreign track):
+        // stop it, restore the saved queue paused.
+        let items = vec![
+            mk_apple_item("A", "PID_A", 180),
+            mk_apple_item("B", "PID_B", 180),
+            mk_apple_item("C", "PID_C", 180),
+        ];
+        let state = session_for(&items, 1, 42.0, true);
+        let (mut app, cmd_rx) = cmd_app(items.clone());
+        app.restore_session_with(Some(state), true, Some("FOREIGN_PID".to_string()), false);
+        let q = app.queue.as_ref().expect("queue must be restored");
+        assert_eq!(q.pos, 1, "cursor must stay at the saved position");
+        let cur = app.current.as_ref().expect("current must be set");
+        assert_eq!(cur.item.music_id.as_deref(), Some("PID_B"), "saved playing track restored");
+        let cmds: Vec<_> = cmd_rx.try_iter().collect();
+        assert_eq!(cmds.len(), 2, "Pause + Detach sent");
+        assert!(matches!(cmds[0], crate::player::Command::Pause));
+        assert!(matches!(cmds[1], crate::player::Command::Detach));
+    }
+
+    #[test]
+    fn restore_with_playing_saved_state_reloads_at_cursor() {
+        // Saved state was playing and Music.app is closed: stop nothing,
+        // but reload the cursor item (local-item driver so no Music.app is
+        // used), keeping the saved queue.
+        let items = vec![
+            local_item("A", 180),
+            local_item("B", 180),
+            local_item("C", 180),
+        ];
+        let state = session_for(&items, 1, 42.0, false);
+        let (mut app, cmd_rx) = cmd_app(items.clone());
+        app.restore_session_with(Some(state), false, None, false);
+        let q = app.queue.as_ref().expect("queue must be restored");
+        assert_eq!(q.pos, 1, "cursor must stay at the saved position");
+        assert_eq!(app.pending_seek, Some(42.0), "saved position must seed the seek");
+        let cmds: Vec<_> = cmd_rx.try_iter().collect();
+        assert_eq!(cmds.len(), 1, "one load must be dispatched");
+        assert!(matches!(cmds[0], crate::player::Command::LoadAndPlay(_, _)), "LoadAndPlay sent: {:?}", cmds[0]);
+        // Local sessions never own Music.app — no Pause/Detach.
+        assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::Pause | crate::player::Command::Detach)));
+    }
+
+    #[test]
+    fn restore_with_no_session_and_mirror_playlist_plays_stops_music() {
+        // No saved session and Music.app's current playlist is the mirror:
+        // take control instead of leaving it running.
+        let (mut app, cmd_rx) = cmd_app(alpha_items());
+        app.restore_session_with(None, true, None, true);
+        assert!(app.queue.is_none(), "no queue invented without a session");
+        let cmds: Vec<_> = cmd_rx.try_iter().collect();
+        assert_eq!(cmds.len(), 2);
+        assert!(matches!(cmds[0], crate::player::Command::Pause));
+        assert!(matches!(cmds[1], crate::player::Command::Detach));
+    }
+
+    #[test]
+    fn restore_local_session_with_foreign_music_playing_leaves_music_alone() {
+        // A local-item session must never take control of Music.app, even
+        // when Music.app is running a foreign track.
+        let items = vec![
+            local_item("A", 180),
+            local_item("B", 180),
+            local_item("C", 180),
+        ];
+        let state = session_for(&items, 1, 42.0, true);
+        let (mut app, cmd_rx) = cmd_app(items.clone());
+        app.restore_session_with(Some(state), true, Some("FOREIGN_PID".to_string()), false);
+        assert!(app.queue.is_some(), "queue must be restored");
+        let cmds: Vec<_> = cmd_rx.try_iter().collect();
+        assert!(cmds.is_empty(), "local sessions never touch Music.app: {:?}", cmds);
+        let cur = app.current.as_ref().unwrap();
+        assert_eq!(cur.item.id, items[1].id, "saved playing track restored");
+    }
+
+    #[test]
+    fn restore_reattaches_to_first_occurrence_at_or_after_cursor() {
+        // Saved queue [A, A, B] with the second A playing; Music is on PID_A.
+        // Two occurrences match at/after the cursor — the rule is the first
+        // at/after the cursor, never an id-based guess.
+        let items = vec![
+            mk_apple_item("A", "PID_A", 180),
+            mk_apple_item("A", "PID_A", 180),
+            mk_apple_item("B", "PID_B", 180),
+        ];
+        // queue_ids: both A occurrences plus B — two duplicates by pid.
+        let mut state = session_for(&items, 0, 42.0, true);
+        state.item_id = items[0].id.clone();
+        state.pos = 0;
+        state.queue_ids = vec![
+            items[0].id.clone(), items[1].id.clone(), items[2].id.clone(),
+        ];
+        let (mut app, cmd_rx) = cmd_app(items.clone());
+        app.restore_session_with(Some(state), true, Some("PID_A".to_string()), false);
+        let q = app.queue.as_ref().expect("queue must be restored");
+        assert_eq!(q.pos, 0, "first occurrence at/after the cursor wins");
+        let cur = app.current.as_ref().expect("current must be set");
+        assert_eq!(cur.item.id, items[0].id, "first A occurrence is current");
+        let cmds: Vec<_> = cmd_rx.try_iter().collect();
+        assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::Attach(_))),
+            "reattach must send Attach: {:?}", cmds);
     }

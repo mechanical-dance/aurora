@@ -22,7 +22,14 @@ pub struct SessionState {
     /// Locked state saved alongside the session.
     #[serde(default)]
     pub locked: bool,
+    /// Was the session playing at save time. Defaults to paused for
+    /// sessions saved before the flag existed — restoring must never
+    /// auto-play an old session.
+    #[serde(default = "default_paused")]
+    pub paused: bool,
 }
+
+fn default_paused() -> bool { true }
 
 pub fn save(db: &mut Db, state: &SessionState) -> anyhow::Result<()> {
     let json = serde_json::to_string(state)?;

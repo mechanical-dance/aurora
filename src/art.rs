@@ -69,6 +69,22 @@ pub fn apple_current_track_pid() -> Option<String> {
     if pid.is_empty() { None } else { Some(pid) }
 }
 
+/// One-shot fetch of the name of the playlist Music.app is currently
+/// playing on, or None when Music.app is absent or the call fails.
+pub fn apple_current_playlist() -> Option<String> {
+    if !music_is_running() { return None; }
+    let out = std::process::Command::new("osascript")
+        .arg("-l")
+        .arg("JavaScript")
+        .arg("-e")
+        .arg("Application('Music').currentPlaylist().name()")
+        .output()
+        .ok()?;
+    if !out.status.success() { return None; }
+    let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if name.is_empty() { None } else { Some(name) }
+}
+
 pub fn music_is_running() -> bool {
     std::process::Command::new("pgrep")
         .arg("-x")
