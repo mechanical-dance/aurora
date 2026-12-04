@@ -102,6 +102,27 @@
     }
 
     #[test]
+    fn cached_artist_count_uses_album_artist_grouping_key() {
+        let (db, dbf) = test_db();
+        let mk = |t: &str, artist: &str, aa: Option<&str>| {
+            let mut it = MediaItem::new(
+                t.to_string(), artist.to_string(), "al".to_string(), 10, SourceType::Local, None,
+            );
+            it.album_artist = aa.map(|s| s.to_string());
+            it
+        };
+        let items = vec![
+            mk("a", "Artist A", Some("Queen")),
+            mk("b", "Artist B", Some("queen")),
+            mk("c", "Artist C", Some("Various Artists")),
+            mk("d", "Artist D", None),
+        ];
+        let mut app = App::new(db, items, dbf);
+        app.recompute_counts();
+        assert_eq!(app.cached_artist_count, 3, "expected 3 artist groups, got {}", app.cached_artist_count);
+    }
+
+    #[test]
     fn apple_confirm_sends_no_volume_mute() {
         let item = apple_item();
         let (db, dbf) = test_db();

@@ -37,4 +37,7 @@ pub struct MediaItem {
     pub disc_no: Option<u32>,
     /// Track number (1-based; 0/unset = None).
     pub track_no: Option<u32>,
+    /// The album artist tag (Apple Music / local). NULL = not read;
+    /// used by the artist-grouping key, falling back to `artist`.
+    pub album_artist: Option<String>,
 }

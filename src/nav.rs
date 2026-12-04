@@ -147,7 +147,35 @@ pub struct ViewRow {
     pub drill: Option<Drill>,
 }
 
-fn canon_artist(it: &MediaItem) -> String { it.artist.trim().to_lowercase() }
+/// Album-artist markers that are treated as "no album artist": the grouping
+/// falls back to the track artist. Case-insensitive exact match.
+const VARIOUS_ARTIST_MARKERS: [&str; 4] = ["various artists", "various", "va", "v.a."];
+
+/// The grouping key for the artists section / drill / counts: the album
+/// artist when non-empty and not a various-artists marker; otherwise the
+/// track artist. Case-folded (trim + lowercase), consistent with the rest
+/// of nav.
+pub(crate) fn artist_grouping_key(it: &MediaItem) -> String {
+    if let Some(a) = it.album_artist.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let l = a.to_lowercase();
+        if !VARIOUS_ARTIST_MARKERS.contains(&l.as_str()) {
+            return l;
+        }
+    }
+    it.artist.trim().to_lowercase()
+}
+
+/// The display name for a grouping key: the album artist's stored case when
+/// it is used as the key; otherwise the track artist (artist_display).
+fn artist_group_display(it: &MediaItem) -> String {
+    if let Some(a) = it.album_artist.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let l = a.to_lowercase();
+        if !VARIOUS_ARTIST_MARKERS.contains(&l.as_str()) {
+            return a.to_string();
+        }
+    }
+    artist_display(it)
+}
 fn canon_album(it: &MediaItem) -> String { it.album.trim().to_lowercase() }
 
 fn album_display(it: &MediaItem) -> String {
@@ -264,9 +292,9 @@ fn fuzzy_display_matches(needle: &str, display: &str, canonical: &str) -> bool {
 fn group_by_artist(items: &[MediaItem], needle: &str) -> Vec<Grouped> {
     let mut map: HashMap<String, (String, usize)> = HashMap::new();
     for it in items {
-        let canon = canon_artist(it);
+        let canon = artist_grouping_key(it);
         if canon.is_empty() { continue; }
-        let entry = map.entry(canon.clone()).or_insert((artist_display(it), 0));
+        let entry = map.entry(canon.clone()).or_insert((artist_group_display(it), 0));
         entry.1 += 1;
     }
     let mut out: Vec<Grouped> = map.into_iter()
@@ -683,7 +711,7 @@ fn song_view(items: &[MediaItem], nav: &Nav) -> Vec<ViewRow> {
         SongSort::Duration => idxs.sort_by(|&a, &b| items[a].duration_secs.cmp(&items[b].duration_secs)),
     }
     if let Some(Drill::Artist(a)) = &nav.drill {
-        idxs.retain(|&i| canon_artist(&items[i]) == *a);
+        idxs.retain(|&i| artist_grouping_key(&items[i]) == *a);
     } else if let Some(Drill::Album(al)) = &nav.drill {
         idxs.retain(|&i| canon_album(&items[i]) == *al);
     }
@@ -805,7 +833,7 @@ mod tests {
         MediaItem {
             id: title.to_string(), title: title.to_string(), artist: artist.to_string(),
             album: album.to_string(), duration_secs: dur, source_type: crate::models::SourceType::AppleMusic,
-            file_path: None, art_path: None, music_id: None, catalog_id: None, disc_no: None, track_no: None,
+            file_path: None, art_path: None, music_id: None, catalog_id: None, disc_no: None, track_no: None, album_artist: None,
         }
     }
 
@@ -889,6 +917,43 @@ mod tests {
         let mut seq = vec![s];
         for _ in 0..4 { s = s.next(); seq.push(s); }
         assert_eq!(seq, vec![SongSort::Title, SongSort::Artist, SongSort::Album, SongSort::Duration, SongSort::Title]);
+    }
+
+    #[test]
+    fn artists_grouped_by_album_artist_with_track_artist_fallback() {
+        let mut a = item("a", "Chris Martin", "A", 10);
+        a.album_artist = Some("Queen".into());
+        let mut b = item("b", "Freddie Mercury", "B", 20);
+        b.album_artist = Some("Queen".into());
+        let c = item("c", "Other", "C", 30);
+        let nav = Nav { section: Section::Artists, ..Nav::default() };
+        let rows = view(&[a, b, c], &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &crate::source_set::SourceSet::ALL);
+        let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(labels, vec!["Other", "Queen"]);
+    }
+
+    #[test]
+    fn artists_fall_back_to_track_artist_for_various_artists_markers() {
+        let mut a = item("a", "Artist One", "A", 10);
+        a.album_artist = Some("Various Artists".into());
+        let mut b = item("b", "Artist Two", "B", 20);
+        b.album_artist = Some("va".into());
+        let nav = Nav { section: Section::Artists, ..Nav::default() };
+        let rows = view(&[a, b], &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &crate::source_set::SourceSet::ALL);
+        let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(labels, vec!["Artist One", "Artist Two"]);
+    }
+
+    #[test]
+    fn album_artist_grouping_is_casefolded() {
+        let mut a = item("a", "Artist A", "A", 10);
+        a.album_artist = Some("Queen".into());
+        let mut b = item("b", "Artist B", "B", 20);
+        b.album_artist = Some("queen".into());
+        let nav = Nav { section: Section::Artists, ..Nav::default() };
+        let rows = view(&[a, b], &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &crate::source_set::SourceSet::ALL);
+        let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(labels, vec!["Queen"]);
     }
 
     #[test]
@@ -1039,7 +1104,7 @@ mod queue_view_tests {
         MediaItem {
             id: title.to_string(), title: title.to_string(), artist: artist.to_string(),
             album: album.to_string(), duration_secs: dur, source_type: crate::models::SourceType::Local,
-            file_path: None, art_path: None, music_id: None, catalog_id: None, disc_no: None, track_no: None,
+            file_path: None, art_path: None, music_id: None, catalog_id: None, disc_no: None, track_no: None, album_artist: None,
         }
     }
 

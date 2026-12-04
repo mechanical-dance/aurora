@@ -370,6 +370,7 @@ mod tests {
             catalog_id: None,
             disc_no: None,
             track_no: None,
+            album_artist: None,
         }
     }
 
@@ -450,7 +451,7 @@ mod tests {
         let extra = crate::models::MediaItem {
             id: "z".to_string(), title: "zed".to_string(), artist: "x".to_string(),
             album: "y".to_string(), duration_secs: 1, source_type: crate::models::SourceType::Local,
-            file_path: None, art_path: None, music_id: None, catalog_id: None, disc_no: None, track_no: None,
+            file_path: None, art_path: None, music_id: None, catalog_id: None, disc_no: None, track_no: None, album_artist: None,
         };
         q.append(extra.clone());
         assert_eq!(q.items.len(), 4);
@@ -464,7 +465,7 @@ mod tests {
         let extra = crate::models::MediaItem {
             id: "z".to_string(), title: "zed".to_string(), artist: "x".to_string(),
             album: "y".to_string(), duration_secs: 1, source_type: crate::models::SourceType::Local,
-            file_path: None, art_path: None, music_id: None, catalog_id: None, disc_no: None, track_no: None,
+            file_path: None, art_path: None, music_id: None, catalog_id: None, disc_no: None, track_no: None, album_artist: None,
         };
         let before = q.pos;
         q.insert_next(extra.clone());
@@ -519,6 +520,7 @@ mod tests {
             catalog_id: None,
             disc_no: None,
             track_no: None,
+            album_artist: None,
         }
     }
 

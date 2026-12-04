@@ -551,7 +551,8 @@ impl App {
         let mut s = std::collections::HashSet::new();
         for it in &self.items {
             if !self.library_sources.contains_item(it) { continue; }
-            if !it.artist.trim().is_empty() { s.insert(it.artist.trim().to_lowercase()); }
+            let key = crate::nav::artist_grouping_key(it);
+            if !key.is_empty() { s.insert(key); }
         }
         s.len()
     }

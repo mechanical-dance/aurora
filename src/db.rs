@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS media_items (
     size INTEGER,
     catalog_id TEXT,
     disc_no INTEGER,
-    track_no INTEGER
+    track_no INTEGER,
+    album_artist TEXT
 );
 CREATE TABLE IF NOT EXISTS playlists (
     id TEXT PRIMARY KEY,
@@ -116,6 +117,9 @@ impl Db {
         if !media_cols.contains(&"track_no".to_string()) {
             conn.execute("ALTER TABLE media_items ADD COLUMN track_no INTEGER", [])?;
             added_track_cols = true;
+        }
+        if !media_cols.contains(&"album_artist".to_string()) {
+            conn.execute("ALTER TABLE media_items ADD COLUMN album_artist TEXT", [])?;
         }
         // Existing rows are not re-read by an ALTER; flag a one-time
         // re-read so the app can populate disc/track without pressing I.
@@ -275,14 +279,15 @@ impl Db {
             None => (None, None),
         };
         self.conn.execute(
-            "INSERT INTO media_items(id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,mtime,size,disc_no,track_no)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
+            "INSERT INTO media_items(id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,mtime,size,disc_no,track_no,album_artist)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
              ON CONFLICT(id) DO UPDATE SET title=excluded.title, artist=excluded.artist,
                album=excluded.album, duration_secs=excluded.duration_secs,
                file_path=excluded.file_path, art_path=COALESCE(excluded.art_path, media_items.art_path), music_id=excluded.music_id,
                mtime=excluded.mtime, size=excluded.size,
                disc_no=COALESCE(excluded.disc_no, media_items.disc_no),
-               track_no=COALESCE(excluded.track_no, media_items.track_no)",
+               track_no=COALESCE(excluded.track_no, media_items.track_no),
+               album_artist=COALESCE(excluded.album_artist, media_items.album_artist)",
             params![
                 item.id, item.title, item.artist, item.album, item.duration_secs,
                 item.source_type.to_string(),
@@ -291,6 +296,7 @@ impl Db {
                 item.music_id,
                 mtime, size,
                 item.disc_no.map(|n| n as i64), item.track_no.map(|n| n as i64),
+                item.album_artist.clone(),
             ],
         )?;
         Ok(())
@@ -448,7 +454,7 @@ impl Db {
     pub fn list(&self, filter: &str) -> Result<Vec<MediaItem>> {
         let needle = format!("%{}%", filter.to_lowercase());
         let mut stmt = self.conn.prepare(
-            "SELECT id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,catalog_id,disc_no,track_no
+            "SELECT id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,catalog_id,disc_no,track_no,album_artist
              FROM media_items
              WHERE lower(title||' '||artist||' '||album) LIKE ?1
              ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE, title COLLATE NOCASE",
@@ -654,6 +660,7 @@ fn row_to_item(r: &rusqlite::Row) -> rusqlite::Result<MediaItem> {
     let cid: Option<String> = r.get::<_, Option<String>>(9).ok().flatten().filter(|s| !s.is_empty());
     let disc: Option<i64> = r.get::<_, Option<i64>>(10).ok().flatten();
     let track: Option<i64> = r.get::<_, Option<i64>>(11).ok().flatten();
+    let album_artist: Option<String> = r.get::<_, Option<String>>(12).ok().flatten().filter(|s| !s.trim().is_empty());
     Ok(MediaItem {
         id: r.get(0)?,
         title: r.get(1)?,
@@ -667,6 +674,7 @@ fn row_to_item(r: &rusqlite::Row) -> rusqlite::Result<MediaItem> {
         catalog_id: cid,
         disc_no: disc.filter(|&n| n > 0).map(|n| n as u32),
         track_no: track.filter(|&n| n > 0).map(|n| n as u32),
+        album_artist,
     })
 }
 
@@ -692,6 +700,7 @@ impl MediaItem {
             catalog_id: None,
             disc_no: None,
             track_no: None,
+            album_artist: None,
         }
     }
 
@@ -710,6 +719,51 @@ mod tests {
         ));
         let db = Db::open(&dir.join("t.db")).unwrap();
         (db, dir)
+    }
+
+    #[test]
+    fn migration_adds_album_artist_column_and_round_trips() {
+        let dir = std::env::temp_dir().join(format!(
+            "aurora-migration-{}-{:x}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.db");
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE media_items (
+                    id TEXT PRIMARY KEY, title TEXT NOT NULL, artist TEXT NOT NULL,
+                    album TEXT NOT NULL, duration_secs INTEGER NOT NULL DEFAULT 0,
+                    source_type TEXT NOT NULL, file_path TEXT, art_path TEXT, music_id TEXT,
+                    mtime INTEGER, size INTEGER, catalog_id TEXT, disc_no INTEGER, track_no INTEGER
+                );
+                CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+                CREATE TABLE playlists (id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL);
+                CREATE TABLE playlist_items (playlist_id TEXT NOT NULL, media_id TEXT NOT NULL, position INTEGER NOT NULL, PRIMARY KEY (playlist_id, position));
+                CREATE TABLE lyrics (item_id TEXT PRIMARY KEY, source TEXT NOT NULL, ttml TEXT NOT NULL, fetched_at INTEGER NOT NULL DEFAULT 0);
+                INSERT INTO media_items (id, title, artist, album, duration_secs, source_type)
+                VALUES ('apple:old', 'Old Track', 'Old Artist', 'Old Album', 42, 'apple_music');",
+            ).unwrap();
+        }
+        let mut db = Db::open(&path).unwrap();
+        let cols: Vec<String> = {
+            let mut stmt = db.conn.prepare("SELECT name FROM pragma_table_info('media_items')").unwrap();
+            stmt.query_map([], |r| r.get::<_, String>(0)).unwrap().collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        assert!(cols.contains(&"album_artist".to_string()), "expected album_artist column, got {:?}", cols);
+        let rows = db.list("").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].title, "Old Track");
+        assert_eq!(rows[0].album_artist, None);
+        // round trip: upsert a row with an album artist, read it back
+        let mut item = MediaItem::new("Fresh Track".into(), "Fresh Artist".into(), "Fresh Album".into(), 10, SourceType::AppleMusic, None);
+        item.album_artist = Some("Fresh Album Artist".to_string());
+        db.upsert_media(&item).unwrap();
+        let rows = db.list("").unwrap();
+        let fresh = rows.iter().find(|i| i.title == "Fresh Track").unwrap();
+        assert_eq!(fresh.album_artist.as_deref(), Some("Fresh Album Artist"));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -865,6 +919,7 @@ mod playlist_tests {
             catalog_id: None,
             disc_no: None,
             track_no: None,
+            album_artist: None,
         }
     }
 
@@ -921,7 +976,7 @@ mod playlist_tests {
             title: "t".to_string(), artist: "a".to_string(), album: "al".to_string(),
             duration_secs: 60, source_type: SourceType::AppleMusic,
             file_path: None, art_path: None, music_id: Some("sid".to_string()),
-            catalog_id: None, disc_no: None, track_no: None,
+            catalog_id: None, disc_no: None, track_no: None, album_artist: None,
         }).unwrap();
         let pid_import = ApplePlaylistImport {
             pid: "pl1".to_string(),

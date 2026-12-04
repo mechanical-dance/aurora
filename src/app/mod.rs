@@ -709,7 +709,8 @@ impl App {
         let mut albums = std::collections::HashSet::new();
         for it in &self.items {
             if !self.library_sources.contains_item(it) { continue; }
-            if !it.artist.trim().is_empty() { artists.insert(it.artist.trim().to_lowercase()); }
+            let key = crate::nav::artist_grouping_key(it);
+            if !key.is_empty() { artists.insert(key); }
             if !it.album.trim().is_empty() { albums.insert(it.album.trim().to_lowercase()); }
         }
         self.cached_artist_count = artists.len();

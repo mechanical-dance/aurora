@@ -79,7 +79,7 @@ pub fn find_local_files(dirs: &[PathBuf], exclude_dirs: &[PathBuf]) -> Vec<PathB
 }
 
 /// Metadata extracted from a local file: (title, artist, album, duration_secs, track_no, disc_no).
-type LocalMeta = (String, String, String, i64, Option<u32>, Option<u32>);
+type LocalMeta = (String, String, String, i64, Option<u32>, Option<u32>, Option<String>);
 
 /// Extract metadata with lofty (in-process, no subprocess).
 fn probe_file(path: &Path) -> Result<LocalMeta> {
@@ -98,6 +98,9 @@ fn probe_file(path: &Path) -> Result<LocalMeta> {
         Some(t) => (t.track().filter(|&n| n > 0), t.disk().filter(|&n| n > 0)),
         None => (None, None),
     };
+    let album_artist = tag
+        .and_then(|t| t.get_string(&lofty::prelude::ItemKey::AlbumArtist).map(|s| s.to_string()))
+        .filter(|s| !s.trim().is_empty());
     let dur = props.duration().as_secs() as i64;
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     Ok((
@@ -107,6 +110,7 @@ fn probe_file(path: &Path) -> Result<LocalMeta> {
         dur,
         track_no,
         disc_no,
+        album_artist,
     ))
 }
 
@@ -174,7 +178,7 @@ fn art_cache_key(path: &Path, meta: &std::fs::Metadata) -> String {
 
 /// Build a MediaItem for a local file (metadata + art).
 pub fn index_local_file(path: &Path, cache_dir: &Path) -> Result<MediaItem> {
-    let (title, artist, album, dur, track_no, disc_no) = probe_file(path)?;
+    let (title, artist, album, dur, track_no, disc_no, album_artist) = probe_file(path)?;
     let mut item = MediaItem::new(
         title, artist, album, dur,
         SourceType::Local,
@@ -182,6 +186,7 @@ pub fn index_local_file(path: &Path, cache_dir: &Path) -> Result<MediaItem> {
     );
     item.track_no = track_no;
     item.disc_no = disc_no;
+    item.album_artist = album_artist;
     if let Some(art) = extract_art(path, cache_dir) {
         item.art_path = Some(art);
     }
@@ -219,10 +224,10 @@ pub fn index_apple_music_item_with_id(title: &str, artist: &str, album: &str, du
 pub fn apple_bulk() -> Result<Vec<MediaItem>> {
     let script = r#"const Music = Application('Music');
 const T = Music.libraryPlaylists[0].tracks;
-const track = []; const disc = [];
-try { for (const t of T) { track.push(t.trackNumber || 0); disc.push(t.discNumber || 0); } } catch (e) {}
+const track = []; const disc = []; const albumArtist = [];
+try { for (const t of T) { track.push(t.trackNumber || 0); disc.push(t.discNumber || 0); albumArtist.push(t.albumArtist() || null); } } catch (e) {}
 JSON.stringify({ name: T.name(), artist: T.artist(), album: T.album(),
-  duration: T.duration(), pid: T.persistentID(), track: track, disc: disc });"#;
+  duration: T.duration(), pid: T.persistentID(), track: track, disc: disc, albumArtist: albumArtist });"#;
     let out = std::process::Command::new("osascript")
         .args(["-l", "JavaScript", "-e", script])
         .output()?;
@@ -244,6 +249,8 @@ fn parse_apple_bulk_output(stdout: &[u8]) -> Result<Vec<MediaItem>> {
         pid: Vec<Option<String>>,
         track: Option<Vec<Option<f64>>>,
         disc: Option<Vec<Option<f64>>>,
+        #[serde(rename = "albumArtist")]
+        album_artist: Option<Vec<Option<String>>>,
     }
     let raw: Raw = serde_json::from_slice(stdout)
         .map_err(|e| anyhow::anyhow!("apple bulk failed to parse: {}", e))?;
@@ -265,8 +272,15 @@ fn parse_apple_bulk_output(stdout: &[u8]) -> Result<Vec<MediaItem>> {
             &name, &artist, &album, dur, music_id,
         );
         let pick = |v: &Option<Vec<Option<f64>>>, i: usize| v.as_ref().and_then(|vv| vv.get(i)).copied().flatten().map(|f| f as u32).filter(|&n| n > 0);
+        let pick_text = |v: &Option<Vec<Option<String>>>, i: usize| {
+            v.as_ref().and_then(|vv| vv.get(i))
+                .and_then(|o| o.as_ref())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        };
         item.track_no = pick(&raw.track, i);
         item.disc_no = pick(&raw.disc, i);
+        item.album_artist = pick_text(&raw.album_artist, i);
         items.push(item);
     }
     Ok(items)
@@ -635,6 +649,28 @@ mod tests {
 #[cfg(test)]
 mod apple_bulk_tests {
     use super::*;
+
+    #[test]
+    fn parse_apple_bulk_output_populates_album_artist() {
+        let stdout = br#"{"name":["Track"],"artist":["Artist"],"album":["Album"],"duration":[1.5],"pid":["abc123"],"albumArtist":["Various Artists"]}"#;
+        let items = parse_apple_bulk_output(stdout).unwrap();
+        assert_eq!(items[0].album_artist.as_deref(), Some("Various Artists"));
+    }
+
+    #[test]
+    fn parse_apple_bulk_output_empty_album_artist_is_none() {
+        let stdout = br#"{"name":["Track","Track2"],"artist":["Artist","Artist"],"album":["Album","Album"],"duration":[1.5,1.5],"pid":["abc123","def456"],"albumArtist":["","Pink Floyd"]}"#;
+        let items = parse_apple_bulk_output(stdout).unwrap();
+        assert_eq!(items[0].album_artist, None);
+        assert_eq!(items[1].album_artist.as_deref(), Some("Pink Floyd"));
+    }
+
+    #[test]
+    fn parse_apple_bulk_output_tolerates_missing_album_artist_array() {
+        let stdout = br#"{"name":["Track"],"artist":["Artist"],"album":["Album"],"duration":[1.5],"pid":["abc123"]}"#;
+        let items = parse_apple_bulk_output(stdout).unwrap();
+        assert_eq!(items[0].album_artist, None);
+    }
 
     #[test]
     fn parse_apple_bulk_output_null_name_is_kept() {
