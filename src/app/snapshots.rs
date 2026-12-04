@@ -135,6 +135,68 @@ fn snap_compact() {
 }
 
 #[test]
+fn snap_narrow_np_40col() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    let s = render(&mut app, 40, 22);
+    check("narrow_np_40col", &s);
+}
+
+#[test]
+fn snap_narrow_np_63col() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    let s = render(&mut app, 63, 20);
+    check("narrow_np_63col", &s);
+}
+
+#[test]
+fn narrow_np_tight_layout_keeps_list_and_hints() {
+    // Narrow (< 64 cols) with the minimum height of the narrow branch: the
+    // cover must yield (capped below the 40% cap) and the list stays usable.
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    let s = render(&mut app, 40, 14);
+    let lines: Vec<&str> = s.lines().collect();
+    // The progress line is unique to the Now Playing pane.
+    let prog = lines
+        .iter()
+        .position(|l| l.contains("1:01 / 3:05"))
+        .unwrap_or_else(|| panic!("progress line missing:\n{s}"));
+    // The list must still render rows below the Now Playing pane.
+    let list_row = lines
+        .iter()
+        .rposition(|l| l.contains("Bravo Tune"))
+        .unwrap_or_else(|| panic!("list row missing:\n{s}"));
+    assert!(list_row > prog, "list must sit below the Now Playing pane:\n{s}");
+    assert!(lines.last().map(|l| l.contains("enter play")).unwrap_or(false), "hints row kept:\n{s}");
+}
+
+#[test]
+fn narrow_np_no_current_omits_playback_area() {
+    // Narrow and tall, with no current track: no playback area at all.
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    let s = render(&mut app, 40, 20);
+    let lines: Vec<&str> = s.lines().collect();
+    assert!(!lines.iter().any(|l| l.contains("1:01 / 3:05")), "no playback progress line when idle:\n{s}");
+    assert!(lines.iter().any(|l| l.contains("Bravo Tune")), "list visible:\n{s}");
+}
+
+#[test]
 fn snap_narrow_widths_never_panics() {
     let its = items();
     for mode in [crate::app::LyricsMode::Off, crate::app::LyricsMode::Mini, crate::app::LyricsMode::Full] {

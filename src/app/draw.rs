@@ -68,6 +68,14 @@ impl App {
         let compact = area.width < 64 || area.height < 14;
 
         if compact {
+            // Narrow and tall (>= 14 rows, below 64 cols) with a current
+            // track: Now Playing above the list — cover, three info lines
+            // and playback progress. The cover is capped near 40% of the
+            // terminal height and is the first thing dropped when tight.
+            if area.width < 64 && area.height >= 14 && self.current.is_some() {
+                self.draw_narrow_compact(f, area);
+                return;
+            }
             // Narrow/short pane: top bar, single column list, hints. No art, no gauge.
             let mini_h = if self.mini_rows(area.height) > 0 { 1 } else { 0 };
             let layout = Layout::default()
@@ -861,6 +869,187 @@ impl App {
         }
     }
 
+
+    /// Narrow layout (below 64 columns, at least 14 rows, current track):
+    /// top bar, Now Playing above the list (cover + three info lines +
+    /// progress), list, hints. The cover is capped near 40% of the terminal
+    /// height and is the first thing dropped when space is tight.
+    pub(super) fn draw_narrow_compact(&mut self, f: &mut Frame, area: Rect) {
+        let top_h: u16 = 1;
+        let hints_h: u16 = 1;
+        let info_h: u16 = 4; // title, artist, album/source, progress
+        let mini_h = if self.mini_rows(area.height) > 0 { 1 } else { 0 };
+        let remaining = area.height.saturating_sub(top_h + hints_h + info_h + mini_h);
+        let cover_max = (area.height as f32 * 0.4).floor() as u16;
+        let list_min: u16 = 4;
+        let cover_h = cover_max.min(remaining.saturating_sub(list_min));
+        let list_h = remaining.saturating_sub(cover_h).max(1);
+        let layout = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(top_h),
+                Constraint::Length(cover_h + info_h),
+                Constraint::Length(list_h),
+                Constraint::Length(mini_h),
+                Constraint::Length(hints_h),
+            ])
+            .split(area);
+        self.draw_top(f, layout[0]);
+        self.draw_narrow_np(f, layout[1], cover_h);
+        self.draw_main(f, layout[2]);
+        if mini_h > 0 {
+            self.draw_mini_lyrics(f, layout[3]);
+        }
+        if matches!(self.overlay, Overlay::Prompt { .. }) {
+            overlay::draw_prompt(f, layout[4], self);
+        } else {
+            self.draw_hints(f, layout[4]);
+        }
+        self.panes.list = layout[2];
+        self.panes.hints = layout[4];
+        self.panes.sidebar = Rect::default();
+        self.panes.right = Rect::default();
+        match self.overlay {
+            Overlay::None => {}
+            Overlay::Help { .. } => { let p = overlay::draw_help(f, area, self); self.help_page = p; }
+            Overlay::Palette { .. } => overlay::draw_palette(f, area, self),
+            Overlay::Quit => overlay::draw_quit(f, area, self),
+            Overlay::ClearQueueConfirm => overlay::draw_clear_queue_confirm(f, area, self),
+            Overlay::Prompt { .. } => {}
+            Overlay::Menu { .. } => overlay::draw_menu(f, area, self),
+            Overlay::TrackInfo { .. } => { let p = overlay::draw_track_info(f, area, self); self.info_page = p; }
+        }
+        self.draw_fade_overlay(f, area);
+    }
+
+    /// Now Playing block for the narrow layout: a width-fitted cover above
+    /// three lines of track info and a playback progress line. Missing or
+    /// loading art leaves the info and list fully visible below.
+    fn draw_narrow_np(&mut self, f: &mut Frame, area: Rect, cover_h: u16) {
+        let cover_area = Rect { x: area.x, y: area.y, width: area.width, height: cover_h };
+        let info_area = Rect {
+            x: area.x,
+            y: area.y + cover_h,
+            width: area.width,
+            height: area.height.saturating_sub(cover_h),
+        };
+        let is_playing = self.current.as_ref().map(|c| !c.paused).unwrap_or(false);
+        if cover_h > 0 {
+            self.ensure_art();
+            let overlay_open = self.overlay != Overlay::None;
+            let is_highres = self.visualizer_style == "highres"
+                && self.art_backend == ArtBackend::KittyClassic;
+            let cover_available = match self.art_backend {
+                ArtBackend::KittyClassic => self.art_image.as_ref()
+                    .map(|img| img.width() > 0 && img.height() > 0)
+                    .unwrap_or(false),
+                _ => self.art.is_some(),
+            };
+            // Cover when available; otherwise the visualizer in the media space.
+            let show_visualizer = self.show_visualizer || !cover_available;
+            if show_visualizer && is_highres {
+                if overlay_open {
+                    self.aurora_want = None;
+                    crate::overlay::clear_themed(f, cover_area, &self.theme);
+                } else {
+                    self.draw_highres_visualizer(f, cover_area, is_playing);
+                }
+                self.kitty_want = None;
+            } else if show_visualizer {
+                if overlay_open {
+                    crate::overlay::clear_themed(f, cover_area, &self.theme);
+                } else {
+                    self.draw_visualizer(f, cover_area, is_playing);
+                }
+                self.kitty_want = None;
+                self.aurora_want = None;
+            } else {
+                self.aurora_want = None;
+                if self.art_backend == ArtBackend::KittyClassic {
+                    crate::overlay::clear_themed(f, cover_area, &self.theme);
+                    self.kitty_want = self.art_image.as_ref()
+                        .filter(|img| img.width() > 0 && img.height() > 0)
+                        .and_then(|img| {
+                            if self.overlay == Overlay::None {
+                                let (cw, ch) = self.picker.font_size();
+                                let iw = img.width() as f64;
+                                let ih = img.height() as f64;
+                                let scale = (cover_area.width as f64 * cw as f64 / iw)
+                                    .min(cover_area.height as f64 * ch as f64 / ih);
+                                let mut cols = (iw * scale / cw as f64).round().max(1.0) as u16;
+                                let mut rows = (ih * scale / ch as f64).round().max(1.0) as u16;
+                                cols = cols.min(cover_area.width);
+                                rows = rows.min(cover_area.height);
+                                let x = cover_area.x + (cover_area.width - cols) / 2;
+                                let y = cover_area.y + (cover_area.height - rows) / 2;
+                                Some(ratatui::layout::Rect::new(x, y, cols, rows))
+                            } else {
+                                None
+                            }
+                        });
+                } else {
+                    self.kitty_want = None;
+                    if let Some(art) = &mut self.art {
+                        f.render_stateful_widget(ratatui_image::StatefulImage::default(), cover_area, art);
+                    }
+                }
+            }
+        } else {
+            self.kitty_want = None;
+            self.aurora_want = None;
+        }
+
+        // --- info lines: title, artist, album/source, then progress ---
+        let details_w = info_area.width;
+        if details_w == 0 || info_area.height == 0 { return; }
+        let Some(cur) = &self.current else { return; };
+        let i = &cur.item;
+        let menu_open = matches!(self.overlay, Overlay::Menu { .. });
+        let (title, scrolling) = if menu_open {
+            (truncate_to_width(&i.title, details_w), false)
+        } else {
+            self.marquee_title(&i.title, details_w)
+        };
+        if scrolling { self.needs_draw = true; }
+        let title = truncate_to_width(&title, details_w);
+        let mut lines: Vec<Line> = Vec::new();
+        lines.push(Line::from(Span::styled(
+            title,
+            Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD),
+        )));
+        lines.push(Line::from(Span::styled(
+            truncate_to_width(&i.artist, details_w),
+            Style::default().fg(crate::theme::color(self.theme.dim)),
+        )));
+        lines.push(Line::from(Span::styled(
+            truncate_to_width(&format!("{} {}", i.album, source_label(i.source_type.clone())), details_w),
+            Style::default().fg(crate::theme::color(self.theme.dim)),
+        )));
+        if info_area.height >= 4 {
+            let dur = self.clock.duration();
+            let pos = self.clock.estimated_position();
+            let icon = if cur.paused { "❚❚" } else { "▶" };
+            let fg = if cur.paused { crate::theme::color(self.theme.accent) } else { crate::theme::color(self.theme.playing) };
+            let times = if dur > 0.0 { format!(" {} / {}", fmt_secs(pos), fmt_secs(dur)) } else { String::new() };
+            let times_w = unicode_width::UnicodeWidthStr::width(times.as_str()) as u16;
+            let icon_w = unicode_width::UnicodeWidthStr::width(icon) as u16;
+            let bar_w = details_w.saturating_sub(icon_w + 1 + times_w);
+            let ratio = if dur > 0.0 { (pos / dur).clamp(0.0, 1.0) } else { 0.0 };
+            let filled = (bar_w as f64 * ratio).round() as u16;
+            let mut spans: Vec<Span> = Vec::new();
+            spans.push(Span::styled(icon.to_string(), Style::default().fg(fg)));
+            spans.push(Span::raw(" "));
+            for idx in 0..bar_w {
+                let cell = if idx < filled { '█' } else { '░' };
+                let c = crate::theme::gradient(&self.theme, idx as f32 / bar_w.max(1) as f32);
+                spans.push(Span::styled(cell.to_string(), Style::default().fg(c)));
+            }
+            spans.push(Span::styled(times, Style::default().fg(crate::theme::color(self.theme.dim))));
+            lines.push(Line::from(spans));
+        }
+        let info_widget = Paragraph::new(lines);
+        f.render_widget(info_widget, info_area);
+    }
 
     /// The empty-state line for the lyrics pane. The pane never stays
     /// silent: every state says why the lyrics are missing.
