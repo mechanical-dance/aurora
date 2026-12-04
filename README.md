@@ -4,16 +4,34 @@ Unified macOS TUI music player for **Apple Music** and **local files**, with a
 single "single source of truth" library, a drift-resistant predictive clock,
 and an asynchronous, crushed-pixel artwork renderer.
 
+## Installation
+
+Requires macOS and a terminal (kitty or a halfblock-capable terminal for the
+default high-resolution visualizer — the half-block aurora and ratatui
+fallbacks work in any terminal). External tools used at runtime:
+
+- **local playback and artwork** — `mpv` and `ffprobe` (from ffmpeg/libav)
+- **Apple Music** — `osascript` and the installed Music.app (`Music`)
+- **image/art pipeline** — the `kitty` graphics protocol for the `highres`
+  visualizer (falls back automatically in other terminals)
+
+Build and verify:
+
+```bash
+cargo build --release
+./target/release/aurora --selftest      # headless sanity checks
+```
+
+On first run the app starts an indexer in the background, scans `~/Music` by
+default (local files via `ffprobe`), and populates a local SQLite cache at
+`~/.local/share/aurora/aurora.db`.
+
 ## Quick start
 
 ```bash
 cargo build --release
 ./target/release/aurora
 ```
-
-On first run the app starts an indexer in the background, scans `~/Music` by
-default (local files via `ffprobe`), and populates a local SQLite cache at
-`~/.local/share/aurora/aurora.db`.
 
 Helper flags:
 
@@ -22,7 +40,9 @@ Helper flags:
 ./target/release/aurora --draw-once     # single frame, no interactive mode
 ./target/release/aurora --mpv-smoke      # exercise the mpv driver headlessly
 ./target/release/aurora --no-apple      # skip Apple Music indexing
+./target/release/aurora --no-local      # skip local file indexing
 ./target/release/aurora --dirs ~/Music,~/Documents/Audio
+./target/release/aurora --print-config  # print the effective config as TOML and exit
 ```
 
 ## Keys
@@ -32,31 +52,39 @@ Helper flags:
 | ↑/↓ or j/k | move selection |
 | PgUp/PgDn | move a page |
 | g / G (home/end) | top / bottom |
-| ← / → | move drill or section (Songs / Artists / Albums) |
+| ← / → | move drill or section (Songs / Artists / Albums / Playlists / Queue) |
 | Enter | play selected track (first track for album/artist) |
-| s | cycle sort order |
-| / | search |
+| s | cycle sort order — inside an album drill this is Track order first (track/disc, unnumbered tracks after) |
+| / | search (top matches first — exact-name matches are listed in a dedicated block) |
 | / in artists, albums, playlists | search that list; enter opens the match |
 | Space | pause / resume |
 | [ / ] | seek ∓10s |
-| n/N, b/p | next / previous track |
+| n / N, b | next / previous track (previous restarts the current track when it has played more than 3 s) |
 | S | shuffle (off by default) |
 | R | cycle repeat (off → all → one) |
+| a / A | add to queue / play next |
+| x | remove the selected track from the queue |
+| K / J | move the selected track up / down in the queue |
+| = / - | volume up / volume down |
+| m | mute / unmute |
 | v | toggle visualizer |
 | y | lyrics: off → mini → full (only when the song has lyrics) |
 | i / I | incremental / full re-index |
 | r | refresh library view |
 | ? | help overlay |
-| Shift+Enter / o | song menu (go to, queue, playlists, lyrics, track info) |
+| o | song menu (go to, queue, playlists, lyrics, track info) |
 | : | command palette (all actions) |
 | : set-apple-token | store the Apple lyrics token (palette only) |
 | : theme <name> | apply a theme (preset or user file: `default`, `nord`, `gruvbox-dark`, `tokyo-night`, `matcha-dark-sea`, plus `dracula`, `solarized-dark`, `catppuccin-mocha`, `one-dark`, `kanagawa`, `everforest-dark`, `btop`, `btop-highcontrast`, `github-light`, `solarized-light`, `one-light`, `gruvbox-light` and `catppuccin-latte` — every preset also has a `<name>_transparent` variant with no background — or a name in `~/.config/aurora/themes/<name>.toml`). Note: `btop` and `btop-highcontrast` are btop-style Aurora presets, not official upstream themes — the RGB tables in `src/theme.rs` differ from btop's built-in Default and TTY tables |
 | t | toggle selection mode (first press selects the cursor track and anchors; arrows extend the range; press again to finish) |
 | Shift+Up / Shift+Down | select the current track and move up/down |
-| Y / P | copy / add the selection (or copied batch) to a playlist |
+| Y | copy the selection |
+| C | clear the selection |
+| p / P | add the selection (to a playlist) / paste the copied batch |
 | w | save queue as a playlist |
 | 1 / 2 / 3 | collapse / expand sidebar / library / now playing |
-| Q or Ctrl-C | quit |
+| ctrl+l | lock the UI (auto-locks after `auto_lock_secs` seconds of inactivity when configured) |
+| q / Ctrl-C | quit |
 
 The `visualizer` option in config has three styles: `"highres"` (default) —
 the aurora rendered as a real-pixel image via kitty graphics (falls back to
@@ -93,7 +121,8 @@ An empty list unbinds the jump (`"jump-to-letter" = []`).
 
 ## Config
 
-`~/.config/aurora/config.toml` (all optional):
+`~/.config/aurora/config.toml` (all optional; a legacy `config.json` is still
+read when the TOML file is absent):
 
 ```toml
 local_dirs = ["~/Music"]        # local scan dirs
@@ -102,18 +131,28 @@ index_apple_music = true        # scan Apple Music too
 
 visualizer = "highres"         # "highres" (kitty graphics) | "aurora" (half-blocks) | "waves" (original ribbons)
 art_protocol = "auto"          # "auto" | "kitty-classic" | "halfblocks" | "ratatui"
+auto_lock_secs = 0              # lock the UI after this many seconds without input (0 = off)
 
 [keys]                          # override any binding; see `aurora --print-config`
 "quit" = ["q"]                  # keep / change keys (action name, not a key)
 "index" = ["F5"]                # re-bind the re-index key
 "move-up" = []                  # unbind (empty list) — any combination of modifiers:
 "toggle-pause" = ["alt+space"]  # "alt+", "ctrl+", "shift+", "meta+", "option+" prefixes
+"jump-to-letter" = ["ctrl"]     # rebind the jump modifier ("meta"/"option" aliases work) or [] to unbind
 
 [theme]                         # whole-UI background: "default" (terminal) or "#rrggbb"
 background = "default"        # whole-UI background ("default" = terminal, or "#rrggbb")
+
+[apple]
+reclaim = "auto"               # rung-3 control ladder: "auto" (default) = restart Music.app
+                               # in the background when it stops mirroring the queue;
+                               # "manual" = never restart automatically (status line + palette
+                               # command instead)
 ```
 
-Reload with `r` if the file changes while aurora is running.
+Paths in `local_dirs` / `exclude_dirs` expand a leading `~/`. Reload with `r`
+if the file changes while aurora is running. `aurora --print-config` prints
+the effective config (defaults merged with yours).
 
 ## Architecture
 
@@ -160,6 +199,9 @@ Regenerate snapshot goldens after an intended UI change: `AURORA_BLESS=1 cargo t
   while paused or idle it freezes and dims (like the art-pane aurora).
 - **Data layer** (`src/db.rs`) — SQLite (bundled, no external dependency) with
   the spec schema: `media_items` / `playlists` / `playlist_items`.
+  `media_items` carries `disc_no` / `track_no` (1-based; null = unset) and a
+  `track_no_reindex_pending` one-time migration flag drives a full re-read
+  after upgrades.
 - **TUI** (`src/app/`) — ratatui/crossterm, three-pane layout: library list,
   artwork, details + progress bar.
   - `mod.rs` (App state)
@@ -175,37 +217,32 @@ Regenerate snapshot goldens after an intended UI change: `AURORA_BLESS=1 cargo t
   `lyrics` table; set the `media-user-token` cookie with the
   `set-apple-token` palette action).
 
-## Configuration
+## Configuration (path fields)
 
-`~/.config/aurora/config.json` (optional, all fields optional):
+`local_dirs` / `exclude_dirs` / `db_path` / `art_cache_dir` / `log_path` /
+`telemetry_path` can all be set in `~/.config/aurora/config.toml` (all
+optional). A leading `~/` is expanded in `local_dirs` / `exclude_dirs`. See
+`aurora --print-config` for the effective values and the effective config with
+defaults merged in.
 
-```json
-{
-  "local_dirs": ["~/Music"],
-  "exclude_dirs": ["~/Music/Samples"],
-  "index_apple_music": true,
-  "db_path": "~/.local/share/aurora/aurora.db",
-  "art_cache_dir": "~/.cache/aurora/art"
-}
-```
+## Known limitations
 
-Note: a leading `~/` is expanded (both `local_dirs` and `exclude_dirs`).
-
-## Known limitations (MVP)
-
-- Queue view (S/R/x/A/a/K/J) and save-queue-as-playlist (w) are supported;
-  Playlists view (right section) lists local playlists and drills into them;
-  Apple playlists are indexed read-only.
-
-
+- Interactive playback has been verified on local files (mpv) and, by
+  design, on Apple Music; Music.app actions are driven through
+  `osascript` and are not exercised against a live Music.app in this test
+  suite — only headless smoke tests and scratch/fake-driver tests run here.
+  Live checks are recorded in `docs/LIVE-CHECKS.md` (user-run).
 - Apple Music tracks can be played, but artwork is not available through
   AppleScript; the UI shows a placeholder grid for them.
 - The AppleScript driver (`tell application "Music"`) assumes the Music app is
   reachable and that the track with matching name+artist exists.
-- Apple Music indexing emits batches and is streamed in progressively (no
-  cap); local scanning streams in batches as well.
-  session in an automated harness in this sandbox — only the headless smoke
-  tests above.
+- Apple playlists are indexed read-only; local playlists and the queue can be
+  created, edited, and saved (S/R/x/A/a/K/J, w).
+- Track numbers (`disc_no`/`track_no`) come from the tag data inside the
+  files (embedded tags via `lofty`) and from Apple Music's per-track `track`/
+  `disc` metadata; songs without them are shown after numbered tracks inside
+  album drill-ins (and Title order everywhere else).
+- Local files use `ffprobe`/`ffmpeg` at index time; Apple Music uses `osascript`.
 
 ## Design decisions
 
