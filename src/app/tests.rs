@@ -1093,6 +1093,99 @@ fn album_done_lands_in_items_and_db() {
         assert_eq!(pos, q.pos, "queue must start at the chosen song");
     }
 
+    fn tracked(items: Vec<MediaItem>) -> Vec<MediaItem> {
+        let mut items = items;
+        // Give the album's two tracks disc/track numbers.
+        if let Some(i) = items.iter_mut().find(|i| i.title == "Alpha Song") {
+            i.disc_no = Some(1); i.track_no = Some(1);
+        }
+        if let Some(i) = items.iter_mut().find(|i| i.title == "Charlie Track") {
+            i.disc_no = Some(1); i.track_no = Some(2);
+        }
+        items
+    }
+
+    #[test]
+    fn entering_album_drill_enters_track_order() {
+        let items = tracked(alpha_items());
+        let mut app = multi_app(items);
+        app.nav.section = Section::Albums;
+        app.rebuild_view();
+        let idx = app.view.iter().position(|r| r.kind == RowKind::Album && r.label == "Album A").expect("album row");
+        app.selected = idx;
+        app.dispatch(Action::Play);
+        assert_eq!(app.nav.drill, Some(Drill::Album("album a".to_string())));
+        assert_eq!(app.nav.song_sort, crate::nav::SongSort::Track, "entering an album drill defaults to track order");
+        // The view sorts by disc then track (Alpha then Charlie).
+        let labels: Vec<&str> = app.view.iter().filter(|r| r.kind == RowKind::Song).map(|r| r.label.as_str()).collect();
+        assert_eq!(labels, vec!["Alpha Song", "Charlie Track"]);
+    }
+
+    #[test]
+    fn s_cycles_track_title_artist_duration_inside_album_drill() {
+        let items = tracked(alpha_items());
+        let mut app = multi_app(items);
+        app.nav.section = Section::Albums;
+        app.nav.drill = Some(Drill::Album("album a".to_string()));
+        app.nav.song_sort = crate::nav::SongSort::Track;
+        app.rebuild_view();
+        let order = [crate::nav::SongSort::Title, crate::nav::SongSort::Artist, crate::nav::SongSort::Duration, crate::nav::SongSort::Track];
+        for expected in order {
+            app.dispatch(Action::CycleSort);
+            assert_eq!(app.nav.song_sort, expected);
+        }
+    }
+
+    #[test]
+    fn s_is_not_track_order_outside_album_drills() {
+        let items = tracked(alpha_items());
+        let mut app = multi_app(items);
+        app.nav.section = Section::Songs;
+        app.rebuild_view();
+        app.dispatch(Action::CycleSort);
+        assert_eq!(app.nav.song_sort, crate::nav::SongSort::Artist, "outside a drill, s cycles the usual order");
+    }
+
+    #[test]
+    fn leaving_album_drill_restores_title_order() {
+        let items = tracked(alpha_items());
+        let mut app = multi_app(items);
+        app.nav.section = Section::Albums;
+        app.nav.drill = Some(Drill::Album("album a".to_string()));
+        app.nav.song_sort = crate::nav::SongSort::Track;
+        app.rebuild_view();
+        app.dispatch(Action::Left);
+        assert!(app.nav.drill.is_none());
+        assert_eq!(app.nav.song_sort, crate::nav::SongSort::Title);
+    }
+
+    #[test]
+    fn start_reindex_rereads_existing_files_without_skipping() {
+        // Scratch library: an "audio" file that can't parse (a skip), plus a
+        // pre-existing item in the app's items list. A full re-read must run
+        // to completion and drop the stale item — the migrated rows get
+        // re-read from disk rather than trusted from the cache.
+        let dir = std::env::temp_dir().join(format!(
+            "aurora-reindex-test-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::SeqCst)));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("fake.mp3");
+        std::fs::write(&file, b"not an audio file").unwrap();
+        let cache = dir.join("art");
+        let stale = MediaItem::new("stale".into(), "a".into(), "b".into(), 0, SourceType::Local, Some(file.clone()));
+        let mut app = multi_app(vec![stale]);
+        app.start_reindex(vec![dir.clone()], vec![], false, cache.clone());
+        assert!(app.index_rx.is_some(), "reindex must start");
+        for _ in 0..200 {
+            app.poll_messages();
+            if app.index_rx.is_none() { break; }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(app.index_rx.is_none(), "reindex must complete");
+        assert_eq!(app.items.len(), 0, "unparseable file must not appear as an item; the stale item must be dropped by the re-read");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn play_selected_from_drilled_album_replaces_queue() {
         let items = alpha_items();

@@ -440,6 +440,7 @@ impl App {
             Action::Left => {
                 if self.nav.search.is_empty() && self.nav.drill.is_some() {
                     self.nav.drill = None;
+                    self.reset_drill_sort();
                     self.selected = 0;
                     self.rebuild_view();
                 } else if !self.nav.search.is_empty() {
@@ -448,6 +449,7 @@ impl App {
                 } else {
                     self.nav.section = self.nav.section.prev();
                     self.nav.drill = None;
+                    self.reset_drill_sort();
                     self.selected = 0;
                     self.rebuild_view();
                     if self.nav.section == Section::Queue { self.sync_selection_to_current(); }
@@ -460,6 +462,7 @@ impl App {
                 } else {
                     self.nav.section = self.nav.section.next();
                     self.nav.drill = None;
+                    self.reset_drill_sort();
                     self.selected = 0;
                     self.rebuild_view();
                     if self.nav.section == Section::Queue { self.sync_selection_to_current(); }
@@ -472,11 +475,17 @@ impl App {
             Action::SeekBack => self.seek_delta(-10.0),
             Action::SeekForward => self.seek_delta(10.0),
             Action::CycleSort => {
-                match self.nav.section {
-                    Section::Songs => self.nav.song_sort = self.nav.song_sort.next(),
-                    Section::Artists => self.nav.artists_sort = self.nav.artists_sort.next(),
-                    Section::Albums => self.nav.albums_sort = self.nav.albums_sort.next(),
-                    Section::Playlists | Section::Queue => {}
+                // Inside an album drill the view sorts by the songs sort —
+                // s cycles track → title → artist → duration.
+                if matches!(self.nav.drill, Some(crate::nav::Drill::Album(_))) {
+                    self.nav.song_sort = self.nav.song_sort.next_in_album_drill();
+                } else {
+                    match self.nav.section {
+                        Section::Songs => self.nav.song_sort = self.nav.song_sort.next(),
+                        Section::Artists => self.nav.artists_sort = self.nav.artists_sort.next(),
+                        Section::Albums => self.nav.albums_sort = self.nav.albums_sort.next(),
+                        Section::Playlists | Section::Queue => {}
+                    }
                 }
                 self.selected = 0;
                 self.rebuild_view();

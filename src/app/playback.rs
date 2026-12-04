@@ -371,6 +371,11 @@ impl App {
                         Drill::Playlist(_) => Section::Playlists,
                     };
                     self.nav.drill = Some(drill);
+                    match self.nav.drill {
+                        Some(Drill::Album(_)) => self.nav.song_sort = crate::nav::SongSort::Track,
+                        Some(Drill::Artist(_)) => self.nav.song_sort = crate::nav::SongSort::Title,
+                        _ => {}
+                    }
                     self.nav.search.clear();
                     self.search_mode = false;
                     self.selected = 0;
@@ -380,6 +385,7 @@ impl App {
             RowKind::Header => {
                 if self.nav.drill.is_some() {
                     self.nav.drill = None;
+                    self.reset_drill_sort();
                     self.selected = 0;
                     self.rebuild_view();
                 }

@@ -33,4 +33,8 @@ pub struct MediaItem {
     /// Apple Music catalog id (set by the F5 pass; NULL = not tried,
     /// "" = no match). Used by Apple lyrics.
     pub catalog_id: Option<String>,
+    /// Disc number (1-based; 0/unset = None).
+    pub disc_no: Option<u32>,
+    /// Track number (1-based; 0/unset = None).
+    pub track_no: Option<u32>,
 }

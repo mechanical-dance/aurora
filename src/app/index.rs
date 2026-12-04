@@ -13,6 +13,30 @@ impl App {
         let skip_existing = if force { None } else { Some(self.db.existing_local_files()) };
         let apple_stale = self.apple_scan_stale();
         let apple = apple && (force || apple_stale);
+        self.start_index_inner(dirs, exclude_dirs, apple, cache_dir, skip_existing, force);
+    }
+
+    /// Re-read the library after a schema migration — all existing rows
+    /// (local files and Apple Music) are re-scanned without the user
+    /// pressing I. Uses the same single-shot path as a full index but
+    /// skips the force path's catalog-id reset.
+    pub fn start_reindex(&mut self, dirs: Vec<PathBuf>, exclude_dirs: Vec<PathBuf>, apple: bool, cache_dir: PathBuf) {
+        if self.index_rx.is_some() {
+            self.index_status = "indexing…".to_string();
+            return;
+        }
+        self.start_index_inner(dirs, exclude_dirs, apple, cache_dir, None, false);
+    }
+
+    fn start_index_inner(
+        &mut self,
+        dirs: Vec<PathBuf>,
+        exclude_dirs: Vec<PathBuf>,
+        apple: bool,
+        cache_dir: PathBuf,
+        skip_existing: Option<std::collections::HashMap<PathBuf, (i64, i64)>>,
+        force: bool,
+    ) {
         let (tx, rx) = channel();
         self.index_rx = Some(rx);
         self.index_status = "indexing…".to_string();

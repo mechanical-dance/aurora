@@ -640,6 +640,12 @@ impl App {
         self.cached_art_count = self.db.count_art().unwrap_or(0);
     }
 
+    /// Reset the songs sort back to title — used when the album drill
+    /// (which defaults to track order) is dropped.
+    fn reset_drill_sort(&mut self) {
+        self.nav.song_sort = crate::nav::SongSort::Title;
+    }
+
     /// Recompute the section view from the items + nav state.
     pub fn rebuild_view(&mut self) {
         self.view_rebuilt = true;

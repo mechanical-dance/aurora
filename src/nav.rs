@@ -37,16 +37,27 @@ impl Section {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SongSort { Title, Artist, Album, Duration }
+pub enum SongSort { Title, Track, Artist, Album, Duration }
 impl SongSort {
+    /// Order offered outside an album drill.
     pub const ALL: [SongSort; 4] = [SongSort::Title, SongSort::Artist, SongSort::Album, SongSort::Duration];
+    /// Order offered inside an album drill.
+    pub const ALL_ALBUM: [SongSort; 4] = [SongSort::Track, SongSort::Title, SongSort::Artist, SongSort::Duration];
     pub fn next(&self) -> SongSort {
-        let i = SongSort::ALL.iter().position(|s| s == self).unwrap_or(0);
-        SongSort::ALL[(i + 1) % 4]
+        Self::next_from(Self::ALL, self)
+    }
+    /// Cycle inside an album drill: track → title → artist → duration → track.
+    pub fn next_in_album_drill(&self) -> SongSort {
+        Self::next_from(Self::ALL_ALBUM, self)
+    }
+    fn next_from(all: [SongSort; 4], current: &SongSort) -> SongSort {
+        let i = all.iter().position(|s| s == current).unwrap_or(0);
+        all[(i + 1) % 4]
     }
     pub fn label(&self) -> &'static str {
         match self {
             SongSort::Title => "title",
+            SongSort::Track => "track",
             SongSort::Artist => "artist",
             SongSort::Album => "album",
             SongSort::Duration => "duration",
@@ -533,9 +544,33 @@ fn search_view(items: &[MediaItem], needle_raw: &str, playlists: &[crate::db::Pl
 }
 
 fn song_view(items: &[MediaItem], nav: &Nav) -> Vec<ViewRow> {
+    let in_album_drill = matches!(nav.drill, Some(Drill::Album(_)));
+    // In an album drill the effective order is the drill's chosen sort;
+    // outside it, Track is never offered and Title is the default.
+    let effective_sort = if !in_album_drill && matches!(nav.song_sort, SongSort::Track) {
+        SongSort::Title
+    } else if in_album_drill && nav.song_sort == SongSort::Album {
+        // Track is the default in an album drill; Album makes no sense
+        // there, so treat it as track.
+        SongSort::Track
+    } else {
+        nav.song_sort
+    };
     let mut idxs: Vec<usize> = (0..items.len()).collect();
-    match nav.song_sort {
+    match effective_sort {
         SongSort::Title => idxs.sort_by(|&a, &b| items[a].title.to_lowercase().cmp(&items[b].title.to_lowercase())),
+        SongSort::Track => idxs.sort_by(|&a, &b| {
+            let (ia, ib) = (&items[a], &items[b]);
+            // Numbered tracks sort first (disc, then track), unnumbered
+            // tracks follow, each by title.
+            let rank = |it: &MediaItem| if it.disc_no.is_some() || it.track_no.is_some() { 0u8 } else { 1u8 };
+            // Numbered items sort first, by disc then track (missing disc
+            // counts as 1); unnumbered items follow, by title.
+            rank(ia).cmp(&rank(ib))
+                .then((ia.disc_no.unwrap_or(1), ia.track_no.unwrap_or(1))
+                    .cmp(&(ib.disc_no.unwrap_or(1), ib.track_no.unwrap_or(1))))
+                .then(ia.title.to_lowercase().cmp(&ib.title.to_lowercase()))
+        }),
         SongSort::Artist => idxs.sort_by(|&a, &b| {
             let (ia, ib) = (&items[a], &items[b]);
             ia.artist.to_lowercase().cmp(&ib.artist.to_lowercase())
@@ -671,8 +706,90 @@ mod tests {
         MediaItem {
             id: title.to_string(), title: title.to_string(), artist: artist.to_string(),
             album: album.to_string(), duration_secs: dur, source_type: crate::models::SourceType::AppleMusic,
-            file_path: None, art_path: None, music_id: None, catalog_id: None,
+            file_path: None, art_path: None, music_id: None, catalog_id: None, disc_no: None, track_no: None,
         }
+    }
+
+    fn numbered(title: &str, album: &str, disc: u32, track: u32) -> MediaItem {
+        let mut it = item(title, "artist", album, 60);
+        it.disc_no = Some(disc);
+        it.track_no = Some(track);
+        it
+    }
+
+    #[test]
+    fn album_drill_sorts_by_disc_then_track_number() {
+        let items = vec![
+            numbered("z third", "al", 1, 3),
+            numbered("a first", "al", 1, 1),
+            numbered("b second", "al", 1, 2),
+            numbered("b disc 2", "al", 2, 1),
+        ];
+        let nav = Nav {
+            section: Section::Albums,
+            drill: Some(Drill::Album("al".to_string())),
+            song_sort: SongSort::Track,
+            ..Nav::default()
+        };
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new());
+        let labels: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Song).map(|r| r.label.as_str()).collect();
+        assert_eq!(labels, vec!["a first", "b second", "z third", "b disc 2"]);
+    }
+
+    #[test]
+    fn album_drill_sorts_unnumbered_after_numbered_by_title() {
+        let mut unnum_a = item("bravo unnumbered", "artist", "al", 60);
+        unnum_a.track_no = None;
+        let mut unnum_b = item("alpha unnumbered", "artist", "al", 60);
+        unnum_b.disc_no = None;
+        let items = vec![
+            numbered("numbered third", "al", 1, 3),
+            unnum_a,
+            unnum_b,
+            numbered("numbered first", "al", 1, 1),
+        ];
+        let nav = Nav {
+            section: Section::Albums,
+            drill: Some(Drill::Album("al".to_string())),
+            song_sort: SongSort::Track,
+            ..Nav::default()
+        };
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new());
+        let labels: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Song).map(|r| r.label.as_str()).collect();
+        assert_eq!(labels, vec!["numbered first", "numbered third", "alpha unnumbered", "bravo unnumbered"]);
+    }
+
+    #[test]
+    fn track_order_is_not_offered_outside_album_drills() {
+        let items = vec![
+            numbered("bravo", "al", 1, 2),
+            numbered("alpha", "al", 1, 5),
+        ];
+        // Outside a drill, song_sort=Track falls back to title order.
+        let nav = Nav {
+            section: Section::Songs,
+            song_sort: SongSort::Track,
+            ..Nav::default()
+        };
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new());
+        let labels: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Song).map(|r| r.label.as_str()).collect();
+        assert_eq!(labels, vec!["alpha", "bravo"]);
+    }
+
+    #[test]
+    fn song_sort_cycle_is_track_title_artist_duration_inside_album_drill() {
+        let mut s = SongSort::Track;
+        let mut seq = vec![s];
+        for _ in 0..4 { s = s.next_in_album_drill(); seq.push(s); }
+        assert_eq!(seq, vec![SongSort::Track, SongSort::Title, SongSort::Artist, SongSort::Duration, SongSort::Track]);
+    }
+
+    #[test]
+    fn song_sort_cycle_stays_title_artist_album_duration_outside_album_drill() {
+        let mut s = SongSort::Title;
+        let mut seq = vec![s];
+        for _ in 0..4 { s = s.next(); seq.push(s); }
+        assert_eq!(seq, vec![SongSort::Title, SongSort::Artist, SongSort::Album, SongSort::Duration, SongSort::Title]);
     }
 
     #[test]
@@ -823,7 +940,7 @@ mod queue_view_tests {
         MediaItem {
             id: title.to_string(), title: title.to_string(), artist: artist.to_string(),
             album: album.to_string(), duration_secs: dur, source_type: crate::models::SourceType::Local,
-            file_path: None, art_path: None, music_id: None, catalog_id: None,
+            file_path: None, art_path: None, music_id: None, catalog_id: None, disc_no: None, track_no: None,
         }
     }
 

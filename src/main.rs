@@ -669,7 +669,20 @@ fn main() -> Result<()> {
         cfg.index_apple_music,
         cfg.art_cache_dir.clone(),
     ));
-    if app.items.is_empty() {
+    // One-time re-read after a track-number schema migration: existing
+    // rows are re-scanned without the user pressing I. The flag is
+    // consumed here so the re-read happens once per migration, not per
+    // launch.
+    if app.db.get_meta("track_no_reindex_pending").is_some() {
+        let _ = app.db.delete_meta("track_no_reindex_pending");
+        app.start_reindex(
+            cfg.local_dirs.clone(),
+            cfg.exclude_dirs.clone(),
+            cfg.index_apple_music,
+            cfg.art_cache_dir.clone(),
+        );
+    }
+    if app.index_rx.is_none() && app.items.is_empty() {
         // First launch (or empty cache): index immediately.
         app.start_index(
             cfg.local_dirs.clone(),

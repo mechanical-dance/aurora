@@ -179,12 +179,14 @@ impl App {
             MenuEntry::GoArtist => {
                 self.nav.section = Section::Artists;
                 self.nav.drill = Some(Drill::Artist(item.artist.trim().to_lowercase()));
+                self.nav.song_sort = crate::nav::SongSort::Title;
             }
             MenuEntry::GoAlbum => {
                 self.nav.section = Section::Albums;
                 self.nav.drill = Some(Drill::Album(item.album.trim().to_lowercase()));
+                self.nav.song_sort = crate::nav::SongSort::Track;
             }
-            _ => { self.nav.section = Section::Songs; self.nav.drill = None; }
+            _ => { self.nav.section = Section::Songs; self.nav.drill = None; self.reset_drill_sort(); }
         }
         self.rebuild_view();
         self.selected = self.view.iter()

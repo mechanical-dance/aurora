@@ -21,7 +21,9 @@ CREATE TABLE IF NOT EXISTS media_items (
     music_id TEXT,
     mtime INTEGER,
     size INTEGER,
-    catalog_id TEXT
+    catalog_id TEXT,
+    disc_no INTEGER,
+    track_no INTEGER
 );
 CREATE TABLE IF NOT EXISTS playlists (
     id TEXT PRIMARY KEY,
@@ -88,8 +90,25 @@ impl Db {
         if !media_cols.contains(&"size".to_string()) {
             conn.execute("ALTER TABLE media_items ADD COLUMN size INTEGER", [])?;
         }
+        let mut added_track_cols = false;
         if !media_cols.contains(&"catalog_id".to_string()) {
             conn.execute("ALTER TABLE media_items ADD COLUMN catalog_id TEXT", [])?;
+        }
+        if !media_cols.contains(&"disc_no".to_string()) {
+            conn.execute("ALTER TABLE media_items ADD COLUMN disc_no INTEGER", [])?;
+            added_track_cols = true;
+        }
+        if !media_cols.contains(&"track_no".to_string()) {
+            conn.execute("ALTER TABLE media_items ADD COLUMN track_no INTEGER", [])?;
+            added_track_cols = true;
+        }
+        // Existing rows are not re-read by an ALTER; flag a one-time
+        // re-read so the app can populate disc/track without pressing I.
+        if added_track_cols {
+            conn.execute(
+                "INSERT INTO meta(key, value) VALUES('track_no_reindex_pending', '1') ON CONFLICT(key) DO UPDATE SET value='1'",
+                [],
+            )?;
         }
         // One-time reset: catalog ids used to be album ids; the format is
         // now song ids, so clear stale ids and the cached TTML to refetch.
@@ -240,12 +259,14 @@ impl Db {
             None => (None, None),
         };
         self.conn.execute(
-            "INSERT INTO media_items(id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,mtime,size)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
+            "INSERT INTO media_items(id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,mtime,size,disc_no,track_no)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
              ON CONFLICT(id) DO UPDATE SET title=excluded.title, artist=excluded.artist,
                album=excluded.album, duration_secs=excluded.duration_secs,
                file_path=excluded.file_path, art_path=COALESCE(excluded.art_path, media_items.art_path), music_id=excluded.music_id,
-               mtime=excluded.mtime, size=excluded.size",
+               mtime=excluded.mtime, size=excluded.size,
+               disc_no=COALESCE(excluded.disc_no, media_items.disc_no),
+               track_no=COALESCE(excluded.track_no, media_items.track_no)",
             params![
                 item.id, item.title, item.artist, item.album, item.duration_secs,
                 item.source_type.to_string(),
@@ -253,6 +274,7 @@ impl Db {
                 item.art_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
                 item.music_id,
                 mtime, size,
+                item.disc_no.map(|n| n as i64), item.track_no.map(|n| n as i64),
             ],
         )?;
         Ok(())
@@ -404,7 +426,7 @@ impl Db {
     pub fn list(&self, filter: &str) -> Result<Vec<MediaItem>> {
         let needle = format!("%{}%", filter.to_lowercase());
         let mut stmt = self.conn.prepare(
-            "SELECT id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,catalog_id
+            "SELECT id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,catalog_id,disc_no,track_no
              FROM media_items
              WHERE lower(title||' '||artist||' '||album) LIKE ?1
              ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE, title COLLATE NOCASE",
@@ -607,6 +629,8 @@ fn row_to_item(r: &rusqlite::Row) -> rusqlite::Result<MediaItem> {
     let ap: Option<String> = r.get(7)?;
     let mid: Option<String> = r.get::<_, Option<String>>(8).ok().flatten().filter(|s| !s.is_empty());
     let cid: Option<String> = r.get::<_, Option<String>>(9).ok().flatten().filter(|s| !s.is_empty());
+    let disc: Option<i64> = r.get::<_, Option<i64>>(10).ok().flatten();
+    let track: Option<i64> = r.get::<_, Option<i64>>(11).ok().flatten();
     Ok(MediaItem {
         id: r.get(0)?,
         title: r.get(1)?,
@@ -618,6 +642,8 @@ fn row_to_item(r: &rusqlite::Row) -> rusqlite::Result<MediaItem> {
         art_path: ap.filter(|s| !s.is_empty()).map(std::path::PathBuf::from),
         music_id: mid,
         catalog_id: cid,
+        disc_no: disc.filter(|&n| n > 0).map(|n| n as u32),
+        track_no: track.filter(|&n| n > 0).map(|n| n as u32),
     })
 }
 
@@ -641,6 +667,8 @@ impl MediaItem {
             art_path: None,
             music_id: None,
             catalog_id: None,
+            disc_no: None,
+            track_no: None,
         }
     }
 
@@ -812,6 +840,8 @@ mod playlist_tests {
             art_path: None,
             music_id: None,
             catalog_id: None,
+            disc_no: None,
+            track_no: None,
         }
     }
 
@@ -868,7 +898,7 @@ mod playlist_tests {
             title: "t".to_string(), artist: "a".to_string(), album: "al".to_string(),
             duration_secs: 60, source_type: SourceType::AppleMusic,
             file_path: None, art_path: None, music_id: Some("sid".to_string()),
-            catalog_id: None,
+            catalog_id: None, disc_no: None, track_no: None,
         }).unwrap();
         let pid_import = ApplePlaylistImport {
             pid: "pl1".to_string(),
@@ -883,6 +913,74 @@ mod playlist_tests {
         assert_eq!(playlists[0].count, 1);
         let items = db.playlist_items(&playlists[0].id).unwrap();
         assert_eq!(items, vec!["apple:sid".to_string()]);
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn track_numbers_migrate_old_schema_on_scratch_copy() {
+        // Build a scratch DB with the pre-track-number schema and one row.
+        let tmp = std::env::temp_dir().join(format!("aurora-test-trackcols-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        let conn = rusqlite::Connection::open(&tmp).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE media_items (
+                id TEXT PRIMARY KEY, title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL,
+                duration_secs INTEGER NOT NULL DEFAULT 0, source_type TEXT NOT NULL,
+                file_path TEXT, art_path TEXT, music_id TEXT, mtime INTEGER, size INTEGER, catalog_id TEXT);
+             CREATE TABLE playlists (id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL);
+             CREATE TABLE playlist_items (playlist_id TEXT NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+                media_id TEXT NOT NULL REFERENCES media_items(id) ON DELETE CASCADE,
+                position INTEGER NOT NULL, PRIMARY KEY (playlist_id, position));
+             CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+             CREATE TABLE lyrics (item_id TEXT PRIMARY KEY, source TEXT NOT NULL, ttml TEXT NOT NULL, fetched_at INTEGER NOT NULL DEFAULT 0);
+             INSERT INTO media_items(id,title,artist,album,duration_secs,source_type) VALUES('old-1','T','A','AL',10,'local');",
+        ).unwrap();
+        drop(conn);
+
+        let mut db = Db::open(&tmp).unwrap();
+
+        // Columns exist after the migration.
+        let n_disc: i64 = db.conn.query_row(
+            "SELECT count(*) FROM pragma_table_info('media_items') WHERE name='disc_no'", [], |r| r.get(0)).unwrap();
+        let n_track: i64 = db.conn.query_row(
+            "SELECT count(*) FROM pragma_table_info('media_items') WHERE name='track_no'", [], |r| r.get(0)).unwrap();
+        assert!(n_disc > 0, "disc_no must be added");
+        assert!(n_track > 0, "track_no must be added");
+        // A one-time re-read flag is set for the migration.
+        assert_eq!(db.get_meta("track_no_reindex_pending").as_deref(), Some("1"));
+        // The old row roundtrips with track/disc unset.
+        let rows = db.list("").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "old-1");
+        assert_eq!(rows[0].disc_no, None);
+        assert_eq!(rows[0].track_no, None);
+        // Consuming the flag (like the app does at startup) leaves it cleared.
+        db.delete_meta("track_no_reindex_pending").unwrap();
+        assert_eq!(db.get_meta("track_no_reindex_pending"), None);
+
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn track_numbers_roundtrip_through_upsert() {
+        let tmp = std::env::temp_dir().join(format!("aurora-test-trackround-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        let mut db = Db::open(&tmp).unwrap();
+        let path = std::path::PathBuf::from("/tmp/some/track.mp3");
+        let mut item = MediaItem::new("n".into(), "a".into(), "al".into(), 60, SourceType::Local, Some(path));
+        item.disc_no = Some(2);
+        item.track_no = Some(7);
+        db.upsert_media(&item).unwrap();
+        let rows = db.list("").unwrap();
+        assert_eq!(rows[0].disc_no, Some(2));
+        assert_eq!(rows[0].track_no, Some(7));
+        // Re-upsert with an unset disk must not wipe the stored disc number.
+        item.disc_no = None;
+        item.track_no = None;
+        db.upsert_media(&item).unwrap();
+        let rows = db.list("").unwrap();
+        assert_eq!(rows[0].disc_no, Some(2));
+        assert_eq!(rows[0].track_no, Some(7));
         let _ = std::fs::remove_file(&tmp);
     }
 }
