@@ -1,14 +1,14 @@
 aurora                     3 tracks, 2 artists, 2 albums, 0 art   vol 100                       idle
 ┌ ┌ help ────────────────────────────────────────────────────────────────────────────────────────┐─┐
-│▶│  app                                            S             toggle shuffle                 │ │
+│·│  app                                            S             toggle shuffle                 │ │
 │·│  :              command palette (all actions)   v             toggle visualizer              │ │
 │·│  ctrl+l         lock / unlock the UI            navigation                                   │ │
 │·│  ?              open help screen                h left   back / clear search / previous sect…│ │
-│·│  : theme        open the theme picker (btop* …  g home   jump to first row                   │ │
-│ │  q              quit aurora                     G end    jump to last row                    │ │
-│ │  : set-apple-token set apple lyrics token       j down   move selection down                 │ │
-│ │  playback                                       pagedown move selection down a page          │ │
-│ │  a             add selected song to queue       k up     move selection up                   │ │
+│▶│  : theme        open the theme picker (btop* …  g home   jump to first row                   │ │
+│·│  q              quit aurora                     G end    jump to last row                    │ │
+│·│  : set-apple-token set apple lyrics token       j down   move selection down                 │ │
+│·│  playback                                       pagedown move selection down a page          │ │
+│·│  a             add selected song to queue       k up     move selection up                   │ │
 │ │  R             cycle repeat mode                pageup   move selection up a page            │ │
 │ │  -             decrease volume                  l right  next section / drill in             │ │
 │ │  + =           increase volume                  library                                      │ │
@@ -17,14 +17,14 @@ aurora                     3 tracks, 2 artists, 2 albums, 0 art   vol 100       
 │ │  K             move selected queue row up       C          clear the selection               │ │
 │ │  n             next track                       Y          copy selected tracks (or cursor t…│ │
 │ │  space         pause or resume playback         s          cycle sort order                  │ │
-│ │  A             play selected song next          I          full re-index                     │ │
-│ │  enter         play selected track              i          incremental re-index              │ │
-│ │  N b           previous track                   alt+letter jump to the first row starting wi…│ │
-│ │  x             remove selected queue row        r          refresh library                   │ │
-│ │  : clear-queue remove the whole queue (asks f…  shift+down select the current track and move…│ │
-│ │  w             save queue as playlist           shift+up   select the current track and move…│ │
-└─│  [             seek back 10 seconds             o          song menu (go to, queue, playlist…│─┘
-┌─│  ]             seek forward 10 seconds          /          toggle search                     │─┐
-│░│  m             toggle mute                      t          toggle selection mode (first pres…│0│
+│ │  A             play selected song next          tab        expand / collapse the library row…│ │
+│ │  enter         play selected track              I          full re-index                     │ │
+│ │  N b           previous track                   i          incremental re-index              │ │
+│ │  x             remove selected queue row        alt+letter jump to the first row starting wi…│ │
+│ │  : clear-queue remove the whole queue (asks f…  r          refresh library                   │ │
+│ │  w             save queue as playlist           shift+down select the current track and move…│ │
+└─│  [             seek back 10 seconds             shift+up   select the current track and move…│─┘
+┌─│  ]             seek forward 10 seconds          o          song menu (go to, queue, playlist…│─┐
+│░│  m             toggle mute                      /          toggle search                     │0│
 └─└↓ more (j/k) · esc close──────────────────────────────────────────────────────────────────────┘─┘
     enter play · / search · space pause · n next · N prev · t select · Y copy · s sort · ? help

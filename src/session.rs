@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::db::Db;
+use crate::source_set::SourceSet;
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct SessionState {
@@ -27,6 +28,10 @@ pub struct SessionState {
     /// auto-play an old session.
     #[serde(default = "default_paused")]
     pub paused: bool,
+    /// Library source filter. Sessions saved before the filter existed
+    /// gain "all sources" defaults for every missing field.
+    #[serde(default)]
+    pub library_sources: SourceSet,
 }
 
 fn default_paused() -> bool { true }

@@ -853,11 +853,17 @@ fn album_done_lands_in_items_and_db() {
         let (db, dbf) = test_db();
         let mut app = test_app(db, dbf, item);
         app.nav.section = Section::Artists;
+        app.sidebar_cursor = crate::nav::SidebarCursor::Section(Section::Artists);
         app.nav.drill = Some(Drill::Artist("ada artist".to_string()));
         app.rebuild_view();
         app.dispatch(Action::Right);
         assert!(app.nav.drill.is_none(), "section change must clear the drill");
-        assert_ne!(app.nav.section, Section::Artists, "section should advance");
+        assert!(
+            matches!(app.sidebar_cursor, crate::nav::SidebarCursor::Section(Section::Albums)),
+            "cursor should walk to the next visible row: {:?}",
+            app.sidebar_cursor
+        );
+        assert_eq!(app.nav.section, Section::Albums, "pane follows the cursor");
     }
 
     #[test]
@@ -896,6 +902,133 @@ fn album_done_lands_in_items_and_db() {
         app
     }
 
+    #[test]
+    fn library_filter_hides_excluded_sources() {
+        let mut its = alpha_items();
+        // one apple item so the filter has something to exclude
+        let mut apple = MediaItem::new(
+            "Apple Song".to_string(), "Apple Artist".to_string(), "Apple Album".to_string(),
+            60, SourceType::AppleMusic, None,
+        );
+        apple.music_id = Some("5818CD3F0E2640D4".to_string());
+        its.push(apple);
+        let mut app = multi_app(its);
+        app.library_sources.local = false;
+        app.rebuild_view();
+        assert_eq!(app.view.iter().filter(|r| r.kind == RowKind::Song).count(), 1,
+            "only the apple track must remain, got: {:?}", app.view.iter().map(|r| &r.label).collect::<Vec<_>>());
+        assert_eq!(app.filtered_items().len(), 1);
+    }
+
+    #[test]
+    fn library_filter_all_off_shows_hint() {
+        let mut app = multi_app(alpha_items());
+        app.library_sources = crate::source_set::SourceSet::EMPTY;
+        app.rebuild_view();
+        assert_eq!(app.view.len(), 1, "all-off must show exactly the hint row");
+        assert!(app.view[0].label.contains("no sources selected"),
+            "all-off must show the hint: {:?}", app.view[0].label);
+    }
+
+    #[test]
+    fn library_filter_leaves_queue_untouched() {
+        let mut app = multi_app(alpha_items());
+        app.queue = Some(crate::queue::Queue::new(app.items.clone(), 0));
+        let q_before = app.queue.as_ref().unwrap().items.len();
+        let q_pos_before = app.queue.as_ref().unwrap().pos;
+        app.library_sources.local = false;
+        app.rebuild_view();
+        app.apply_library_filter_change();
+        let q = app.queue.as_ref().unwrap();
+        assert_eq!(q.items.len(), q_before, "queue length must survive a library filter change");
+        assert_eq!(q.pos, q_pos_before, "queue cursor must survive a library filter change");
+    }
+
+    #[test]
+    fn library_filter_session_persists() {
+        let items = alpha_items();
+        let mut app = multi_app(items.clone());
+        app.library_sources.local = false;
+        app.queue = Some(crate::queue::Queue::from_parts(
+            items.clone(), None, 0, false, crate::queue::RepeatMode::Off));
+        app.current = Some(CurrentPlay { item: items[0].clone(), paused: true, resume_from: None });
+        app.save_session("test");
+        let state = crate::session::load(&app.db).expect("session must be saved");
+        assert!(!state.library_sources.local, "local must be excluded in the saved session");
+        assert!(state.library_sources.apple && state.library_sources.youtube_music);
+    }
+
+    #[test]
+    fn restore_session_applies_library_filter() {
+        let items = alpha_items();
+        let mut app = multi_app(items.clone());
+        let state = crate::session::SessionState {
+            item_id: items[0].id.clone(),
+            position: 10.0,
+            duration: 100.0,
+            queue_ids: items.iter().map(|i| i.id.clone()).collect(),
+            original_ids: None,
+            pos: 0,
+            shuffle: false,
+            repeat: "off".to_string(),
+            volume: 70,
+            muted: false,
+            locked: false,
+            paused: true,
+            library_sources: crate::source_set::SourceSet { apple: true, local: false, youtube_music: true },
+        };
+        crate::session::save(&mut app.db, &state).unwrap();
+        app.restore_session();
+        assert!(!app.library_sources.local, "restore must apply the saved filter");
+        assert!(app.library_sources.apple && app.library_sources.youtube_music);
+    }
+
+    #[test]
+    fn tab_toggles_child_and_expands_library() {
+        let mut app = multi_app(alpha_items());
+        app.sidebar_cursor = crate::nav::SidebarCursor::Library;
+        let expanded_before = app.library_expanded;
+        app.dispatch(Action::Tab);
+        assert_eq!(app.library_expanded, !expanded_before, "Tab on the library row must toggle expansion");
+        app.library_expanded = true;
+        app.sidebar_cursor = crate::nav::SidebarCursor::LibraryChild(crate::source_set::SourceId::Local);
+        let local_before = app.library_sources.local;
+        app.dispatch(Action::Tab);
+        assert_eq!(app.library_sources.local, !local_before, "Tab on a child must toggle its include");
+        assert!(app.library_sources.apple, "apple must be untouched");
+        assert!(app.library_sources.youtube_music, "youtube music must be untouched");
+    }
+
+    #[test]
+    fn sidebar_cursor_walks_all_rows_and_wraps() {
+        let mut app = multi_app(alpha_items());
+        app.library_expanded = true;
+        app.sidebar_cursor = crate::nav::SidebarCursor::Section(Section::Songs);
+        app.dispatch(Action::Right);
+        assert!(matches!(app.sidebar_cursor, crate::nav::SidebarCursor::Section(Section::Artists)),
+            "Right must walk to the next visible row: {:?}", app.sidebar_cursor);
+        // wrap backward around the edges
+        app.sidebar_cursor = crate::nav::SidebarCursor::Library;
+        app.dispatch(Action::Left);
+        assert!(matches!(app.sidebar_cursor, crate::nav::SidebarCursor::Section(Section::Queue)),
+            "Left past the library row must wrap to the last row: {:?}", app.sidebar_cursor);
+    }
+
+    #[test]
+    fn sidebar_children_counts_match_filtered_items() {
+        let mut its = alpha_items();
+        its.push(apple_item());
+        let app = multi_app(its);
+        let mut counts = Vec::new();
+        for id in crate::source_set::SourceId::ALL {
+            counts.push((id, app.source_count(id)));
+        }
+        let apple = counts.iter().find(|(id, _)| *id == crate::source_set::SourceId::Apple).unwrap().1;
+        let local = counts.iter().find(|(id, _)| *id == crate::source_set::SourceId::Local).unwrap().1;
+        assert_eq!(apple, 1, "apple child must count the apple track");
+        assert_eq!(local, 3, "local child must count the local tracks");
+    }
+
     fn alpha_items() -> Vec<MediaItem> {
         let mk = |t: &str, a: &str, al: &str, d: i64| MediaItem::new(
             t.to_string(), a.to_string(), al.to_string(), d, SourceType::Local, None);
@@ -932,6 +1065,7 @@ fn album_done_lands_in_items_and_db() {
             muted: false,
             locked: false,
             paused: true,
+            library_sources: crate::source_set::SourceSet::ALL,
         };
         crate::session::save(&mut app.db, &state).unwrap();
         app.restore_session();
@@ -964,6 +1098,7 @@ fn album_done_lands_in_items_and_db() {
             muted: false,
             locked: false,
             paused: true,
+            library_sources: crate::source_set::SourceSet::ALL,
         };
         crate::session::save(&mut app.db, &state).unwrap();
         app.items.retain(|i| i.id != items[1].id);
@@ -1004,6 +1139,7 @@ fn album_done_lands_in_items_and_db() {
             muted: false,
             locked: false,
             paused: true,
+            library_sources: crate::source_set::SourceSet::ALL,
         };
         crate::session::save(&mut app.db, &state).unwrap();
         app.restore_session();
@@ -2106,6 +2242,7 @@ fn album_done_lands_in_items_and_db() {
             muted: false,
             locked: false,
             paused,
+            library_sources: crate::source_set::SourceSet::ALL,
         }
     }
 

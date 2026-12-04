@@ -163,6 +163,16 @@ pub struct App {
     pub db: Db,
     /// Path to the SQLite database (reopened by the lyrics thread for TTML cache).
     pub db_path: std::path::PathBuf,
+    /// Library source filter (which sources the library views read).
+    /// Persisted in the session. Never touches the queue.
+    pub library_sources: crate::source_set::SourceSet,
+    /// Whether the library row's children are shown in the sidebar.
+    pub library_expanded: bool,
+    /// Where the sidebar cursor is: the library row, one of its source
+    /// children, or one of the content sections. Control rows (library +
+    /// children) are not list views — the pane keeps the last content
+    /// section while the cursor is on them.
+    pub sidebar_cursor: crate::nav::SidebarCursor,
     /// Set once per run when an apple-token status line is shown.
     pub apple_token_hint_shown: bool,
     pub items: Vec<MediaItem>,
@@ -505,6 +515,9 @@ impl App {
             apple_token_hint_shown: false,
             items,
             nav: Nav::default(),
+            library_sources: crate::source_set::SourceSet::ALL,
+            library_expanded: true,
+            sidebar_cursor: crate::nav::SidebarCursor::Section(crate::nav::Section::Songs),
             collapsed: Collapsed::default(),
             help_page: 0,
             frame_h: 0,
@@ -675,6 +688,7 @@ impl App {
         let mut artists = std::collections::HashSet::new();
         let mut albums = std::collections::HashSet::new();
         for it in &self.items {
+            if !self.library_sources.contains_item(it) { continue; }
             if !it.artist.trim().is_empty() { artists.insert(it.artist.trim().to_lowercase()); }
             if !it.album.trim().is_empty() { albums.insert(it.album.trim().to_lowercase()); }
         }
@@ -689,10 +703,101 @@ impl App {
         self.nav.song_sort = crate::nav::SongSort::Title;
     }
 
+    /// Indices/items of the library that pass the source filter.
+    /// The library views read this; the queue never does.
+    pub fn filtered_items(&self) -> Vec<MediaItem> {
+        self.items.iter().filter(|it| self.library_sources.contains_item(it)).cloned().collect()
+    }
+
+    /// Visible sidebar rows, in order. The library children appear only
+    /// while the library row is expanded; the sidebar hidden (compact or
+    /// collapsed) shows only the content sections.
+    pub fn sidebar_visible_rows(&self) -> Vec<crate::nav::SidebarCursor> {
+        let sidebar_hidden = self.compact_mode_active || self.collapsed.sidebar;
+        crate::nav::SidebarCursor::visible_rows(self.library_expanded, !sidebar_hidden)
+    }
+
+
+    /// Set the sidebar cursor. Landing on a content section switches the
+    /// list pane to it; landing on a control row leaves the last content
+    /// section on screen.
+    pub fn set_sidebar_cursor(&mut self, target: crate::nav::SidebarCursor) {
+        use crate::nav::{Section, SidebarCursor};
+        if let SidebarCursor::Section(s) = target {
+            self.nav.drill = None;
+            self.reset_drill_sort();
+            if self.nav.section != s {
+                self.nav.section = s;
+                self.selected = 0;
+                self.rebuild_view();
+                if s == Section::Queue { self.sync_selection_to_current(); }
+            } else {
+                self.rebuild_view();
+            }
+        }
+        self.sidebar_cursor = target;
+        self.needs_draw = true;
+    }
+
+    /// Move the sidebar cursor one row forward or back (wrapping at the
+    /// edges, like the old section-cycle).
+    pub fn step_sidebar_cursor(&mut self, forward: bool) {
+        let rows = self.sidebar_visible_rows();
+        let Some(idx) = rows.iter().position(|r| *r == self.sidebar_cursor) else {
+            // Cursor fell out of the visible set (e.g. collapsed children)
+            // — re-anchor on the last content section.
+            self.set_sidebar_cursor(crate::nav::SidebarCursor::Section(self.nav.section));
+            return;
+        };
+        let next = if forward {
+            (idx + 1) % rows.len()
+        } else {
+            (idx + rows.len() - 1) % rows.len()
+        };
+        self.set_sidebar_cursor(rows[next].clone());
+    }
+
+    /// Toggle include/exclude for a source child (or expand the library
+    /// row when the cursor is on the library row itself).
+    pub fn sidebar_toggle(&mut self) {
+        use crate::nav::SidebarCursor;
+        match self.sidebar_cursor.clone() {
+            SidebarCursor::Library => {
+                self.library_expanded = !self.library_expanded;
+                self.needs_draw = true;
+            }
+            SidebarCursor::LibraryChild(id) => {
+                self.library_sources = self.library_sources.toggle(id);
+                self.apply_library_filter_change();
+            }
+            SidebarCursor::Section(_) => {}
+        }
+    }
+
+    /// After the filter changed: rebuild the view, refresh counts, save
+    /// the session (throttled), and keep the selection in range.
+    fn apply_library_filter_change(&mut self) {
+        // Hide the drill if the playlist it points at is now filtered out
+        // (a local playlist is never filtered).
+        if let Some(crate::nav::Drill::Playlist(id)) = &self.nav.drill {
+            let hidden = self.playlists.iter()
+                .find(|p| &p.id == id)
+                .map(|p| !self.library_sources.playlist_visible(&p.source_type))
+                .unwrap_or(false);
+            if hidden {
+                self.nav.drill = None;
+                self.reset_drill_sort();
+                self.selected = 0;
+            }
+        }
+        self.rebuild_view();
+        self.maybe_save_session_throttled("library-filter");
+    }
+
     /// Recompute the section view from the items + nav state.
     pub fn rebuild_view(&mut self) {
         self.view_rebuilt = true;
-        self.view = nav::view(&self.items, &self.nav, self.queue.as_ref(), &self.playlists, &self.playlist_items);
+        self.view = nav::view(&self.items, &self.nav, self.queue.as_ref(), &self.playlists, &self.playlist_items, &self.library_sources);
         if self.selected >= self.view.len() {
             self.selected = self.view.len().saturating_sub(1);
         }

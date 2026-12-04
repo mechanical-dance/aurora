@@ -77,6 +77,7 @@ impl App {
                 self.nav.drill = None;
                 self.reset_drill_sort();
                 self.selected = 0;
+                self.sidebar_cursor = crate::nav::SidebarCursor::Section(Section::Queue);
                 self.rebuild_view();
                 self.sync_selection_to_current();
             }
@@ -340,7 +341,7 @@ impl App {
         if self.lyrics_view() == crate::app::LyricsMode::Full {
             c = Collapsed { library: false, ..c };
         }
-        let sidebar_w = if compact || c.sidebar { 0 } else { 22u16.min(area.width.saturating_sub(40)) };
+        let sidebar_w = if compact || c.sidebar { 0 } else { 26u16.min(area.width.saturating_sub(40)) };
         let rest = area.width.saturating_sub(sidebar_w);
         let right_w = if compact || c.now_playing { 0 } else if c.library { rest } else { rest / 3 };
         let list_w = rest.saturating_sub(right_w);
@@ -371,32 +372,86 @@ impl App {
         let mut lines: Vec<Line> = Vec::new();
         let inner_w = area.width.saturating_sub(2);
         let inner_w4 = area.width.saturating_sub(4);
-        for section in Section::ALL {
-            let active = self.nav.search.is_empty() && self.nav.section == section;
-            let (label, count) = match section {
-                Section::Songs => (section.label(), self.items.len()),
-                Section::Artists => (section.label(), self.distinct_artists()),
-                Section::Albums => (section.label(), self.distinct_albums()),
-                Section::Playlists => (section.label(), self.playlists.len()),
-                Section::Queue => (section.label(), self.queue.as_ref().map(|q| q.items.len()).unwrap_or(0)),
-            };
-            let marker = if active { "▶" } else { "·" };
-            let count_str = if count < 100_000 { count.to_string() } else { compact(count) };
-            let text = format!("{}   {}", label, count_str);
-            let style = if active {
-                Style::default().fg(crate::theme::color(self.theme.panel_fg)).add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(crate::theme::color(self.theme.dim))
-            };
-            let text_w = truncate_to_width(&text, inner_w4);
-            let marker_style = if active {
-                Style::default().fg(crate::theme::color(self.theme.hover)).add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(crate::theme::color(self.theme.outline_dim))
-            };
-            let mut spans = vec![Span::styled(format!("{} ", marker), marker_style)];
-            spans.push(Span::styled(text_w, style));
-            lines.push(Line::from(spans));
+        let sidebar_rows = self.sidebar_visible_rows();
+        for row in &sidebar_rows {
+            use crate::nav::SidebarCursor;
+            match row {
+                SidebarCursor::Library => {
+                    let active = self.sidebar_cursor == *row;
+                    let marker = if active { "▶" } else { "·" };
+                    let count = self.filtered_items().len();
+                    let text = format!("library   {}", count);
+                    let style = if active {
+                        Style::default().fg(crate::theme::color(self.theme.panel_fg)).add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default().fg(crate::theme::color(self.theme.dim))
+                    };
+                    let text_w = truncate_to_width(&text, inner_w4);
+                    let marker_style = if active {
+                        Style::default().fg(crate::theme::color(self.theme.hover)).add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default().fg(crate::theme::color(self.theme.outline_dim))
+                    };
+                    let mut spans = vec![Span::styled(format!("{} ", marker), marker_style)];
+                    spans.push(Span::styled(text_w, style));
+                    if self.library_expanded {
+                        spans.push(Span::styled(" ▾", Style::default().fg(crate::theme::color(self.theme.outline_dim))));
+                    } else {
+                        spans.push(Span::styled(" ▸", Style::default().fg(crate::theme::color(self.theme.outline_dim))));
+                    }
+                    lines.push(Line::from(spans));
+                }
+                SidebarCursor::LibraryChild(id) => {
+                    let active = self.sidebar_cursor == *row;
+                    let enabled = self.library_sources.contains(*id);
+                    let marker = if active { "▶" } else { "·" };
+                    let box_mark = if enabled { "▪" } else { "▫" };
+                    let text = format!("  {} {} {}", box_mark, id.label(), self.source_count(*id));
+                    let style = if active {
+                        Style::default().fg(crate::theme::color(self.theme.panel_fg)).add_modifier(Modifier::BOLD)
+                    } else if enabled {
+                        Style::default().fg(crate::theme::color(self.theme.panel_fg))
+                    } else {
+                        Style::default().fg(crate::theme::color(self.theme.dim))
+                    };
+                    let text_w = truncate_to_width(&text, inner_w4);
+                    let marker_style = if active {
+                        Style::default().fg(crate::theme::color(self.theme.hover)).add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default().fg(crate::theme::color(self.theme.outline_dim))
+                    };
+                    let mut spans = vec![Span::styled(format!("{} ", marker), marker_style)];
+                    spans.push(Span::styled(text_w, style));
+                    lines.push(Line::from(spans));
+                }
+                SidebarCursor::Section(section) => {
+                    let active = self.nav.search.is_empty() && self.nav.section == *section && matches!(self.sidebar_cursor, crate::nav::SidebarCursor::Section(s) if s == *section);
+                    let (label, count) = match section {
+                        Section::Songs => (section.label(), self.filtered_items().len()),
+                        Section::Artists => (section.label(), self.distinct_artists()),
+                        Section::Albums => (section.label(), self.distinct_albums()),
+                        Section::Playlists => (section.label(), self.visible_playlists_count()),
+                        Section::Queue => (section.label(), self.queue.as_ref().map(|q| q.items.len()).unwrap_or(0)),
+                    };
+                    let marker = if active { "▶" } else { "·" };
+                    let count_str = if count < 100_000 { count.to_string() } else { compact(count) };
+                    let text = format!("{}   {}", label, count_str);
+                    let style = if active {
+                        Style::default().fg(crate::theme::color(self.theme.panel_fg)).add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default().fg(crate::theme::color(self.theme.dim))
+                    };
+                    let text_w = truncate_to_width(&text, inner_w4);
+                    let marker_style = if active {
+                        Style::default().fg(crate::theme::color(self.theme.hover)).add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default().fg(crate::theme::color(self.theme.outline_dim))
+                    };
+                    let mut spans = vec![Span::styled(format!("{} ", marker), marker_style)];
+                    spans.push(Span::styled(text_w, style));
+                    lines.push(Line::from(spans));
+                }
+            }
         }
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
@@ -436,14 +491,33 @@ impl App {
 
     pub(super) fn distinct_artists(&self) -> usize {
         let mut s = std::collections::HashSet::new();
-        for it in &self.items { if !it.artist.trim().is_empty() { s.insert(it.artist.trim().to_lowercase()); } }
+        for it in &self.items {
+            if !self.library_sources.contains_item(it) { continue; }
+            if !it.artist.trim().is_empty() { s.insert(it.artist.trim().to_lowercase()); }
+        }
         s.len()
     }
 
     pub(super) fn distinct_albums(&self) -> usize {
         let mut s = std::collections::HashSet::new();
-        for it in &self.items { if !it.album.trim().is_empty() { s.insert(it.album.trim().to_lowercase()); } }
+        for it in &self.items {
+            if !self.library_sources.contains_item(it) { continue; }
+            if !it.album.trim().is_empty() { s.insert(it.album.trim().to_lowercase()); }
+        }
         s.len()
+    }
+
+    /// Number of playlists that are visible (not hidden by the source
+    /// filter). Local playlists always count.
+    pub(super) fn visible_playlists_count(&self) -> usize {
+        self.playlists.iter().filter(|p| self.library_sources.playlist_visible(&p.source_type)).count()
+    }
+
+    /// Tracks in the library per source, for the library-row children.
+    pub(super) fn source_count(&self, id: crate::source_set::SourceId) -> usize {
+        self.items.iter().filter(|it| {
+            crate::source_set::SourceId::from_source_type(&it.source_type.to_string()) == Some(id)
+        }).count()
     }
 
     /// Reset the marquee clock when the selected row, the current track or

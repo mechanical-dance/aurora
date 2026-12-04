@@ -62,6 +62,9 @@ pub enum Action {
     /// Jump to the first row in the current list starting with the letter.
     /// Triggered by the configured jump modifier + letter (Alt/Option+letter by default).
     JumpToLetter,
+    /// Sidebar: expand/collapse the library row or toggle a source child.
+    /// (Queue and playlists rows are handled by their own pass.)
+    Tab,
 }
 
 /// All actions, in definition order.
@@ -117,6 +120,7 @@ pub const ALL: &[Action] = &[
     Action::AddToPlaylist,
     Action::PasteCopy,
     Action::JumpToLetter,
+    Action::Tab,
 ];
 
 impl Action {
@@ -188,6 +192,7 @@ impl Action {
             Action::AddToPlaylist => "add-to-playlist",
             Action::PasteCopy => "paste-copied",
             Action::JumpToLetter => "jump-to-letter",
+            Action::Tab => "tab",
         }
     }
 
@@ -244,6 +249,7 @@ impl Action {
             Action::AddToPlaylist => "add selected tracks (or the cursor track) to a playlist",
             Action::PasteCopy => "add the copied batch to a playlist",
             Action::JumpToLetter => "jump to the first row starting with the letter (modifier+letter)",
+            Action::Tab => "expand / collapse the library row, or toggle a source child",
         }
     }
 
@@ -253,7 +259,7 @@ impl Action {
             Action::VolumeUp | Action::VolumeDown | Action::ToggleMute | Action::AddToQueue | Action::PlayNext | Action::QueueRemove | Action::QueueMoveUp | Action::QueueMoveDown | Action::SaveQueue | Action::ClearQueue => "playback",
             Action::MoveUp | Action::MoveDown | Action::PageUp | Action::PageDown | Action::Top | Action::Bottom | Action::Left | Action::Right => "navigation",
             Action::Play | Action::TogglePause | Action::Next | Action::Prev | Action::SeekBack | Action::SeekForward | Action::ToggleShuffle | Action::CycleRepeat | Action::ToggleVisualizer | Action::ToggleLyrics => "playback",
-            Action::CycleSort | Action::Search | Action::Index | Action::ForceIndex | Action::Refresh | Action::ContextMenu | Action::Mark | Action::RangeMarkUp | Action::RangeMarkDown | Action::CopyTracks | Action::ClearMarks | Action::AddToPlaylist | Action::PasteCopy | Action::JumpToLetter => "library",
+            Action::CycleSort | Action::Search | Action::Index | Action::ForceIndex | Action::Refresh | Action::ContextMenu | Action::Mark | Action::RangeMarkUp | Action::RangeMarkDown | Action::CopyTracks | Action::ClearMarks | Action::AddToPlaylist | Action::PasteCopy | Action::JumpToLetter | Action::Tab => "library",
             Action::ToggleSidebar | Action::ToggleLibrary | Action::ToggleNowPlaying => "view",
         }
     }
@@ -551,6 +557,7 @@ pub fn default_keymap() -> Keymap {
     put(&["pagedown"], Action::PageDown);
     put(&["home", "g"], Action::Top);
     put(&["end", "G"], Action::Bottom);
+    put(&["tab"], Action::Tab);
     put(&["?"], Action::Help);
     put(&[":"], Action::Palette);
     put(&["1"], Action::ToggleSidebar);

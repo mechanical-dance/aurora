@@ -430,6 +430,7 @@ impl App {
         self.needs_draw = true;
         match a {
             Action::Quit => { self.overlay = Overlay::Quit; }
+            Action::Tab => self.sidebar_toggle(),
             Action::MoveDown => self.move_selection(1),
             Action::MoveUp => self.move_selection(-1),
             Action::PageDown => self.move_selection_pages(1),
@@ -447,12 +448,7 @@ impl App {
                     self.nav.search.clear();
                     self.rebuild_view();
                 } else {
-                    self.nav.section = self.nav.section.prev();
-                    self.nav.drill = None;
-                    self.reset_drill_sort();
-                    self.selected = 0;
-                    self.rebuild_view();
-                    if self.nav.section == Section::Queue { self.sync_selection_to_current(); }
+                    self.step_sidebar_cursor(false);
                 }
             }
             Action::Right => {
@@ -460,12 +456,7 @@ impl App {
                     self.nav.search.clear();
                     self.rebuild_view();
                 } else {
-                    self.nav.section = self.nav.section.next();
-                    self.nav.drill = None;
-                    self.reset_drill_sort();
-                    self.selected = 0;
-                    self.rebuild_view();
-                    if self.nav.section == Section::Queue { self.sync_selection_to_current(); }
+                    self.step_sidebar_cursor(true);
                 }
             }
             Action::Play => self.play_selected(),

@@ -379,6 +379,7 @@ impl App {
                     self.nav.search.clear();
                     self.search_mode = false;
                     self.selected = 0;
+                    self.sidebar_cursor = crate::nav::SidebarCursor::Section(self.nav.section);
                     self.rebuild_view();
                 }
             }
@@ -453,6 +454,9 @@ impl App {
             self.status = "stopped aurora queue from Music.app".to_string();
             return;
         };
+
+        // Restore the library source filter from the saved session.
+        self.library_sources = state.library_sources;
 
         // Surviving entries, keeping their saved position alongside them.
         let mut surviving: Vec<(usize, MediaItem)> = Vec::new();
@@ -653,6 +657,7 @@ impl App {
             muted: self.muted,
             locked: self.locked,
             paused,
+            library_sources: self.library_sources,
         };
         self.session_save_pending = false;
         if crate::session::save(&mut self.db, &state).is_ok() {

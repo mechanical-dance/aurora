@@ -21,6 +21,7 @@ mod catalog;
 mod picker_cache;
 mod music_process;
 mod ytm;
+mod source_set;
 
 use std::time::Duration;
 

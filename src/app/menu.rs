@@ -188,6 +188,7 @@ impl App {
             }
             _ => { self.nav.section = Section::Songs; self.nav.drill = None; self.reset_drill_sort(); }
         }
+        self.sidebar_cursor = crate::nav::SidebarCursor::Section(self.nav.section);
         self.rebuild_view();
         self.selected = self.view.iter()
             .position(|r| r.item_idx.and_then(|i| self.items.get(i)).is_some_and(|it| it.id == item.id))
