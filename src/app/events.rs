@@ -619,6 +619,9 @@ impl App {
 
     pub(crate) fn end_of_update(&mut self) {
         self.drain_restart_outcome();
+        if self.session_save_pending && self.last_session_save.map(|t| t.elapsed() >= std::time::Duration::from_secs(5)).unwrap_or(true) {
+            self.save_session("autosave (deferred)");
+        }
         self.maybe_check_loss();
     }
 

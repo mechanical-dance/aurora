@@ -609,6 +609,7 @@ impl App {
     /// is no queue or the queue was cleared. `reason` is logged to telemetry
     /// so a report can tell ‘quit’ from ‘autosave’ from ‘signal’.
     pub(super) fn save_session(&mut self, reason: &str) {
+        self.session_save_pending = false;
         let queue_ids: Vec<String> = self.queue.as_ref().map(|q| q.items.iter().map(|i| i.id.clone()).collect()).unwrap_or_default();
         // No queue, or the user cleared it: the session is gone.
         if self.queue_cleared || queue_ids.is_empty() {
@@ -623,6 +624,7 @@ impl App {
             .or_else(|| self.current.as_ref().map(|c| c.item.clone()))
             .or_else(|| self.queue.as_ref().and_then(|q| q.items.get(q.pos)).cloned());
         let Some(item) = item else {
+            self.session_save_pending = false;
             let _ = crate::session::delete(&mut self.db);
             self.record("session-save", &format!("removed ({})", reason));
             return;
@@ -652,6 +654,7 @@ impl App {
             locked: self.locked,
             paused,
         };
+        self.session_save_pending = false;
         if crate::session::save(&mut self.db, &state).is_ok() {
             self.last_session_save = Some(std::time::Instant::now());
             self.record("session-save", &format!("{} (queue={} pos={})", reason, state.queue_ids.len(), state.pos));
@@ -666,7 +669,10 @@ impl App {
         let elapsed = self.last_session_save
             .map(|t| t.elapsed())
             .unwrap_or(std::time::Duration::from_secs(60));
-        if elapsed < std::time::Duration::from_secs(5) { return; }
+        if elapsed < std::time::Duration::from_secs(5) {
+            self.session_save_pending = true;
+            return;
+        }
         // Telemetry reason is always "autosave" — the sub-reason names the
         // trigger (queue-change, track-change, position).
         self.save_session(&format!("autosave ({})", reason));

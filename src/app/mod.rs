@@ -222,6 +222,9 @@ pub struct App {
     pub pending_eof: Option<u64>,
     /// Last auto-save wall-clock time (queue-change throttle, 5 s).
     pub last_session_save: Option<std::time::Instant>,
+    /// A throttled save was dropped; end_of_update must retry it once the
+    /// throttle clears.
+    pub session_save_pending: bool,
     /// Last position-refresh wall-clock time (15 s while playing).
     pub last_position_save: Option<std::time::Instant>,
     /// Snapshot request in flight.
@@ -506,6 +509,7 @@ impl App {
             apple_end_consumed_for: None,
             pending_eof: None,
             last_session_save: None,
+            session_save_pending: false,
             last_position_save: None,
             pending_seek: None,
             pending_snapshot: false,
