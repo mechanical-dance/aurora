@@ -190,6 +190,9 @@ pub struct App {
     /// Set by rebuild_view; consumed by handle_key so the selection span
     /// is only re-resolved when the view actually changed.
     pub view_rebuilt: bool,
+    /// Whether the last draw was in compact mode. Compact mode switches to
+    /// the Queue once — entering it — not on every ordinary redraw.
+    pub compact_mode_active: bool,
     pub selected: usize,
     pub current: Option<CurrentPlay>,
     pub clock: PredictiveClock,
@@ -496,6 +499,7 @@ impl App {
             pre_search: None,
             view: Vec::new(),
             view_rebuilt: false,
+            compact_mode_active: false,
             selected: 0,
             current: None,
             clock: PredictiveClock::new(),

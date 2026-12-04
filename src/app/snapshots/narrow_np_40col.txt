@@ -11,7 +11,7 @@ Alpha Song
 Ada Artist
 First Album 󰆼
 ❚❚ ████████░░░░░░░░░░░░░░░░░ 1:01 / 3:05
-┌ ² library — 3 tracks ────────────────┐
+┌ ² library — queue, 3 tracks ─────────┐
 │▶ Alpha Song                          │
 │  Bravo Tune                          │
 │  Charlie Track                       │

@@ -67,6 +67,21 @@ impl App {
 
         let compact = area.width < 64 || area.height < 14;
 
+        // Entering compact mode: land on the queue. Fires only once per
+        // entry — ordinary redraws must not reset the section, cursor or
+        // viewport the user left behind.
+        if compact != self.compact_mode_active {
+            self.compact_mode_active = compact;
+            if compact {
+                self.nav.section = Section::Queue;
+                self.nav.drill = None;
+                self.reset_drill_sort();
+                self.selected = 0;
+                self.rebuild_view();
+                self.sync_selection_to_current();
+            }
+        }
+
         if compact {
             // Narrow and tall (>= 14 rows, below 64 cols) with a current
             // track: Now Playing above the list — cover, three info lines

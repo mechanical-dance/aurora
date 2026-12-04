@@ -3374,3 +3374,113 @@ fn up_next_omitted_after_clear_queue_tombstone() {
     let s = render(&mut app, 100, 30);
     assert!(!s.contains("up next"), "no upcoming rows after a clear:\n{s}");
 }
+
+// ---- Queue-first compact mode (Phase 7 item 45) ----
+
+fn compact_smoke_app() -> (Vec<MediaItem>, App) {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: false, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    (its, app)
+}
+
+#[test]
+fn entering_compact_mode_lands_on_queue() {
+    let (_its, mut app) = compact_smoke_app();
+    assert_eq!(app.nav.section, Section::Songs, "startup must not pre-switch to Queue");
+    render(&mut app, 40, 30);
+    assert_eq!(app.nav.section, Section::Queue, "entering compact mode must land on Queue");
+}
+
+#[test]
+fn entering_compact_mode_without_current_track_also_lands_on_queue() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    let s = render(&mut app, 100, 30);
+    assert!(!s.contains("up next"), "regular layout idle view:
+{s}");
+    render(&mut app, 40, 13);
+    assert_eq!(app.nav.section, Section::Queue, "entering compact mode with no track must still land on Queue");
+}
+
+#[test]
+fn entering_compact_mode_is_not_reapplied_every_draw() {
+    let (_its, mut app) = compact_smoke_app();
+    render(&mut app, 40, 30);
+    assert_eq!(app.nav.section, Section::Queue);
+    // The user moves to another section with h/l inside compact mode…
+    app.handle_key(plain_key(crossterm::event::KeyCode::Left));
+    assert_eq!(app.nav.section, Section::Playlists, "h/l must still navigate sections");
+    // …and an ordinary redraw must not force the section back to Queue.
+    render(&mut app, 40, 30);
+    assert_eq!(app.nav.section, Section::Playlists, "redraw must not force Queue");
+}
+
+#[test]
+fn ordinary_redraws_do_not_reset_cursor_or_viewport() {
+    let mut its = items();
+    for i in 0..30 {
+        its.push(MediaItem::new(format!("Track{i:02}"), "Artist".into(), "Album".into(), 100, SourceType::Local, None));
+    }
+    let mut app = snap_app(its);
+    app.queue = Some(crate::queue::Queue::new(app.items.clone(), 0));
+    app.current = Some(CurrentPlay { item: app.items[0].clone(), paused: false, resume_from: None });
+    // Enter compact mode: Queue section, selection and viewport reset.
+    render(&mut app, 40, 30);
+    assert_eq!(app.nav.section, Section::Queue);
+    // User drills down the list inside compact mode.
+    for _ in 0..10 {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Down));
+    }
+    let selected = app.selected;
+    let start = app.list_start;
+    render(&mut app, 40, 30);
+    assert_eq!(app.nav.section, Section::Queue, "section unchanged");
+    assert_eq!(app.selected, selected, "cursor must not reset on ordinary redraws");
+    assert_eq!(app.list_start, start, "viewport must not reset on ordinary redraws");
+}
+
+#[test]
+fn empty_queue_still_allows_browsing_other_sections() {
+    let (_its, mut app) = compact_smoke_app();
+    app.queue = Some(crate::queue::Queue::new(Vec::new(), 0));
+    render(&mut app, 40, 30);
+    assert_eq!(app.nav.section, Section::Queue, "entering compact mode must land on Queue");
+    // Section navigation still works from the empty Queue.
+    app.handle_key(plain_key(crossterm::event::KeyCode::Left));
+    assert_eq!(app.nav.section, Section::Playlists);
+    render(&mut app, 40, 30);
+    assert_eq!(app.nav.section, Section::Playlists);
+}
+
+#[test]
+fn resizes_do_not_modify_the_queue() {
+    let (_its, mut app) = compact_smoke_app();
+    app.queue.as_mut().unwrap().pos = 1;
+    let pos_before = app.queue.as_ref().unwrap().pos;
+    let items_before = app.queue.as_ref().unwrap().items.len();
+    render(&mut app, 100, 30);
+    render(&mut app, 40, 30);
+    render(&mut app, 100, 30);
+    render(&mut app, 40, 30);
+    let q = app.queue.as_ref().unwrap();
+    assert_eq!(q.pos, pos_before, "resize must not move the playback cursor");
+    assert_eq!(q.items.len(), items_before, "resize must not change the queue");
+    assert!(app.current.is_some(), "current track must survive resizes");
+}
+
+#[test]
+fn returning_to_regular_layout_keeps_the_user_section() {
+    let (_its, mut app) = compact_smoke_app();
+    render(&mut app, 40, 30);
+    assert_eq!(app.nav.section, Section::Queue);
+    // User leaves Queue for another section inside compact mode…
+    app.handle_key(plain_key(crossterm::event::KeyCode::Left));
+    assert_eq!(app.nav.section, Section::Playlists);
+    // …then the window goes back to a regular size — the section stays.
+    render(&mut app, 100, 30);
+    assert_eq!(app.nav.section, Section::Playlists, "returning to the regular layout must not force a section");
+}

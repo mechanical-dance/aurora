@@ -1,6 +1,6 @@
 aurora                              idle
-┌ ² library — 3 tracks ────────────────┐
-│  Alpha Song                          │
+┌ ² library — queue, 3 tracks ─────────┐
+│▶ Alpha Song                          │
 │  Bravo Tune                          │
 │  Charlie Track                       │
 │                                      │
