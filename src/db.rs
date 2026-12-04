@@ -319,7 +319,7 @@ impl Db {
                mtime=excluded.mtime, size=excluded.size,
                disc_no=COALESCE(excluded.disc_no, media_items.disc_no),
                track_no=COALESCE(excluded.track_no, media_items.track_no),
-               album_artist=COALESCE(excluded.album_artist, media_items.album_artist)",
+               album_artist=excluded.album_artist",
             params![
                 item.id, item.title, item.artist, item.album, item.duration_secs,
                 item.source_type.to_string(),
@@ -795,6 +795,23 @@ mod tests {
         let rows = db.list("").unwrap();
         let fresh = rows.iter().find(|i| i.title == "Fresh Track").unwrap();
         assert_eq!(fresh.album_artist.as_deref(), Some("Fresh Album Artist"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn upsert_clears_album_artist_when_tag_is_removed() {
+        let (mut db, dir) = tmp_db();
+        let mut a = MediaItem::new("t".into(), "a".into(), "al".into(), 1, SourceType::Local, None);
+        a.album_artist = Some("X".to_string());
+        let id = a.id.clone();
+        db.upsert_media(&a).unwrap();
+        let mut b = MediaItem::new("t".into(), "a".into(), "al".into(), 1, SourceType::Local, None);
+        b.album_artist = None;
+        assert_eq!(b.id, id);
+        db.upsert_media(&b).unwrap();
+        let rows = db.list("").unwrap();
+        let row = rows.iter().find(|i| i.id == id).unwrap();
+        assert_eq!(row.album_artist, None, "a cleared tag must replace the stored artist, not keep it");
         std::fs::remove_dir_all(&dir).ok();
     }
 
