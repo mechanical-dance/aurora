@@ -76,6 +76,12 @@ impl App {
                 self.draw_narrow_compact(f, area);
                 return;
             }
+            // Short pane (below 14 rows): top bar, one-row status line,
+            // list, hints. No cover, no mini-lyrics.
+            if area.height < 14 {
+                self.draw_short_compact(f, area);
+                return;
+            }
             // Narrow/short pane: top bar, single column list, hints. No art, no gauge.
             let mini_h = if self.mini_rows(area.height) > 0 { 1 } else { 0 };
             let layout = Layout::default()
@@ -99,6 +105,7 @@ impl App {
             }
             self.panes.hints = layout[3];
             self.kitty_want = None;
+            self.aurora_want = None;
             match self.overlay {
                 Overlay::None => {}
                 Overlay::Help { .. } => { let p = overlay::draw_help(f, area, self); self.help_page = p; }
@@ -920,6 +927,127 @@ impl App {
             Overlay::TrackInfo { .. } => { let p = overlay::draw_track_info(f, area, self); self.info_page = p; }
         }
         self.draw_fade_overlay(f, area);
+    }
+
+    /// Short layout (below 14 rows): top bar, a one-row status line with
+    /// inline progress (when a track is loaded), the list, hints. The
+    /// cover and mini-lyrics rows are dropped and artwork placements are
+    /// cleared. Sacrifices, in order: mini-lyrics, hints, list, status.
+    pub(super) fn draw_short_compact(&mut self, f: &mut Frame, area: Rect) {
+        let has_current = self.current.is_some();
+        let top_h: u16 = 1;
+        let mut status_h: u16 = if has_current { 1 } else { 0 };
+        // At the minimum height the top bar is all that fits.
+        if area.height <= top_h {
+            status_h = 0;
+        }
+        let mut hints_h: u16 = 1;
+        let mut list_h = area.height.saturating_sub(top_h + status_h + hints_h);
+        if list_h < 1 {
+            hints_h = 0;
+            list_h = area.height.saturating_sub(top_h + status_h);
+        }
+        if list_h < 1 {
+            list_h = 0;
+        }
+        let layout = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(top_h),
+                Constraint::Length(status_h),
+                Constraint::Length(list_h),
+                Constraint::Length(hints_h),
+            ])
+            .split(area);
+        self.draw_top(f, layout[0]);
+        if status_h > 0 {
+            self.draw_status_line(f, layout[1]);
+        }
+        if list_h > 0 {
+            self.draw_list(f, layout[2]);
+        }
+        if hints_h > 0 {
+            if matches!(self.overlay, Overlay::Prompt { .. }) {
+                overlay::draw_prompt(f, layout[3], self);
+            } else {
+                self.draw_hints(f, layout[3]);
+            }
+        }
+        self.panes.list = if list_h > 0 { layout[2] } else { Rect::default() };
+        self.panes.hints = if hints_h > 0 { layout[3] } else { Rect::default() };
+        self.panes.sidebar = Rect::default();
+        self.panes.right = Rect::default();
+        self.kitty_want = None;
+        self.aurora_want = None;
+        match self.overlay {
+            Overlay::None => {}
+            Overlay::Help { .. } => { let p = overlay::draw_help(f, area, self); self.help_page = p; }
+            Overlay::Palette { .. } => overlay::draw_palette(f, area, self),
+            Overlay::Quit => overlay::draw_quit(f, area, self),
+            Overlay::ClearQueueConfirm => overlay::draw_clear_queue_confirm(f, area, self),
+            Overlay::Prompt { .. } => {}
+            Overlay::Menu { .. } => overlay::draw_menu(f, area, self),
+            Overlay::TrackInfo { .. } => { let p = overlay::draw_track_info(f, area, self); self.info_page = p; }
+        }
+        self.draw_fade_overlay(f, area);
+    }
+
+    /// One row: icon, truncated title, an inline progress bar and the
+    /// position/duration. The bar keeps a few cell minimum; the title
+    /// gives way first when the row is very tight.
+    pub(super) fn draw_status_line(&mut self, f: &mut Frame, area: Rect) {
+        use unicode_width::UnicodeWidthStr;
+        let Some(cur) = self.current.as_ref() else { return };
+        let paused = cur.paused;
+        let icon = if paused { "❚❚" } else { "▶" };
+        let fg = if paused {
+            crate::theme::color(self.theme.accent)
+        } else {
+            crate::theme::color(self.theme.playing)
+        };
+        let dur = self.clock.duration();
+        let times = if dur > 0.0 {
+            format!("{} / {}", fmt_secs(self.clock.estimated_position()), fmt_secs(dur))
+        } else {
+            String::new()
+        };
+        let total = area.width as usize;
+        let icon_w = UnicodeWidthStr::width(icon);
+        let icon_gap = 1;
+        let times_w = UnicodeWidthStr::width(times.as_str());
+        let times_gap = if times_w > 0 { 1 } else { 0 };
+        let bar_min: usize = 2;
+        let fixed = icon_w + icon_gap + times_gap + times_w + 1 + bar_min + 1;
+        let avail = total.saturating_sub(fixed);
+        let title_w = avail.clamp(1, 32);
+        let title_text = truncate_to_width(&cur.item.title, title_w as u16);
+        let title_w_used = UnicodeWidthStr::width(title_text.as_str());
+        let bar_w = total.saturating_sub(icon_w + icon_gap + title_w_used + 1 + times_gap + times_w);
+        let ratio = if dur > 0.0 { (self.clock.estimated_position() / dur).clamp(0.0, 1.0) } else { 0.0 };
+        let filled = (bar_w as f64 * ratio).round() as u16;
+        let mut spans: Vec<Span> = Vec::new();
+        spans.push(Span::styled(icon.to_string(), Style::default().fg(fg)));
+        spans.push(Span::raw(" "));
+        spans.push(Span::styled(
+            title_text,
+            Style::default().fg(crate::theme::color(self.theme.dim)),
+        ));
+        if bar_w > 0 {
+            spans.push(Span::raw(" "));
+            for idx in 0..bar_w {
+                let c = crate::theme::gradient(&self.theme, idx as f32 / bar_w.max(1) as f32);
+                spans.push(Span::styled(
+                    if idx < filled as usize { '█' } else { '░' }.to_string(),
+                    Style::default().fg(c),
+                ));
+            }
+        }
+        if !times.is_empty() {
+            spans.push(Span::raw(" "));
+            spans.push(Span::raw(times));
+        }
+        let line = Line::from(spans);
+        f.render_widget(Paragraph::new(line), area);
     }
 
     /// Now Playing block for the narrow layout: a width-fitted cover above

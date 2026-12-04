@@ -197,6 +197,152 @@ fn narrow_np_no_current_omits_playback_area() {
 }
 
 #[test]
+fn snap_short_13rows_narrow() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    let s = render(&mut app, 40, 13);
+    check("short_13rows_narrow", &s);
+}
+
+#[test]
+fn snap_short_13rows_wide() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    let s = render(&mut app, 100, 13);
+    check("short_13rows_wide", &s);
+}
+
+#[test]
+fn snap_short_8rows_narrow() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    let s = render(&mut app, 40, 8);
+    check("short_8rows_narrow", &s);
+}
+
+#[test]
+fn snap_short_idle_narrow() {
+    // Idle: no current track, so no status line at all — top bar, list, hints.
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    let s = render(&mut app, 40, 13);
+    check("short_idle_narrow", &s);
+}
+
+#[test]
+fn short_layout_status_line_sits_above_list() {
+    // A short (< 14 rows) layout with a track: one status line with inline
+    // progress above the list, no cover row.
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    let s = render(&mut app, 40, 13);
+    let lines: Vec<&str> = s.lines().collect();
+    let status = lines
+        .iter()
+        .position(|l| l.contains("1:01 / 3:05"))
+        .unwrap_or_else(|| panic!("status line missing:\n{s}"));
+    let list_row = lines
+        .iter()
+        .rposition(|l| l.contains("Bravo Tune"))
+        .unwrap_or_else(|| panic!("list row missing:\n{s}"));
+    assert!(list_row > status, "list must sit below the status line:\n{s}");
+}
+
+#[test]
+fn short_layout_drops_cleanly_at_4_rows() {
+    // 4 rows with a track: top bar, status line and hints, no list — and no
+    // clipping at the borders.
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    let s = render(&mut app, 40, 4);
+    let lines: Vec<&str> = s.lines().collect();
+    assert!(lines.iter().any(|l| l.contains("1:01 / 3:05")), "status line kept:\n{s}");
+    assert!(lines.last().map(|l| l.contains("enter play")).unwrap_or(false), "hints row kept:\n{s}");
+    assert!(!lines.iter().any(|l| l.contains("Bravo Tune")), "list dropped at 4 rows:\n{s}");
+}
+
+#[test]
+fn short_layout_drops_cleanly_at_2_rows() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    let s = render(&mut app, 40, 2);
+    let lines: Vec<&str> = s.lines().collect();
+    assert!(lines.iter().any(|l| l.contains("1:01 / 3:05")), "status line kept at 2 rows:\n{s}");
+    assert!(!lines.iter().any(|l| l.contains("enter play")), "hints dropped at 2 rows:\n{s}");
+}
+
+#[test]
+fn short_layout_clears_stale_art_placements() {
+    // A short-layout render must not let a stale art placement linger.
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.kitty_want = Some(ratatui::layout::Rect::default());
+    app.aurora_want = Some(ratatui::layout::Rect::default());
+    let _ = render(&mut app, 40, 13);
+    assert!(app.kitty_want.is_none(), "kitty placement must be cleared: {:?}", app.kitty_want);
+    assert!(app.aurora_want.is_none(), "aurora placement must be cleared: {:?}", app.aurora_want);
+}
+
+#[test]
+fn short_layout_resize_boundaries() {
+    // 63 vs 64 cols and 13 vs 14 rows: each edge stays distinct and draws.
+    let its = items();
+    for (w, h) in [(63, 13), (64, 13), (63, 14), (64, 14)] {
+        let mut app = snap_app(its.clone());
+        app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+        app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+        app.clock.on_load(61.0, 185.0);
+        app.clock.set_running(false);
+        let s = render(&mut app, w, h);
+        assert!(s.lines().count() >= 2, "render with content at {w}x{h}:\n{s}");
+    }
+    // 63x14 is the narrow layout (status/info lines, not the short status line).
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    let s = render(&mut app, 63, 14);
+    assert!(s.contains("Alpha Song"), "narrow layout shows track title:\n{s}");
+    // 63x13 is the short layout (status line, not the info block).
+    let mut app = snap_app(items());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    let s = render(&mut app, 63, 13);
+    assert!(s.contains("1:01 / 3:05"), "short layout shows the progress line:\n{s}");
+}
+
+#[test]
 fn snap_narrow_widths_never_panics() {
     let its = items();
     for mode in [crate::app::LyricsMode::Off, crate::app::LyricsMode::Mini, crate::app::LyricsMode::Full] {
