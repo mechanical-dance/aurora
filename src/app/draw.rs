@@ -403,10 +403,12 @@ impl App {
                 }
                 SidebarCursor::LibraryChild(id) => {
                     let active = self.sidebar_cursor == *row;
-                    let enabled = self.library_sources.contains(*id);
+                    let unavailable = self.apple_unavailable && *id == crate::source_set::SourceId::Apple;
                     let marker = if active { "▶" } else { "·" };
-                    let box_mark = if enabled { "▪" } else { "▫" };
-                    let text = format!("  {} {} {}", box_mark, id.label(), self.source_count(*id));
+                    let stored = self.library_sources.contains(*id);
+                    let box_mark = if stored { "▪" } else { "▫" };
+                    let enabled = stored && !unavailable;
+                    let text = format!("  {} {} {}{}", box_mark, id.label(), self.source_count(*id), self.child_status_suffix(*id));
                     let style = if active {
                         Style::default().fg(crate::theme::color(self.theme.panel_fg)).add_modifier(Modifier::BOLD)
                     } else if enabled {
@@ -426,10 +428,12 @@ impl App {
                 }
                 SidebarCursor::QueueChild(id) => {
                     let active = self.sidebar_cursor == *row;
-                    let enabled = self.queue_sources.contains(*id);
+                    let unavailable = self.apple_unavailable && *id == crate::source_set::SourceId::Apple;
                     let marker = if active { "▶" } else { "·" };
-                    let box_mark = if enabled { "▪" } else { "▫" };
-                    let text = format!("  {} {} {}", box_mark, id.label(), self.queue_source_count(*id));
+                    let stored = self.queue_sources.contains(*id);
+                    let box_mark = if stored { "▪" } else { "▫" };
+                    let enabled = stored && !unavailable;
+                    let text = format!("  {} {} {}{}", box_mark, id.label(), self.queue_source_count(*id), self.child_status_suffix(*id));
                     let style = if active {
                         Style::default().fg(crate::theme::color(self.theme.panel_fg)).add_modifier(Modifier::BOLD)
                     } else if enabled {
@@ -438,6 +442,29 @@ impl App {
                         Style::default().fg(crate::theme::color(self.theme.dim))
                     };
                     let text_w = truncate_to_width(&text, inner_w4);
+                    let marker_style = if active {
+                        Style::default().fg(crate::theme::color(self.theme.hover)).add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default().fg(crate::theme::color(self.theme.outline_dim))
+                    };
+                    let mut spans = vec![Span::styled(format!("{} ", marker), marker_style)];
+                    spans.push(Span::styled(text_w, style));
+                    lines.push(Line::from(spans));
+                }
+                SidebarCursor::PlaylistChild(id) => {
+                    let active = self.sidebar_cursor == *row;
+                    let (name, count) = self.playlists.iter()
+                        .find(|p| &p.id == id)
+                        .map(|p| (p.name.as_str(), p.count))
+                        .unwrap_or(("?", 0));
+                    let text = format!("  {} ({})", name, count);
+                    let style = if active {
+                        Style::default().fg(crate::theme::color(self.theme.panel_fg)).add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default().fg(crate::theme::color(self.theme.panel_fg))
+                    };
+                    let text_w = truncate_to_width(&text, inner_w4);
+                    let marker = if active { "▶" } else { "·" };
                     let marker_style = if active {
                         Style::default().fg(crate::theme::color(self.theme.hover)).add_modifier(Modifier::BOLD)
                     } else {
@@ -474,6 +501,10 @@ impl App {
                     spans.push(Span::styled(text_w, style));
                     if *section == Section::Queue {
                         let mark = if self.queue_expanded { " ▾" } else { " ▸" };
+                        spans.push(Span::styled(mark.to_string(), Style::default().fg(crate::theme::color(self.theme.outline_dim))));
+                    }
+                    if *section == Section::Playlists {
+                        let mark = if self.playlists_expanded { " ▾" } else { " ▸" };
                         spans.push(Span::styled(mark.to_string(), Style::default().fg(crate::theme::color(self.theme.outline_dim))));
                     }
                     lines.push(Line::from(spans));
@@ -532,6 +563,15 @@ impl App {
             if !it.album.trim().is_empty() { s.insert(it.album.trim().to_lowercase()); }
         }
         s.len()
+    }
+
+    /// A short live-indexing suffix for a child row: the last status line
+    /// from the source, with a redundant "<label>: " prefix stripped.
+    pub(super) fn child_status_suffix(&self, id: crate::source_set::SourceId) -> String {
+        let Some(line) = self.child_status.get(&id) else { return String::new() };
+        let prefix = format!("{}: ", id.label());
+        let stripped = line.strip_prefix(prefix.as_str()).unwrap_or(line);
+        format!(" · {}", stripped)
     }
 
     /// Number of playlists that are visible (not hidden by the source

@@ -14,27 +14,34 @@ use crate::models::MediaItem;
 use crate::source_set::{SourceId, SourceSet};
 
 /// What the sidebar cursor is on: the library filter row, one of its
-/// source children, the queue's three children (when the queue row is
-/// expanded), or one of the five content sections. Control rows (library +
-/// library source children + queue children) are not list views in
-/// themselves — the pane keeps the last content section while the cursor
-/// is on them.
+/// source children, the playlists row's playlist children (when the
+/// playlists row is expanded), the queue's three children (when the queue
+/// row is expanded), or one of the five content sections. Control rows
+/// (library + source children + playlist children + queue children) are not
+/// list views in themselves — the pane keeps the last content section while
+/// the cursor is on them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SidebarCursor {
     Library,
     LibraryChild(SourceId),
     QueueChild(SourceId),
+    /// One individual playlist, shown as a child of the playlists row when
+    /// it is expanded. Control-only: no per-playlist action.
+    PlaylistChild(String),
     Section(Section),
 }
 
 impl SidebarCursor {
     /// The visible sidebar rows, in order. The library children appear only
-    /// while the library row is expanded; the queue children only while the
+    /// while the library row is expanded; the playlist children only while
+    /// the playlists row is expanded; the queue children only while the
     /// queue row is expanded. When the sidebar is hidden (compact or
     /// collapsed), only the content sections are walked.
     pub fn visible_rows(
         library_expanded: bool,
         queue_expanded: bool,
+        playlists_expanded: bool,
+        playlist_ids: &[String],
         with_sidebar: bool,
     ) -> Vec<SidebarCursor> {
         if !with_sidebar {
@@ -44,9 +51,13 @@ impl SidebarCursor {
         if library_expanded {
             rows.extend(SourceId::ALL.iter().map(|id| SidebarCursor::LibraryChild(*id)));
         }
-        // The queue children sit directly below the queue section row.
+        // The queue children sit directly below the queue section row, the
+        // playlist children directly below the playlists row.
         for section in Section::ALL {
             rows.push(SidebarCursor::Section(section));
+            if section == Section::Playlists && playlists_expanded {
+                rows.extend(playlist_ids.iter().map(|id| SidebarCursor::PlaylistChild(id.clone())));
+            }
             if section == Section::Queue && queue_expanded {
                 rows.extend(SourceId::ALL.iter().map(|id| SidebarCursor::QueueChild(*id)));
             }

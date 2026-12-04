@@ -1094,6 +1094,141 @@ fn album_done_lands_in_items_and_db() {
         assert!(app.library_sources.youtube_music, "youtube music must be untouched");
     }
 
+    /// Render the sidebar into a buffer and return, for each line containing
+    /// a known source label, the foreground color of its first non-space cell.
+    fn child_fgs(app: &mut App) -> Vec<(String, ratatui::style::Color)> {
+        use ratatui::{backend::TestBackend, Terminal};
+        let mut term = Terminal::new(TestBackend::new(120, 24)).unwrap();
+        term.draw(|f| app.draw(f, "")).unwrap();
+        let buf = term.backend().buffer().clone();
+        let mut out = Vec::new();
+        for row in buf.content().chunks(120) {
+            let line: String = row.iter().map(|c| c.symbol()).collect();
+            for label in ["apple music", "local", "youtube music"] {
+                if let Some(pos) = line.find(label) {
+                    // `pos` is a byte offset into the concatenated line; walk
+                    // the cells to find the cell whose symbol straddles it.
+                    let mut bytes = 0usize;
+                    for cell in row {
+                        let w = cell.symbol().chars().map(|c| c.len_utf8()).sum::<usize>();
+                        if bytes <= pos && pos < bytes + w {
+                            out.push((label.to_string(), cell.fg));
+                            break;
+                        }
+                        bytes += w;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn unavailable_apple_source_is_dimmed_not_untoggled() {
+        let mut app = multi_app(alpha_items());
+        app.library_expanded = true;
+        app.apple_unavailable = true;
+        let fgs: std::collections::HashMap<String, ratatui::style::Color> = child_fgs(&mut app).into_iter().collect();
+        let panel_fg = crate::theme::color(app.theme.panel_fg);
+        let dim = crate::theme::color(app.theme.dim);
+        assert_eq!(fgs.get("local").copied(), Some(panel_fg), "local child must render at panel_fg");
+        assert_eq!(fgs.get("apple music").copied(), Some(dim), "unavailable apple child must render dimmed");
+        assert!(app.library_sources.apple, "unavailability must not change the stored filter state");
+    }
+
+    /// Upsert the app's items into the DB so playlist inserts satisfy the
+    /// foreign key, then create a local playlist over the first track.
+    fn seed_playlist(app: &mut App) -> String {
+        for item in app.items.clone() { app.db.upsert_media(&item).unwrap(); }
+        let id = app.db.create_playlist("Mix", &[app.items[0].id.clone()]).unwrap();
+        app.reload_playlists();
+        id
+    }
+
+    #[test]
+    fn tab_toggles_playlists_row_and_expands_children() {
+        let mut app = multi_app(alpha_items());
+        let id = seed_playlist(&mut app);
+        app.reload_playlists();
+        assert!(!app.playlists_expanded, "playlist children hidden by default");
+        assert!(app.sidebar_visible_rows().iter().all(|r| !matches!(r, crate::nav::SidebarCursor::PlaylistChild(_))),
+            "no playlist children while the playlists row is collapsed");
+        app.sidebar_cursor = crate::nav::SidebarCursor::Section(Section::Playlists);
+        app.dispatch(Action::Tab);
+        assert!(app.playlists_expanded, "Tab on the playlists row must toggle expansion");
+        assert!(app.sidebar_visible_rows().iter().any(|r| matches!(r, crate::nav::SidebarCursor::PlaylistChild(p) if *p == id)),
+            "expanded playlists row must show its individual playlist children");
+        // Right walks from the row into its children.
+        app.sidebar_cursor = crate::nav::SidebarCursor::Section(Section::Playlists);
+        app.dispatch(Action::Right);
+        assert!(matches!(&app.sidebar_cursor, crate::nav::SidebarCursor::PlaylistChild(p) if p == &id),
+            "Right must walk into the playlist children: {:?}", app.sidebar_cursor);
+        // Left walks back out to the section row.
+        app.dispatch(Action::Left);
+        assert!(matches!(app.sidebar_cursor, crate::nav::SidebarCursor::Section(Section::Playlists)),
+            "Left must walk back out: {:?}", app.sidebar_cursor);
+    }
+
+    #[test]
+    fn tab_on_playlist_child_is_a_no_op() {
+        let mut app = multi_app(alpha_items());
+        let id = seed_playlist(&mut app);
+        app.playlists_expanded = true;
+        app.sidebar_cursor = crate::nav::SidebarCursor::PlaylistChild(id);
+        let expanded_before = app.playlists_expanded;
+        app.dispatch(Action::Tab);
+        assert_eq!(app.playlists_expanded, expanded_before, "a playlist child has no action — Tab must be a no-op");
+        assert!(matches!(app.sidebar_cursor, crate::nav::SidebarCursor::PlaylistChild(_)),
+            "cursor must stay on the child row");
+    }
+
+    #[test]
+    fn playlist_children_follow_the_library_filter() {
+        let mut app = multi_app(alpha_items());
+        let local_id = seed_playlist(&mut app);
+        // An Apple-sourced playlist: hidden when the apple filter is off.
+        let mut apple_import = crate::db::ApplePlaylistImport {
+            pid: "p1".to_string(),
+            name: "Apple Mix".to_string(),
+            track_pids: vec![],
+        };
+        // track pids are matched by music_id; the test app has no apple items,
+        // so nothing matches — the playlist row itself still appears.
+        let _ = &mut apple_import;
+        app.db.replace_apple_playlists(&[apple_import]).unwrap();
+        app.reload_playlists();
+        // children are hidden while collapsed — expand first.
+        assert!(app.sidebar_visible_rows().iter().all(|r| !matches!(r, crate::nav::SidebarCursor::PlaylistChild(_))),
+            "children hidden until expanded");
+        app.playlists_expanded = true;
+        let child_ids: Vec<String> = app.sidebar_visible_rows().iter().filter_map(|r| match r {
+            crate::nav::SidebarCursor::PlaylistChild(id) => Some(id.clone()),
+            _ => None,
+        }).collect();
+        let mut sorted = child_ids.clone();
+        sorted.sort();
+        let mut expected = vec![local_id.clone(), "apple:p1".to_string()];
+        expected.sort();
+        assert_eq!(sorted, expected, "both playlists are visible with everything included");
+        app.library_sources.apple = false;
+        let child_ids: Vec<String> = app.sidebar_visible_rows().iter().filter_map(|r| match r {
+            crate::nav::SidebarCursor::PlaylistChild(id) => Some(id.clone()),
+            _ => None,
+        }).collect();
+        assert_eq!(child_ids, vec![local_id], "apple-sourced playlist must be hidden when its source is excluded");
+    }
+
+    #[test]
+    fn child_status_suffix_strips_redundant_prefix() {
+        let mut app = multi_app(alpha_items());
+        app.child_status.insert(crate::source_set::SourceId::Apple, "apple music: 12/40 tracks".to_string());
+        assert_eq!(app.child_status_suffix(crate::source_set::SourceId::Apple), " · 12/40 tracks");
+        assert_eq!(app.child_status_suffix(crate::source_set::SourceId::Local), "");
+        // a line without the prefix is kept as-is
+        app.child_status.insert(crate::source_set::SourceId::Local, "indexing: 3/42 files".to_string());
+        assert_eq!(app.child_status_suffix(crate::source_set::SourceId::Local), " · indexing: 3/42 files");
+    }
+
     #[test]
     fn sidebar_cursor_walks_all_rows_and_wraps() {
         let mut app = multi_app(alpha_items());

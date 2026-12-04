@@ -32,6 +32,14 @@ impl WriterCmd {
     }
 }
 
+fn source_id(source: indexer::IndexSource) -> crate::source_set::SourceId {
+    match source {
+        indexer::IndexSource::Local => crate::source_set::SourceId::Local,
+        indexer::IndexSource::Apple => crate::source_set::SourceId::Apple,
+        indexer::IndexSource::YouTubeMusic => crate::source_set::SourceId::YouTubeMusic,
+    }
+}
+
 fn source_label(source: indexer::IndexSource) -> &'static str {
     match source {
         indexer::IndexSource::Local => "local",
@@ -288,8 +296,9 @@ impl App {
     pub(super) fn handle_index_msg(&mut self, msg: IndexMsg) {
         self.needs_draw = true;
         match msg {
-            IndexMsg::Status { source: _source, line } => {
-                self.index_status = line;
+            IndexMsg::Status { source, line } => {
+                self.index_status = line.clone();
+                self.child_status.insert(source_id(source), line);
             }
             IndexMsg::Batch { source: _src, items } => {
                 if !items.is_empty() {
@@ -298,6 +307,7 @@ impl App {
             }
             IndexMsg::Done { source, live_paths, apple_ok, apple_ids } => {
                 self.sources_done += 1;
+                self.child_status.remove(&source_id(source));
                 match source {
                     indexer::IndexSource::Local => {
                         self.queue_writer(WriterCmd::RemoveStaleLocal(live_paths));
@@ -312,6 +322,7 @@ impl App {
             }
             IndexMsg::Failed { source, error } => {
                 self.sources_done += 1;
+                self.child_status.remove(&source_id(source));
                 self.failure_note = Some(format!("{} failed: {}", source_label(source), error));
                 self.record("index-failed", &format!("{}: {}", source_label(source), error));
                 self.index_status = format!("{} failed: {}", source_label(source), error);
@@ -325,6 +336,7 @@ impl App {
     /// recorded, not fatal to local.
     fn handle_apple_done(&mut self, apple_ok: bool, apple_ids: Option<std::collections::HashSet<String>>) {
         if !apple_ok {
+            self.apple_unavailable = true;
             self.failure_note = Some("apple music scan failed".to_string());
             self.index_status = "apple music scan failed — local index still applied".to_string();
             return;

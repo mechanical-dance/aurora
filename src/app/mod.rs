@@ -174,6 +174,15 @@ pub struct App {
     pub queue_sources: crate::source_set::SourceSet,
     /// Whether the queue row's children are shown in the sidebar.
     pub queue_expanded: bool,
+    /// Whether the playlists row's children (the individual playlists) are
+    /// shown in the sidebar.
+    pub playlists_expanded: bool,
+    /// True when the Apple Music scan failed (no permission/failed JXA). Unavailable
+    /// sources are dimmed in the sidebar — they cannot be indexed either way.
+    pub apple_unavailable: bool,
+    /// Live indexing status per source (e.g. "indexing: 3/42 files"). Cleared
+    /// when the source's job finishes.
+    pub child_status: std::collections::HashMap<crate::source_set::SourceId, String>,
     /// Where the sidebar cursor is: the library row, one of its source
     /// children, or one of the content sections. Control rows (library +
     /// children) are not list views — the pane keeps the last content
@@ -525,6 +534,9 @@ impl App {
             library_expanded: true,
             queue_sources: crate::source_set::SourceSet::ALL,
             queue_expanded: false,
+            playlists_expanded: false,
+            apple_unavailable: false,
+            child_status: std::collections::HashMap::new(),
             sidebar_cursor: crate::nav::SidebarCursor::Section(crate::nav::Section::Songs),
             collapsed: Collapsed::default(),
             help_page: 0,
@@ -717,12 +729,23 @@ impl App {
         self.items.iter().filter(|it| self.library_sources.contains_item(it)).cloned().collect()
     }
 
+    /// Visible playlists (not hidden by the library filter), in the
+    /// playlists shown in the pane.
+    pub fn visible_playlist_ids(&self) -> Vec<String> {
+        self.playlists.iter()
+            .filter(|p| self.library_sources.playlist_visible(&p.source_type))
+            .map(|p| p.id.clone())
+            .collect()
+    }
+
     /// Visible sidebar rows, in order. The library children appear only
-    /// while the library row is expanded; the sidebar hidden (compact or
+    /// while the library row is expanded; the playlist children only while
+    /// the playlists row is expanded; the sidebar hidden (compact or
     /// collapsed) shows only the content sections.
     pub fn sidebar_visible_rows(&self) -> Vec<crate::nav::SidebarCursor> {
         let sidebar_hidden = self.compact_mode_active || self.collapsed.sidebar;
-        crate::nav::SidebarCursor::visible_rows(self.library_expanded, self.queue_expanded, !sidebar_hidden)
+        let ids = self.visible_playlist_ids();
+        crate::nav::SidebarCursor::visible_rows(self.library_expanded, self.queue_expanded, self.playlists_expanded, &ids, !sidebar_hidden)
     }
 
 
@@ -786,6 +809,11 @@ impl App {
                 self.queue_sources = self.queue_sources.toggle(id);
                 self.apply_queue_filter_change();
             }
+            SidebarCursor::Section(crate::nav::Section::Playlists) => {
+                self.playlists_expanded = !self.playlists_expanded;
+                self.needs_draw = true;
+            }
+            SidebarCursor::PlaylistChild(_) => {}
             SidebarCursor::Section(_) => {}
         }
     }
