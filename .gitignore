@@ -1,3 +1,5 @@
 /target
 *.sock
 /.pi-browser
+.DS_Store
+.DS_Store
