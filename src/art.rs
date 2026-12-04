@@ -73,6 +73,20 @@ pub fn music_is_running() -> bool {
     music_is_running_unlocked()
 }
 
+/// Non-blocking variant for the draw path: `None` when a JXA mirror edit
+/// holds the lock (the draw must not block on a slow edit), `Some(bool)`
+/// otherwise. A poisoned lock is recovered, not fatal.
+pub fn try_music_is_running() -> Option<bool> {
+    match JXA_LOCK.try_lock() {
+        Ok(_guard) => Some(music_is_running_unlocked()),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+        Err(std::sync::TryLockError::Poisoned(p)) => {
+            let _guard = p.into_inner();
+            Some(music_is_running_unlocked())
+        }
+    }
+}
+
 /// One-shot fetch of the current Music.app track's persistent ID, or
 /// None when Music.app is absent or the call fails. Serialized against
 /// the persistent-JXA mirror edit.

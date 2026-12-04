@@ -2762,6 +2762,39 @@ fn playlist_probe_runs_at_most_once_per_five_seconds() {
 }
 
 #[test]
+fn draw_path_does_not_block_on_the_mirror_lock() {
+    let (mut app, _cmd_rx) = apple_queue_app();
+    let dir = std::env::temp_dir().join(format!(
+        "aurora-art-test-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::SeqCst)));
+    std::fs::create_dir_all(&dir).unwrap();
+    app.art_cache_dir = dir.clone(); // album file absent — no cover on disk
+    let lock_thread = std::thread::spawn(|| {
+        let _guard = crate::art::JXA_LOCK.lock().unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    });
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let start = std::time::Instant::now();
+    app.ensure_art();
+    assert!(start.elapsed() < std::time::Duration::from_millis(100),
+        "draw path must never block on the mirror lock");
+    assert!(app.art_key.is_none(),
+        "art_key must not move to the pending key while the lock is held: {:?}", app.art_key);
+    lock_thread.join().unwrap();
+    // A concurrent restore_session may briefly hold the lock (real osascript);
+    // keep retrying until the draw path can start the fetch.
+    let album_key = crate::art::album_art_key(&app.items[0].artist, &app.items[0].album);
+    let pending = format!("apple-album-pending:{album_key}");
+    let mut fetch_started = false;
+    for _ in 0..100 {
+        app.ensure_art();
+        if app.art_rx.is_some() { fetch_started = true; break; }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(fetch_started, "after release, ensure_art must start the fetch");
+    assert_eq!(app.art_key.as_deref(), Some(pending.as_str()));
+}
+
+#[test]
 fn paused_app_makes_zero_probe_calls() {
     let (mut app, _cmd_rx) = apple_queue_app();
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));

@@ -39,15 +39,25 @@ impl App {
                 let none = format!("apple-album-none:{album_key}");
                 if matches!(self.art_key.as_deref(), Some(k) if k == pending || k == none) {
                     return;
-                } else if music_is_running() {
-                    let pid2 = pid.clone();
-                    let album_file2 = album_file.clone();
-                    let pending2 = pending.clone();
-                    // Stale cover must not linger behind the new track.
-                    self.clear_art_pipeline();
-                    self.art_rx = Some(spawn_apple_art(album_file2.clone(), pid2, pending2));
-                    self.art_key = Some(pending);
-                    return;
+                } else {
+                    match crate::art::try_music_is_running() {
+                        None => {
+                            // Draw path must not block on the mirror edit's JXA_LOCK.
+                            // Leave art_key untouched so the next draw retries.
+                            return;
+                        }
+                        Some(true) => {
+                            let pid2 = pid.clone();
+                            let album_file2 = album_file.clone();
+                            let pending2 = pending.clone();
+                            // Stale cover must not linger behind the new track.
+                            self.clear_art_pipeline();
+                            self.art_rx = Some(spawn_apple_art(album_file2.clone(), pid2, pending2));
+                            self.art_key = Some(pending);
+                            return;
+                        }
+                        Some(false) => {}
+                    }
                 }
             }
         }
