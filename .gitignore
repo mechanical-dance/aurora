@@ -3,3 +3,12 @@
 /.pi-browser
 .DS_Store
 .DS_Store
+
+# Internal agent instruction, planning and checklist docs (not part of the
+# public package). Keep user-facing docs — README.md, CHANGELOG.md,
+# quickstart.html — tracked.
+docs/
+.omp/
+.scratch.md.swp
+AGENTS.md
+scratch.md
