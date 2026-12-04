@@ -51,12 +51,34 @@ pub fn album_art_key(artist: &str, album: &str) -> String {
     format!("{:016x}", h)
 }
 
+/// Process-wide lock serializing one-shot osascript calls against the
+/// persistent-JXA mirror edit — both talk to Music.app via Apple Events
+/// and must never overlap. The persistent driver takes the same lock around
+/// its mirror-edit commands (queue_sync / load_in_queue).
+pub static JXA_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn music_is_running_unlocked() -> bool {
+    std::process::Command::new("pgrep")
+        .arg("-x")
+        .arg("Music")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
 /// Is Music.app actually running? Used to avoid spawning osascript when it
 /// is not (the osascript call would fail and produce no file).
+pub fn music_is_running() -> bool {
+    let _guard = JXA_LOCK.lock().unwrap();
+    music_is_running_unlocked()
+}
+
 /// One-shot fetch of the current Music.app track's persistent ID, or
-/// None when Music.app is absent or the call fails.
+/// None when Music.app is absent or the call fails. Serialized against
+/// the persistent-JXA mirror edit.
 pub fn apple_current_track_pid() -> Option<String> {
-    if !music_is_running() { return None; }
+    let _guard = JXA_LOCK.lock().unwrap();
+    if !music_is_running_unlocked() { return None; }
     let out = std::process::Command::new("osascript")
         .arg("-l")
         .arg("JavaScript")
@@ -71,8 +93,10 @@ pub fn apple_current_track_pid() -> Option<String> {
 
 /// One-shot fetch of the name of the playlist Music.app is currently
 /// playing on, or None when Music.app is absent or the call fails.
+/// Serialized against the persistent-JXA mirror edit.
 pub fn apple_current_playlist() -> Option<String> {
-    if !music_is_running() { return None; }
+    let _guard = JXA_LOCK.lock().unwrap();
+    if !music_is_running_unlocked() { return None; }
     let out = std::process::Command::new("osascript")
         .arg("-l")
         .arg("JavaScript")
@@ -83,15 +107,6 @@ pub fn apple_current_playlist() -> Option<String> {
     if !out.status.success() { return None; }
     let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if name.is_empty() { None } else { Some(name) }
-}
-
-pub fn music_is_running() -> bool {
-    std::process::Command::new("pgrep")
-        .arg("-x")
-        .arg("Music")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
 }
 
 /// Spawn a background thread that fetches Apple Music artwork for `pid`
@@ -116,23 +131,26 @@ pub fn fetch_apple_art(cache_file: &std::path::Path, pid: &str) -> Result<Dynami
     }
     let tmp = cache_file.with_extension("tmp");
     let out_str = tmp.to_string_lossy().into_owned();
-    let mut child = std::process::Command::new("osascript")
-        .arg("-")
-        .arg(pid)
-        .arg(&out_str)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()?;
     {
-        use std::io::Write;
-        let mut stdin = child.stdin.take().expect("stdin piped");
-        stdin.write_all(APPLE_ART.as_bytes())
-            .with_context(|| "writing AppleScript to osascript stdin")?;
-    }
-    let status = child.wait()?;
-    if !status.success() {
-        anyhow::bail!("osascript exited with {status}");
+        let _guard = JXA_LOCK.lock().unwrap();
+        let mut child = std::process::Command::new("osascript")
+            .arg("-")
+            .arg(pid)
+            .arg(&out_str)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()?;
+        {
+            use std::io::Write;
+            let mut stdin = child.stdin.take().expect("stdin piped");
+            stdin.write_all(APPLE_ART.as_bytes())
+                .with_context(|| "writing AppleScript to osascript stdin")?;
+        }
+        let status = child.wait()?;
+        if !status.success() {
+            anyhow::bail!("osascript exited with {status}");
+        }
     }
     std::fs::rename(&tmp, cache_file)?;
     let img = image::ImageReader::open(cache_file)

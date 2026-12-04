@@ -27,11 +27,12 @@ pub struct AppleDriver {
 
 const CMD_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// Reply timeout per command: load_in_queue mirrors the window (up to 50
-/// duplicates) inside one command, which can exceed CMD_TIMEOUT on a first
-/// sync or a mostly different window.
+/// Reply timeout per command: load_in_queue and queue_sync mirror the
+/// window (up to 50 duplicates) inside one command, which can exceed
+/// CMD_TIMEOUT on a first sync or a mostly different window. Light
+/// commands keep the short timeout.
 fn timeout_for(cmd: &str) -> Duration {
-    if cmd == "load_in_queue" {
+    if cmd == "load_in_queue" || cmd == "queue_sync" {
         Duration::from_secs(20)
     } else {
         CMD_TIMEOUT
@@ -62,6 +63,11 @@ function replyErr(id, err) {
   const line = JSON.stringify({ id: id, ok: false, err: String(err) });
   out.writeData($(line + '\n').dataUsingEncoding($.NSUTF8StringEncoding));
 }
+// Tag every JXA step with a label so the error names the failing call.
+function step(label, fn) {
+  try { return fn(); } catch (e) { throw new Error(label + ': ' + e.message); }
+}
+
 function findTrack(pid) {
   // Library-playlist track query: 16ms with 19,969 tracks vs ~166s for the
   // manual linear scan.
@@ -71,10 +77,10 @@ function findTrack(pid) {
 
 // Full rebuild: delete everything, then duplicate the window in order.
 function fullRebuild(playlist, pids) {
-  while (playlist.tracks.length > 0) playlist.tracks[0].delete();
+  while (playlist.tracks.length > 0) step('mirror:delete', () => playlist.tracks[0].delete());
   for (const pid of pids) {
-    const t = findTrack(String(pid));
-    if (t !== null) Music.duplicate(t, { to: playlist });
+    const t = step('mirror:findtrack', () => findTrack(String(pid)));
+    if (t !== null) step('mirror:duplicate', () => Music.duplicate(t, { to: playlist }));
   }
 }
 
@@ -85,14 +91,13 @@ function fullRebuild(playlist, pids) {
 // The full rebuild is also reserved for the first sync / a playlist that
 // shares nothing with the window.
 function mirrorWindow(pids) {
-  let playlist = null;
-  try { playlist = Music.playlists.whose({ name: 'aurora queue' })()[0]; } catch (e) {}
+  let playlist = step('mirror:lookup', () => Music.playlists.whose({ name: 'aurora queue' })()[0]);
   if (!playlist) {
-    playlist = Music.make({ new: 'userPlaylist', withProperties: { name: 'aurora queue' } });
+    playlist = step('mirror:make', () => Music.make({ new: 'userPlaylist', withProperties: { name: 'aurora queue' } }));
   }
   const have = {};
   for (let i = 0; i < playlist.tracks.length; i++) {
-    have[String(playlist.tracks[i].persistentID())] = true;
+    have[String(step('mirror:read', () => playlist.tracks[i].persistentID()))] = true;
   }
   const shares = pids.some(pid => have[String(pid)]);
   let incremental = false;
@@ -100,13 +105,13 @@ function mirrorWindow(pids) {
     const toDelete = [];
     for (let i = 0; i < playlist.tracks.length; i++) {
       const t = playlist.tracks[i];
-      const tp = String(t.persistentID());
+      const tp = String(step('mirror:read', () => t.persistentID()));
       if (pids.indexOf(tp) < 0) toDelete.push(t);
     }
-    for (const t of toDelete) t.delete();
+    for (const t of toDelete) step('mirror:delete', () => t.delete());
     const keep = [];
     for (let i = 0; i < playlist.tracks.length; i++) {
-      keep.push(String(playlist.tracks[i].persistentID()));
+      keep.push(String(step('mirror:read', () => playlist.tracks[i].persistentID())));
     }
     incremental = keep.length <= pids.length &&
       keep.every((p, i) => p === String(pids[i]));
@@ -116,8 +121,8 @@ function mirrorWindow(pids) {
       // untouched — no restart.
       for (let i = keep.length; i < pids.length; i++) {
         const p = String(pids[i]);
-        const t = findTrack(p);
-        if (t !== null) Music.duplicate(t, { to: playlist });
+        const t = step('mirror:findtrack', () => findTrack(p));
+        if (t !== null) step('mirror:duplicate', () => Music.duplicate(t, { to: playlist }));
       }
     }
   }
@@ -129,7 +134,7 @@ function mirrorWindow(pids) {
   // send: the reply carries what the playlist actually contains.
   const actual = [];
   for (let i = 0; i < playlist.tracks.length; i++) {
-    actual.push(String(playlist.tracks[i].persistentID()));
+    actual.push(String(step('mirror:readback', () => playlist.tracks[i].persistentID())));
   }
   const missing = pids.filter(pid => actual.indexOf(String(pid)) < 0).map(String);
   return { actual: actual, missing: missing };
@@ -174,9 +179,9 @@ while (true) {
           reply(cmd.id, { pos: Music.playerPosition() });
           break;
         case 'load': {
-          const t = findTrack(String(cmd.pid));
-          if (t === null) throw new Error('no track with persistent id ' + cmd.pid);
-          Music.play(t);
+          const t = step('load:findtrack', () => findTrack(String(cmd.pid)));
+          if (t === null) throw new Error('load:findtrack: no track with persistent id ' + cmd.pid);
+          step('load:play', () => Music.play(t));
           reply(cmd.id, { name: t.name() });
           break;
         }
@@ -218,7 +223,7 @@ while (true) {
         }
         case 'queue_sync': {
           const pids = Array.isArray(cmd.pids) ? cmd.pids.map(String) : [];
-          const r = mirrorWindow(pids);
+          const r = step('mirror:window', () => mirrorWindow(pids));
           reply(cmd.id, { count: pids.length, actual: r.actual, missing: r.missing });
           break;
         }
@@ -229,11 +234,11 @@ while (true) {
           const pids = Array.isArray(cmd.pids) ? cmd.pids.map(String) : [];
           const pid = String(cmd.pid);
           const r = mirrorWindow(pids);
-          const playlist = Music.playlists.whose({ name: 'aurora queue' })()[0];
-          if (!playlist) throw new Error('aurora queue not found');
-          const t = playlist.tracks.whose({ persistentID: String(pid) })()[0];
-          if (!t) throw new Error('no track with persistent id ' + pid + ' in aurora queue');
-          Music.play(playlist);
+          const playlist = step('load:lookup', () => Music.playlists.whose({ name: 'aurora queue' })()[0]);
+          if (!playlist) throw new Error('load:lookup: aurora queue not found');
+          const t = step('load:findtrack', () => playlist.tracks.whose({ persistentID: String(pid) })()[0]);
+          if (!t) throw new Error('load:findtrack: no track with persistent id ' + pid + ' in aurora queue');
+          step('load:play', () => Music.play(playlist));
           reply(cmd.id, { name: t.name(), actual: r.actual, missing: r.missing });
           break;
         }
@@ -524,5 +529,24 @@ impl Driver for AppleDriver {
     fn set_mute(&mut self, m: bool) -> Result<()> {
         self.call("mute", Some(serde_json::json!({"m": m})))?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod timeout_tests {
+    use super::timeout_for;
+    use std::time::Duration;
+
+    #[test]
+    fn mirror_commands_get_a_long_timeout() {
+        assert_eq!(timeout_for("queue_sync"), Duration::from_secs(20));
+        assert_eq!(timeout_for("load_in_queue"), Duration::from_secs(20));
+    }
+
+    #[test]
+    fn light_commands_keep_a_short_timeout() {
+        for cmd in ["load", "next", "previous", "pause", "resume", "stop", "respawn", "shuffle", "oneshot"] {
+            assert_eq!(timeout_for(cmd), Duration::from_secs(3), "cmd: {cmd}");
+        }
     }
 }

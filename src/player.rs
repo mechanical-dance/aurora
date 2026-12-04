@@ -492,6 +492,7 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
                 self.apple.respawn();
             }
             Command::QueueSync(pids, epoch) => {
+                let _jxa_guard = crate::art::JXA_LOCK.lock().unwrap();
                 match self.apple.queue_sync(&pids) {
                     Ok(report) => {
                         let _ = self.tx.send(Event::QueueSyncOk { epoch, pids: pids.clone(), actual: report.actual, missing: report.missing });
@@ -510,7 +511,10 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
                     }
                 }
                 self.current_source = Some(item.source_type.clone());
-                let result = self.apple.load_in_queue(&item, &pids);
+                let result = {
+                    let _jxa_guard = crate::art::JXA_LOCK.lock().unwrap();
+                    self.apple.load_in_queue(&item, &pids)
+                };
                 match result {
                     Ok(report) => {
                         if item.source_type == SourceType::AppleMusic {
@@ -796,7 +800,7 @@ mod apple_command_tests {
         calls: Arc<Mutex<Vec<String>>>,
         gate: Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
         n_loads: usize,
-        slow_sync: bool,
+        sync_sleep: Duration,
     }
 
     impl Driver for GatedApple {
@@ -825,7 +829,7 @@ mod apple_command_tests {
         fn set_mute(&mut self, _m: bool) -> anyhow::Result<()> { Ok(()) }
         fn queue_sync(&mut self, pids: &[String]) -> anyhow::Result<crate::driver::QueueSyncReport> {
             self.calls.lock().unwrap().push(format!("sync:{:?}", pids));
-            if self.slow_sync { std::thread::sleep(Duration::from_secs(2)); }
+            if self.sync_sleep > Duration::from_secs(0) { std::thread::sleep(self.sync_sleep); }
             Ok(crate::driver::QueueSyncReport { actual: pids.to_vec(), missing: Vec::new() })
         }
     }
@@ -837,7 +841,7 @@ mod apple_command_tests {
             calls: calls.clone(),
             gate: None,
             n_loads: 2,
-            slow_sync: true,
+            sync_sleep: Duration::from_secs(2),
         };
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (evt_tx, evt_rx) = mpsc::channel();
@@ -870,7 +874,7 @@ mod apple_command_tests {
             calls: calls.clone(),
             gate: Some((started_tx, release_rx)),
             n_loads: 0,
-            slow_sync: false,
+            sync_sleep: Duration::from_secs(0),
         };
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (evt_tx, _evt_rx) = mpsc::channel();
@@ -917,7 +921,7 @@ mod apple_command_tests {
             calls: calls.clone(),
             gate: None,
             n_loads: 1,
-            slow_sync: false,
+            sync_sleep: Duration::from_secs(0),
         };
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (evt_tx, _evt_rx) = mpsc::channel();
@@ -939,6 +943,43 @@ mod apple_command_tests {
         let final_calls = calls.lock().unwrap().clone();
         let syncs: Vec<_> = final_calls.iter().filter(|c| c.starts_with("sync:")).collect();
         assert_eq!(syncs, ["sync:[\"b\"]"], "only the newest QueueSync runs with no load ahead of it: {:?}", final_calls);
+
+        cmd_tx.send(Command::Shutdown).unwrap();
+        let _ = handle.join();
+    }
+
+    #[test]
+    fn queue_sync_slow_sync_completes_and_reports() {
+        // A sync slower than the old 3 s short timeout but under the long
+        // timeout (20 s) must succeed — never abort mid-edit.
+        let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let fake = GatedApple {
+            calls: calls.clone(),
+            gate: None,
+            n_loads: 1,
+            sync_sleep: Duration::from_secs(4),
+        };
+        let (cmd_tx, cmd_rx) = mpsc::channel();
+        let (evt_tx, evt_rx) = mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            run_player_with(cmd_rx, evt_tx, MpvDriver::new(), fake, stub_watcher);
+        });
+
+        let pids = vec!["A".to_string(), "B".to_string()];
+        cmd_tx.send(Command::QueueSync(pids.clone(), 1)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(12);
+        loop {
+            match evt_rx.recv_timeout(Duration::from_millis(500)) {
+                Ok(Event::QueueSyncOk { epoch, pids: got, actual, missing })
+                    if epoch == 1 && got == pids && actual == pids && missing.is_empty() =>
+                { break; }
+                Ok(_) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if Instant::now() > deadline { panic!("slow sync never reported"); }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => panic!("player thread died"),
+            }
+        }
 
         cmd_tx.send(Command::Shutdown).unwrap();
         let _ = handle.join();

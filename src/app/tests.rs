@@ -2279,6 +2279,70 @@ fn controlled_mode_plays_without_mirror() {
     assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::LoadInQueue(..))));
 }
 
+fn apple_queue_app_with_events() -> (App, std::sync::mpsc::Sender<crate::player::Event>, std::sync::mpsc::Receiver<crate::player::Command>) {
+    let items = vec![
+        mk_apple_item("A", "PID_A", 180),
+        mk_apple_item("B", "PID_B", 190),
+        mk_apple_item("C", "PID_C", 200),
+    ];
+    let dir = std::env::temp_dir().join(format!(
+        "aurora-app-test-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::SeqCst)));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("t.db");
+    let _ = std::fs::remove_file(&path);
+    let db = Db::open(&path).unwrap();
+    let mut app = App::new(db, items.clone(), path);
+    let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+    let (evt_tx, evt_rx) = std::sync::mpsc::channel();
+    app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+    app.queue = Some(crate::queue::Queue::from_parts(
+        items.clone(),
+        None,
+        0,
+        false,
+        crate::queue::RepeatMode::Off,
+    ));
+    app.current = Some(CurrentPlay { item: items[0].clone(), paused: false, resume_from: None });
+    app.volume = 42;
+    (app, evt_tx, cmd_rx)
+}
+
+#[test]
+fn rung_1_respawns_the_helper_on_timeout() {
+    let (mut app, cmd_rx) = apple_queue_app();
+    app.consecutive_timeouts = 2;
+    app.loss = Some(crate::app::recovery::LossState {
+        since: std::time::Instant::now() - std::time::Duration::from_secs(10),
+        primary_reason: Some("2+ JXA timeouts"),
+        playlist_mismatch: false,
+        last_rung: 0,
+        last_rung_at: None,
+    });
+    app.maybe_check_loss();
+    let cmds: Vec<_> = cmd_rx.try_iter().collect();
+    assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::Respawn)),
+        "rung 1 must respawn the JXA helper on a timeout: {:?}", cmds);
+}
+
+#[test]
+fn dead_helper_re_mirror_is_verified_by_a_fresh_reply() {
+    let (mut app, evt_tx, cmd_rx) = apple_queue_app_with_events();
+    app.mirror_failure = Some("dead helper".to_string());
+    app.loss = Some(held_episode(10, 0, None));
+    app.maybe_check_loss();
+    let cmds: Vec<_> = cmd_rx.try_iter().collect();
+    assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::LoadInQueue(..))),
+        "rung 1 must re-mirror on a dead helper: {:?}", cmds);
+    // The driver answers the re-mirror with a verified reply — the mirror
+    // is re-verified, never silently unverified.
+    let epoch = app.mirror_epoch;
+    let pids = vec!["PID_A".to_string(), "PID_B".to_string(), "PID_C".to_string()];
+    let _ = evt_tx.send(crate::player::Event::QueueSyncOk { epoch, pids: pids.clone(), actual: pids.clone(), missing: Vec::new() });
+    app.poll_player_events();
+    assert_eq!(app.mirror_sync_key, Some(pids), "a verified re-mirror must set the verified key");
+    assert_eq!(app.mirror_failure, None, "a verified re-mirror must clear the mirror failure");
+}
+
 #[test]
 fn rung_3_dispatches_restart_and_restores_on_success() {
     let (mut app, cmd_rx) = apple_queue_app();
