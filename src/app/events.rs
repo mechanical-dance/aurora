@@ -306,19 +306,27 @@ impl App {
             self.status = "locked".to_string();
             self.needs_draw = true;
         }
-        // indexer: drain all pending messages
-        if self.index_rx.is_some() {
-            loop {
-                match self.index_rx.as_ref().unwrap().try_recv() {
-                    Ok(IndexMsg::Status(s)) => { self.index_status = s; self.needs_draw = true; }
-                    Ok(msg @ IndexMsg::Batch(_)) => self.handle_index_msg(msg),
-                    Ok(msg @ (IndexMsg::Done { .. } | IndexMsg::Failed(_))) => {
-                        self.index_rx = None;
-                        self.handle_index_msg(msg);
-                        break;
-                    }
-                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                    Err(_) => { self.index_rx = None; break; }
+        // indexer: drain all pending messages (per-source jobs). The run
+        // completes when every source is accounted for and the writer has
+        // applied everything (maybe_finish).
+        while self.index_rx.is_some() {
+            match self.index_rx.as_ref().unwrap().try_recv() {
+                Ok(msg) => self.handle_index_msg(msg),
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(_) => { self.index_rx = None; break; }
+            }
+        }
+        // writer acks: decrement pending; a lost writer thread means
+        // pending writes never landed — drop them and finish the run.
+        while self.writer_ack_rx.is_some() {
+            match self.writer_ack_rx.as_ref().unwrap().try_recv() {
+                Ok((label, result)) => self.handle_writer_ack(label, result),
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(_) => {
+                    self.record("index", "DB writer thread ended");
+                    self.pending_writer = 0;
+                    self.maybe_finish();
+                    break;
                 }
             }
         }

@@ -1187,6 +1187,66 @@ fn album_done_lands_in_items_and_db() {
     }
 
     #[test]
+    fn index_run_writes_via_writer_thread_only() {
+        // Scratch library: an unparseable file plus a pre-existing stale item.
+        // A full re-read must complete through the DB writer thread; the UI
+        // connection (app.db) must perform no write operations.
+        let dir = std::env::temp_dir().join(format!(
+            "aurora-writer-test-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::SeqCst)));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("fake.mp3");
+        std::fs::write(&file, b"not an audio file").unwrap();
+        let cache = dir.join("art");
+        let stale = MediaItem::new("stale".into(), "a".into(), "b".into(), 0, SourceType::Local, Some(file.clone()));
+        let mut app = multi_app(vec![stale]);
+        app.start_reindex(vec![dir.clone()], vec![], false, cache.clone());
+        assert!(app.index_rx.is_some(), "reindex must start");
+        for _ in 0..200 {
+            app.poll_messages();
+            if app.index_rx.is_none() { break; }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(app.index_rx.is_none(), "reindex must complete");
+        assert_eq!(app.db.write_op_count(), 0, "UI thread must not write to the DB during a run");
+        assert_eq!(app.items.len(), 0, "stale item must be dropped");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_apple_source_does_not_stop_local_job() {
+        // Drive the message flow directly: local source done, then the
+        // Apple source fails. The run must still complete.
+        let dir = std::env::temp_dir().join(format!(
+            "aurora-failed-apple-test-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::SeqCst)));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = dir.join("art");
+        let mut app = multi_app(Vec::new());
+        app.index_config = Some((vec![dir.clone()], vec![], true, cache.clone()));
+        app.start_index(vec![dir.clone()], vec![], true, cache.clone(), false);
+        assert!(app.index_rx.is_some(), "reindex must start");
+        app.handle_index_msg(IndexMsg::Done {
+            source: crate::indexer::IndexSource::Local,
+            live_paths: std::collections::HashSet::new(),
+            apple_ok: false,
+            apple_ids: None,
+        });
+        app.handle_index_msg(IndexMsg::Failed {
+            source: crate::indexer::IndexSource::Apple,
+            error: "music unavailable (test)".into(),
+        });
+        for _ in 0..200 {
+            app.poll_messages();
+            if app.index_rx.is_none() { break; }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(app.index_rx.is_none(), "run must complete despite the apple failure");
+        assert!(app.index_status.contains("apple"), "index status must record the apple failure, got: {}", app.index_status);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn play_selected_from_drilled_album_replaces_queue() {
         let items = alpha_items();
         let mut app = multi_app(items);

@@ -416,13 +416,13 @@ fn run_headless_index(cfg: &Config, no_local: bool) -> Result<()> {
     loop {
         match rx.recv_timeout(std::time::Duration::from_secs(300)) {
             Ok(ev) => match ev {
-                indexer::IndexEvent::Batch(items) => {
+                indexer::IndexEvent::Batch { items, .. } => {
                     for item in &items {
                         let _ = db.upsert_media(item);
                     }
                     apple_items += items.iter().filter(|i| matches!(i.source_type, models::SourceType::AppleMusic)).count();
                 }
-                indexer::IndexEvent::Status(s) => println!("  {}", s),
+                indexer::IndexEvent::Status { line, .. } => println!("  {}", line),
                 indexer::IndexEvent::Done { live_paths: lp, .. } => {
                     live_paths = lp;
                     break;

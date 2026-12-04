@@ -78,11 +78,12 @@ impl LyricsMode {
     }
 }
 
+/// Source-tagged index event (per-source job).
 pub enum IndexMsg {
-    Status(String),
-    Batch(Vec<MediaItem>),
-    Done { live_paths: HashSet<PathBuf>, apple_ok: bool, apple_ids: Option<std::collections::HashSet<String>> },
-    Failed(String),
+    Status { source: indexer::IndexSource, line: String },
+    Batch { source: indexer::IndexSource, items: Vec<MediaItem> },
+    Done { source: indexer::IndexSource, live_paths: std::collections::HashSet<PathBuf>, apple_ok: bool, apple_ids: Option<std::collections::HashSet<String>> },
+    Failed { source: indexer::IndexSource, error: String },
 }
 
 /// Result of the deferred play-confirmation (Apple Music path). Carries the
@@ -290,6 +291,23 @@ pub struct App {
     /// ~1.5s and only then trust the state Music.app reports.
     pub index_rx: Option<Receiver<IndexMsg>>,
     pub index_status: String,
+    /// Command channel to the DB writer thread. The writer applies all
+    /// writes for the index run; the UI never writes during a run.
+    pub writer_cmd_tx: Option<std::sync::mpsc::Sender<crate::app::index::WriterCmd>>,
+    /// Ack channel from the writer thread (one ack per command).
+    pub writer_ack_rx: Option<Receiver<(&'static str, Result<(), String>)>>,
+    /// Writer commands sent but not yet acked.
+    pub pending_writer: usize,
+    /// Expected per-source jobs for the current run (local + optional apple).
+    pub expected_sources: u8,
+    /// Per-source jobs completed (done or failed).
+    pub sources_done: u8,
+    /// Whether the Apple job completed; gates the final follow-ups.
+    pub apple_ok_pending: bool,
+    /// True once the final meta writes were queued this run.
+    pub final_metas_queued: bool,
+    /// A failing source's note (surfaced in the final status).
+    pub failure_note: Option<String>,
     pub status: String,
     /// Visible error persisting until a key is pressed (or play succeeds).
     pub error: Option<String>,
@@ -546,6 +564,14 @@ impl App {
             art_backend: ArtBackend::Ratatui,
             index_rx: None,
             index_status: String::new(),
+            writer_cmd_tx: None,
+            writer_ack_rx: None,
+            pending_writer: 0,
+            expected_sources: 0,
+            sources_done: 0,
+            apple_ok_pending: false,
+            final_metas_queued: false,
+            failure_note: None,
             status: String::new(),
             error: None,
             log_path: std::path::PathBuf::from("/dev/null"),

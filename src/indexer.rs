@@ -329,16 +329,31 @@ pub fn index_apple_music(
     let mut indexed = 0usize;
     for chunk in items.chunks(500) {
         if let Some(tx) = &events {
-            let _ = tx.send(IndexEvent::Batch(chunk.to_vec()));
-            let _ = tx.send(IndexEvent::Status(format!(
-                "apple music: {}/{} tracks",
-                indexed + chunk.len(),
-                total
-            )));
+            let _ = tx.send(IndexEvent::Batch {
+                source: IndexSource::Apple,
+                items: chunk.to_vec(),
+            });
+            let _ = tx.send(IndexEvent::Status {
+                source: IndexSource::Apple,
+                line: format!(
+                    "apple music: {}/{} tracks",
+                    indexed + chunk.len(),
+                    total
+                ),
+            });
         }
         indexed += chunk.len();
     }
     Ok((indexed, ids))
+}
+
+/// Which source produced an index event or job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)] // YouTubeMusic is constructed by the ytm source (wave 1).
+pub enum IndexSource {
+    Local,
+    Apple,
+    YouTubeMusic,
 }
 
 /// Indexer events streamed to the app so the list fills up progressively
@@ -346,40 +361,25 @@ pub fn index_apple_music(
 #[derive(Debug, Clone)]
 pub enum IndexEvent {
     /// A chunk of newly indexed items (apply immediately).
-    Batch(Vec<MediaItem>),
+    Batch { source: IndexSource, items: Vec<MediaItem> },
     /// Human-readable progress line.
-    Status(String),
-    /// Index finished; carries the full live local-path set (for stale removal).
-    /// apple_ok is true only if the Apple scan completed; apple_ids is the
-    /// set of persistent IDs seen — Some only on a complete successful scan.
-    Done { live_paths: HashSet<PathBuf>, apple_ok: bool, apple_ids: Option<std::collections::HashSet<String>> },
+    Status { source: IndexSource, line: String },
+    /// Index finished for this source; carries the full live local-path set
+    /// (for stale removal) / Apple persistent-id set, if applicable.
+    // Job-level failures are surfaced as IndexMsg::Failed by the caller.
+    Done { source: IndexSource, live_paths: HashSet<PathBuf>, apple_ok: bool, apple_ids: Option<std::collections::HashSet<String>> },
 }
 
 const BATCH_SIZE: usize = 100;
 
-/// Background indexer: local files + optional apple music.
-/// Sends events progressively; returns nothing.
-pub fn run_index(
+/// Local-files job: walk, parse, emit batches. Returns the live path set.
+pub fn run_local_job(
     dirs: Vec<PathBuf>,
-    apple: bool,
-    cache_dir: PathBuf,
     exclude_dirs: Vec<PathBuf>,
-    events: Option<std::sync::mpsc::Sender<IndexEvent>>,
-) -> Result<()> {
-    run_index_incremental(dirs, apple, cache_dir, exclude_dirs, None, events)
-}
-
-/// Incremental: skip local files already in the cache (`skip_existing`
-/// holds the canonical paths known to the cache). Apple re-scan is
-/// controlled by the caller (it decides by freshness).
-pub fn run_index_incremental(
-    dirs: Vec<PathBuf>,
-    apple: bool,
     cache_dir: PathBuf,
-    exclude_dirs: Vec<PathBuf>,
     skip_existing: Option<std::collections::HashMap<PathBuf, (i64, i64)>>,
     events: Option<std::sync::mpsc::Sender<IndexEvent>>,
-) -> Result<()> {
+) -> std::result::Result<std::collections::HashSet<PathBuf>, anyhow::Error> {
     let events = events.unwrap_or_else(|| {
         let (tx, _rx) = std::sync::mpsc::channel();
         tx
@@ -411,7 +411,7 @@ pub fn run_index_incremental(
     }).collect();
     let skipped_files = files.len();
     let total = skipped_files;
-    let scanned: Vec<(PathBuf, Result<MediaItem>)> = files
+    let scanned: Vec<(PathBuf, anyhow::Result<MediaItem>)> = files
         .par_iter()
         .map(|f| (f.clone(), index_local_file(f, &cache_dir)))
         .collect();
@@ -420,43 +420,116 @@ pub fn run_index_incremental(
             Ok(item) => batch.push(item),
             Err(e) => {
                 skipped += 1;
-                let _ = events.send(IndexEvent::Status(format!(
-                    "skip {}: {}",
-                    f.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
-                    e
-                )));
+                let _ = events.send(IndexEvent::Status {
+                    source: IndexSource::Local,
+                    line: format!(
+                        "skip {}: {}",
+                        f.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+                        e
+                    ),
+                });
             }
         }
         if (i + 1) % BATCH_SIZE == 0 {
             if !batch.is_empty() {
-                let _ = events.send(IndexEvent::Batch(std::mem::take(&mut batch)));
+                let _ = events.send(IndexEvent::Batch { source: IndexSource::Local, items: std::mem::take(&mut batch) });
             }
-            let _ = events.send(IndexEvent::Status(format!(
-                "indexing: {}/{} files ({} skipped)", i + 1, total, skipped
-            )));
+            let _ = events.send(IndexEvent::Status {
+                source: IndexSource::Local,
+                line: format!(
+                    "indexing: {}/{} files ({} skipped)", i + 1, total, skipped
+                ),
+            });
         }
     }
     if !batch.is_empty() {
-        let _ = events.send(IndexEvent::Batch(batch));
+        let _ = events.send(IndexEvent::Batch { source: IndexSource::Local, items: batch });
     }
-    let _ = events.send(IndexEvent::Status(format!(
-        "indexing finished ({} files — {} skipped{})",
-        skipped_files, skipped,
-        if already > 0 { format!(", {} already cached", already) } else { String::new() },
-    )));
+    let _ = events.send(IndexEvent::Status {
+        source: IndexSource::Local,
+        line: format!(
+            "indexing finished ({} files — {} skipped{})",
+            skipped_files, skipped,
+            if already > 0 { format!(", {} already cached", already) } else { String::new() },
+        ),
+    });
+    Ok(live)
+}
+
+/// Apple Music job: scan Music.app. Returns the persistent-id set on success.
+pub fn run_apple_job(
+    events: Option<std::sync::mpsc::Sender<IndexEvent>>,
+) -> std::result::Result<Option<HashSet<String>>, anyhow::Error> {
+    let events = events.unwrap_or_else(|| {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        tx
+    });
+    let _ = events.send(IndexEvent::Status {
+        source: IndexSource::Apple,
+        line: "scanning Apple Music…".to_string(),
+    });
+    match index_apple_music(Some(events.clone())) {
+        Ok((_, ids)) => Ok(Some(ids)),
+        Err(e) => Err(e),
+    }
+}
+
+/// Background indexer: local + optional apple music, one combined channel.
+/// Used by the headless path (main.rs). The app spawns per-source jobs instead.
+pub fn run_index(
+    dirs: Vec<PathBuf>,
+    apple: bool,
+    cache_dir: PathBuf,
+    exclude_dirs: Vec<PathBuf>,
+    events: Option<std::sync::mpsc::Sender<IndexEvent>>,
+) -> Result<()> {
+    run_index_incremental(dirs, apple, cache_dir, exclude_dirs, None, events)
+}
+
+/// Incremental: skip local files already in the cache (`skip_existing`
+/// holds the canonical paths known to the cache). Apple re-scan is
+/// controlled by the caller (it decides by freshness).
+pub fn run_index_incremental(
+    dirs: Vec<PathBuf>,
+    apple: bool,
+    cache_dir: PathBuf,
+    exclude_dirs: Vec<PathBuf>,
+    skip_existing: Option<std::collections::HashMap<PathBuf, (i64, i64)>>,
+    events: Option<std::sync::mpsc::Sender<IndexEvent>>,
+) -> Result<()> {
+    let events = events.unwrap_or_else(|| {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        tx
+    });
+    let mut live: HashSet<PathBuf> = HashSet::new();
+    let local = run_local_job(
+        dirs.clone(),
+        exclude_dirs.clone(),
+        cache_dir.clone(),
+        skip_existing.clone(),
+        Some(events.clone()),
+    )?;
+    live.extend(local);
     let (apple_ok, apple_ids) = if apple {
-        let _ = events.send(IndexEvent::Status("scanning Apple Music…".to_string()));
-        match index_apple_music(Some(events.clone())) {
-            Ok((_, ids)) => (true, Some(ids)),
+        match run_apple_job(Some(events.clone())) {
+            Ok(ids) => (true, ids),
             Err(e) => {
-                let _ = events.send(IndexEvent::Status(format!("apple music skipped: {}", e)));
+                let _ = events.send(IndexEvent::Status {
+                    source: IndexSource::Apple,
+                    line: format!("apple music skipped: {}", e),
+                });
                 (false, None)
             }
         }
     } else {
         (false, None)
     };
-    let _ = events.send(IndexEvent::Done { live_paths: live, apple_ok, apple_ids });
+    let _ = events.send(IndexEvent::Done {
+        source: IndexSource::Local,
+        live_paths: live,
+        apple_ok,
+        apple_ids,
+    });
     Ok(())
 }
 
@@ -491,8 +564,8 @@ mod tests {
         let mut statuses = 0usize;
         while let Ok(ev) = rx.try_recv() {
             match ev {
-                IndexEvent::Batch(v) => { batches += 1; items += v.len(); }
-                IndexEvent::Status(_) => statuses += 1,
+                IndexEvent::Batch { items: v, .. } => { batches += 1; items += v.len(); }
+                IndexEvent::Status { .. } => statuses += 1,
                 IndexEvent::Done { .. } => done = true,
             }
         }

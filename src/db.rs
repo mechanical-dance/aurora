@@ -6,6 +6,20 @@ use crate::models::{MediaItem, SourceType};
 
 pub struct Db {
     conn: Connection,
+    /// Write-operation counter, for tests and the UI-thread-does-no-writes check.
+    write_ops: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Db {
+    /// Number of write operations this connection has performed.
+    #[cfg(test)]
+    pub fn write_op_count(&self) -> usize {
+        self.write_ops.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn count_write_op(&self) {
+        self.write_ops.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 const SCHEMA: &str = "
@@ -69,6 +83,7 @@ impl Db {
         }
         let conn = Connection::open(path)
             .with_context(|| format!("opening {}", path.display()))?;
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;")?;
         conn.execute_batch(SCHEMA)?;
         // migrate older caches that lack the music_id column
         let needs_migration = {
@@ -154,7 +169,7 @@ impl Db {
         if !playlist_cols.contains(&"touched_seq".to_string()) {
             conn.execute("ALTER TABLE playlists ADD COLUMN touched_seq INTEGER NOT NULL DEFAULT 0", [])?;
         }
-        let mut db = Db { conn };
+        let mut db = Db { conn, write_ops: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)) };
         db.dedupe_cache()?;
         Ok(db)
     }
@@ -246,6 +261,7 @@ impl Db {
     }
 
     pub fn upsert_media(&mut self, item: &MediaItem) -> Result<()> {
+        self.count_write_op();
         let (mtime, size): (Option<i64>, Option<i64>) = match &item.file_path {
             Some(p) => {
                 let meta = std::fs::metadata(p).ok();
@@ -283,6 +299,7 @@ impl Db {
 
     /// Batch-update a list of items in a single transaction.
     pub fn upsert_many(&mut self, items: &[MediaItem]) -> Result<()> {
+        self.count_write_op();
         self.in_tx(|db| {
             for item in items {
                 let _ = db.upsert_media(item);
@@ -292,6 +309,7 @@ impl Db {
     }
 
     pub fn remove_stale_local(&mut self, live_paths: &std::collections::HashSet<PathBuf>) -> Result<usize> {
+        self.count_write_op();
         self.in_tx(|db| -> Result<usize> {
         let mut stmt = db.conn.prepare("SELECT id, file_path FROM media_items WHERE source_type='local'")?;
         let rows = stmt
@@ -318,6 +336,7 @@ impl Db {
     }
 
     pub fn set_meta(&mut self, key: &str, value: &str) -> Result<()> {
+        self.count_write_op();
         self.conn.execute(
             "INSERT INTO meta(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             params![key, value],
@@ -346,6 +365,7 @@ impl Db {
     /// Delete Apple rows whose persistent ID is not in `ids` (used after a
     /// complete, successful Apple scan to drop stale rows).
     pub fn remove_stale_apple(&mut self, ids: &std::collections::HashSet<String>) -> Result<usize> {
+        self.count_write_op();
         self.in_tx(|db| -> Result<usize> {
         let mut stmt = db.conn.prepare(
             "SELECT id, music_id FROM media_items WHERE source_type='apple_music'",
@@ -373,6 +393,7 @@ impl Db {
     /// Delete local rows whose file is under an excluded dir or has a
     /// `Samples` segment (and their playlist_items). Returns rows deleted.
     pub fn remove_excluded_local(&mut self, local_dirs: &[PathBuf], exclude_dirs: &[PathBuf]) -> Result<usize> {
+        self.count_write_op();
         self.in_tx(|db| -> Result<usize> {
         let excludes = crate::indexer::Excludes::new(exclude_dirs);
         let roots: Vec<(PathBuf, PathBuf)> = local_dirs.iter()
@@ -405,6 +426,7 @@ impl Db {
 
     /// Delete a scalar meta key (e.g. "last_index_completed_at").
     pub fn delete_meta(&mut self, key: &str) -> Result<()> {
+        self.count_write_op();
         self.conn.execute("DELETE FROM meta WHERE key=?1", params![key])?;
         Ok(())
     }
@@ -585,6 +607,7 @@ impl Db {
     /// Replace all apple_music playlists with the given set. Returns the number
     /// of media rows matched to the Apple playlists (for the status line).
     pub fn replace_apple_playlists(&mut self, playlists: &[ApplePlaylistImport]) -> Result<usize> {
+        self.count_write_op();
         self.in_tx(|db| {
             db.conn.execute("DELETE FROM playlist_items WHERE playlist_id IN (SELECT id FROM playlists WHERE source_type='apple_music')", [])?;
             db.conn.execute("DELETE FROM playlists WHERE source_type='apple_music'", [])?;
@@ -1010,6 +1033,7 @@ impl Db {
 
     /// Write the catalog id for one track.
     pub fn set_catalog_id(&self, item_id: &str, catalog_id: &str) -> Result<()> {
+        self.count_write_op();
         self.conn.execute(
             "UPDATE media_items SET catalog_id=?1 WHERE id=?2",
             params![catalog_id, item_id],
@@ -1019,6 +1043,7 @@ impl Db {
 
     /// Force-index reset: "" (no match) → NULL so the row is retried.
     pub fn reset_empty_catalog_ids(&mut self) -> Result<()> {
+        self.count_write_op();
         self.conn.execute(
             "UPDATE media_items SET catalog_id=NULL WHERE catalog_id=''",
             [],
@@ -1036,6 +1061,7 @@ impl Db {
 
     /// Store the raw TTML permanently, replacing any previous row.
     pub fn set_lyrics_ttml(&mut self, item_id: &str, source: &str, ttml: &str, fetched_at: i64) -> Result<()> {
+        self.count_write_op();
         self.conn.execute(
             "INSERT OR REPLACE INTO lyrics (item_id, source, ttml, fetched_at) VALUES (?1, ?2, ?3, ?4)",
             params![item_id, source, ttml, fetched_at],
