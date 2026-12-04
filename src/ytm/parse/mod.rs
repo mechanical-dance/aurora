@@ -125,6 +125,48 @@ pub fn parse_menu_playlists(data: &Value, result: &mut serde_json::Map<String, V
     }
 }
 
+
+/// Artist list from alternating runs (every other one is an artist;
+/// every other one is a separator). `id` is the browseId when present.
+pub fn parse_artists_runs(runs: &[Value]) -> Vec<serde_json::Value> {
+    todo!()
+}
+
+/// Playlist id for an album from a play button command. Returns `None` when
+/// the data has no playlist id or `data` is empty.
+pub fn parse_album_playlistid_if_exists(data: Option<&Value>) -> Option<String> {
+    todo!()
+}
+
+#[cfg(test)]
+mod helper_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn artists_runs_extracts_every_other_run() {
+        let runs = vec![
+            json!({"text": "Eminem", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCens"}}}),
+            json!({"text": " • "}),
+            json!({"text": "JID", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCjd"}}}),
+        ];
+        let artists = parse_artists_runs(&runs);
+        assert_eq!(artists.len(), 2);
+        assert_eq!(artists[0]["name"], "Eminem");
+        assert_eq!(artists[0]["id"], "UCens");
+        assert_eq!(artists[1]["name"], "JID");
+    }
+
+    #[test]
+    fn album_playlistid_reads_watch_play_and_watch_playlist_paths() {
+        let data = Some(json!({"watchPlaylistEndpoint": {"playlistId": "OLAK5uy_p"}}));
+        assert_eq!(parse_album_playlistid_if_exists(data.as_ref()), Some("OLAK5uy_p".to_string()));
+        let alt = Some(json!({"watchEndpoint": {"playlistId": "VL123"}}));
+        assert_eq!(parse_album_playlistid_if_exists(alt.as_ref()), Some("VL123".to_string()));
+        assert_eq!(parse_album_playlistid_if_exists(None), None);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
