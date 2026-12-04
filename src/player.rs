@@ -933,7 +933,9 @@ mod apple_command_tests {
         cmd_tx.send(Command::QueueSync(vec!["b".to_string()], 2)).unwrap();
         cmd_tx.send(Command::Pause).unwrap();
 
-        let deadline = Instant::now() + Duration::from_secs(3);
+        // Generous deadline: under full-suite load a 3 s budget can expire
+        // before the player thread wakes even though the sync is fine.
+        let deadline = Instant::now() + Duration::from_secs(15);
         loop {
             let snapshot = calls.lock().unwrap().clone();
             if snapshot.iter().any(|c| c.starts_with("sync:")) { break; }
