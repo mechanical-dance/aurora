@@ -77,7 +77,37 @@ impl Db {
         r
     }
 
+    /// Open a strictly read-only connection (for the UI thread). Skips
+    /// schema creation, migrations and journal_mode — the writer thread and
+    /// the startup writes own those. Uses `busy_timeout` like the write
+    /// handle so a writer in flight does not block reads.
+    pub fn open_read_only(path: &Path) -> Result<Db> {
+        let conn = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .with_context(|| format!("opening read-only {}", path.display()))?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        Ok(Db {
+            conn,
+            write_ops: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        })
+    }
+
+    /// Write handle that applies the full schema + column migrations but
+    /// skips the (renumbering, idempotent) dedup pass. The startup write
+    /// connection does the one real dedup; the writer thread and short-lived
+    /// startup sweeps re-open with this instead, so ids never drift from
+    /// what the UI already loaded.
+    pub fn open_migrated(path: &Path) -> Result<Db> {
+        Self::open_inner(path, false)
+    }
+
     pub fn open(path: &Path) -> Result<Db> {
+        Self::open_inner(path, true)
+    }
+
+    fn open_inner(path: &Path, dedup: bool) -> Result<Db> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("creating {}", parent.display()))?;
@@ -174,7 +204,9 @@ impl Db {
             conn.execute("ALTER TABLE playlists ADD COLUMN touched_seq INTEGER NOT NULL DEFAULT 0", [])?;
         }
         let mut db = Db { conn, write_ops: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)) };
-        db.dedupe_cache()?;
+        if dedup {
+            db.dedupe_cache()?;
+        }
         Ok(db)
     }
 

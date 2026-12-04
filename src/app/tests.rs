@@ -749,6 +749,7 @@ fn album_done_lands_in_items_and_db() {
         assignments: vec![(id.clone(), "song-1".to_string())],
     });
     app.poll_messages();
+    app.drain_writer();
 
     let it = app.items.iter().find(|i| i.id == id).unwrap();
     assert_eq!(it.catalog_id.as_deref(), Some("song-1"));

@@ -323,6 +323,9 @@ pub struct App {
     pub writer_ack_rx: Option<Receiver<(&'static str, Result<(), String>)>>,
     /// Writer commands sent but not yet acked.
     pub pending_writer: usize,
+    /// Receivers for reply-carrying writer commands (create/delete/append/
+    /// replace). The reply is consumed in poll_messages exactly once.
+    pub pending_replies: Vec<Receiver<crate::app::index::WriterReply>>,
     /// Expected per-source jobs for the current run (local + optional apple).
     pub expected_sources: u8,
     /// Per-source jobs completed (done or failed).
@@ -600,6 +603,7 @@ impl App {
             writer_cmd_tx: None,
             writer_ack_rx: None,
             pending_writer: 0,
+            pending_replies: Vec::new(),
             expected_sources: 0,
             sources_done: 0,
             apple_ok_pending: false,
@@ -888,8 +892,19 @@ impl App {
     pub fn ensure_apple_ids_fresh(&mut self) {
         let stale = self.db.has_legacy_apple_music_ids();
         if !stale { return; }
-        let cleared = self.db.clear_apple_rows().unwrap_or(0);
-        let _ = self.db.delete_meta("apple_indexed_at");
+        // Startup writes use a short-lived write connection; the App keeps
+        // its read-only handle.
+        let cleared = match crate::db::Db::open_migrated(&self.db_path) {
+            Ok(mut w) => {
+                let cleared = w.clear_apple_rows().unwrap_or(0);
+                let _ = w.delete_meta("apple_indexed_at");
+                cleared
+            }
+            Err(e) => {
+                self.record("startup", &format!("clearing stale Apple rows failed: {}", e));
+                0
+            }
+        };
         self.items.retain(|it| it.source_type != SourceType::AppleMusic);
         self.rebuild_view();
         self.record(
@@ -1026,4 +1041,34 @@ impl App {
     /// Any key press counts as the user acting on an error.
     fn clear_error(&mut self) { self.error = None; }
 
+}
+
+/// Drain the DB writer thread before the App goes away. Keeps any queued
+/// write from being lost — tests reopen the DB right after dropping the
+/// App and expect the write to have landed.
+impl Drop for App {
+    fn drop(&mut self) {
+        let _ = self.writer_cmd_tx.take();
+        if let Some(rx) = self.writer_ack_rx.take() {
+            while rx.recv().is_ok() {}
+        }
+        self.pending_writer = 0;
+        self.pending_replies.clear();
+    }
+}
+
+#[cfg(test)]
+impl App {
+    /// Block until every queued writer command has been applied and every
+    /// reply-carrying command's follow-up has run. Tests call this before
+    /// asserting on state that a key press (which queues writes) must have
+    /// landed. Production code does not block on this — the main loop calls
+    /// poll_messages every tick instead.
+    pub(crate) fn drain_writer(&mut self) {
+        loop {
+            self.poll_messages();
+            if self.pending_writer == 0 && self.pending_replies.is_empty() { return; }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
 }

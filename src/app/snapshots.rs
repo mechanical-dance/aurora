@@ -877,6 +877,7 @@ fn context_menu_new_playlist_then_add_to_playlist() {
         app.handle_key(plain_key(crossterm::event::KeyCode::Char(ch)));
     }
     app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    app.drain_writer();
     let playlists = app.db.list_playlists().unwrap();
     let mix = playlists.iter().find(|p| p.name == "mix").expect("mix playlist should exist");
     assert_eq!(mix.count, 1, "new playlist should hold the track");
@@ -885,6 +886,7 @@ fn context_menu_new_playlist_then_add_to_playlist() {
     for _ in 0..3 { app.handle_key(plain_key(crossterm::event::KeyCode::Char('j'))); }
     app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
     app.handle_key(plain_key(crossterm::event::KeyCode::Enter)); // first entry = mix
+    app.drain_writer();
     let mix = &app.db.list_playlists().unwrap();
     let mix = mix.iter().find(|p| p.name == "mix").expect("mix playlist should exist");
     assert_eq!(mix.count, 2, "adding the second track should grow the playlist");
@@ -1077,6 +1079,7 @@ fn palette_theme_enter_applies_nord() {
     }
     app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
     assert!(matches!(app.overlay, Overlay::None), "palette closes after apply");
+    app.drain_writer();
     let nord = crate::theme::presets().into_iter().find(|(n, _)| n.as_str() == "nord").unwrap().1;
     assert_eq!(app.theme.border, nord.border, "theme should switch to nord");
     assert_eq!(app.theme_name, "nord");
@@ -2310,6 +2313,7 @@ fn p_adds_marks_to_existing_playlist() {
     };
     assert_eq!(batch, vec![alpha.clone(), charlie.clone()]);
     app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    app.drain_writer();
     let items_after = app.db.playlist_items(&pid).unwrap();
     assert_eq!(items_after, vec![alpha.clone(), charlie]);
     assert!(app.status.contains("added 2 tracks to Mix"), "status: {}", app.status);
@@ -2342,6 +2346,7 @@ fn p_captures_full_selection_while_selection_mode_is_on() {
     };
     assert_eq!(batch, vec![alpha.clone(), bravo.clone(), charlie.clone()], "selection in order");
     app.handle_key(plain_key(crossterm::event::KeyCode::Enter)); // existing playlist
+    app.drain_writer();
     assert_eq!(app.db.playlist_items(&pid).unwrap(), vec![alpha.clone(), bravo.clone(), charlie.clone()]);
     assert!(app.status.contains("added 3 tracks"), "status: {}", app.status);
     assert_eq!(app.queue.as_ref().unwrap().items.len(), q_len0, "queue unchanged");
@@ -2376,6 +2381,7 @@ fn p_adds_finished_range_to_new_playlist_in_order() {
         app.handle_key(plain_key(crossterm::event::KeyCode::Char(c)));
     }
     app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    app.drain_writer();
     let sums = app.db.list_playlists().unwrap();
     let demo = sums.iter().find(|p| p.name == "Demo").map(|p| p.id.clone()).unwrap();
     let added = app.db.playlist_items(&demo).unwrap();
@@ -2418,6 +2424,7 @@ fn p_captures_selection_with_mode_on_and_adds_to_new_playlist_in_order() {
         app.handle_key(plain_key(crossterm::event::KeyCode::Char(c)));
     }
     app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    app.drain_writer();
     let sums = app.db.list_playlists().unwrap();
     let demo = sums.iter().find(|p| p.name == "Demo").map(|p| p.id.clone()).unwrap();
     let added = app.db.playlist_items(&demo).unwrap();
@@ -2458,6 +2465,7 @@ fn o_adds_nonadjacent_marks_via_context_menu() {
     };
     assert_eq!(sub_batch, Some(vec![alpha.clone(), charlie.clone()]));
     app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    app.drain_writer();
     assert_eq!(app.db.playlist_items(&pid).unwrap(), vec![alpha, charlie]);
 }
 
@@ -2492,6 +2500,7 @@ fn paste_copy_adds_copied_batch() {
     assert_eq!(crate::overlay::add_to_playlist_title(&app, &Some(batch.clone())),
         " add to playlist — 2 copied ");
     app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    app.drain_writer();
     assert_eq!(app.db.playlist_items(&pid).unwrap(), vec![alpha.clone(), charlie]);
 }
 
@@ -2555,6 +2564,7 @@ fn t_then_o_opens_menu_with_marks_entry_and_adds_them() {
 
     // Pick the existing playlist and add. Selected is 0 — the first playlist.
     app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    app.drain_writer();
     assert_eq!(app.db.playlist_items(&pid).unwrap(), vec![alpha.clone(), charlie.clone()]);
 }
 
@@ -2594,6 +2604,7 @@ fn copy_then_marks_change_then_paste_adds_copied_batch() {
 
     let pid = app.db.create_playlist("Mix", &[]).unwrap();
     app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    app.drain_writer();
     assert_eq!(app.db.playlist_items(&pid).unwrap(), vec![alpha.clone(), charlie.clone()]);
     // Buffer kept after adding.
     assert_eq!(app.copied, vec![alpha.clone(), charlie.clone()]);
@@ -2629,6 +2640,7 @@ fn paste_copy_new_playlist_destination_creates_playlist() {
     }
     app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
     assert!(matches!(app.overlay, Overlay::None));
+    app.drain_writer();
     let sums = app.db.list_playlists().unwrap();
     let demo = sums.iter().find(|p| p.name == "Demo").map(|p| p.id.clone()).unwrap();
     let added = app.db.playlist_items(&demo).unwrap();

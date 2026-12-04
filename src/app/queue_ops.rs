@@ -318,28 +318,12 @@ impl App {
             self.status = "queue is empty".to_string();
             return;
         }
-        let q_len = ids.len();
-        match self.db.create_playlist(&name, &ids) {
-            Ok(_) => {
-                self.status = format!("saved playlist {} ({} tracks)", name, q_len);
-                self.reload_playlists();
-                self.rebuild_view();
-            }
-            Err(e) => {
-                let msg = e.to_string();
-                if msg.contains("playlist exists") {
-                    self.status = format!("playlist exists: {}", name);
-                    self.overlay = crate::overlay::Overlay::Prompt {
-                        label: "save queue as".to_string(),
-                        text: name.clone(),
-                        on_enter: crate::overlay::PromptAction::SaveQueue,
-                    };
-                } else {
-                    self.status = format!("save failed: {}", msg);
-                    self.overlay = crate::overlay::Overlay::None;
-                }
-            }
-        }
+        self.queue_reply(|tx| crate::app::index::WriterCmd::CreatePlaylist {
+            name: name.clone(),
+            ids,
+            replay: crate::app::index::PlaylistPrompt::SaveQueue,
+            reply: tx,
+        });
     }
 
     /// Delete a local playlist via the two-step x-again flow (P4).
@@ -363,14 +347,11 @@ impl App {
         }
         if self.armed_delete.as_ref().map(|(aid, _)| aid.as_str()) == Some(id.as_str()) {
             self.armed_delete = None;
-            match self.db.delete_playlist(&id) {
-                Ok(_) => {
-                    self.status = format!("deleted playlist {}", summary.name);
-                    self.reload_playlists();
-                    self.rebuild_view();
-                }
-                Err(e) => self.status = format!("delete failed: {}", e),
-            }
+            self.queue_reply(|tx| crate::app::index::WriterCmd::DeletePlaylist {
+                id: id.clone(),
+                name: summary.name.clone(),
+                reply: tx,
+            });
             return;
         }
         self.armed_delete = Some((id.clone(), summary.name.clone()));

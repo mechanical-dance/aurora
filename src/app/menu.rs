@@ -130,15 +130,12 @@ impl App {
                     self.status = "select a song first".to_string();
                     return;
                 };
-                let n = batch.len();
-                match self.db.append_tracks_to_playlist(&id, &batch) {
-                    Ok(()) => {
-                        self.status = format!("added {} track{} to {}", n, if n == 1 { "" } else { "s" }, name);
-                        self.reload_playlists();
-                        self.rebuild_view();
-                    }
-                    Err(e) => self.status = format!("add failed: {}", e),
-                }
+                self.queue_reply(|tx| crate::app::index::WriterCmd::AppendToPlaylist {
+                    id: id.clone(),
+                    name: name.clone(),
+                    ids: batch,
+                    reply: tx,
+                });
                 return;
             }
             MenuEntry::NewPlaylist => {
@@ -208,28 +205,12 @@ impl App {
             };
             return;
         }
-        match self.db.create_playlist(&name, &batch) {
-            Ok(_) => {
-                let n = batch.len();
-                self.status = format!("created playlist {} ({} track{})", name, n, if n == 1 { "" } else { "s" });
-                self.reload_playlists();
-                self.rebuild_view();
-            }
-            Err(e) => {
-                let msg = e.to_string();
-                if msg.contains("playlist exists") {
-                    self.status = format!("playlist exists: {}", name);
-                    self.overlay = Overlay::Prompt {
-                        label: "new playlist".to_string(),
-                        text: name,
-                        on_enter: crate::overlay::PromptAction::NewPlaylist(batch),
-                    };
-                } else {
-                    self.status = format!("save failed: {}", msg);
-                    self.overlay = Overlay::None;
-                }
-            }
-        }
+        self.queue_reply(|tx| crate::app::index::WriterCmd::CreatePlaylist {
+            name: name.clone(),
+            ids: batch.clone(),
+            replay: crate::app::index::PlaylistPrompt::NewPlaylist(batch),
+            reply: tx,
+        });
     }
 
     /// Track info overlay for the given item (M3c).

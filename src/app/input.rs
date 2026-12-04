@@ -622,7 +622,7 @@ impl App {
     pub fn adjust_volume(&mut self, delta: i32) {
         let cur = self.volume as i32;
         self.volume = (cur + delta).clamp(0, 100) as u8;
-        let _ = self.db.set_meta("volume", &self.volume.to_string());
+        self.queue_writer(crate::app::index::WriterCmd::SetMeta("volume".to_string(), self.volume.to_string()));
         let _ = self.players.tx.send(crate::player::Command::SetVolume(self.volume));
         self.show_volume_overlay();
         self.needs_draw = true;
@@ -920,7 +920,7 @@ impl App {
             return;
         }
         self.collapsed = c;
-        let _ = self.db.set_meta("collapsed", &c.to_meta());
+        self.queue_writer(crate::app::index::WriterCmd::SetMeta("collapsed".to_string(), c.to_meta()));
     }
 
     /// Keys for the track info overlay (M3c): scroll, close.
@@ -988,7 +988,7 @@ impl App {
         let resolved = if found.is_some() { name.to_string() } else { "default".to_string() };
         let mut theme = found.unwrap_or_default();
         crate::config::apply_overrides(&mut theme, &self.theme_overrides);
-        let _ = self.db.set_meta("theme", &resolved);
+        self.queue_writer(crate::app::index::WriterCmd::SetMeta("theme".to_string(), resolved.clone()));
         self.theme = theme;
         self.theme_name = resolved;
         self.status = format!("theme: {}", self.theme_name);

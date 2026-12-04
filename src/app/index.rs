@@ -17,6 +17,39 @@ pub enum WriterCmd {
     RemoveStaleApple(std::collections::HashSet<String>),
     SetMeta(String, String),
     ResetCatalogIds,
+    /// Persist a catalog id for one media item (follow-up handled in memory
+    /// by the caller; the writer does only the DB write).
+    SetCatalogId { item_id: String, catalog_id: String },
+    /// Create a playlist and add the given tracks; ships a reply with the
+    /// result and the prompt replay payload so the caller can show/re-show
+    /// the prompt when the write fails with "playlist exists".
+    CreatePlaylist { name: String, ids: Vec<String>, replay: PlaylistPrompt, reply: std::sync::mpsc::Sender<WriterReply> },
+    /// Delete a playlist; ships a reply with the delete count.
+    DeletePlaylist { id: String, name: String, reply: std::sync::mpsc::Sender<WriterReply> },
+    /// Append tracks to an existing playlist; ships a reply with the
+    /// outcome.
+    AppendToPlaylist { id: String, name: String, ids: Vec<String>, reply: std::sync::mpsc::Sender<WriterReply> },
+    /// Replace the Apple Music playlists and add their tracks.
+    ReplaceApplePlaylists { playlists: Vec<crate::db::ApplePlaylistImport>, reply: std::sync::mpsc::Sender<WriterReply> },
+}
+
+/// What the App does when a CreatePlaylist write fails with "playlist
+/// exists": re-show the prompt with the attempted name.
+#[derive(Clone)]
+pub enum PlaylistPrompt {
+    /// "save queue as" prompt (save_queue flow).
+    SaveQueue,
+    /// "new playlist" prompt (menu flow).
+    NewPlaylist(Vec<String>),
+}
+
+/// Result of a reply-carrying writer command, delivered on the channel the
+/// caller attached. Consumed once in poll_messages.
+pub enum WriterReply {
+    PlaylistCreated { name: String, count: usize, result: Result<(), String>, replay: PlaylistPrompt },
+    PlaylistDeleted { name: String, result: Result<usize, String> },
+    PlaylistAppended { name: String, n: usize, result: Result<(), String> },
+    ApplePlaylistsReplaced { n: usize, result: Result<usize, String> },
 }
 
 impl WriterCmd {
@@ -28,8 +61,26 @@ impl WriterCmd {
             WriterCmd::RemoveStaleApple(_) => "remove-stale-apple",
             WriterCmd::SetMeta(_, _) => "set-meta",
             WriterCmd::ResetCatalogIds => "reset-catalog-ids",
+            WriterCmd::SetCatalogId { .. } => "set-catalog-id",
+            WriterCmd::CreatePlaylist { .. } => "create-playlist",
+            WriterCmd::DeletePlaylist { .. } => "delete-playlist",
+            WriterCmd::AppendToPlaylist { .. } => "append-to-playlist",
+            WriterCmd::ReplaceApplePlaylists { .. } => "replace-apple-playlists",
         }
     }
+}
+
+/// True for commands that carry a reply channel; their acks always report Ok
+/// so the ack loop doesn't log a duplicate error — the real outcome is on the
+/// reply channel.
+fn describe_reply_ack(cmd: &WriterCmd) -> bool {
+    matches!(
+        cmd,
+        WriterCmd::CreatePlaylist { .. }
+            | WriterCmd::DeletePlaylist { .. }
+            | WriterCmd::AppendToPlaylist { .. }
+            | WriterCmd::ReplaceApplePlaylists { .. }
+    )
 }
 
 fn source_id(source: indexer::IndexSource) -> crate::source_set::SourceId {
@@ -78,36 +129,9 @@ impl App {
         force: bool,
     ) {
         // The writer thread owns all DB writes; the UI keeps its own read
-        // handle for list/meta reads.
-        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<WriterCmd>();
-        let (ack_tx, ack_rx) = std::sync::mpsc::channel::<(&'static str, Result<(), String>)>();
-        let db_path = self.db_path.clone();
-        std::thread::spawn(move || {
-            let mut db = match crate::db::Db::open(&db_path) {
-                Ok(d) => d,
-                Err(e) => {
-                    let _ = ack_tx.send(("writer-open", Err(e.to_string())));
-                    return;
-                }
-            };
-            while let Ok(cmd) = cmd_rx.recv() {
-                let label = cmd.describe();
-                let r = match &cmd {
-                    WriterCmd::Upsert(items) => db.upsert_many(items).map(|_| ()),
-                    WriterCmd::RemoveStaleLocal(paths) => db.remove_stale_local(paths).map(|_| ()),
-                    WriterCmd::RemoveExcludedLocal { dirs, excludes } => {
-                        db.remove_excluded_local(dirs, excludes).map(|_| ())
-                    }
-                    WriterCmd::RemoveStaleApple(ids) => db.remove_stale_apple(ids).map(|_| ()),
-                    WriterCmd::SetMeta(k, v) => db.set_meta(k, v),
-                    WriterCmd::ResetCatalogIds => db.reset_empty_catalog_ids(),
-                };
-                let _ = ack_tx.send((label, r.map_err(|e| e.to_string())));
-            }
-        });
-        self.writer_cmd_tx = Some(cmd_tx);
-        self.writer_ack_rx = Some(ack_rx);
-        self.pending_writer = 0;
+        // handle for list/meta reads. One writer lives for the App's
+        // lifetime so UI writes are routed through it too.
+        self.ensure_writer();
 
         // Apple re-scan only when stale or forced.
         let expected = if apple { 2u8 } else { 1u8 };
@@ -200,11 +224,109 @@ impl App {
         }
     }
 
+    /// Lazily spawn the App's one writer thread (if it is not already
+    /// alive). The writer owns the write connection; the UI keeps a
+    /// read-only handle. The thread lives for the App's lifetime so UI
+    /// writes and index writes share it.
+    pub(super) fn ensure_writer(&mut self) {
+        if self.writer_cmd_tx.is_some() { return; }
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<WriterCmd>();
+        let (ack_tx, ack_rx) = std::sync::mpsc::channel::<(&'static str, Result<(), String>)>();
+        let db_path = self.db_path.clone();
+        std::thread::spawn(move || {
+            let mut db = match crate::db::Db::open_migrated(&db_path) {
+                Ok(d) => d,
+                Err(e) => {
+                    let _ = ack_tx.send(("writer-open", Err(e.to_string())));
+                    return;
+                }
+            };
+            while let Ok(cmd) = cmd_rx.recv() {
+                let label = cmd.describe();
+                // Reply-carrying commands always ack Ok — the real outcome
+                // travels on the reply channel, so the ack loop neither
+                // double-logs nor mistakes a failed write for a clean one.
+                let reply_ack = describe_reply_ack(&cmd);
+                let r: Result<(), String> = match &cmd {
+                    WriterCmd::Upsert(items) => db.upsert_many(items).map(|_| ()).map_err(|e| e.to_string()),
+                    WriterCmd::RemoveStaleLocal(paths) => db.remove_stale_local(paths).map(|_| ()).map_err(|e| e.to_string()),
+                    WriterCmd::RemoveExcludedLocal { dirs, excludes } => {
+                        db.remove_excluded_local(dirs, excludes).map(|_| ()).map_err(|e| e.to_string())
+                    }
+                    WriterCmd::RemoveStaleApple(ids) => db.remove_stale_apple(ids).map(|_| ()).map_err(|e| e.to_string()),
+                    WriterCmd::SetMeta(k, v) => db.set_meta(k, v).map_err(|e| e.to_string()),
+                    WriterCmd::ResetCatalogIds => db.reset_empty_catalog_ids().map_err(|e| e.to_string()),
+                    WriterCmd::SetCatalogId { item_id, catalog_id } => {
+                        db.set_catalog_id(item_id, catalog_id).map_err(|e| e.to_string())
+                    }
+                    WriterCmd::CreatePlaylist { name, ids, replay, reply } => {
+                        let result = db.create_playlist(name, ids).map(|_| ()).map_err(|e| e.to_string());
+                        let _ = reply.send(WriterReply::PlaylistCreated {
+                            name: name.clone(),
+                            count: ids.len(),
+                            result: result.clone(),
+                            replay: replay.clone(),
+                        });
+                        result
+                    }
+                    WriterCmd::DeletePlaylist { id, name, reply } => {
+                        let result = db.delete_playlist(id).map_err(|e| e.to_string());
+                        let _ = reply.send(WriterReply::PlaylistDeleted {
+                            name: name.clone(),
+                            result: result.clone(),
+                        });
+                        result.map(|_| ())
+                    }
+                    WriterCmd::AppendToPlaylist { id, name, ids, reply } => {
+                        let result = db.append_tracks_to_playlist(id, ids).map(|_| ()).map_err(|e| e.to_string());
+                        let _ = reply.send(WriterReply::PlaylistAppended {
+                            name: name.clone(),
+                            n: ids.len(),
+                            result: result.clone(),
+                        });
+                        result
+                    }
+                    WriterCmd::ReplaceApplePlaylists { playlists, reply } => {
+                        let result = db.replace_apple_playlists(playlists).map_err(|e| e.to_string());
+                        let _ = reply.send(WriterReply::ApplePlaylistsReplaced {
+                            n: playlists.len(),
+                            result: result.clone(),
+                        });
+                        result.map(|_| ())
+                    }
+                };
+                let ack_result = if reply_ack { Ok(()) } else { r };
+                let _ = ack_tx.send((label, ack_result));
+            }
+        });
+        self.writer_cmd_tx = Some(cmd_tx);
+        self.writer_ack_rx = Some(ack_rx);
+    }
+
+    /// Send a reply-carrying command. The reply travels on a channel stored
+    /// in `pending_replies`; poll_messages consumes it exactly once and runs
+    /// the follow-up (status, reload, select).
+    pub(super) fn queue_reply(&mut self, make_cmd: impl FnOnce(std::sync::mpsc::Sender<WriterReply>) -> WriterCmd) {
+        let (tx, rx) = std::sync::mpsc::channel::<WriterReply>();
+        self.pending_replies.push(rx);
+        self.queue_writer(make_cmd(tx));
+    }
+
     /// Send a command to the writer thread. Awaits via acks in poll_messages.
-    fn queue_writer(&mut self, cmd: WriterCmd) {
-        self.pending_writer += 1;
-        if let Some(tx) = self.writer_cmd_tx.as_ref() {
-            let _ = tx.send(cmd);
+    pub(super) fn queue_writer(&mut self, cmd: WriterCmd) {
+        self.ensure_writer();
+        match self.writer_cmd_tx.as_ref().unwrap().send(cmd) {
+            Ok(()) => self.pending_writer += 1,
+            Err(send_error) => {
+                // The writer thread is dead: respawn it and retry once.
+                self.writer_cmd_tx = None;
+                self.writer_ack_rx = None;
+                self.pending_writer = 0;
+                self.ensure_writer();
+                if let Some(tx) = self.writer_cmd_tx.as_ref() {
+                    if tx.send(send_error.0).is_ok() { self.pending_writer += 1; }
+                }
+            }
         }
     }
 
@@ -251,8 +373,6 @@ impl App {
         if self.index_rx.is_none() { return; }
         if self.sources_done < self.expected_sources || self.pending_writer > 0 { return; }
         let _ = self.index_rx.take();
-        let _ = self.writer_cmd_tx.take();
-        let _ = self.writer_ack_rx.take();
 
         // Final follow-ups (Apple import, art prefetch, catalog pass) run
         // on a complete Apple scan.

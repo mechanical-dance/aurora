@@ -606,6 +606,21 @@ impl App {
         self.last_input = std::time::Instant::now();
         self.sync_selection_to_current();
     }
+}
+
+impl App {
+    /// Persist (or, for `None`, delete) the session through a short-lived
+    /// write connection — the App's own handle is read-only.
+    /// Session saves are rare, critical writes (quit/autosave): a direct
+    /// write connection is synchronous and must land before the session is
+    /// read back (tests reload it immediately).
+    fn save_session_write(&self, state: Option<&crate::session::SessionState>) -> anyhow::Result<()> {
+        let mut w = crate::db::Db::open_migrated(&self.db_path)?;
+        match state {
+            Some(state) => crate::session::save(&mut w, state),
+            None => crate::session::delete(&mut w),
+        }
+    }
 
     /// Save the queue (and, when possible, the playing item) to the session
     /// meta store. A pending load survives the empty `current`: the pending
@@ -616,9 +631,11 @@ impl App {
     pub(super) fn save_session(&mut self, reason: &str) {
         self.session_save_pending = false;
         let queue_ids: Vec<String> = self.queue.as_ref().map(|q| q.items.iter().map(|i| i.id.clone()).collect()).unwrap_or_default();
-        // No queue, or the user cleared it: the session is gone.
+        // No queue, or the user cleared it: the session is gone. The App's
+        // handle is read-only, so this rare critical write goes through a
+        // short-lived write connection.
         if self.queue_cleared || queue_ids.is_empty() {
-            let _ = crate::session::delete(&mut self.db);
+            let _ = self.save_session_write(None);
             self.record("session-save", &format!("removed ({})", reason));
             return;
         }
@@ -630,7 +647,7 @@ impl App {
             .or_else(|| self.queue.as_ref().and_then(|q| q.items.get(q.pos)).cloned());
         let Some(item) = item else {
             self.session_save_pending = false;
-            let _ = crate::session::delete(&mut self.db);
+            let _ = self.save_session_write(None);
             self.record("session-save", &format!("removed ({})", reason));
             return;
         };
@@ -662,7 +679,7 @@ impl App {
             queue_sources: self.queue_sources,
         };
         self.session_save_pending = false;
-        if crate::session::save(&mut self.db, &state).is_ok() {
+        if self.save_session_write(Some(&state)).is_ok() {
             self.last_session_save = Some(std::time::Instant::now());
             self.record("session-save", &format!("{} (queue={} pos={})", reason, state.queue_ids.len(), state.pos));
         } else {

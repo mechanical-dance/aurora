@@ -296,8 +296,17 @@ fn run_apple_cmd_bench(_cfg: &Config) -> Result<()> {
     Ok(())
 }
 
+/// One dedup/migration pass at startup (via a short-lived write connection)
+/// so the read-only handle below sees the same row ids the writer thread will
+/// operate on. Idempotent on an already-migrated cache.
+fn startup_init(cfg: &Config) -> Result<()> {
+    drop(Db::open(&cfg.db_path)?);
+    Ok(())
+}
+
 fn run_shot(cfg: &Config) -> Result<()> {
-    let db = Db::open(&cfg.db_path)?;
+    startup_init(cfg)?;
+    let db = Db::open_read_only(&cfg.db_path)?;
     let stored_theme = db.get_meta("theme");
     let items = db.list("").unwrap_or_default();
     let mut app = App::new(db, items, cfg.db_path.clone());
@@ -609,7 +618,8 @@ fn main() -> Result<()> {
     if args.draw_once {
         // Draw one frame into a non-interactive terminal to verify the UI
         let picker = ratatui_image::picker::Picker::from_fontsize((8, 16));
-        let db = Db::open(&cfg.db_path)?;
+        startup_init(&cfg)?;
+        let db = Db::open_read_only(&cfg.db_path)?;
         let items = db.list("").unwrap_or_default();
         let mut app = App::new(db, items, cfg.db_path.clone());
         app.art_cache_dir = cfg.art_cache_dir.clone();
@@ -639,7 +649,8 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    let db = Db::open(&cfg.db_path)?;
+    startup_init(&cfg)?;
+    let db = Db::open_read_only(&cfg.db_path)?;
     let stored_theme = db.get_meta("theme");
     let items = db.list("").unwrap_or_default();
 
@@ -676,7 +687,11 @@ fn main() -> Result<()> {
     // consumed here so the re-read happens once per migration, not per
     // launch.
     if app.db.get_meta("track_no_reindex_pending").is_some() {
-        let _ = app.db.delete_meta("track_no_reindex_pending");
+        // Consume the flag through a short-lived write connection; the App
+        // keeps its read-only handle.
+        if let Ok(mut w) = Db::open_migrated(&cfg.db_path) {
+            let _ = w.delete_meta("track_no_reindex_pending");
+        }
         app.start_reindex(
             cfg.local_dirs.clone(),
             cfg.exclude_dirs.clone(),

@@ -10,6 +10,73 @@ fn parse_catalog_progress(s: &str) -> Option<(usize, usize)> {
 }
 
 impl App {
+    /// Run the follow-up for a reply-carrying writer command exactly once.
+    fn apply_writer_reply(&mut self, reply: crate::app::index::WriterReply) {
+        use crate::app::index::PlaylistPrompt;
+        use crate::overlay::PromptAction;
+        match reply {
+            crate::app::index::WriterReply::PlaylistCreated { name, count, result, replay } => {
+                match result {
+                    Ok(()) => {
+                        match replay {
+                            PlaylistPrompt::SaveQueue => {
+                                self.status = format!("saved playlist {} ({} tracks)", name, count);
+                            }
+                            PlaylistPrompt::NewPlaylist(_) => {
+                                self.status = format!("created playlist {} ({} track{})", name, count, if count == 1 { "" } else { "s" });
+                            }
+                        }
+                        self.reload_playlists();
+                        self.rebuild_view();
+                    }
+                    Err(msg) if msg.contains("playlist exists") => {
+                        self.status = format!("playlist exists: {}", name);
+                        let (label, on_enter) = match replay {
+                            PlaylistPrompt::SaveQueue => ("save queue as".to_string(), PromptAction::SaveQueue),
+                            PlaylistPrompt::NewPlaylist(batch) => ("new playlist".to_string(), PromptAction::NewPlaylist(batch)),
+                        };
+                        self.overlay = Overlay::Prompt { label, text: name, on_enter };
+                    }
+                    Err(msg) => {
+                        self.status = format!("save failed: {}", msg);
+                        self.overlay = Overlay::None;
+                    }
+                }
+            }
+            crate::app::index::WriterReply::PlaylistDeleted { name, result } => {
+                match result {
+                    Ok(_n) => {
+                        self.status = format!("deleted playlist {}", name);
+                        self.reload_playlists();
+                        self.rebuild_view();
+                    }
+                    Err(msg) => self.status = format!("delete failed: {}", msg),
+                }
+            }
+            crate::app::index::WriterReply::PlaylistAppended { name, n, result } => {
+                match result {
+                    Ok(()) => {
+                        self.status = format!("added {} track{} to {}", n, if n == 1 { "" } else { "s" }, name);
+                        self.reload_playlists();
+                        self.rebuild_view();
+                    }
+                    Err(msg) => self.status = format!("add failed: {}", msg),
+                }
+            }
+            crate::app::index::WriterReply::ApplePlaylistsReplaced { n, result } => {
+                match result {
+                    Ok(matched) => {
+                        self.record("apple-playlists-indexed", &format!("{} playlists, {} tracks", n, matched));
+                        self.reload_playlists();
+                        self.rebuild_view();
+                        self.needs_draw = true;
+                    }
+                    Err(e) => self.record("apple-playlists-failed", &e),
+                }
+            }
+        }
+    }
+
     /// First Apple watcher tick after a load confirms playback; later
     /// ticks update the clock like a hard sync.
     pub(super) fn handle_apple_state(&mut self, position: f64, duration: f64, state: String, paused: bool, persistent_id: String) {
@@ -330,19 +397,33 @@ impl App {
                 }
             }
         }
+        // Reply-carrying writer commands: consume each reply exactly once
+        // and run its follow-up.
+        let mut drained_idx: Vec<usize> = Vec::new();
+        let mut replies: Vec<crate::app::index::WriterReply> = Vec::new();
+        for (i, rx) in self.pending_replies.iter().enumerate() {
+            match rx.try_recv() {
+                Ok(r) => { replies.push(r); drained_idx.push(i); }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(_) => drained_idx.push(i), // lost reply — drop the receiver
+            }
+        }
+        if !drained_idx.is_empty() {
+            let mut kept = Vec::new();
+            for (i, rx) in self.pending_replies.drain(..).enumerate() {
+                if !drained_idx.contains(&i) { kept.push(rx); }
+            }
+            self.pending_replies = kept;
+            for reply in replies {
+                self.apply_writer_reply(reply);
+            }
+        }
         // Apple playlist import in flight (spawned at index Done)
         if let Some(rx) = self.apple_import_rx.as_ref() {
             match rx.try_recv() {
                 Ok(Ok(plist)) => {
                     self.apple_import_rx = None;
-                    let n = plist.len();
-                    match self.db.replace_apple_playlists(&plist) {
-                        Ok(matched) => self.record("apple-playlists-indexed", &format!("{} playlists, {} tracks", n, matched)),
-                        Err(e) => self.record("apple-playlists-failed", &e.to_string()),
-                    }
-                    self.reload_playlists();
-                    self.rebuild_view();
-                    self.needs_draw = true;
+                    self.queue_reply(|tx| crate::app::index::WriterCmd::ReplaceApplePlaylists { playlists: plist, reply: tx });
                 }
                 Ok(Err(e)) => {
                     self.apple_import_rx = None;
@@ -415,10 +496,19 @@ impl App {
                 self.needs_draw = true;
             }
         }
-        if let Some(rx) = self.catalog_rx.as_ref() {
+        if self.catalog_rx.is_some() {
+            let mut catalog_cmds = Vec::new();
+            let mut catalog_disconnected = false;
             loop {
-                match rx.try_recv() {
-                    Ok(msg) => match msg {
+                match self.catalog_rx.as_ref().unwrap().try_recv() {
+                    Ok(msg) => catalog_cmds.push(msg),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => { catalog_disconnected = true; break; }
+                }
+            }
+            if catalog_disconnected { self.catalog_rx = None; self.catalog_progress = None; }
+            for msg in catalog_cmds {
+                match msg {
                         CatalogMsg::Status(s) => {
                             self.index_status = s.clone();
                             if let Some((d, t)) = parse_catalog_progress(&s) {
@@ -426,10 +516,15 @@ impl App {
                             }
                             self.needs_draw = true;
                         }
-                        CatalogMsg::Token(t) => { let _ = self.db.set_meta("amp_token", &t); }
+                        CatalogMsg::Token(t) => {
+                            self.queue_writer(crate::app::index::WriterCmd::SetMeta("amp_token".to_string(), t));
+                        }
                         CatalogMsg::AlbumDone { catalog_id, assignments } => {
                             for (item_id, cid) in &assignments {
-                                let _ = self.db.set_catalog_id(item_id, cid);
+                                self.queue_writer(crate::app::index::WriterCmd::SetCatalogId {
+                                    item_id: item_id.clone(),
+                                    catalog_id: cid.clone(),
+                                });
                                 let cid_opt = Some(cid.clone());
                                 for it in self.items.iter_mut() {
                                     if it.id == *item_id { it.catalog_id = cid_opt.clone(); }
@@ -450,9 +545,6 @@ impl App {
                             }
                             self.index_status = format!("catalog ids: album {}", catalog_id);
                         }
-                    },
-                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => { self.catalog_rx = None; self.catalog_progress = None; break; }
                 }
             }
         }
