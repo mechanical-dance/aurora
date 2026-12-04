@@ -2821,3 +2821,33 @@ fn palette_restart_runs_in_manual_mode_without_rate_limit() {
     app.run_restart("oops", true);
     assert!(app.restart_in_flight, "palette restart must run in manual mode even with a recent rung");
 }
+
+    #[test]
+    fn throttled_save_is_retried_by_end_of_update() {
+        let items = alpha_items();
+        let mut app = multi_app(items.clone());
+        app.queue = Some(crate::queue::Queue::new(items.clone(), 0));
+        app.current = Some(CurrentPlay { item: items[0].clone(), paused: true, resume_from: None });
+        app.last_session_save = Some(std::time::Instant::now());
+        let extra = items[2].clone();
+        app.add_to_queue_item(&extra);
+        assert!(app.session_save_pending, "a save dropped by the throttle must be pending");
+        app.last_session_save = Some(std::time::Instant::now() - std::time::Duration::from_secs(6));
+        app.end_of_update();
+        let saved = crate::session::load(&app.db).expect("session must be saved by the deferred autosave");
+        assert!(saved.queue_ids.contains(&items[2].id), "the throttled queue edit must be saved");
+    }
+
+    #[test]
+    fn queue_sync_failure_sets_failure_and_rung1_respawns() {
+        let (mut app, evt_tx, cmd_rx) = apple_queue_app_with_events();
+        let epoch = app.bump_mirror_epoch();
+        let _ = evt_tx.send(crate::player::Event::QueueSyncFailed { epoch, pids: vec!["PID_A".to_string()], message: "Music.app exploded".to_string() });
+        app.poll_player_events();
+        assert!(app.mirror_failure.is_some(), "QueueSyncFailed must set mirror_failure");
+        app.loss = Some(held_episode(10, 0, None));
+        app.maybe_check_loss();
+        let cmds: Vec<_> = cmd_rx.try_iter().collect();
+        assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::Respawn)),
+            "rung 1 for a mirror failure must respawn the JXA helper: {:?}", cmds);
+    }

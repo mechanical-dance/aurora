@@ -262,6 +262,7 @@ struct PersistentJxa {
     reader_handle: Option<JoinHandle<()>>,
     next_id: u64,
     script_path: PathBuf,
+    timeout_override: Option<Duration>,
 }
 
 fn read_replies(stdout: ChildStdout, tx: Sender<String>) {
@@ -282,9 +283,14 @@ impl PersistentJxa {
     fn spawn() -> Result<Self> {
         let script_path = std::env::temp_dir().join(format!("aurora-jxa-{}-{}.js", std::process::id(), JXA_SEQ.fetch_add(1, Ordering::Relaxed)));
         std::fs::write(&script_path, JXA_SCRIPT).context("writing persistent JXA script")?;
-        let mut child = Command::new("osascript")
-            .args(["-l", "JavaScript"])
-            .arg(&script_path)
+        let mut helper = Self::spawn_with("osascript", &["-l".to_string(), "JavaScript".to_string(), script_path.to_string_lossy().to_string()])?;
+        helper.script_path = script_path;
+        Ok(helper)
+    }
+
+    fn spawn_with(program: &str, args: &[String]) -> Result<Self> {
+        let mut child = Command::new(program)
+            .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -300,7 +306,8 @@ impl PersistentJxa {
             reply_rx: rx,
             reader_handle: Some(reader),
             next_id: 0,
-            script_path,
+            script_path: PathBuf::new(),
+            timeout_override: None,
         })
     }
 
@@ -320,7 +327,7 @@ impl PersistentJxa {
         stdin.write_all(line.as_bytes())?;
         stdin.flush()?;
         // reply within the command's timeout
-        let timeout = timeout_for(cmd);
+        let timeout = self.timeout_override.unwrap_or_else(|| timeout_for(cmd));
         loop {
             let line = match self.reply_rx.recv_timeout(timeout) {
                 Ok(l) => l,
@@ -535,6 +542,7 @@ impl Driver for AppleDriver {
 #[cfg(test)]
 mod timeout_tests {
     use super::timeout_for;
+    use super::Driver;
     use std::time::Duration;
 
     #[test]
@@ -548,5 +556,38 @@ mod timeout_tests {
         for cmd in ["load", "next", "previous", "pause", "resume", "stop", "respawn", "shuffle", "oneshot"] {
             assert_eq!(timeout_for(cmd), Duration::from_secs(3), "cmd: {cmd}");
         }
+    }
+
+    #[test]
+    fn slow_sync_under_long_timeout_succeeds_and_keeps_the_helper() {
+        use super::{AppleDriver, PersistentJxa};
+        let mut driver = AppleDriver::new();
+        driver.persistent = Some(PersistentJxa::spawn_with("sh", &[
+            "-c".to_string(),
+            r#"read l; sleep 4; echo '{"id":1,"ok":true}'"#.to_string(),
+        ]).unwrap());
+        let pid_before = driver.persistent.as_ref().unwrap().child.as_ref().unwrap().id();
+        let report = driver.queue_sync(&["PID_A".to_string()]).unwrap();
+        let pid_after = driver.persistent.as_mut().unwrap().child.as_ref().unwrap().id();
+        assert_eq!(pid_before, pid_after, "a sync under the long timeout must not respawn");
+        assert_eq!(report.missing, Vec::<String>::new());
+    }
+
+    #[test]
+    fn dead_helper_errors_and_keeps_the_child_alive() {
+        use super::{AppleDriver, PersistentJxa};
+        let mut driver = AppleDriver::new();
+        driver.persistent = Some(PersistentJxa::spawn_with("sh", &[
+            "-c".to_string(),
+            "cat >/dev/null".to_string(),
+        ]).unwrap());
+        let pid = driver.persistent.as_ref().unwrap().child.as_ref().unwrap().id();
+        driver.persistent.as_mut().unwrap().timeout_override = Some(Duration::from_millis(500));
+        let err = driver.queue_sync(&["PID_A".to_string()]).unwrap_err();
+        assert!(err.to_string().contains("did not answer"), "err: {err}");
+        let helper = driver.persistent.as_mut().unwrap();
+        let child = helper.child.as_mut().unwrap();
+        assert_eq!(child.id(), pid, "the dead-helper error must not respawn");
+        assert!(child.try_wait().unwrap().is_none(), "queue_sync must not kill the helper");
     }
 }
