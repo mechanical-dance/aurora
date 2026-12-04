@@ -434,6 +434,12 @@ pub struct App {
     /// Test-overridable probe for Music.app's current playlist (one-shot
     /// JXA call by default).
     pub(crate) playlist_probe: std::sync::Arc<dyn Fn() -> Option<String> + Send + Sync>,
+    /// In-flight playlist probe result (receiver for the worker thread).
+    pub(crate) playlist_rx: Option<std::sync::mpsc::Receiver<Option<String>>>,
+    /// Last completed probe result.
+    pub(crate) playlist_name: Option<String>,
+    /// When the in-flight probe was spawned.
+    pub(crate) playlist_checked_at: Option<std::time::Instant>,
     /// Rung-3 timing knobs; tests shrink them.
     pub(crate) restart_timing: crate::app::recovery::RestartTiming,
     /// Whether rungs may fire without user confirmation (auto).
@@ -598,6 +604,9 @@ impl App {
             rung3_history: Vec::new(),
             music_process: std::sync::Arc::new(crate::music_process::LiveMusicProcess),
             playlist_probe: std::sync::Arc::new(crate::art::apple_current_playlist),
+            playlist_rx: None,
+            playlist_name: None,
+            playlist_checked_at: None,
             restart_timing: crate::app::recovery::RestartTiming::default(),
             reclaim_auto: true,
         };

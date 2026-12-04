@@ -51,7 +51,8 @@ pub struct LossState {
     /// Primary condition reason ("mirror failed", "mirror unverified", …).
     pub primary_reason: Option<&'static str>,
     /// `aurora queue` playlist mismatch detected at episode start. Sticky for
-    /// the episode — a fresh comparison would cost a one-shot JXA call per tick.
+    /// the episode, except it is cleared when the cached probe reports
+    /// `aurora queue` — a fresh comparison would cost a one-shot JXA call per tick.
     pub playlist_mismatch: bool,
     /// Highest rung fired so far (0 = none).
     pub last_rung: u8,
@@ -170,14 +171,36 @@ impl App {
         None
     }
 
+    /// Cached probe result: spawns one probe thread at most every 5 s and
+    /// returns the last completed result. A probe in flight or a `None`
+    /// result (Music absent or failed) never clears anything.
+    fn cached_playlist(&mut self) -> Option<String> {
+        if let Some(rx) = self.playlist_rx.as_ref() {
+            match rx.try_recv() {
+                Ok(name) => { self.playlist_name = name; self.playlist_rx = None; }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => { self.playlist_rx = None; }
+            }
+        }
+        let stale = self.playlist_checked_at
+            .map(|t| t.elapsed() >= std::time::Duration::from_secs(5))
+            .unwrap_or(true);
+        if self.playlist_rx.is_none() && stale {
+            let probe = self.playlist_probe.clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || { let _ = tx.send(probe()); });
+            self.playlist_rx = Some(rx);
+            self.playlist_checked_at = Some(std::time::Instant::now());
+        }
+        self.playlist_name.clone()
+    }
+
     /// Episode start: evaluate the playlist mismatch once (a one-shot JXA
     /// call, never per tick). True only when Music.app is not on the `aurora
     /// queue` playlist.
-    fn playlist_mismatch(&self) -> bool {
+    fn playlist_mismatch(&mut self) -> bool {
         if !self.has_queue() || !self.apple_intent_playing() { return false; }
-        (self.playlist_probe)()
-            .map(|name| name != "aurora queue")
-            .unwrap_or(false)
+        self.cached_playlist().map(|n| n != "aurora queue").unwrap_or(false)
     }
 
     /// Called every tick (from poll_messages). Logs the start/end of an
@@ -187,6 +210,12 @@ impl App {
         if self.pending_load.is_some() { return; } // never mid-load
         if self.loss.is_some() && !self.apple_intent_playing() { self.end_loss_episode(); return; }
         let primary_reason = self.loss_reason();
+        if self.loss.as_ref().map(|l| l.playlist_mismatch).unwrap_or(false)
+            && matches!(self.cached_playlist().as_deref(), Some("aurora queue"))
+        {
+            if let Some(l) = self.loss.as_mut() { l.playlist_mismatch = false; }
+            if primary_reason.is_none() { self.end_loss_episode(); return; }
+        }
         let episode_same = self.loss.as_ref()
             .map(|l| l.primary_reason == primary_reason)
             .unwrap_or(false);

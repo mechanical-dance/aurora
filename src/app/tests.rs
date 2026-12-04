@@ -2634,14 +2634,24 @@ fn pause_state_is_restored_after_restart() {
 #[test]
 fn playlist_mismatch_starts_a_loss_episode() {
     let (mut app, _cmd_rx) = apple_queue_app();
-    app.playlist_probe = std::sync::Arc::new(|| Some("Something Else".to_string()));
-    app.loss = None; // let the fresh-episode path run (no sticky primary condition)
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls2 = calls.clone();
+    app.playlist_probe = std::sync::Arc::new(move || {
+        calls2.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Some("Something Else".to_string())
+    });
     app.loss = None; // ensure no episode at start
     app.mirror_failure = None;
     app.mirror_sync_key = Some(vec!["PID_A".to_string(), "PID_B".to_string()]); // verified mirror
     // The primary loss conditions are clear (verified mirror, track inside it):
     // only the playlist condition can start an episode.
-    app.maybe_check_loss();
+    app.maybe_check_loss(); // spawns the off-thread probe
+    for _ in 0..160 {
+        if calls.load(std::sync::atomic::Ordering::Relaxed) > 0 { break; }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(25)); // let the result land
+    app.maybe_check_loss(); // worker result stored -> the episode starts
     assert!(app.loss.is_some(), "playlist mismatch alone must start a loss episode");
     assert!(app.loss.as_ref().map(|l| l.playlist_mismatch).unwrap_or(false));
 }
@@ -2696,9 +2706,77 @@ fn verified_mirror_and_playlist_clear_the_episode() {
     app.playlist_probe = std::sync::Arc::new(|| Some("aurora queue".to_string()));
     app.mirror_failure = None;
     app.mirror_sync_key = Some(vec!["PID_A".to_string(), "PID_B".to_string()]);
+    app.playlist_name = Some("aurora queue".to_string());
+    app.playlist_checked_at = Some(std::time::Instant::now());
     app.loss = Some(held_episode(10, 0, None));
     app.maybe_check_loss();
     assert!(app.loss.is_none(), "verified mirror and aurora-queue playlist must end the episode");
+}
+
+#[test]
+fn mismatch_episode_ends_when_probe_reports_aurora_queue() {
+    let (mut app, cmd_rx) = apple_queue_app();
+    let state = std::sync::Arc::new(std::sync::Mutex::new("Something Else".to_string()));
+    let state2 = state.clone();
+    app.playlist_probe = std::sync::Arc::new(move || Some(state2.lock().unwrap().clone()));
+    app.mirror_failure = None;
+    app.mirror_sync_key = Some(vec!["PID_A".to_string(), "PID_B".to_string()]);
+    // A landed probe result, exactly as cached_playlist would store it.
+    app.playlist_name = Some("Something Else".to_string());
+    app.playlist_checked_at = Some(std::time::Instant::now());
+    app.maybe_check_loss();
+    assert!(app.loss.is_some(), "mismatch must start an episode");
+    assert!(app.loss.as_ref().map(|l| l.playlist_mismatch).unwrap_or(false));
+    // The probe now reports aurora queue; age the cache past 5 s.
+    *state.lock().unwrap() = "aurora queue".to_string();
+    app.playlist_name = Some("aurora queue".to_string());
+    app.playlist_rx = None;
+    app.playlist_checked_at = Some(std::time::Instant::now() - std::time::Duration::from_secs(10));
+    if let Some(l) = app.loss.as_mut() {
+        l.since = std::time::Instant::now() - std::time::Duration::from_secs(10);
+    }
+    app.maybe_check_loss();
+    assert!(app.loss.is_none(), "aurora-queue probe must end the mismatch episode");
+    let cmds: Vec<_> = cmd_rx.try_iter().collect();
+    assert!(cmds.is_empty(), "no rung may fire while the mismatch clears: {:?}", cmds);
+}
+
+#[test]
+fn playlist_probe_runs_at_most_once_per_five_seconds() {
+    let (mut app, _cmd_rx) = apple_queue_app();
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls2 = calls.clone();
+    app.playlist_probe = std::sync::Arc::new(move || {
+        calls2.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Some("aurora queue".to_string())
+    });
+    app.mirror_failure = None;
+    app.mirror_sync_key = Some(vec!["PID_A".to_string(), "PID_B".to_string()]);
+    for _ in 0..3 { app.maybe_check_loss(); }
+    for _ in 0..80 {
+        if calls.load(std::sync::atomic::Ordering::Relaxed) > 0 { break; }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1,
+        "three ticks within 5 s must spawn one probe");
+}
+
+#[test]
+fn paused_app_makes_zero_probe_calls() {
+    let (mut app, _cmd_rx) = apple_queue_app();
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls2 = calls.clone();
+    app.playlist_probe = std::sync::Arc::new(move || {
+        calls2.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Some("Something Else".to_string())
+    });
+    app.mirror_failure = None;
+    app.mirror_sync_key = Some(vec!["PID_A".to_string(), "PID_B".to_string()]);
+    if let Some(c) = app.current.as_mut() { c.paused = true; }
+    for _ in 0..3 { app.maybe_check_loss(); }
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 0,
+        "a paused app must never probe");
 }
 
 #[test]
