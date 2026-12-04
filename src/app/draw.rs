@@ -424,6 +424,29 @@ impl App {
                     spans.push(Span::styled(text_w, style));
                     lines.push(Line::from(spans));
                 }
+                SidebarCursor::QueueChild(id) => {
+                    let active = self.sidebar_cursor == *row;
+                    let enabled = self.queue_sources.contains(*id);
+                    let marker = if active { "▶" } else { "·" };
+                    let box_mark = if enabled { "▪" } else { "▫" };
+                    let text = format!("  {} {} {}", box_mark, id.label(), self.queue_source_count(*id));
+                    let style = if active {
+                        Style::default().fg(crate::theme::color(self.theme.panel_fg)).add_modifier(Modifier::BOLD)
+                    } else if enabled {
+                        Style::default().fg(crate::theme::color(self.theme.panel_fg))
+                    } else {
+                        Style::default().fg(crate::theme::color(self.theme.dim))
+                    };
+                    let text_w = truncate_to_width(&text, inner_w4);
+                    let marker_style = if active {
+                        Style::default().fg(crate::theme::color(self.theme.hover)).add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default().fg(crate::theme::color(self.theme.outline_dim))
+                    };
+                    let mut spans = vec![Span::styled(format!("{} ", marker), marker_style)];
+                    spans.push(Span::styled(text_w, style));
+                    lines.push(Line::from(spans));
+                }
                 SidebarCursor::Section(section) => {
                     let active = self.nav.search.is_empty() && self.nav.section == *section && matches!(self.sidebar_cursor, crate::nav::SidebarCursor::Section(s) if s == *section);
                     let (label, count) = match section {
@@ -431,7 +454,7 @@ impl App {
                         Section::Artists => (section.label(), self.distinct_artists()),
                         Section::Albums => (section.label(), self.distinct_albums()),
                         Section::Playlists => (section.label(), self.visible_playlists_count()),
-                        Section::Queue => (section.label(), self.queue.as_ref().map(|q| q.items.len()).unwrap_or(0)),
+                        Section::Queue => (section.label(), self.filtered_queue_items().len()),
                     };
                     let marker = if active { "▶" } else { "·" };
                     let count_str = if count < 100_000 { count.to_string() } else { compact(count) };
@@ -449,6 +472,10 @@ impl App {
                     };
                     let mut spans = vec![Span::styled(format!("{} ", marker), marker_style)];
                     spans.push(Span::styled(text_w, style));
+                    if *section == Section::Queue {
+                        let mark = if self.queue_expanded { " ▾" } else { " ▸" };
+                        spans.push(Span::styled(mark.to_string(), Style::default().fg(crate::theme::color(self.theme.outline_dim))));
+                    }
                     lines.push(Line::from(spans));
                 }
             }
@@ -739,7 +766,7 @@ impl App {
         if q.repeat == crate::queue::RepeatMode::One {
             return (true, Vec::new());
         }
-        (false, q.upcoming_items())
+        (false, q.upcoming_items_skipping(|it| !self.queue_sources.contains_item(it)))
     }
 
     pub(super) fn draw_right(&mut self, f: &mut Frame, area: Rect) {

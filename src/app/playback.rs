@@ -455,8 +455,9 @@ impl App {
             return;
         };
 
-        // Restore the library source filter from the saved session.
+        // Restore the source filters from the saved session.
         self.library_sources = state.library_sources;
+        self.queue_sources = state.queue_sources;
 
         // Surviving entries, keeping their saved position alongside them.
         let mut surviving: Vec<(usize, MediaItem)> = Vec::new();
@@ -658,6 +659,7 @@ impl App {
             locked: self.locked,
             paused,
             library_sources: self.library_sources,
+            queue_sources: self.queue_sources,
         };
         self.session_save_pending = false;
         if crate::session::save(&mut self.db, &state).is_ok() {
@@ -758,7 +760,7 @@ impl App {
 
     /// Advance because the track ended (not a key press).
     pub(super) fn auto_next(&mut self) {
-        let next = self.queue.as_mut().and_then(|q| q.next().cloned());
+        let next = self.queue.as_mut().and_then(|q| q.next_skipping(|it| !self.queue_sources.contains_item(it)).cloned());
         let pos = self.queue.as_ref().map(|q| q.pos);
         match next {
             Some(item) => {
@@ -777,7 +779,7 @@ impl App {
 
     pub fn next_item(&mut self) {
         if let Some(q) = self.queue.as_mut() {
-            if let Some(item) = q.next() {
+            if let Some(item) = q.next_skipping(|it| !self.queue_sources.contains_item(it)) {
                 let item = item.clone();
                 let pos = self.queue.as_ref().map(|q| q.pos);
                 self.play_item(&item, pos);
@@ -814,7 +816,7 @@ impl App {
             return;
         }
         if let Some(q) = self.queue.as_mut() {
-            if let Some(item) = q.prev() {
+            if let Some(item) = q.prev_skipping(|it| !self.queue_sources.contains_item(it)) {
                 let item = item.clone();
                 let pos = self.queue.as_ref().map(|q| q.pos);
                 self.play_item(&item, pos);

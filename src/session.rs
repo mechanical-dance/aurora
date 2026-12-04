@@ -32,6 +32,10 @@ pub struct SessionState {
     /// gain "all sources" defaults for every missing field.
     #[serde(default)]
     pub library_sources: SourceSet,
+    /// Queue source filter. Sessions saved before the filter existed
+    /// gain "all sources" defaults for every missing field.
+    #[serde(default)]
+    pub queue_sources: SourceSet,
 }
 
 fn default_paused() -> bool { true }

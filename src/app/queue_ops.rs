@@ -63,15 +63,20 @@ impl App {
     pub(super) fn mirrored_window(&self) -> Vec<(usize, MediaItem)> {
         let Some(q) = self.queue.as_ref() else { return Vec::new() };
         let pos = q.pos;
+        // Excluded-source entries stay in the queue but never reach the
+        // mirror — Music.app's active order follows only included entries.
+        let included = |it: &MediaItem| self.queue_sources.contains_item(it);
         let mut out: Vec<(usize, MediaItem)> = Vec::new();
         let mut before = 0usize;
         for (i, it) in q.items.iter().enumerate().take(pos).rev() {
             if before >= 10 { break; }
+            if !included(it) { continue; }
             if it.source_type != SourceType::AppleMusic { continue; }
             out.push((i, it.clone()));
             before += 1;
         }
         for (i, it) in q.items.iter().enumerate().skip(pos).take(50) {
+            if !included(it) { continue; }
             if it.source_type != SourceType::AppleMusic { break; }
             out.push((i, it.clone()));
         }
@@ -92,6 +97,7 @@ impl App {
         let Some(q) = self.queue.as_ref() else { return Vec::new() };
         let mut out = Vec::new();
         for it in q.items.iter().skip(start_idx).take(50) {
+            if !self.queue_sources.contains_item(it) { continue; }
             if it.source_type != SourceType::AppleMusic { break; }
             if let Some(pid) = it.music_id.clone() { out.push(pid); }
         }

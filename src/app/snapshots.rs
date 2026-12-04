@@ -907,7 +907,12 @@ fn menu_submenu_arrows_sit_at_the_right_edge() {
     let mut app = snap_app(items());
     app.handle_key(shift_enter());
     let s = render(&mut app, 100, 30);
-    assert!(!s.contains("▸"), "no ▸ left in the submenu labels:\n{s}");
+    // The menu's submenu rows must not carry the sidebar's expansion mark.
+    for line in s.lines() {
+        if line.contains("go to") || line.contains("Add to playlist") || line.contains("track info") {
+            assert!(!line.contains("▸"), "no ▸ left in the submenu labels:\n{line}");
+        }
+    }
     let go_to = s.lines().find(|l| l.contains("go to")).expect("go to row visible");
     let label_at = go_to.find("go to").unwrap();
     let arrow_at = go_to.rfind("›").expect("submenu arrow present");

@@ -115,79 +115,98 @@ impl Queue {
         self.items.get(self.pos)
     }
 
-    /// Peak at the next track without mutating the queue (same repeat/shuffle
-    /// logic as `next`). Returns None when the queue is exhausted with
-    /// repeat=Off.
-    pub fn peek_next(&self) -> Option<&MediaItem> {
+    /// Advance to the next entry whose source is not excluded.
+    ///
+    /// Excluded entries stay in the queue — they are skipped, not removed,
+    /// and are re-included in place when the filter changes. With
+    /// RepeatMode::One and an included current entry, replays the track.
+    /// With RepeatMode::All every position is visited at most once (wrapping);
+    /// with RepeatMode::Off only entries after the current one are visited.
+    /// Returns the new current item, or None when no entry is included.
+    pub fn next_skipping(&mut self, is_excluded: impl Fn(&MediaItem) -> bool) -> Option<&MediaItem> {
         if self.items.is_empty() { return None; }
         if self.repeat == RepeatMode::One {
-            // Replay the same track.
-            return self.current();
-        }
-        if self.pos + 1 >= self.items.len() {
-            if self.repeat == RepeatMode::All {
-                self.items.first()
-            } else {
-                None
+            if let Some(cur) = self.current() {
+                if !is_excluded(cur) {
+                    return self.current();  // Replay.
+                }
             }
-        } else {
-            self.items.get(self.pos + 1)
+            // The current entry is excluded — fall through and skip it.
         }
+        let n = self.items.len();
+        let wraps = self.repeat == RepeatMode::All || self.repeat == RepeatMode::One;
+        let max_steps = if wraps { n } else { n - self.pos - 1 };
+        for k in 1..=max_steps {
+            let idx = (self.pos + k) % n;
+            if !is_excluded(&self.items[idx]) {
+                self.pos = idx;
+                return self.current();
+            }
+        }
+        None
     }
 
-    /// The remaining upcoming entries (never re-listing the current one),
-    /// using the same wrap semantics as `next`. With RepeatMode::One there
-    /// is no "up next" — the current track is replayed, so this returns
-    /// an empty list and the caller signals the replay instead.
-    pub fn upcoming_items(&self) -> Vec<MediaItem> {
+    /// Peak at the next entry whose source is not excluded (same semantics
+    /// as `next_skipping`, without mutating the queue).
+    pub fn peek_next_skipping(&self, is_excluded: impl Fn(&MediaItem) -> bool) -> Option<&MediaItem> {
+        if self.items.is_empty() { return None; }
+        if self.repeat == RepeatMode::One {
+            if let Some(cur) = self.current() {
+                if !is_excluded(cur) {
+                    return Some(cur);
+                }
+            }
+        }
+        let n = self.items.len();
+        let wraps = self.repeat == RepeatMode::All || self.repeat == RepeatMode::One;
+        let max_steps = if wraps { n } else { n - self.pos - 1 };
+        for k in 1..=max_steps {
+            let idx = (self.pos + k) % n;
+            if !is_excluded(&self.items[idx]) {
+                return self.items.get(idx);
+            }
+        }
+        None
+    }
+
+    /// Remaining upcoming entries, skipping excluded sources, using the
+    /// same wrap semantics as `next_skipping`. Repeat One yields an empty
+    /// list (the current track is replayed, so there is no "up next").
+    pub fn upcoming_items_skipping(&self, is_excluded: impl Fn(&MediaItem) -> bool) -> Vec<MediaItem> {
         if self.items.is_empty() { return Vec::new(); }
         if self.repeat == RepeatMode::One { return Vec::new(); }
+        let n = self.items.len();
         let mut out = Vec::new();
         if self.repeat == RepeatMode::All {
-            // Rotate from pos+1 forward, wrapping around to pos; the current
-            // entry is never listed.
-            for k in 1..self.items.len() {
-                out.push(self.items[(self.pos + k) % self.items.len()].clone());
+            for k in 1..n {
+                let idx = (self.pos + k) % n;
+                if !is_excluded(&self.items[idx]) {
+                    out.push(self.items[idx].clone());
+                }
             }
         } else {
-            if self.pos + 1 < self.items.len() {
-                out.extend(self.items[self.pos + 1..].iter().cloned());
+            for it in self.items[self.pos + 1..].iter() {
+                if !is_excluded(it) { out.push(it.clone()); }
             }
         }
         out
     }
 
-    /// Advance to the next track. Returns the new current item (or None when
-    /// the queue is exhausted with repeat=Off).
-    pub fn next(&mut self) -> Option<&MediaItem> {
+    /// Back to the previous entry whose source is not excluded (same
+    /// wrap semantics as `prev`). Excluded entries are skipped.
+    pub fn prev_skipping(&mut self, is_excluded: impl Fn(&MediaItem) -> bool) -> Option<&MediaItem> {
         if self.items.is_empty() { return None; }
-        if self.repeat == RepeatMode::One {
-            // Replay the same track.
-            return self.current();
-        }
-        if self.pos + 1 >= self.items.len() {
-            if self.repeat == RepeatMode::All {
-                self.pos = 0;
-            } else {
-                return None;
+        let n = self.items.len();
+        let wraps = self.repeat == RepeatMode::All || self.repeat == RepeatMode::One;
+        let max_steps = if wraps { n } else { self.pos };
+        for k in 1..=max_steps {
+            let idx = (self.pos + n - k) % n;
+            if !is_excluded(&self.items[idx]) {
+                self.pos = idx;
+                return self.current();
             }
-        } else {
-            self.pos += 1;
         }
-        self.current()
-    }
-
-    /// Back to the previous track. Returns the new current item (or None
-    /// when at the start of history with repeat=Off).
-    pub fn prev(&mut self) -> Option<&MediaItem> {
-        if self.items.is_empty() { return None; }
-        if self.pos > 0 { self.pos -= 1; }
-        else if self.repeat == RepeatMode::All {
-            self.pos = self.items.len() - 1;
-        } else {
-            return None;
-        }
-        self.current()
+        None
     }
 
     /// Toggle shuffle. On: reshuffle the remaining items once (keeping the
@@ -361,34 +380,34 @@ mod tests {
     #[test]
     fn next_advances_and_stops_at_end() {
         let mut q = queue3();
-        assert_eq!(q.next().map(|i| i.title.as_str()), Some("two"));
-        assert_eq!(q.next().map(|i| i.title.as_str()), Some("three"));
-        assert_eq!(q.next().map(|i| i.title.as_str()), None);
+        assert_eq!(q.next_skipping(|_| false).map(|i| i.title.as_str()), Some("two"));
+        assert_eq!(q.next_skipping(|_| false).map(|i| i.title.as_str()), Some("three"));
+        assert_eq!(q.next_skipping(|_| false).map(|i| i.title.as_str()), None);
     }
 
     #[test]
     fn repeat_all_wraps() {
         let mut q = queue3();
         q.repeat = RepeatMode::All;
-        assert_eq!(q.next().map(|i| i.title.as_str()), Some("two"));
-        assert_eq!(q.next().map(|i| i.title.as_str()), Some("three"));
-        assert_eq!(q.next().map(|i| i.title.as_str()), Some("one"));
+        assert_eq!(q.next_skipping(|_| false).map(|i| i.title.as_str()), Some("two"));
+        assert_eq!(q.next_skipping(|_| false).map(|i| i.title.as_str()), Some("three"));
+        assert_eq!(q.next_skipping(|_| false).map(|i| i.title.as_str()), Some("one"));
     }
 
     #[test]
     fn repeat_one_replays() {
         let mut q = queue3();
         q.repeat = RepeatMode::One;
-        assert_eq!(q.next().map(|i| i.title.as_str()), Some("one"));
-        assert_eq!(q.next().map(|i| i.title.as_str()), Some("one"));
+        assert_eq!(q.next_skipping(|_| false).map(|i| i.title.as_str()), Some("one"));
+        assert_eq!(q.next_skipping(|_| false).map(|i| i.title.as_str()), Some("one"));
     }
 
     #[test]
     fn prev_goes_back_and_stops() {
         let mut q = queue3();
         q.pos = 1;
-        assert_eq!(q.prev().map(|i| i.title.as_str()), Some("one"));
-        assert_eq!(q.prev().map(|i| i.title.as_str()), None);
+        assert_eq!(q.prev_skipping(|_| false).map(|i| i.title.as_str()), Some("one"));
+        assert_eq!(q.prev_skipping(|_| false).map(|i| i.title.as_str()), None);
     }
 
     #[test]
@@ -419,9 +438,9 @@ mod tests {
         assert_eq!(q.current().map(|i| i.title.as_str()), Some("one"));
         // 3 items; walk to positions 1 and 2, then wrap (repeat Off -> None)
         let (t1, t2) = (q.items[1].title.clone(), q.items[2].title.clone());
-        assert_eq!(q.next().map(|i| i.title.clone()), Some(t1));
-        assert_eq!(q.next().map(|i| i.title.clone()), Some(t2));
-        assert_eq!(q.next().map(|i| i.title.as_str()), None);
+        assert_eq!(q.next_skipping(|_| false).map(|i| i.title.clone()), Some(t1));
+        assert_eq!(q.next_skipping(|_| false).map(|i| i.title.clone()), Some(t2));
+        assert_eq!(q.next_skipping(|_| false).map(|i| i.title.as_str()), None);
     }
 
     #[test]
@@ -459,8 +478,8 @@ mod tests {
         let mut q = queue3(); // pos=0, items one/two/three
         // remove row 0 (before pos? no, pos=0 == idx). use a dedicated case:
         // move pos to 2 first by advancing twice
-        let _ = q.next().unwrap();
-        let _ = q.next().unwrap();
+        let _ = q.next_skipping(|_| false).unwrap();
+        let _ = q.next_skipping(|_| false).unwrap();
         assert_eq!(q.pos, 2);
         let removed = q.remove_at(0).unwrap(); // before pos
         assert_eq!(removed.title, "one");
@@ -482,8 +501,8 @@ mod tests {
         let mut q = queue3();
         q.toggle_shuffle();
         let (t1, t0) = (q.items[1].title.clone(), q.items[0].title.clone());
-        assert_eq!(q.next().map(|i| i.title.clone()), Some(t1));
-        assert_eq!(q.prev().map(|i| i.title.clone()), Some(t0));
+        assert_eq!(q.next_skipping(|_| false).map(|i| i.title.clone()), Some(t1));
+        assert_eq!(q.prev_skipping(|_| false).map(|i| i.title.clone()), Some(t0));
     }
 
     fn dup_item(t: &str) -> MediaItem {
@@ -517,7 +536,7 @@ mod tests {
         let mut q = dup_queue();
         q.pos = 2; // second A
         assert_eq!(q.current().unwrap().title, "A (second)");
-        assert_eq!(q.next().unwrap().title, "C");
+        assert_eq!(q.next_skipping(|_| false).unwrap().title, "C");
         assert_eq!(q.pos, 3);
     }
 
@@ -542,7 +561,7 @@ mod tests {
         let _ = q.remove_at(1); // remove B (before the second A)
         assert_eq!(q.pos, 1); // second A shifted down
         assert_eq!(q.current().unwrap().title, "A (second)");
-        assert_eq!(q.peek_next().unwrap().title, "C");
+        assert_eq!(q.peek_next_skipping(|_| false).unwrap().title, "C");
     }
 
     #[test]
@@ -568,7 +587,7 @@ mod tests {
     fn duplicate_occurrences_upcoming_skips_current_by_position() {
         let mut q = dup_queue();
         q.pos = 2; // second A
-        let upcoming: Vec<String> = q.upcoming_items().iter().map(|i| i.title.clone()).collect();
+        let upcoming: Vec<String> = q.upcoming_items_skipping(|_| false).iter().map(|i| i.title.clone()).collect();
         assert_eq!(upcoming, vec!["C".to_string()]);
     }
 
@@ -576,10 +595,10 @@ mod tests {
     fn hist_prev_walks_back() {
         let mut q = queue3();
         // non-shuffle: play one->two->three
-        assert_eq!(q.next().map(|i| i.title.as_str()), Some("two"));
-        assert_eq!(q.next().map(|i| i.title.as_str()), Some("three"));
-        assert_eq!(q.prev().map(|i| i.title.as_str()), Some("two"));
-        assert_eq!(q.prev().map(|i| i.title.as_str()), Some("one"));
-        assert_eq!(q.prev().map(|i| i.title.as_str()), None);
+        assert_eq!(q.next_skipping(|_| false).map(|i| i.title.as_str()), Some("two"));
+        assert_eq!(q.next_skipping(|_| false).map(|i| i.title.as_str()), Some("three"));
+        assert_eq!(q.prev_skipping(|_| false).map(|i| i.title.as_str()), Some("two"));
+        assert_eq!(q.prev_skipping(|_| false).map(|i| i.title.as_str()), Some("one"));
+        assert_eq!(q.prev_skipping(|_| false).map(|i| i.title.as_str()), None);
     }
 }
