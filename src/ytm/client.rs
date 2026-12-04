@@ -7,6 +7,11 @@ use serde_json::Value;
 
 use crate::ytm::YtmError;
 
+/// Reference constants (ytmusicapi/constants.py).
+pub(crate) const YTM_DOMAIN: &str = "https://music.youtube.com";
+pub(crate) const USER_AGENT: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:88.0) Gecko/20100101 Firefox/88.0";
+
 /// A transport that can perform one browse POST and return parsed JSON.
 pub trait Transport: Send + Sync {
     fn post(&self, endpoint: &str, body: &Value) -> Result<Value, YtmError>;
@@ -20,7 +25,10 @@ pub struct UreqTransport {
 
 impl UreqTransport {
     pub fn new() -> Self {
-        todo!()
+        Self {
+            agent: ureq::Agent::new_with_defaults(),
+            base: YTM_DOMAIN.to_string(),
+        }
     }
 
     pub fn with_agent(agent: ureq::Agent, base: String) -> Self {
@@ -34,18 +42,52 @@ impl UreqTransport {
 
 impl Transport for UreqTransport {
     fn post(&self, endpoint: &str, body: &Value) -> Result<Value, YtmError> {
-        todo!()
+        let url = format!("{}/youtubei/v1/{}?alt=json", self.base, endpoint);
+        let mut req = self.agent.post(&url);
+        for (key, value) in initialize_headers() {
+            req = req.header(key, value);
+        }
+        let text = serde_json::to_string(body)
+            .map_err(|e| YtmError::Transport(format!("body serialization failed: {e}")))?;
+        let response = req.send(text).map_err(|e| match e {
+            ureq::Error::StatusCode(status) => YtmError::Http {
+                status,
+                body: format!("http status: {status}"),
+            },
+            other => YtmError::Transport(other.to_string()),
+        })?;
+        let text = response
+            .into_body()
+            .read_to_string()
+            .map_err(|e| YtmError::Transport(format!("read body failed: {e}")))?;
+        serde_json::from_str::<Value>(&text)
+            .map_err(|e| YtmError::Transport(format!("invalid json response: {e}")))
     }
 }
 
 /// Client-side headers and the WEB_REMIX context (reference helpers.py).
 pub fn initialize_headers() -> Vec<(&'static str, String)> {
-    todo!()
+    vec![
+        ("user-agent", USER_AGENT.to_string()),
+        ("accept", "*/*".to_string()),
+        ("accept-encoding", "gzip, deflate".to_string()),
+        ("content-type", "application/json".to_string()),
+        ("content-encoding", "gzip".to_string()),
+        ("origin", YTM_DOMAIN.to_string()),
+    ]
 }
 
 /// WEB_REMIX context used by the reference client.
 pub fn initialize_context(client_version: &str) -> Value {
-    todo!()
+    serde_json::json!({
+        "context": {
+            "client": {
+                "clientName": "WEB_REMIX",
+                "clientVersion": client_version,
+            },
+            "user": {},
+        }
+    })
 }
 
 /// Rate limiting + backoff in front of a transport.
@@ -78,7 +120,28 @@ impl YtmClient {
     /// by the caller; returns parsed JSON. Retries with exponential backoff
     /// on 429 / 5xx (`YtmError::Transport` otherwise).
     pub fn post(&self, endpoint: &str, body: &Value) -> Result<Value, YtmError> {
-        todo!()
+        let mut attempt = 0u32;
+        let mut delay = self.min_interval_ms;
+        loop {
+            match self.transport.post(endpoint, body) {
+                Ok(value) => return Ok(value),
+                Err(err) => {
+                    let retryable = match &err {
+                        YtmError::Http { status, .. } => *status == 429 || *status >= 500,
+                        YtmError::Transport(_) => true,
+                        _ => false,
+                    };
+                    attempt += 1;
+                    if !retryable || attempt >= self.max_attempts {
+                        return Err(err);
+                    }
+                    if delay > 0 {
+                        std::thread::sleep(std::time::Duration::from_millis(delay));
+                        delay = delay.saturating_mul(2);
+                    }
+                }
+            }
+        }
     }
 }
 

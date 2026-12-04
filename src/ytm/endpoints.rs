@@ -8,9 +8,48 @@ use serde_json::Value;
 use crate::ytm::client::YtmClient;
 use crate::ytm::YtmError;
 
+/// Reference filter and scope names (mixins/search.py).
+const FILTERS: [&str; 10] = [
+    "albums", "artists", "playlists", "community_playlists", "featured_playlists",
+    "songs", "videos", "profiles", "podcasts", "episodes",
+];
+const SCOPES: [&str; 2] = ["library", "uploads"];
+
+/// The search params string (parsers/search.py :: get_search_params) —
+/// delegated to the canonical parser implementation.
+fn search_params(filter: Option<&str>, scope: Option<&str>, ignore_spelling: bool) -> Option<String> {
+    crate::ytm::parse::search::get_search_params(filter, scope, ignore_spelling)
+}
+
 /// Build the search request body (filter/scope/ignore_spelling semantics).
 pub fn search_body(query: &str, filter: Option<&str>, scope: Option<&str>, ignore_spelling: bool) -> Result<Value, YtmError> {
-    todo!()
+    if let Some(f) = filter {
+        if !FILTERS.contains(&f) {
+            return Err(YtmError::Parse(format!("Invalid search filter: {f}")));
+        }
+    }
+    if let Some(s) = scope {
+        if !SCOPES.contains(&s) {
+            return Err(YtmError::Parse(format!("Invalid search scope: {s}")));
+        }
+    }
+    if scope == Some("uploads") && filter.is_some() {
+        return Err(YtmError::Parse(
+            "Searching uploads does not support a filter".to_string(),
+        ));
+    }
+    if scope == Some("library")
+        && matches!(filter, Some("community_playlists") | Some("featured_playlists"))
+    {
+        return Err(YtmError::Parse(
+            "Filters cannot be set when searching library".to_string(),
+        ));
+    }
+    let mut body = serde_json::json!({"query": query});
+    if let Some(params) = search_params(filter, scope, ignore_spelling) {
+        body["params"] = Value::String(params);
+    }
+    Ok(body)
 }
 
 /// Run a search against `<client>` and return the raw JSON response.
@@ -21,12 +60,49 @@ pub fn search(
     scope: Option<&str>,
     ignore_spelling: bool,
 ) -> Result<Value, YtmError> {
-    todo!()
+    let body = search_body(query, filter, scope, ignore_spelling)?;
+    client.post("search", &body)
 }
 
 /// Build the watch request body (`next` endpoint; videoId/playlistId).
 pub fn watch_body(video_id: Option<&str>, playlist_id: Option<&str>, shuffle: bool, radio: bool) -> Result<Value, YtmError> {
-    todo!()
+    if video_id.is_none() && playlist_id.is_none() {
+        return Err(YtmError::Parse(
+            "A videoId or playlistId must be provided".to_string(),
+        ));
+    }
+    let mut body = serde_json::json!({
+        "enablePersistentPlaylistPanel": true,
+        "isAudioOnly": true,
+        "tunerSettingValue": "AUTOMIX_SETTING_NORMAL",
+    });
+    let mut playlist_id = playlist_id.map(|p| p.to_string());
+    if let Some(video_id) = video_id {
+        body["videoId"] = Value::String(video_id.to_string());
+        if playlist_id.is_none() {
+            playlist_id = Some(format!("RDAMVM{video_id}"));
+        }
+        if !radio && !shuffle {
+            body["watchEndpointMusicSupportedConfigs"] = serde_json::json!({
+                "watchEndpointMusicConfig": {
+                    "hasPersistentPlaylistPanel": true,
+                    "musicVideoType": "MUSIC_VIDEO_TYPE_ATV",
+                }
+            });
+        }
+    }
+    if let Some(playlist_id) = playlist_id {
+        // validate_playlist_id: VL prefixes are stripped.
+        let validated = playlist_id.strip_prefix("VL").unwrap_or(&playlist_id).to_string();
+        body["playlistId"] = Value::String(validated);
+        if shuffle {
+            body["params"] = Value::String("wAEB8gECKAE%3D".to_string());
+        }
+    }
+    if radio {
+        body["params"] = Value::String("wAEB".to_string());
+    }
+    Ok(body)
 }
 
 /// Run a watch request against `<client>` and return the raw JSON response.
@@ -37,7 +113,8 @@ pub fn watch(
     radio: bool,
     shuffle: bool,
 ) -> Result<Value, YtmError> {
-    todo!()
+    let body = watch_body(video_id, playlist_id, shuffle, radio)?;
+    client.post("next", &body)
 }
 
 #[cfg(test)]

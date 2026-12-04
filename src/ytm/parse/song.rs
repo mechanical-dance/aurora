@@ -4,6 +4,9 @@
 
 use serde_json::Value;
 
+use crate::ytm::nav;
+use crate::ytm::parse::{dot_separator_run, get_flex_column_item, get_item_text, parse_artists_runs, parse_duration};
+
 /// A run classified the way the reference `parse_song_run` classifies it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SongRun {
@@ -14,17 +17,88 @@ pub enum SongRun {
     Album { name: String, id: Option<String> },
 }
 
+/// Classify a single run into duration/year/views/artist/album.
+/// Returns `None` if the run has no usable text.
+fn is_duration(text: &str) -> bool {
+    let parts: Vec<&str> = text.split(':').collect();
+    if parts.len() < 2 {
+        return false;
+    }
+    parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+}
+
+fn is_year(text: &str) -> bool {
+    text.len() == 4 && text.chars().all(|c| c.is_ascii_digit())
+}
+
 /// Strip the leading views-word (non-latin) or bidi mark from a view-count
 /// string. Returns the bare count ("1.7B", "17억회") or `None` for non-views
 /// text and for bare ASCII artist tokens.
 pub fn parse_views(text: &str) -> Option<String> {
-    todo!()
+    // Only for non-latin scripts: "Maroon 5" is indistinguishable from a prefixed count.
+    let mut prefixed = false;
+    let mut text_buf = text.to_string();
+    if !text.chars().any(|c| c.is_ascii_alphabetic()) {
+        let chars: Vec<char> = text.chars().collect();
+        for (i, &c) in chars.iter().enumerate() {
+            let in_class = c.is_whitespace()
+                || c == ':'
+                || c == '\u{ff1a}'
+                || ('\u{200e}'..='\u{200f}').contains(&c)
+                || ('\u{202a}'..='\u{202e}').contains(&c);
+            if in_class {
+                let prefix_ok = chars[..i].iter().all(|&c| !c.is_ascii_digit());
+                if prefix_ok {
+                    text_buf = chars[i + 1..].iter().collect();
+                    prefixed = true;
+                }
+                break;
+            }
+        }
+    }
+    if !text_buf.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    // A bare ASCII token like "2Pac" is an artist, not a view count with a stripped word.
+    if !prefixed && text_buf.is_ascii() && !text_buf.contains(' ') {
+        return None;
+    }
+    // \xa0 glues number and magnitude ("1,7\xa0Mrd. Aufrufe"), some locales use it before
+    // the views word too ("88\xa0k\xa0vues"); CJK has no separator.
+    let head: Vec<&str> = text_buf.split(' ').next().unwrap_or("").split('\u{a0}').collect();
+    let head2: Vec<&str> = head.into_iter().take(2).collect();
+    if head2.is_empty() {
+        return None;
+    }
+    Some(head2.join("\u{a0}"))
 }
 
 /// Classify a single run into duration/year/views/artist/album.
 /// Returns `None` if the run has no usable text.
 pub fn parse_song_run(run: &Value) -> Option<SongRun> {
-    todo!()
+    let text = run.get("text").and_then(|v| v.as_str())?;
+    if run.get("navigationEndpoint").is_some() {
+        let id = nav::nav(run, &nav::NAVIGATION_BROWSE_ID, true)
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        let name = text.to_string();
+        if let Some(id) = id.as_deref() {
+            if id.starts_with("MPRE") || id.contains("release_detail") {
+                return Some(SongRun::Album { name, id: Some(id.to_string()) });
+            }
+        }
+        return Some(SongRun::Artist { name, id });
+    }
+    if is_duration(text) {
+        return Some(SongRun::Duration(text.to_string()));
+    }
+    if is_year(text) {
+        return Some(SongRun::Year(text.to_string()));
+    }
+    if let Some(views) = parse_views(text) {
+        return Some(SongRun::Views(views));
+    }
+    Some(SongRun::Artist { name: text.to_string(), id: None })
 }
 
 /// Walk `runs` and collect `album`, `artists`, `views`, `duration`,
@@ -33,29 +107,178 @@ pub fn parse_song_run(run: &Value) -> Option<SongRun> {
 /// `skip_type_spec`: skip a leading unlinked "Song"/"Album" type specifier
 /// (e.g. "Song • Eminem") — the type marker is not parsed as an artist.
 pub fn parse_song_runs(runs: &[Value], skip_type_spec: bool) -> serde_json::Map<String, Value> {
-    todo!()
+    let mut runs_vec = runs.to_vec();
+    if skip_type_spec
+        && runs_vec.len() > 2
+        && runs_vec[0].get("navigationEndpoint").is_none()
+        && matches!(parse_song_run(&runs_vec[0]), Some(SongRun::Artist { .. }))
+        && runs_vec[1] == dot_separator_run()
+        && matches!(parse_song_run(&runs_vec[2]), Some(SongRun::Artist { .. } | SongRun::Duration(_) | SongRun::Views(_) | SongRun::Year(_)))
+    {
+        runs_vec = runs_vec[2..].to_vec();
+    }
+    let mut out = serde_json::Map::new();
+    for (i, run) in runs_vec.iter().enumerate() {
+        if i % 2 == 1 {
+            continue; // uneven items are always separators
+        }
+        let Some(parsed) = parse_song_run(run) else { continue };
+        match parsed {
+            SongRun::Album { name, id } => {
+                out.insert("album".to_string(), serde_json::json!({"name": name, "id": id}));
+            }
+            SongRun::Artist { name, id } => {
+                let entry = out
+                    .entry("artists".to_string())
+                    .or_insert_with(|| serde_json::json!([]));
+                if let Some(arr) = entry.as_array_mut() {
+                    arr.push(serde_json::json!({"name": name, "id": id}));
+                }
+            }
+            SongRun::Views(views) => {
+                out.insert("views".to_string(), serde_json::Value::String(views));
+            }
+            SongRun::Duration(duration) => {
+                out.insert("duration".to_string(), serde_json::Value::String(duration.clone()));
+                out.insert(
+                    "duration_seconds".to_string(),
+                    serde_json::Value::from(
+                        parse_duration(Some(&duration)).unwrap_or(0),
+                    ),
+                );
+            }
+            SongRun::Year(year) => {
+                out.insert("year".to_string(), serde_json::Value::String(year));
+            }
+        }
+    }
+    out
 }
 
 /// Parse the artist list of a flex column item.
 pub fn parse_song_artists(data: &Value, index: usize) -> Vec<serde_json::Value> {
-    todo!()
+    let Some(flex_item) = get_flex_column_item(data, index) else {
+        return Vec::new();
+    };
+    let Some(runs) = flex_item
+        .get("text")
+        .and_then(|t| t.get("runs"))
+        .and_then(|r| r.as_array())
+    else {
+        return Vec::new();
+    };
+    parse_artists_runs(runs)
 }
 
 /// Play-counter-style views parse for a sub-run; `None` for ordinary text.
 pub fn parse_song_art(data: &Value, index: usize) -> Option<serde_json::Value> {
-    todo!()
+    let flex_item = get_flex_column_item(data, index)?;
+    let browse_id = nav::nav(flex_item, &[
+        crate::ytm::nav::P::K("text"),
+        crate::ytm::nav::P::K("runs"),
+        crate::ytm::nav::P::I(0),
+        crate::ytm::nav::P::K("navigationEndpoint"),
+        crate::ytm::nav::P::K("browseEndpoint"),
+        crate::ytm::nav::P::K("browseId"),
+    ], true)
+    .and_then(|v| v.as_str())
+    .map(|s| s.to_string());
+    Some(serde_json::json!({
+        "name": get_item_text(data, index, 0, false),
+        "id": browse_id,
+    }))
 }
 
 /// likeStatus from the toggle/like service endpoint.
 /// Returns the like status the reference returns ("LIKE" / "INDIFFERENT").
 pub fn parse_like_status(service: &Value) -> Option<String> {
-    todo!()
+    let status = service
+        .get("likeEndpoint")
+        .and_then(|l| l.get("status"))
+        .and_then(|s| s.as_str())?;
+    match status {
+        "LIKE" => Some("INDIFFERENT".to_string()),
+        "INDIFFERENT" => Some("LIKE".to_string()),
+        _ => None,
+    }
 }
 
 /// Context-menu data: `inLibrary`, `feedbackTokens`, `pinnedToListenAgain`,
 /// `listenAgainFeedbackTokens`, `feedbackToken`.
 pub fn parse_song_menu_data(data: &Value) -> serde_json::Map<String, Value> {
-    todo!()
+    let mut song_data = serde_json::Map::new();
+    if data.get("menu").is_none() {
+        return song_data;
+    }
+    let Some(menu_items) = nav::nav(data, &nav::MENU_ITEMS, true).and_then(|v| v.as_array()) else {
+        return song_data;
+    };
+    for item in menu_items {
+        let menu_item = nav::nav(item, &[crate::ytm::nav::P::K("toggleMenuServiceItemRenderer")], true)
+            .or_else(|| nav::nav(item, &[crate::ytm::nav::P::K("menuServiceItemRenderer")], true));
+        let Some(menu_item) = menu_item else { continue };
+        song_data.entry("inLibrary".to_string()).or_insert_with(|| serde_json::json!(false));
+        song_data
+            .entry("pinnedToListenAgain".to_string())
+            .or_insert_with(|| serde_json::json!(false));
+
+        let current_icon_type = nav::nav(menu_item, &[crate::ytm::nav::P::K("defaultIcon"), crate::ytm::nav::P::K("iconType")], true)
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .or_else(|| {
+                nav::nav(menu_item, &[crate::ytm::nav::P::K("icon"), crate::ytm::nav::P::K("iconType")], true)
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+            });
+
+        let feedback_token = |endpoint_type: &'static str| -> Option<String> {
+            nav::nav(menu_item, &[
+                crate::ytm::nav::P::K(endpoint_type),
+                crate::ytm::nav::P::K("feedbackEndpoint"),
+                crate::ytm::nav::P::K("feedbackToken"),
+            ], true)
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+        };
+
+        let is_toggled = menu_item.get("isToggled").and_then(|v| v.as_bool()).unwrap_or(false);
+
+        match current_icon_type.as_deref() {
+            Some("KEEP") => {
+                song_data.insert("pinnedToListenAgain".to_string(), serde_json::json!(is_toggled));
+                song_data.insert("listenAgainFeedbackTokens".to_string(), serde_json::json!({
+                    "pin": feedback_token("defaultServiceEndpoint"),
+                    "unpin": feedback_token("toggledServiceEndpoint"),
+                }));
+            }
+            Some("KEEP_OFF") => {
+                song_data.insert("pinnedToListenAgain".to_string(), serde_json::json!(true));
+                song_data.insert("listenAgainFeedbackTokens".to_string(), serde_json::json!({
+                    "pin": feedback_token("toggledServiceEndpoint"),
+                    "unpin": feedback_token("defaultServiceEndpoint"),
+                }));
+            }
+            Some("BOOKMARK_BORDER") => {
+                song_data.insert("inLibrary".to_string(), serde_json::json!(is_toggled));
+                song_data.insert("feedbackTokens".to_string(), serde_json::json!({
+                    "add": feedback_token("defaultServiceEndpoint"),
+                    "remove": feedback_token("toggledServiceEndpoint"),
+                }));
+            }
+            Some("BOOKMARK") => {
+                song_data.insert("inLibrary".to_string(), serde_json::json!(true));
+                song_data.insert("feedbackTokens".to_string(), serde_json::json!({
+                    "add": feedback_token("toggledServiceEndpoint"),
+                    "remove": feedback_token("defaultServiceEndpoint"),
+                }));
+            }
+            Some("REMOVE_FROM_HISTORY") => {
+                song_data.insert("feedbackToken".to_string(), serde_json::json!(feedback_token("serviceEndpoint")));
+            }
+            _ => {}
+        }
+    }
+    song_data
 }
 
 #[cfg(test)]

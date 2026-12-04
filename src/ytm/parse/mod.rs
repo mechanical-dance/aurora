@@ -129,13 +129,27 @@ pub fn parse_menu_playlists(data: &Value, result: &mut serde_json::Map<String, V
 /// Artist list from alternating runs (every other one is an artist;
 /// every other one is a separator). `id` is the browseId when present.
 pub fn parse_artists_runs(runs: &[Value]) -> Vec<serde_json::Value> {
-    todo!()
+    let mut artists = Vec::new();
+    // Defensive: the reference indexes j * 2 blindly; guard the index.
+    for j in 0..=(runs.len() / 2) {
+        let Some(run) = runs.get(j * 2) else { break };
+        let Some(name) = run.get("text").and_then(|t| t.as_str()) else { continue };
+        let id = nav::nav(run, &nav::NAVIGATION_BROWSE_ID, true)
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        artists.push(serde_json::json!({"name": name, "id": id}));
+    }
+    artists
 }
 
 /// Playlist id for an album from a play button command. Returns `None` when
 /// the data has no playlist id or `data` is empty.
 pub fn parse_album_playlistid_if_exists(data: Option<&Value>) -> Option<String> {
-    todo!()
+    let data = data?;
+    nav::nav(data, &nav::WATCH_PID, true)
+        .or_else(|| nav::nav(data, &nav::WATCH_PLAYLIST_ID, true))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
 }
 
 #[cfg(test)]
