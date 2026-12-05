@@ -10,6 +10,7 @@ pub mod album;
 pub mod artist;
 pub mod playlist;
 pub mod library;
+pub mod related;
 
 use serde_json::Value;
 
