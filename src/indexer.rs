@@ -533,12 +533,147 @@ fn library_response_shape(response: &Value) -> String {
     format!("shape: top=[{}] tabs={}", top, tab_descs.join(" "))
 }
 
-/// YouTube Music job: fetch the Library > Songs tab
-/// (`FEmusic_liked_videos`, ytmusicapi `get_library_songs`) through the
-/// injected client, map each row to a MediaItem, and emit batches.
+/// How a library list pages its browse response.
+#[derive(Clone, Copy)]
+enum ListKind {
+    /// Library > Songs / Uploaded tracks: musicShelfRenderer first page,
+    /// then the legacy continuation chain (ctoken params, continuationContents).
+    LibraryShelf,
+    /// Liked Songs playlist: musicPlaylistShelfRenderer, then the 2025
+    /// protocol ({"continuation": token} body, continuationItems response).
+    PlaylistShelf,
+}
+
+/// One library list: (browseId, label, kind).
+const YT_LIBRARY_LISTS: [(&str, &str, ListKind); 3] = [
+    ("Library songs", "FEmusic_liked_videos", ListKind::LibraryShelf),
+    ("Uploaded tracks", "FEmusic_library_privately_owned_tracks", ListKind::LibraryShelf),
+    // playlist LM via the site's VL+ID browse convention
+    ("Liked Songs playlist", "VLLM", ListKind::PlaylistShelf),
+];
+
+/// Fetch one YTM library list through the injected client — one POST
+/// (first page) plus the continuation chain. Errors abort loudly: the
+/// job must never emit a partial library — RemoveStaleYouTubeMusic must
+/// never run on a partial id set.
+fn fetch_ytm_list(
+    client: &crate::ytm::client::YtmClient,
+    browse_id: &str,
+    label: &str,
+    kind: ListKind,
+) -> std::result::Result<Vec<Value>, anyhow::Error> {
+    let body = serde_json::json!({ "browseId": browse_id });
+    let response = client
+        .post("browse", &body, None)
+        .context(format!("ytm {label} request failed"))?;
+
+    if let ListKind::LibraryShelf = kind {
+        let parsed = crate::ytm::parse::library::parse_library_songs(&response);
+        let mut songs = parsed
+            .get("parsed")
+            .and_then(|p| p.as_array())
+            .cloned()
+            .unwrap_or_default();
+        if songs.is_empty() {
+            anyhow::bail!("ytm {label} returned 0 songs ({})", library_response_shape(&response));
+        }
+
+        // Follow the continuation pages (first-page token is in
+        // results["continuations"]).
+        let results = parsed.get("results").cloned().unwrap_or(Value::Null);
+        let failure = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+        let failure_clone = failure.clone();
+        let request_func = |params: &str| -> std::result::Result<Value, crate::ytm::YtmError> {
+            match client.post("browse", &body, Some(params)) {
+                Ok(resp) => Ok(resp),
+                Err(e) => {
+                    *failure_clone.lock().unwrap() = Some(e.to_string());
+                    Err(e)
+                }
+            }
+        };
+        // get_continuations unwraps the live musicShelfContinuation object into
+        // the bare contents array before calling this.
+        let parse_func = |contents: &Value| -> Vec<Value> {
+            let arr = contents.as_array().cloned().unwrap_or_default();
+            crate::ytm::parse::playlist::parse_playlist_items(&arr, false, false)
+        };
+        let rest = crate::ytm::continuation::get_continuations(
+            &results,
+            "musicShelfContinuation",
+            None,
+            &request_func,
+            &parse_func,
+        );
+        if let Some(err) = failure.lock().unwrap().take() {
+            anyhow::bail!("ytm {label} pagination failed: {}", err);
+        }
+        songs.extend(rest);
+        Ok(songs)
+    } else {
+        // Playlist shelf (Liked Songs playlist LM): items sit in
+        // contents.twoColumnBrowseResultsRenderer.secondaryContents.
+        // sectionListRenderer.contents[0].musicPlaylistShelfRenderer.contents.
+        let shelf_contents = response
+            .pointer(
+                "/contents/twoColumnBrowseResultsRenderer/secondaryContents/sectionListRenderer/contents/0/musicPlaylistShelfRenderer/contents",
+            )
+            .and_then(|c| c.as_array())
+            .cloned()
+            .unwrap_or_default();
+        if shelf_contents.is_empty() {
+            anyhow::bail!("ytm {label} returned 0 songs ({})", library_response_shape(&response));
+        }
+        let mut songs = crate::ytm::parse::playlist::parse_playlist_items(
+            &shelf_contents,
+            false,
+            false,
+        );
+        // Follow the 2025 continuation chain. The shelf renderer carries
+        // the continuation token on its last item; each continuation page
+        // returns continuationItems (the last being a continuation item).
+        let shelf_renderer = response
+            .pointer(
+                "/contents/twoColumnBrowseResultsRenderer/secondaryContents/sectionListRenderer/contents/0/musicPlaylistShelfRenderer",
+            )
+            .cloned()
+            .unwrap_or(Value::Null);
+        let failure = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+        let failure_clone = failure.clone();
+        let request_func = |body: &Value| -> std::result::Result<Value, crate::ytm::YtmError> {
+            match client.post("browse", body, None) {
+                Ok(resp) => Ok(resp),
+                Err(e) => {
+                    *failure_clone.lock().unwrap() = Some(e.to_string());
+                    Err(e)
+                }
+            }
+        };
+        let parse_func = |contents: &Value| -> Vec<Value> {
+            let arr = contents.as_array().cloned().unwrap_or_default();
+            crate::ytm::parse::playlist::parse_playlist_items(&arr, false, false)
+        };
+        let rest = crate::ytm::continuation::get_continuations_2025(
+            &shelf_renderer,
+            None,
+            &request_func,
+            &parse_func,
+        );
+        if let Some(err) = failure.lock().unwrap().take() {
+            anyhow::bail!("ytm {label} pagination failed: {}", err);
+        }
+        songs.extend(rest);
+        Ok(songs)
+    }
+}
+
+/// YouTube Music job: fetch the three library lists — Library > Songs
+/// (`FEmusic_liked_videos`), Uploaded tracks
+/// (`FEmusic_library_privately_owned_tracks`), and the Liked Songs playlist
+/// (`VLLM` — playlist `LM` via the site's VL+ID browse convention) — through
+/// the injected client, map each row to a MediaItem (deduplicating by video
+/// id — a song can appear in more than one list), and emit batches.
 /// Returns the set of video ids seen (for stale removal).
-/// Note: this is the Library > Songs tab, NOT the Liked Songs playlist
-/// (`LM`, ytmusicapi `get_liked_songs`) — the two are different sources.
 pub fn run_ytm_job(
     client: &crate::ytm::client::YtmClient,
     events: Option<std::sync::mpsc::Sender<IndexEvent>>,
@@ -552,52 +687,26 @@ pub fn run_ytm_job(
         line: "loading YouTube Music library…".to_string(),
     });
 
-    let body = serde_json::json!({ "browseId": "FEmusic_liked_videos" });
-    let response = client
-        .post("browse", &body, None)
-        .context("ytm library request failed")?;
-    let parsed = crate::ytm::parse::library::parse_library_songs(&response);
-    let mut songs = parsed
-        .get("parsed")
-        .and_then(|p| p.as_array())
-        .cloned()
-        .unwrap_or_default();
-    if songs.is_empty() {
-        anyhow::bail!("ytm library returned 0 songs ({})", library_response_shape(&response));
-    }
-
-    // Follow the continuation pages (first-page token is in
-    // results["continuations"]). If any page fails, abort the job —
-    // RemoveStaleYouTubeMusic must never run on a partial id set.
-    let results = parsed.get("results").cloned().unwrap_or(Value::Null);
-    let failure = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
-    let failure_clone = failure.clone();
-    let request_func = |params: &str| -> std::result::Result<Value, crate::ytm::YtmError> {
-        match client.post("browse", &body, Some(params)) {
-            Ok(resp) => Ok(resp),
-            Err(e) => {
-                *failure_clone.lock().unwrap() = Some(e.to_string());
-                Err(e)
+    let mut songs: Vec<Value> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for (label, browse_id, kind) in YT_LIBRARY_LISTS {
+        // fetch_ytm_list already bails with a labelled, loud message
+        // (including the shape hint on a 0-song page) — let it propagate.
+        let list = fetch_ytm_list(client, browse_id, label, kind)?;
+        let _ = events.send(IndexEvent::Status {
+            source: IndexSource::YouTubeMusic,
+            line: format!("yt music: {label}: {} songs", list.len()),
+        });
+        for song in list {
+            let Some(video_id) = song.get("videoId").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            if !seen.insert(video_id.to_string()) {
+                continue;
             }
+            songs.push(song);
         }
-    };
-    // get_continuations unwraps the live musicShelfContinuation object into
-    // the bare contents array before calling this.
-    let parse_func = |contents: &Value| -> Vec<Value> {
-        let arr = contents.as_array().cloned().unwrap_or_default();
-        crate::ytm::parse::playlist::parse_playlist_items(&arr, false, false)
-    };
-    let rest = crate::ytm::continuation::get_continuations(
-        &results,
-        "musicShelfContinuation",
-        None,
-        &request_func,
-        &parse_func,
-    );
-    if let Some(err) = failure.lock().unwrap().take() {
-        anyhow::bail!("ytm library pagination failed: {}", err);
     }
-    songs.extend(rest);
 
     let mut items: Vec<MediaItem> = Vec::new();
     let mut ids: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -996,23 +1105,78 @@ mod apple_bulk_tests {
         })
     }
 
+    /// Playlist-shelf-shaped fixture for the Liked Songs playlist list:
+    /// contents.twoColumnBrowseResultsRenderer.secondaryContents.
+    /// sectionListRenderer.contents[0].musicPlaylistShelfRenderer.contents.
+    /// The last item is a continuation item when a token is given.
+    fn ytm_playlist_page(contents: Vec<Value>, continuation_token: Option<&str>) -> Value {
+        let mut shelf_contents = contents;
+        if let Some(tok) = continuation_token {
+            shelf_contents.push(serde_json::json!({
+                "continuationItemRenderer": {
+                    "continuationEndpoint": {
+                        "continuationCommand": {"token": tok}
+                    }
+                }
+            }));
+        }
+        serde_json::json!({
+            "contents": {
+                "twoColumnBrowseResultsRenderer": {
+                    "secondaryContents": {
+                        "sectionListRenderer": {
+                            "contents": [
+                                {"musicPlaylistShelfRenderer": {"contents": shelf_contents}}
+                            ]
+                        }
+                    }
+                }
+            }
+        })
+    }
+
+    /// 2025-continuation continuation page: continuationItems ending with a
+    /// continuation item carrying the next token (or no token at all).
+    fn ytm_playlist_continuation(contents: Vec<Value>) -> Value {
+        serde_json::json!({
+            "onResponseReceivedActions": [{
+                "appendContinuationItemsAction": {"continuationItems": contents}
+            }]
+        })
+    }
+
     struct TwoPageTransport {
         page1: Value,
         page2: Value,
+        playlist_page1: Value,
+        playlist_page2: Value,
         fail_page2: bool,
         calls: std::sync::Mutex<Vec<Option<String>>>,
     }
 
     impl Transport for TwoPageTransport {
-        fn post(&self, _endpoint: &str, _body: &Value, params: Option<&str>) -> std::result::Result<Value, crate::ytm::YtmError> {
+        fn post(&self, _endpoint: &str, body: &Value, params: Option<&str>) -> std::result::Result<Value, crate::ytm::YtmError> {
             self.calls.lock().unwrap().push(params.map(|s| s.to_string()));
-            if params.is_none() {
-                return Ok(self.page1.clone());
+            // 2025-protocol continuation for the Liked Songs playlist
+            if let Some(_tok) = body.get("continuation").and_then(|v| v.as_str()) {
+                if self.fail_page2 {
+                    return Err(crate::ytm::YtmError::Transport("boom".to_string()));
+                }
+                return Ok(self.playlist_page2.clone());
             }
-            if self.fail_page2 {
-                return Err(crate::ytm::YtmError::Transport("boom".to_string()));
+            if params.is_some() {
+                // Legacy continuation chain (FEmusic_* lists)
+                if self.fail_page2 {
+                    return Err(crate::ytm::YtmError::Transport("boom".to_string()));
+                }
+                return Ok(self.page2.clone());
             }
-            Ok(self.page2.clone())
+            // First page — dispatch on the browseId
+            let browse_id = body.get("browseId").and_then(|v| v.as_str()).unwrap_or("");
+            if browse_id == "VLLM" {
+                return Ok(self.playlist_page1.clone());
+            }
+            Ok(self.page1.clone())
         }
     }
 
@@ -1036,6 +1200,11 @@ mod apple_bulk_tests {
         let transport = TwoPageTransport {
             page1,
             page2,
+            playlist_page1: ytm_playlist_page(
+                vec![ytm_song_item("V1", "Title 1", "Artist 1")],
+                None,
+            ),
+            playlist_page2: ytm_playlist_continuation(vec![]),
             fail_page2: false,
             calls: std::sync::Mutex::new(Vec::new()),
         };
@@ -1065,6 +1234,11 @@ mod apple_bulk_tests {
         let transport = TwoPageTransport {
             page1,
             page2: serde_json::json!({}),
+            playlist_page1: ytm_playlist_page(
+                vec![ytm_song_item("V1", "Title 1", "Artist 1")],
+                None,
+            ),
+            playlist_page2: ytm_playlist_continuation(vec![]),
             fail_page2: false,
             calls: std::sync::Mutex::new(Vec::new()),
         };
@@ -1107,6 +1281,11 @@ mod apple_bulk_tests {
         let transport = TwoPageTransport {
             page1,
             page2,
+            playlist_page1: ytm_playlist_page(
+                vec![ytm_song_item("V1", "Title 1", "Artist 1")],
+                None,
+            ),
+            playlist_page2: ytm_playlist_continuation(vec![]),
             fail_page2: true,
             calls: std::sync::Mutex::new(Vec::new()),
         };
