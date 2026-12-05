@@ -1,5 +1,27 @@
 # aurora — release notes
 
+## 0.9.2 — linked songs
+
+Canonical cross-library song grouping: the same song in Apple Music, YouTube
+Music and local files shows as one row in the library view.
+
+- **One library, one row per song** — `songs` table + `media_items.link_id`
+  (idempotent migration; `first_seen` stamped on insert and never overwritten).
+  The grouping is computed by a pure module (normalized triple match, first
+  occurrence per library seeds the group, average-duration ±2 s split, zero
+  duration never links) and re-derived on every library write.
+- **Merged display** — the row shows the highest-priority occurrence (local >
+  YouTube Music > Apple Music) with merged art (display occurrence art, else
+  best sibling by priority) and the group's source list.
+- **Group-aware filtering** — toggling a source in the filter hides a song
+  only when none of its linked copies remain.
+- **Lyrics served via the group** — any version's lyrics are matched regardless
+  of which copy is playing.
+- Canonical video provenance (YouTube Music's `yt_video_id` / playback URL /
+  thumbnail) is stored per group now, for the future video feature (no
+  playback wiring yet).
+- 1 ignored + 686 unit tests green.
+
 ## 0.9.0 — first public release
 
 Unified macOS TUI music player for Apple Music and local files: a single
