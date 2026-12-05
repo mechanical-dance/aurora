@@ -173,6 +173,41 @@ pub fn initialize_context(client_version: &str) -> Value {
     })
 }
 
+/// Days since the Unix epoch for `now` in UTC...
+fn utc_days_since_epoch() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+        .div_euclid(86_400) as i64
+}
+
+/// Civil (year, month, day) from days since the Unix epoch (1970-01-01).
+/// Port of the algorithm behind the reference's `strftime("%Y%m%d")`.
+fn civil_from_days(days: i64) -> (i32, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    (y as i32, m as u32, d as u32)
+}
+
+/// The WEB_REMIX client context with today's UTC date as the client
+/// version — port of the reference's `initialize_context()`.
+pub fn current_context() -> Value {
+    let (year, month, day) = civil_from_days(utc_days_since_epoch());
+    let version = format!("1.{year:04}{month:02}{day:02}.01.00");
+    // initialize_context wraps the inner context under a "context" key;
+    // the caller inserts that inner object directly into the body.
+    initialize_context(&version)["context"].clone()
+}
+
 /// Rate limiting + backoff in front of a transport.
 pub struct YtmClient {
     transport: Box<dyn Transport>,
@@ -225,14 +260,19 @@ impl YtmClient {
         Self::with_transport_default_interval(transport)
     }
 
-    /// Send a POST to `<base>/youtubei/v1/<endpoint>` with the context added
-    /// by the caller; returns parsed JSON. Retries with exponential backoff
-    /// on 429 / 5xx (`YtmError::Transport` otherwise).
+    /// Send a POST to `<base>/youtubei/v1/<endpoint>`; the WEB_REMIX
+    /// client context is added on every request (reference `_send_request`).
+    /// Retries with exponential backoff on 429 / 5xx (`YtmError::Transport`
+    /// otherwise).
     pub fn post(&self, endpoint: &str, body: &Value, params: Option<&str>) -> Result<Value, YtmError> {
+        let mut body = body.clone();
+        if let Some(obj) = body.as_object_mut() {
+            obj.insert("context".to_string(), current_context());
+        }
         let mut attempt = 0u32;
         let mut delay = self.min_interval_ms;
         loop {
-            match self.transport.post(endpoint, body, params) {
+            match self.transport.post(endpoint, &body, params) {
                 Ok(value) => return Ok(value),
                 Err(err) => {
                     let retryable = match &err {
@@ -301,6 +341,46 @@ mod tests {
         let client = &ctx["context"]["client"];
         assert_eq!(client["clientName"], "WEB_REMIX");
         assert_eq!(client["clientVersion"], "1.20260101.01.00");
+    }
+
+    #[test]
+    fn post_adds_web_remix_context_to_every_request() {
+        let log: std::sync::Arc<Mutex<Vec<(String, Value)>>> = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let client = YtmClient::with_transport(Box::new(Recorder {
+            log: log.clone(),
+            response: json!({"ok": true}),
+            fail_first: Mutex::new(0),
+        }));
+        let out = client.post("search", &json!({"query": "hello"}), None).unwrap();
+        assert_eq!(out["ok"], true);
+        let calls = log.lock().unwrap();
+        assert_eq!(calls[0].1["query"], "hello");
+        let ctx = &calls[0].1["context"]["client"];
+        assert_eq!(ctx["clientName"], "WEB_REMIX");
+        let version = ctx["clientVersion"].as_str().unwrap();
+        assert!(version.starts_with("1.20") && version.ends_with(".01.00"), "clientVersion {version}");
+    }
+
+    #[test]
+    fn post_overrides_a_caller_supplied_context_like_the_reference() {
+        let log: std::sync::Arc<Mutex<Vec<(String, Value)>>> = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let client = YtmClient::with_transport(Box::new(Recorder {
+            log: log.clone(),
+            response: json!({"ok": true}),
+            fail_first: Mutex::new(0),
+        }));
+        let out = client.post("search", &json!({"query": "x", "context": {"client": {"clientName": "STALE"}}}), None).unwrap();
+        assert_eq!(out["ok"], true);
+        let calls = log.lock().unwrap();
+        assert_eq!(calls[0].1["context"]["client"]["clientName"], "WEB_REMIX");
+    }
+
+    #[test]
+    fn civil_date_math_matches_known_dates() {
+        // 1970-01-01 = day 0; 2026-12-05 = day 20792.
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(20_792), (2026, 12, 5));
+        assert_eq!(civil_from_days(16_470), (2015, 2, 4));
     }
 
     #[test]

@@ -41,7 +41,7 @@ fn print_usage() {
         "aurora v{} — unified macOS TUI music player\n\
          \n\
          USAGE:\n  aurora [OPTIONS]\n\n\
-         OPTIONS:\n  --selftest    Run headless sanity checks (db, index, artifacts) and exit\n  --no-apple    Skip Apple Music indexing\n  --no-local    Skip local file indexing\n  --no-ytm      Skip YouTube Music indexing\n  --dirs DIR[,DIR]  Override local directories to scan\n  --apple-cmd-bench  Bench persistent JXA vs one-shot osascript\n  --print-config  Print the effective config as TOML and exit\n  --help         Show this help",
+         OPTIONS:\n  --selftest    Run headless sanity checks (db, index, artifacts) and exit\n  --ytm-selftest  Live YouTube Music check: search/watch/playlist parsers, exit fails on empty\n  --no-apple    Skip Apple Music indexing\n  --no-local    Skip local file indexing\n  --no-ytm      Skip YouTube Music indexing\n  --dirs DIR[,DIR]  Override local directories to scan\n  --apple-cmd-bench  Bench persistent JXA vs one-shot osascript\n  --print-config  Print the effective config as TOML and exit\n  --help         Show this help",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -49,7 +49,7 @@ fn print_usage() {
 struct CliArgs {
     cfg: Config, selftest: bool, no_local: bool, draw_once: bool, shot: bool,
     mpv_smoke: bool, mpv_events: bool, mpv_respawn: bool, apple_cmd_bench: bool,
-    headless_index: bool, print_config: bool,
+    headless_index: bool, print_config: bool, ytm_selftest: bool,
 }
 
 fn parse_args() -> Result<CliArgs> {
@@ -65,6 +65,7 @@ fn parse_args() -> Result<CliArgs> {
     let mut apple_cmd_bench = false;
     let mut headless_index = false;
     let mut print_config = false;
+    let mut ytm_selftest = false;
     let mut dirs: Option<Vec<std::path::PathBuf>> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -74,6 +75,7 @@ fn parse_args() -> Result<CliArgs> {
             "--draw-once" => draw_once = true,
             "--shot" => shot = true,
             "--print-config" => print_config = true,
+            "--ytm-selftest" => ytm_selftest = true,
             "--mpv-smoke" => mpv_smoke = true,
             "--mpv-events" => mpv_events = true,
             "--mpv-respawn" => mpv_respawn = true,
@@ -105,7 +107,7 @@ fn parse_args() -> Result<CliArgs> {
     if let Some(d) = dirs { cfg.local_dirs = d; }
     Ok(CliArgs {
         cfg, selftest, no_local, draw_once, shot, mpv_smoke, mpv_events,
-        mpv_respawn, apple_cmd_bench, headless_index, print_config,
+        mpv_respawn, apple_cmd_bench, headless_index, print_config, ytm_selftest,
     })
 }
 
@@ -591,6 +593,185 @@ fn run_mpv_smoke(cfg: &Config) -> Result<()> {
     Ok(())
 }
 
+/// Extract the shelves (or a single top-result card) from a search
+/// response's contents. Pure: no network, no app state.
+fn search_response_shelves(response: &serde_json::Value) -> Vec<serde_json::Value> {
+    use crate::ytm::nav::{self, P};
+    let contents = nav::nav(response, &[P::K("contents")], true).cloned().unwrap_or(serde_json::Value::Null);
+    let results_holder = match contents.get("tabbedSearchResultsRenderer") {
+        Some(t) => t
+            .get("tabs")
+            .and_then(|tabs| tabs.as_array())
+            .and_then(|tabs| tabs.first())
+            .and_then(|tab| tab.get("tabRenderer"))
+            .and_then(|r| r.get("content"))
+            .cloned()
+            .unwrap_or(serde_json::Value::Null),
+        None => contents,
+    };
+    let shelves = nav::nav(&results_holder, &nav::SECTION_LIST, true).cloned().unwrap_or(serde_json::Value::Null);
+    shelves.as_array().cloned().unwrap_or_default()
+}
+
+/// Live YouTube Music self-test — search / watch / playlist. Fails (prints
+/// a clear reason and exits non-zero) when any parser returns nothing.
+/// Search and watch work without login (library/history would need the
+/// auth file, but none of the three checks here touch the library).
+fn run_ytm_selftest(cfg: &Config) -> Result<()> {
+    use crate::ytm::nav::{self, P};
+    use crate::ytm::{endpoints, parse};
+    let client = crate::ytm::client::YtmClient::client_for_auth(cfg.ytm_auth.as_deref());
+    let mut failures: Vec<String> = Vec::new();
+
+    // 1. SEARCH — live.
+    println!("ytm selftest: search (live, no auth needed)");
+    let query = "aurora selftest";
+    let response = match endpoints::search(&client, query, None, None, false) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("FAIL: live search failed: {e}");
+            std::process::exit(1);
+        }
+    };
+    let shelves = search_response_shelves(&response);
+    let mut search_items = 0usize;
+    let mut top_video_id: Option<String> = None;
+    let mut take_top = |item: &serde_json::Map<String, serde_json::Value>| {
+        if top_video_id.is_none() {
+            if let Some(vid) = item.get("videoId").and_then(|v| v.as_str()) {
+                if video_id_ok(vid) {
+                    top_video_id = Some(vid.to_string());
+                }
+            }
+        }
+    };
+    for shelf in &shelves {
+        if let Some(card) = shelf.get("musicCardShelfRenderer") {
+            let top = parse::search::parse_top_result(card, &parse::search::ALL_RESULT_TYPES);
+            take_top(&top);
+            let title = top.get("title").and_then(|t| t.as_str()).unwrap_or("?");
+            let category = top.get("category").and_then(|c| c.as_str()).unwrap_or("Top result");
+            println!("  top result ({category}): {title}");
+            search_items += 1;
+        } else if let Some(music_shelf) = shelf.get("musicShelfRenderer") {
+            let contents = music_shelf.get("contents").and_then(|c| c.as_array()).cloned().unwrap_or_default();
+            let parsed = parse::search::parse_search_results(&contents, None, None);
+            for item in parsed.iter().take(3) {
+                let title = item
+                    .get("title")
+                    .or_else(|| item.get("artist"))
+                    .and_then(|t| t.as_str())
+                    .unwrap_or("?");
+                take_top(item);
+                println!("  result: {title}");
+            }
+            search_items += parsed.len();
+        } else if let Some(item_section) = shelf.get("itemSectionRenderer") {
+            let contents = item_section.get("contents").and_then(|c| c.as_array()).cloned().unwrap_or_default();
+            let parsed = parse::search::parse_search_results(&contents, None, None);
+            for item in parsed.iter().take(3) {
+                take_top(item);
+                println!("  result: {}", item.get("title").or_else(|| item.get("artist")).and_then(|t| t.as_str()).unwrap_or("?"));
+            }
+            search_items += parsed.len();
+        }
+    }
+    if search_items == 0 {
+        failures.push("search: parser returned nothing".to_string());
+    }
+    if top_video_id.is_none() {
+        failures.push("search: no playable videoId found (watch/playlist checks skipped)".to_string());
+    }
+
+    // 2. WATCH — documented player endpoint for the top song.
+    let video_id = top_video_id.clone();
+    if let Some(vid) = video_id.clone() {
+        println!("ytm selftest: watch {} (live)", vid);
+        let song = endpoints::get_song(&client, &vid);
+        match song {
+            Ok(song) => {
+                let title = nav::nav(&song, &[P::K("videoDetails"), P::K("title")], false)
+                    .and_then(|t| t.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                if title.is_empty() {
+                    failures.push("watch: song parser returned nothing (videoDetails.title missing)".to_string());
+                } else {
+                    println!("  title: {title}");
+                }
+            }
+            Err(e) => failures.push(format!("watch: {e}")),
+        }
+    }
+
+    // 3. PLAYLIST — queue contents for the same video, parsed non-empty.
+    if let Some(vid) = video_id {
+        println!("ytm selftest: playlist for {} (live)", vid);
+        let body = match endpoints::watch_body(Some(&vid), None, false, false) {
+            Ok(b) => b,
+            Err(e) => {
+                failures.push(format!("playlist: watch body: {e}"));
+                return finalize_ytm_selftest(failures);
+            }
+        };
+        let watch_response = match client.post("next", &body, None) {
+            Ok(r) => r,
+            Err(e) => {
+                failures.push(format!("playlist: {e}"));
+                return finalize_ytm_selftest(failures);
+            }
+        };
+        let queue_path: Vec<P> = vec![
+            P::K("contents"),
+            P::K("singleColumnMusicWatchNextResultsRenderer"),
+            P::K("tabbedRenderer"),
+            P::K("watchNextTabbedResultsRenderer"),
+        ];
+        let watch_next = nav::nav(&watch_response, &queue_path, true);
+        let Some(watch_next) = watch_next else {
+            failures.push("playlist: no watchNextTabbedResultsRenderer in watch response".to_string());
+            return finalize_ytm_selftest(failures);
+        };
+        let mut path = nav::TAB_CONTENT.to_vec();
+        path.push(P::K("musicQueueRenderer"));
+        path.push(P::K("content"));
+        path.push(P::K("playlistPanelRenderer"));
+        match nav::nav(watch_next, &path, true).and_then(|r| r.get("contents")).and_then(|c| c.as_array()) {
+            Some(contents) => {
+                let tracks = parse::watch::parse_watch_playlist(contents);
+                if tracks.is_empty() {
+                    failures.push("playlist: parser returned nothing".to_string());
+                } else {
+                    for track in tracks.iter().take(3) {
+                        let title = track.get("title").and_then(|t| t.as_str()).map(|s| s.trim().to_string()).unwrap_or_default();
+                        println!("  queue: {title}");
+                    }
+                }
+            }
+            None => failures.push("playlist: no musicQueueRenderer/content/playlistPanelRenderer".to_string()),
+        }
+    }
+
+    finalize_ytm_selftest(failures)
+}
+
+/// Print every failure and exit non-zero on any, or print "OK" and return Ok.
+fn finalize_ytm_selftest(failures: Vec<String>) -> Result<()> {
+    if !failures.is_empty() {
+        for reason in &failures {
+            eprintln!("FAIL: {}", reason);
+        }
+        std::process::exit(1);
+    }
+    println!("ytm selftest: OK");
+    Ok(())
+}
+
+/// True for a usable videoId (non-empty, not a placeholder).
+fn video_id_ok(vid: &str) -> bool {
+    !vid.is_empty() && vid != "null" && vid != "None"
+}
+
 fn main() -> Result<()> {
     let args = parse_args()?;
     let cfg = args.cfg;
@@ -602,6 +783,9 @@ fn main() -> Result<()> {
     cleanup_stale_mpv_sockets(&cfg);
     if args.selftest {
         return headless_selftest(&cfg);
+    }
+    if args.ytm_selftest {
+        return run_ytm_selftest(&cfg);
     }
     if args.headless_index {
         return run_headless_index(&cfg, args.no_local);
@@ -1065,6 +1249,50 @@ fn run_mpv_respawn(cfg: &Config) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_response_shelves_walks_tabbed_and_plain() {
+        use serde_json::json;
+        // Tabbed response: tab 0 content holds the section list.
+        let tabbed = json!({
+            "contents": {
+                "tabbedSearchResultsRenderer": {
+                    "tabs": [{
+                        "tabRenderer": {
+                            "content": {
+                                "sectionListRenderer": {
+                                    "contents": [
+                                        {"musicShelfRenderer": {"contents": [{"musicResponsiveListItemRenderer": {}}]}}
+                                    ]
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        });
+        let shelves = search_response_shelves(&tabbed);
+        assert_eq!(shelves.len(), 1);
+        assert!(shelves[0].get("musicShelfRenderer").is_some());
+
+        // Plain response: contents holds the section list directly.
+        let plain = json!({
+            "contents": {
+                "sectionListRenderer": {
+                    "contents": [
+                        {"itemSectionRenderer": {"contents": [{"musicResponsiveListItemRenderer": {}}]}}
+                    ]
+                }
+            }
+        });
+        let shelves = search_response_shelves(&plain);
+        assert_eq!(shelves.len(), 1);
+        assert!(shelves[0].get("itemSectionRenderer").is_some());
+
+        // No contents: empty (caller treats this as a parser failure).
+        let empty = json!({});
+        assert!(search_response_shelves(&empty).is_empty());
+    }
 
     #[test]
     fn print_config_lists_every_action_bound_or_not() {
