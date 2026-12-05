@@ -807,6 +807,18 @@ impl App {
                 self.sync_selection_to_current();
             }
             None => {
+                // N3 — the queue ran out. Let the radio trigger top it up
+                // before declaring the end. The fetch seam is inert in
+                // production (no recorded `next` fixture exists in this
+                // run), so this is a no-op there and the queue simply ends.
+                self.extend_radio_queue();
+                let next = self.queue.as_mut().and_then(|q| q.next_skipping(|it| !self.queue_sources.contains_item(it)).cloned());
+                if let Some(item) = next {
+                    let pos = self.queue.as_ref().map(|q| q.pos);
+                    self.play_item(&item, pos);
+                    self.sync_selection_to_current();
+                    return;
+                }
                 let _ = self.players.tx.send(crate::player::Command::Detach);
                 self.clear_current_belief();
                 self.status = "end of queue".to_string();

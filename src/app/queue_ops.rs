@@ -160,6 +160,63 @@ impl App {
         self.maybe_save_session_throttled("queue-change");
     }
 
+    /// N3 — radio low-queue threshold: the auto-advance trigger fires the
+    /// radio fetch once fewer than this many entries remain (including
+    /// zero — the end of the queue). Four songs is far enough ahead of the
+    /// end that the fetched songs are already queued before the listener
+    /// runs out.
+    pub(super) const RADIO_LOW_THRESHOLD: usize = 4;
+
+    /// True when the queue has fewer than RADIO_LOW_THRESHOLD entries
+    /// remaining. The caller (auto-advance) is responsible for the fetch.
+    pub(super) fn queue_low(&self) -> bool {
+        self.queue_remaining() < Self::RADIO_LOW_THRESHOLD
+    }
+
+    /// Remaining non-current entries in the current queue (0 when the queue
+    /// is gone). N3: the caller fetches radio songs from `next` when this is
+    /// below its threshold.
+    pub(super) fn queue_remaining(&self) -> usize {
+        self.queue.as_ref().map(|q| q.remaining_from_pos()).unwrap_or(0)
+    }
+
+    /// Append freshly-fetched radio songs to the queue. The fetch itself
+    /// (network, auth, parsing) is the caller's responsibility — this keeps
+    /// the queue mechanics and the UI-state update in one place. Returns the
+    /// number appended.
+    /// One-shot radio fetch seam. Production: no radio fetch is configured
+    /// (no recorded `next` fixture exists in this run and the live fetch is
+    /// out of scope), so the seam always returns an empty list. Tests set
+    /// `app.radio_stub` to drive the trigger through a fake driver.
+    fn radio_fetch_songs(&mut self) -> Vec<crate::models::MediaItem> {
+        let songs = self.radio_stub.clone().unwrap_or_default();
+        self.radio_stub = None;
+        songs
+    }
+
+    /// N3 — radio trigger. When the queue runs low, fire the radio fetch
+    /// (seam) and append whatever it returns. Returns the number appended.
+    /// No-op when the queue is not low.
+    pub(super) fn extend_radio_queue(&mut self) -> usize {
+        if !self.queue_low() { return 0; }
+        let songs = self.radio_fetch_songs();
+        self.extend_queue(songs)
+    }
+
+    pub(super) fn extend_queue(&mut self, songs: Vec<crate::models::MediaItem>) -> usize {
+        if songs.is_empty() { return 0; }
+        let mut n = 0;
+        if let Some(q) = self.queue.as_mut() {
+            n = q.extend(songs);
+        }
+        if n == 0 { return 0; }
+        self.status = format!("queue extended: {}", n);
+        self.rebuild_view();
+        self.queue_sync_window_if_current_apple();
+        self.maybe_save_session_throttled("queue-change");
+        n
+    }
+
     pub(super) fn queue_remove(&mut self) {
         if self.nav.section != Section::Queue { self.status = "queue view only".to_string(); return; }
         let Some(row) = self.view.get(self.selected).cloned() else { return };

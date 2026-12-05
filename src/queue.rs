@@ -263,6 +263,21 @@ impl Queue {
     }
 
     /// Cycle repeat mode off -> all -> one -> off.
+    /// Number of non-current entries remaining after the playing position.
+    /// `0` when nothing follows (or the queue is empty).
+    pub fn remaining_from_pos(&self) -> usize {
+        self.items.len().saturating_sub(self.pos + 1)
+    }
+
+    /// Append several freshly-fetched songs (N3 radio extension). Returns the
+    /// number actually appended. The playing position never moves; shuffle /
+    /// repeat semantics stay untouched.
+    pub fn extend(&mut self, items: Vec<MediaItem>) -> usize {
+        let n = items.len();
+        for it in items { self.append(it); }
+        n
+    }
+
     /// Append an item to the end of the queue. In shuffle mode the item is
     /// also appended to the original order so restoring the order keeps it.
     pub fn append(&mut self, item: MediaItem) {
@@ -379,6 +394,19 @@ mod tests {
 
     fn queue3() -> Queue {
         Queue::new(vec![item("one"), item("two"), item("three")], 0)
+    }
+
+    #[test]
+    fn remaining_and_extend_count_and_grow() {
+        let mut q = queue3();
+        assert_eq!(q.remaining_from_pos(), 2);
+        let before = q.remaining_from_pos();
+        let added = q.extend(vec![item("four"), item("five")]);
+        assert_eq!(added, 2);
+        assert_eq!(q.items.len(), 5);
+        assert_eq!(q.remaining_from_pos(), before + 2);
+        assert_eq!(q.items.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(),
+                   vec!["one", "two", "three", "four", "five"]);
     }
 
     #[test]

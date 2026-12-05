@@ -1050,6 +1050,99 @@ fn album_done_lands_in_items_and_db() {
     }
 
     #[test]
+    fn queue_extension_appends_fetched_songs() {
+        // N3: the queue grows from the fetched radio songs when low. The
+        // fetch itself is the caller's job — here the fake player handle
+        // (multi_app) stands in for the driver and the fetch returns a
+        // known set.
+        let mut app = multi_app(alpha_items());
+        let mut q = crate::queue::Queue::new(app.items.clone(), 2);
+        q.pos = 2; // only 1 remaining entry (index 2 is current)
+        app.queue = Some(q);
+        assert_eq!(app.queue_remaining(), 0, "nothing remaining must read 0");
+        assert!(app.queue_remaining() < 3, "queue must read as low");
+        let mk = |t: &str| MediaItem::new(
+            t.to_string(), "a".to_string(), "al".to_string(), 10, SourceType::Local, None);
+        let fetched = vec![mk("radio one"), mk("radio two"), mk("radio three")];
+        let n = app.extend_queue(fetched);
+        assert_eq!(n, 3);
+        let q = app.queue.as_ref().unwrap();
+        assert_eq!(q.items.len(), 6, "queue must grow by the three fetched songs");
+        assert_eq!(q.pos, 2, "playing position must not move");
+        assert_eq!(q.items[3].title, "radio one");
+        assert_eq!(q.items[5].title, "radio three");
+        assert_eq!(app.queue_remaining(), 3, "remaining counts the fresh tail");
+    }
+
+    #[test]
+    fn radio_trigger_fires_at_low_queue_and_auto_advances() {
+        // N3: when the queue runs low (0 remaining), the auto-advance
+        // trigger fires the radio seam once, the fetched songs extend the
+        // queue, and the advance plays the first of them.
+        let mut app = multi_app(alpha_items());
+        let mut q = crate::queue::Queue::new(app.items.clone(), 2);
+        q.pos = 2; // current is the last entry — 0 remaining
+        app.queue = Some(q);
+        app.current = Some(CurrentPlay { item: app.items[2].clone(), paused: false, resume_from: None });
+        let mk = |t: &str| MediaItem::new(
+            t.to_string(), "a".to_string(), "al".to_string(), 10, SourceType::Local, None);
+        app.radio_stub = Some(vec![mk("radio one"), mk("radio two")]);
+        app.auto_next();
+        assert!(app.radio_stub.is_none(), "the stub is one-shot — consumed by the trigger");
+        let q = app.queue.as_ref().unwrap();
+        assert_eq!(q.items.len(), app.items.len() + 2, "the fetched songs extend the queue");
+        let pending = app.pending_load.as_ref().expect("the radio song must be dispatched");
+        assert_eq!(pending.title, "radio one");
+        assert_eq!(q.pos, 3, "advance must move past the old last entry");
+    }
+
+    #[test]
+    fn radio_trigger_stays_inert_when_queue_is_not_low() {
+        // N3: the trigger must not fire (nor consume the seam) when the
+        // queue reads as not-low.
+        let mk = |t: &str| MediaItem::new(
+            t.to_string(), "a".to_string(), "al".to_string(), 10, SourceType::Local, None);
+        let mut items = alpha_items();
+        items.extend(["D", "E", "F"].iter().map(|t| mk(&format!("Song {}", t))));
+        let mut app = multi_app(items);
+        let mut q = crate::queue::Queue::new(app.items.clone(), 0);
+        q.pos = 0; // 6 entries remain ahead of index 0
+        app.queue = Some(q);
+        assert!(app.queue_remaining() >= 4, "fixture must be above threshold: {}", app.queue_remaining());
+        app.current = Some(CurrentPlay { item: app.items[0].clone(), paused: false, resume_from: None });
+        let mk = |t: &str| MediaItem::new(
+            t.to_string(), "a".to_string(), "al".to_string(), 10, SourceType::Local, None);
+        app.radio_stub = Some(vec![mk("radio one")]);
+        // not low, so the trigger must not consume the stub
+        let fired = app.extend_radio_queue();
+        assert_eq!(fired, 0);
+        assert!(app.radio_stub.is_some(), "the seam must not be consumed when idle");
+    }
+
+    #[test]
+    fn radio_trigger_is_inert_when_no_seam_is_wired() {
+        // N3: the production seam — no stub set, the trigger does nothing,
+        // and the queue still ends at the end.
+        let mut app = multi_app(alpha_items());
+        let mut q = crate::queue::Queue::new(app.items.clone(), 0);
+        q.pos = 2;
+        app.queue = Some(q);
+        app.current = Some(CurrentPlay { item: app.items[2].clone(), paused: false, resume_from: None });
+        assert!(app.radio_stub.is_none(), "production path has no seam");
+        app.auto_next();
+        assert_eq!(app.status, "end of queue", "a seamless trigger falls back to the end");
+    }
+
+    #[test]
+    fn queue_extension_empty_fetch_is_a_noop() {
+        let mut app = multi_app(alpha_items());
+        app.queue = Some(crate::queue::Queue::new(app.items.clone(), 0));
+        let before = app.queue.as_ref().unwrap().items.len();
+        assert_eq!(app.extend_queue(Vec::new()), 0);
+        assert_eq!(app.queue.as_ref().unwrap().items.len(), before);
+    }
+
+    #[test]
     fn queue_filter_session_persists() {
         let items = alpha_items();
         let mut app = multi_app(items.clone());

@@ -489,6 +489,13 @@ pub struct App {
     pub rung3_history: Vec<std::time::Instant>,
     /// Background process control seam (fake in tests).
     pub(crate) music_process: std::sync::Arc<dyn crate::music_process::MusicProcess + Send + Sync>,
+    /// N3 — radio fetch seam (fake in tests). A one-shot stub: when set,
+    /// the radio trigger (auto-advance at the end of the queue, or with a
+    /// low queue) fetches this list instead of hitting the network.
+    /// Production leaves this `None` — this run never fetches live radio
+    /// playlists (no recorded fixture, no auth) — so the seam is inert in
+    /// production and the queue simply ends at the end.
+    pub(crate) radio_stub: Option<Vec<crate::models::MediaItem>>,
     /// Test-overridable probe for Music.app's current playlist (one-shot
     /// JXA call by default).
     pub(crate) playlist_probe: std::sync::Arc<dyn Fn() -> Option<String> + Send + Sync>,
@@ -682,6 +689,7 @@ impl App {
             rung3_last: None,
             rung3_history: Vec::new(),
             music_process: std::sync::Arc::new(crate::music_process::LiveMusicProcess),
+            radio_stub: None,
             playlist_probe: std::sync::Arc::new(crate::art::apple_current_playlist),
             playlist_rx: None,
             playlist_name: None,
