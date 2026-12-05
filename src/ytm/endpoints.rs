@@ -117,10 +117,87 @@ pub fn watch(
     client.post("next", &body)
 }
 
+/// History ping — GET the track's documented `videostatsPlaybackUrl` with
+/// the documented parameters (`ver=2`, `c=WEB_REMIX`, `cpn=<16-char>`). A 204/200
+/// through the transport is a success. The `cpn` parameter is caller-supplied
+/// so tests can fix it; production passes `auth::random_cpn()`.
+pub fn history_ping(client: &YtmClient, song: &Value, cpn: &str) -> Result<(), YtmError> {
+    let base_url = crate::ytm::nav::nav(
+        song,
+        &[
+            crate::ytm::nav::P::K("playbackTracking"),
+            crate::ytm::nav::P::K("videostatsPlaybackUrl"),
+            crate::ytm::nav::P::K("baseUrl"),
+        ],
+        true,
+    )
+    .and_then(|u| u.as_str())
+    .map(|s| s.to_string())
+    .ok_or_else(|| {
+        YtmError::Parse("song is missing playbackTracking.videostatsPlaybackUrl.baseUrl".to_string())
+    })?;
+    let params = serde_json::json!({"ver": 2, "c": "WEB_REMIX", "cpn": cpn});
+    client.get(&base_url, &params)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn history_ping_builds_documented_url_and_params() {
+        let log: std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>> = Default::default();
+        let log2 = log.clone();
+        struct Recorder {
+            log: std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>,
+        }
+        impl crate::ytm::client::Transport for Recorder {
+            fn post(&self, _endpoint: &str, _body: &Value) -> Result<Value, YtmError> {
+                panic!("post not supported");
+            }
+            fn get(&self, url: &str, params: &Value) -> Result<Value, YtmError> {
+                self.log.lock().unwrap().push((url.to_string(), params.clone()));
+                Ok(Value::Null)
+            }
+        }
+        let client = YtmClient::with_transport(Box::new(Recorder { log: log2 }));
+        let song = json!({
+            "playbackTracking": {
+                "videostatsPlaybackUrl": {
+                    "baseUrl": "https://www.youtube.com/youtubei/v1/player?key=X&context=y"
+                }
+            }
+        });
+        history_ping(&client, &song, "CPN-FIXED").unwrap();
+        let calls = log.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "https://www.youtube.com/youtubei/v1/player?key=X&context=y");
+        assert_eq!(calls[0].1["ver"], 2);
+        assert_eq!(calls[0].1["c"], "WEB_REMIX");
+        assert_eq!(calls[0].1["cpn"], "CPN-FIXED");
+    }
+
+    #[test]
+    fn history_ping_requires_playback_url() {
+        let log: std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>> = Default::default();
+        let log2 = log.clone();
+        struct Recorder {
+            log: std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>,
+        }
+        impl crate::ytm::client::Transport for Recorder {
+            fn post(&self, _endpoint: &str, _body: &Value) -> Result<Value, YtmError> {
+                panic!("post not supported");
+            }
+            fn get(&self, _url: &str, _params: &Value) -> Result<Value, YtmError> {
+                Ok(Value::Null)
+            }
+        }
+        let client = YtmClient::with_transport(Box::new(Recorder { log: log2 }));
+        let err = history_ping(&client, &json!({}), "CPN");
+        assert!(err.is_err());
+    }
 
     fn fake() -> (YtmClient, std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>) {
         let log: std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>> = Default::default();

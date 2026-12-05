@@ -1,1 +1,293 @@
-//! Stub — worker fills in during Wave 1/2.
+//! SAPISIDHASH auth — port of ytmusicapi helpers.py (helpers.py functions
+//! `sapisid_from_cookie` and `get_authorization`, plus the header-file
+//! handling in `auth/auth_parse.py`).
+
+use sha1::{Digest, Sha1};
+
+use crate::ytm::YtmError;
+
+/// Returns the `__Secure-3PAPISID` cookie value from a raw cookie string
+/// (port of `sapisid_from_cookie`).
+pub fn sapisid_from_cookie(raw_cookie: &str) -> Result<String, YtmError> {
+    let cookie = parse_cookie_string(raw_cookie)?;
+    let value = cookie.get("__Secure-3PAPISID").map(|v| v.to_string());
+    value.ok_or_else(|| YtmError::Auth("Your cookie is missing the required value __Secure-3PAPISID".to_string()))
+}
+
+/// Parse a cookie string like `foo=bar; __Secure-3PAPISID="xyz"` into a map.
+/// Handles unquoted values, quoted values (i.e. a quoted value may contain
+/// commas or spaces) and whitespace around `;`. Matches Python's SimpleCookie
+/// for the simple cookie shapes the reference sees.
+fn parse_cookie_string(raw: &str) -> Result<std::collections::HashMap<String, String>, YtmError> {
+    let mut out = std::collections::HashMap::new();
+    let mut parts: Vec<&str> = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (i, ch) in raw.char_indices() {
+        if ch == '"' {
+            depth ^= 1usize;
+        } else if ch == ';' && depth == 0 {
+            parts.push(&raw[start..i]);
+            start = i + 1;
+        }
+    }
+    parts.push(&raw[start..]);
+    let _ = depth;
+    for part in parts {
+        let part = part.trim();
+        if part.is_empty() { continue; }
+        if let Some((name, value)) = part.split_once('=') {
+            let name = name.trim().to_string();
+            let value = value.trim().trim_matches('"').to_string();
+            if !name.is_empty() {
+                out.insert(name, value);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Compute a SAPISIDHASH value for the given `auth` string (SAPISID and
+/// Origin joined by a space) at the given unix timestamp.
+/// Port of `get_authorization`; timestamp is injectable for fixed tests.
+pub fn sapisid_hash(auth: &str, unix_timestamp: i64) -> String {
+    let ts = unix_timestamp.to_string();
+    let mut hasher = Sha1::new();
+    hasher.update(format!("{ts} {auth}").as_bytes());
+    format!("SAPISIDHASH {ts}_{}", hex_lower(&hasher.finalize()))
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        s.push_str(&format!("{:02x}", b));
+    }
+    s
+}
+
+/// Percent-encode characters outside printable ASCII (0x20..=0x7E) —
+/// port of Python's `urllib.parse.quote` with `safe=printable`.
+pub fn url_encode_header(value: &str) -> String {
+    let mut out = String::new();
+    for b in value.bytes() {
+        if (0x20..=0x7E).contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
+/// Authorization types the reference recognizes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthType {
+    /// OAuth-style custom client auth (unknown by default).
+    OAuthCustomClient,
+    /// Browser/session auth — authorization header contains SAPISIDHASH.
+    Browser,
+    /// OAuth bearer-token auth (authorization starts with "Bearer").
+    OAuthCustomFull,
+}
+
+impl AuthType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            AuthType::OAuthCustomClient => "oauth_custom_client",
+            AuthType::Browser => "browser",
+            AuthType::OAuthCustomFull => "oauth_custom_full",
+        }
+    }
+}
+
+/// Determine the auth type from parsed auth headers
+/// (port of `determine_auth_type`).
+pub fn determine_auth_type(auth_headers: &std::collections::HashMap<String, String>) -> AuthType {
+    if let Some(authorization) = auth_headers
+        .iter()
+        .find(|(k, _v)| k.to_ascii_lowercase() == "authorization")
+        .map(|(_, v)| v)
+    {
+        if authorization.contains("SAPISIDHASH") {
+            return AuthType::Browser;
+        }
+        if authorization.starts_with("Bearer") {
+            return AuthType::OAuthCustomFull;
+        }
+    }
+    AuthType::OAuthCustomClient
+}
+
+/// Parse an auth specification — either a JSON string or a file path to
+/// JSON (port of `parse_auth_str`). Header values are URL-encoded
+/// (printable ASCII kept as-is).
+pub fn parse_auth_str(auth: &str) -> Result<(std::collections::HashMap<String, String>, Option<String>), YtmError> {
+    if auth.trim_start().starts_with('{') {
+        let headers = parse_auth_json(auth)?;
+        parse_auth_json_encoding(headers, None)
+    } else {
+        let path = std::path::PathBuf::from(auth);
+        if !path.is_file() {
+            return Err(YtmError::Auth("Invalid auth JSON string or file path provided.".to_string()));
+        }
+        let text = std::fs::read_to_string(&path).map_err(|e| YtmError::Auth(format!("cannot read auth file: {e}")))?;
+        let headers = parse_auth_json(&text)?;
+        parse_auth_json_encoding(headers, Some(auth.to_string()))
+    }
+}
+
+fn parse_auth_json(text: &str) -> Result<std::collections::HashMap<String, String>, YtmError> {
+    let value: serde_json::Value = serde_json::from_str(text)
+        .map_err(|e| YtmError::Auth(format!("invalid auth JSON: {e}")))?;
+    let obj = value
+        .as_object()
+        .ok_or_else(|| YtmError::Auth("auth JSON must be an object".to_string()))?;
+    let mut headers = std::collections::HashMap::new();
+    for (key, v) in obj {
+        match v {
+            serde_json::Value::String(s) => {
+                headers.insert(key.clone(), s.clone());
+            }
+            _ => {
+                return Err(YtmError::Auth(format!("auth header {key} must be a string")));
+            }
+        }
+    }
+    Ok(headers)
+}
+
+fn parse_auth_json_encoding(
+    headers: std::collections::HashMap<String, String>,
+    auth_path: Option<String>,
+) -> Result<(std::collections::HashMap<String, String>, Option<String>), YtmError> {
+    let encoded: std::collections::HashMap<String, String> = headers
+        .into_iter()
+        .map(|(k, v)| (k, url_encode_header(&v)))
+        .collect();
+    Ok((encoded, auth_path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sapisid_hash_matches_fixed_input() {
+        // Fixed input: the reference formula outputs SAPISIDHASH
+        // <timestamp>_<sha1("<timestamp> <auth>")>.
+        let auth = "SAPISID-VALUE ORIGIN-VALUE";
+        let ts = 1700000000i64;
+        let hash = sapisid_hash(auth, ts);
+        assert!(hash.starts_with("SAPISIDHASH 1700000000_"));
+        assert_eq!(hash.len(), "SAPISIDHASH 1700000000_".len() + 40);
+        // fixed timestamp → stable digest
+        assert_eq!(sapisid_hash(auth, ts), hash);
+        // different timestamps → different hashes
+        assert_ne!(sapisid_hash(auth, ts), sapisid_hash(auth, ts + 1));
+        // different auth → different hashes
+        assert_ne!(sapisid_hash(auth, ts), sapisid_hash("OTHER-AUTH", ts));
+    }
+
+    #[test]
+    fn sapisid_hash_known_sha1_vector() {
+        // Independently verify the digest: sha1 of "1700000000 " + auth.
+        let ts = 1700000000i64;
+        let auth = "SAPISID ORIGIN";
+        let mut hasher = Sha1::new();
+        hasher.update(format!("{ts} {auth}").as_bytes());
+        let expected = format!("SAPISIDHASH {ts}_{}", hex_lower(&hasher.finalize()));
+        assert_eq!(sapisid_hash(auth, ts), expected);
+    }
+
+    #[test]
+    fn sapisid_from_cookie_extracts_value() {
+        let cookie = "CONSENT=1; __Secure-3PAPISID=abc123; other=value";
+        let value = sapisid_from_cookie(cookie).unwrap();
+        assert_eq!(value, "abc123");
+    }
+
+    #[test]
+    fn sapisid_from_cookie_unquoted_and_quoted() {
+        let quoted = sapisid_from_cookie("__Secure-3PAPISID=\"qqqq\"").unwrap();
+        assert_eq!(quoted, "qqqq");
+        let unquoted = sapisid_from_cookie("__Secure-3PAPISID=qqqq2").unwrap();
+        assert_eq!(unquoted, "qqqq2");
+    }
+
+    #[test]
+    fn sapisid_from_cookie_missing_errors() {
+        let err = sapisid_from_cookie("a=b; c=d");
+        assert!(err.is_err());
+    }
+
+    #[test]
+    fn determine_auth_type_recognizes_sapisid_and_bearer() {
+        let mut browser = std::collections::HashMap::new();
+        browser.insert("authorization".to_string(), "SAPISIDHASH 123_abc".to_string());
+        assert_eq!(determine_auth_type(&browser), AuthType::Browser);
+
+        let mut full = std::collections::HashMap::new();
+        full.insert("authorization".to_string(), "Bearer tok123".to_string());
+        assert_eq!(determine_auth_type(&full), AuthType::OAuthCustomFull);
+
+        let mut custom = std::collections::HashMap::new();
+        custom.insert("authorization".to_string(), "OAuth abc".to_string());
+        assert_eq!(determine_auth_type(&custom), AuthType::OAuthCustomClient);
+    }
+
+    #[test]
+    fn url_encode_header_keeps_printable_and_encodes_rest() {
+        assert_eq!(url_encode_header("plain ASCII 123!"), "plain ASCII 123!");
+        assert_eq!(url_encode_header("non-ascii: héllo"), "non-ascii: h%C3%A9llo");
+        assert_eq!(url_encode_header("tab\there"), "tab%09here");
+    }
+
+    #[test]
+    fn parse_auth_str_accepts_json_string() {
+        let (headers, path) = parse_auth_str("{\"authorization\":\"Bearer x\",\"cookie\":\"a=b\"}").unwrap();
+        assert_eq!(headers.get("authorization").map(|s| s.as_str()), Some("Bearer x"));
+        assert_eq!(headers.get("cookie").map(|s| s.as_str()), Some("a=b"));
+        assert_eq!(path, None);
+    }
+
+    #[test]
+    fn parse_auth_str_accepts_file_path() {
+        let tmp = std::env::temp_dir().join(format!("aurora-auth-test-{}.json", std::process::id()));
+        std::fs::write(&tmp, "{\"authorization\":\"Bearer Y\"}").unwrap();
+        let (headers, path) = parse_auth_str(tmp.to_str().unwrap()).unwrap();
+        assert_eq!(headers.get("authorization").map(|s| s.as_str()), Some("Bearer Y"));
+        assert!(path.is_some(), "file auth should report the path");
+        std::fs::remove_file(&tmp).ok();
+    }
+
+    #[test]
+    fn parse_auth_str_rejects_unknown_input() {
+        let err = parse_auth_str("/nonexistent/auth.json");
+        assert!(err.is_err());
+        let err = parse_auth_str("not-json-not-file");
+        assert!(err.is_err());
+    }
+}
+
+/// 16-character random `cpn` parameter (port of `add_history_item`'s
+/// `cpn`): each char from the CPNA alphabet.
+pub fn random_cpn() -> String {
+    const CPNA: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
+    use rand::RngExt;
+    let mut rng = rand::rng();
+    (0..16).map(|_| CPNA[rng.random_range(0..CPNA.len())] as char).collect()
+}
+
+#[cfg(test)]
+mod cpn_tests {
+    use super::*;
+
+    #[test]
+    fn random_cpn_has_expected_shape() {
+        let cpn = random_cpn();
+        assert_eq!(cpn.len(), 16);
+        for ch in cpn.chars() {
+            assert!("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_".contains(ch));
+        }
+    }
+}

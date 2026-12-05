@@ -15,6 +15,12 @@ pub(crate) const USER_AGENT: &str =
 /// A transport that can perform one browse POST and return parsed JSON.
 pub trait Transport: Send + Sync {
     fn post(&self, endpoint: &str, body: &Value) -> Result<Value, YtmError>;
+
+    /// GET a full URL with documented query params (e.g. the history ping).
+    /// Default: returns an error.
+    fn get(&self, _url: &str, _params: &Value) -> Result<Value, YtmError> {
+        Err(YtmError::Transport("GET not supported by transport".to_string()))
+    }
 }
 
 /// Production transport — ureq-based.
@@ -63,6 +69,53 @@ impl Transport for UreqTransport {
         serde_json::from_str::<Value>(&text)
             .map_err(|e| YtmError::Transport(format!("invalid json response: {e}")))
     }
+
+    fn get(&self, url: &str, params: &Value) -> Result<Value, YtmError> {
+        let mut full = url.to_string();
+        let sep = if full.contains('?') { '&' } else { '?' };
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(obj) = params.as_object() {
+            for (k, v) in obj {
+                let v = match v {
+                    Value::String(s) => url_encode_query(s),
+                    Value::Number(n) => n.to_string(),
+                    Value::Bool(b) => b.to_string(),
+                    other => url_encode_query(&other.to_string()),
+                };
+                parts.push(format!("{k}={v}"));
+            }
+        }
+        full.push_str(&sep.to_string());
+        full.push_str(&parts.join("&"));
+        let response = self.agent.get(&full)
+            .header("user-agent", USER_AGENT)
+            .header("accept", "*/*")
+            .call()
+            .map_err(|e| match e {
+                ureq::Error::StatusCode(status) => YtmError::Http {
+                    status,
+                    body: format!("http status: {status}"),
+                },
+                other => YtmError::Transport(other.to_string()),
+            })?;
+        let _ = response.into_body().read_to_string().unwrap_or_default();
+        Ok(Value::Null)
+    }
+}
+
+/// Percent-encode a query-string value, keeping unreserved chars (`-_.~`
+/// plus alphanumerics) unencoded (RFC 3986).
+fn url_encode_query(value: &str) -> String {
+    let mut out = String::new();
+    for b in value.bytes() {
+        let keep = b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.' || b == b'~';
+        if keep {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
 }
 
 /// Client-side headers and the WEB_REMIX context (reference helpers.py).
@@ -142,6 +195,11 @@ impl YtmClient {
                 }
             }
         }
+    }
+
+    /// GET a full URL with documented query params (history ping).
+    pub fn get(&self, url: &str, params: &Value) -> Result<Value, YtmError> {
+        self.transport.get(url, params)
     }
 }
 
