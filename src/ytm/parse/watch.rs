@@ -31,7 +31,7 @@ pub fn parse_watch_track(data: &Value) -> serde_json::Map<String, Value> {
     track.insert("title".to_string(), nav::nav(data, &nav::TITLE_TEXT, true).cloned().unwrap_or(serde_json::Value::Null));
     track.insert("length".to_string(), nav::nav(data, &[nav::P::K("lengthText"), nav::P::K("runs"), nav::P::I(0), nav::P::K("text")], true).cloned().unwrap_or(serde_json::Value::Null));
     track.insert("thumbnail".to_string(), nav::nav(data, &nav::THUMBNAIL, true).cloned().unwrap_or(serde_json::Value::Null));
-    track.insert("likeStatus".to_string(), like_status.map(|s| serde_json::Value::String(s)).unwrap_or(serde_json::Value::Null));
+    track.insert("likeStatus".to_string(), like_status.map(serde_json::Value::String).unwrap_or(serde_json::Value::Null));
     track.insert("videoType".to_string(), nav::nav(data, &path, true).cloned().unwrap_or(serde_json::Value::Null));
 
     track.insert("inLibrary".to_string(), serde_json::Value::Null);

@@ -110,6 +110,7 @@ impl App {
                     let pos = self.clock.estimated_position();
                     self.clock.set_running(false);
                     self.pending_seek = None;
+                    self.seek_in_flight = None;
                     let mut c = c.clone();
                     c.resume_from = Some(pos);
                     c.paused = true;
@@ -138,8 +139,11 @@ impl App {
                 self.clock.on_load(position, duration);
                 self.current = Some(CurrentPlay { item: item.clone(), paused, resume_from: None });
                 self.last_watcher_state = None;
+                // Do NOT clear pending_load_seq here — the real Loaded event
+                // (which carries the mirror report) arrives after this tick.
+                // It must stay armed so the load is not dropped as stale.
                 self.current_load_seq = self.pending_load_seq;
-                self.pending_load_seq = None;
+                self.confirmed_position = Some(position);
                 self.status = format!("playing: {}", item.title);
                 if let Some(pos) = self.pending_seek.take() {
                     let _ = self.players.tx.send(crate::player::Command::Seek(pos));
@@ -224,6 +228,7 @@ impl App {
                             (q.items[qi].clone(), qi)
                         };
                         self.current = Some(CurrentPlay { item: item.clone(), paused, resume_from: None });
+                        self.confirmed_position = Some(position);
                         self.clock.hard_sync(position, duration);
                         self.clock.set_running(!paused);
                         self.sync_selection_to_current();
@@ -293,6 +298,7 @@ impl App {
             };
             if let Some(item) = item {
                 self.current = Some(CurrentPlay { item: item.clone(), paused, resume_from: None });
+                self.confirmed_position = Some(position);
                 self.clock.on_load(position, duration);
                 self.sync_selection_to_current();
                 self.apple_end_since = None;
@@ -303,6 +309,15 @@ impl App {
             }
         }
         if self.current.is_none() { return; }
+        // Position tick for the old spot — the seek hasn't landed yet.
+        // Ignore it; the clock waits for Music.app.
+        if let Some(target) = self.seek_in_flight {
+            if (position - target).abs() > 1.0 {
+                return;
+            }
+            self.seek_in_flight = None;
+        }
+        self.confirmed_position = Some(position);
         self.clock.hard_sync(position, duration);
         // Pause/play intent (item 13): a fresh intent beats Music.app's
         // stale paused; past 1 s of disagreement, re-send Pause/Resume

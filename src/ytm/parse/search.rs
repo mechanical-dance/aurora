@@ -9,7 +9,6 @@ use crate::ytm::parse::song::{parse_song_menu_data, parse_song_runs};
 use crate::ytm::parse::{get_flex_column_item, get_item_text, parse_album_playlistid_if_exists, parse_artists_runs, parse_id_name, parse_menu_playlists};
 
 /// Artist list from alternating runs — see song.rs :: parse_artists_runs.
-
 /// The result types the reference recognizes (the `ALL_RESULT_TYPES` set).
 pub const ALL_RESULT_TYPES: [&str; 9] =
     ["album", "artist", "playlist", "song", "video", "station", "profile", "podcast", "episode"];
@@ -297,7 +296,8 @@ pub fn parse_search_result(data: &Value, result_type: Option<&str>, category: Op
                 }
                 search_result.insert("resultType".to_string(), serde_json::Value::String("song".to_string()));
             } else {
-                search_result.insert("browseId".to_string(), serde_json::Value::String(browse_id.unwrap()));
+                let browse_id = browse_id.clone().unwrap_or_default();
+                search_result.insert("browseId".to_string(), serde_json::Value::String(browse_id));
                 if search_result["browseId"].as_str().map(|s| s.contains("artist")).unwrap_or(false) {
                     search_result.insert("resultType".to_string(), serde_json::Value::String("artist".to_string()));
                 } else {
@@ -329,10 +329,7 @@ pub fn parse_search_result(data: &Value, result_type: Option<&str>, category: Op
         search_result.insert("videoId".to_string(), nav::nav(data, &path, true).cloned().unwrap_or(serde_json::Value::Null));
         search_result.insert("videoType".to_string(), video_type.as_ref().map(|v| serde_json::Value::String(v.clone())).unwrap_or(serde_json::Value::Null));
 
-        let is_available = match data.get("musicItemRendererDisplayPolicy").and_then(|v| v.as_str()) {
-            Some("MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT") => false,
-            _ => true,
-        };
+        let is_available = !matches!(data.get("musicItemRendererDisplayPolicy").and_then(|v| v.as_str()), Some("MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT"));
         search_result.insert("isAvailable".to_string(), serde_json::Value::Bool(is_available));
     }
 
@@ -343,7 +340,7 @@ pub fn parse_search_result(data: &Value, result_type: Option<&str>, category: Op
             .map(|v| {
                 nav::nav(v, &nav::TEXT_RUNS, true).cloned().unwrap_or_else(|| serde_json::json!([])).as_array().cloned().unwrap_or_default()
             })
-            .unwrap_or_else(|| Vec::new());
+            .unwrap_or_default();
         if get_flex_column_item(data, 2).is_some() {
             if let Some(flex2) = get_flex_column_item(data, 2) {
                 let extra = nav::nav(flex2, &nav::TEXT_RUNS, true).cloned().unwrap_or_else(|| serde_json::json!([])).as_array().cloned().unwrap_or_default();

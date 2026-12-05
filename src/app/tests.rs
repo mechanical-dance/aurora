@@ -2957,7 +2957,7 @@ fn rung_1_remirrors_and_plays_on_lost_mirror() {
 fn rung_1_respects_the_hold() {
     let (mut app, cmd_rx) = apple_queue_app();
     app.mirror_failure = Some("no answer".to_string());
-    app.loss = Some(held_episode(1, 0, None)); // only 1 s held < 5 s hold
+    app.loss = Some(held_episode(1, 0, None)); // only 1 s held < 10 s hold
     app.maybe_check_loss();
     assert!(cmd_rx.try_iter().collect::<Vec<_>>().is_empty());
     assert!(!app.pending_load.is_some());
@@ -2967,7 +2967,7 @@ fn rung_1_respects_the_hold() {
 fn rung_2_enters_controlled_playback_after_backoff() {
     let (mut app, _cmd_rx) = apple_queue_app();
     app.mirror_failure = Some("no answer".to_string());
-    app.loss = Some(held_episode(20, 1, Some(15))); // rung 1, 15 s ago (>= 10 s backoff)
+    app.loss = Some(held_episode(30, 1, Some(20))); // rung 1, 20 s ago (>= 20 s backoff)
     app.maybe_check_loss();
     assert!(app.controlled_mode, "rung 2 must enter controlled playback");
     assert_eq!(app.status, "controlled playback — mirror unavailable");
@@ -3060,7 +3060,7 @@ fn rung_3_dispatches_restart_and_restores_on_success() {
         launch_wait: std::time::Duration::from_millis(50),
     };
     app.mirror_failure = Some("no answer".to_string());
-    app.loss = Some(held_episode(25, 2, Some(25)));
+    app.loss = Some(held_episode(40, 2, Some(30)));
     app.maybe_check_loss();
     assert!(app.restart_in_flight, "rung 3 must dispatch a background restart");
     // Wait for the background thread to send the outcome and the app to apply it.
@@ -3091,7 +3091,7 @@ fn rung_3_retries_with_terminate_then_kill_when_quit_fails() {
         launch_wait: std::time::Duration::from_millis(50),
     };
     app.mirror_failure = Some("no answer".to_string());
-    app.loss = Some(held_episode(25, 2, Some(25)));
+    app.loss = Some(held_episode(40, 2, Some(30)));
     app.maybe_check_loss();
     for _ in 0..80 {
         if !app.restart_in_flight { break; }
@@ -3113,7 +3113,7 @@ fn rung_3_kill_when_terminate_also_fails() {
         launch_wait: std::time::Duration::from_millis(50),
     };
     app.mirror_failure = Some("no answer".to_string());
-    app.loss = Some(held_episode(25, 2, Some(25)));
+    app.loss = Some(held_episode(40, 2, Some(30)));
     app.maybe_check_loss();
     for _ in 0..80 {
         if !app.restart_in_flight { break; }
@@ -3135,7 +3135,7 @@ fn rung_3_failure_is_reported_and_does_not_restore() {
         launch_wait: std::time::Duration::from_millis(50),
     };
     app.mirror_failure = Some("no answer".to_string());
-    app.loss = Some(held_episode(25, 2, Some(25)));
+    app.loss = Some(held_episode(40, 2, Some(30)));
     app.maybe_check_loss();
     for _ in 0..80 {
         if !app.restart_in_flight { break; }
@@ -3317,18 +3317,18 @@ fn rung3_skip_stamps_backoff_without_advancing_the_rung() {
     let (mut app, _cmd_rx) = apple_queue_app();
     app.queue.as_mut().unwrap().items[0].source_type = SourceType::Local;
     app.playlist_probe = std::sync::Arc::new(|| Some("aurora queue".to_string()));
-    app.mirror_failure = None;
     app.mirror_sync_key = Some(vec!["PID_A".to_string(), "PID_B".to_string()]);
+    app.mirror_failure = Some("no answer".to_string());
     app.music_process = FakeProcess::always_responsive().as_trait();
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
     let telemetry = std::env::temp_dir().join(format!("aurora-rung3-skip-{}-{}.log", std::process::id(), seq));
     app.telemetry_path = telemetry.clone();
     app.loss = Some(crate::app::recovery::LossState {
         since: std::time::Instant::now() - std::time::Duration::from_secs(10),
-        primary_reason: None,
+        primary_reason: Some("mirror failed"),
         playlist_mismatch: false,
         last_rung: 2,
-        last_rung_at: Some(std::time::Instant::now() - std::time::Duration::from_secs(21)),
+        last_rung_at: Some(std::time::Instant::now() - std::time::Duration::from_secs(30)),
     });
     let count_rung3 = || {
         std::fs::read_to_string(&telemetry).map(|c| c.matches("rung 3: no Apple cursor").count()).unwrap_or(0)

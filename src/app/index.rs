@@ -387,7 +387,7 @@ impl App {
                     }
                     WriterCmd::SetArtistAliases { artist_id, names } => {
                         let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-                        db.set_artist_aliases(&artist_id, &refs).map(|_| ()).map_err(|e| e.to_string())
+                        db.set_artist_aliases(artist_id, &refs).map(|_| ()).map_err(|e| e.to_string())
                     }
                     WriterCmd::ReplaceApplePlaylists { playlists, reply } => {
                         let result = db.replace_apple_playlists(playlists).map_err(|e| e.to_string());

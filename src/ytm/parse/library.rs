@@ -21,7 +21,7 @@ pub fn get_library_contents(response: &Value, renderer: &'static str) -> Option<
         P::K("tabRenderer"), P::K("content"), P::K("sectionListRenderer"), P::K("contents"),
     ];
     if let Some(section) = nav::nav(response, &single_column_tab_path, true) {
-        let Some(contents) = section.as_array() else { return None };
+        let contents = section.as_array()?;
         if let Some(results) = find_object_by_key(contents, "itemSectionRenderer") {
             // itemSectionRenderer is the first section; the grid/shelf is
             // nested one level deeper.

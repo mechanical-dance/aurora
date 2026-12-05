@@ -112,7 +112,7 @@ pub fn link_items(inputs: &[LinkInput]) -> Vec<Vec<usize>> {
 
     let mut groups: Vec<Vec<usize>> = Vec::new();
 
-    for (_key, members) in &buckets {
+    for members in buckets.values() {
         // The first occurrence of each source in the bucket is eligible to
         // join the group; later same-library duplicates stand alone
         // (the first-seen occurrence seeds the group).
@@ -200,7 +200,7 @@ mod tests {
         link_items(inputs)
     }
 
-    fn find<'a>(groups: &'a Vec<Vec<usize>>, member: usize) -> &'a Vec<usize> {
+    fn find(groups: &[Vec<usize>], member: usize) -> &[usize] {
         groups.iter().find(|g| g.contains(&member)).expect("member must be in some group")
     }
 

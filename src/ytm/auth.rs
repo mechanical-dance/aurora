@@ -121,7 +121,7 @@ impl AuthType {
 pub fn determine_auth_type(auth_headers: &std::collections::HashMap<String, String>) -> AuthType {
     if let Some(authorization) = auth_headers
         .iter()
-        .find(|(k, _v)| k.to_ascii_lowercase() == "authorization")
+        .find(|(k, _v)| k.eq_ignore_ascii_case("authorization"))
         .map(|(_, v)| v)
     {
         if authorization.contains("SAPISIDHASH") {
@@ -241,7 +241,7 @@ pub fn browser_auth_from_headers(headers: &std::collections::HashMap<String, Str
     // doesn't have this shape, aurora does.
     let cookie = headers
         .iter()
-        .find(|(k, _)| k.to_ascii_lowercase() == "cookie")
+        .find(|(k, _)| k.eq_ignore_ascii_case("cookie"))
         .map(|(_, v)| v)?;
     let sapisid = if cookie.contains("__Secure-3PAPISID=") {
         sapisid_from_cookie(cookie).ok()?
@@ -271,7 +271,7 @@ pub fn browser_auth_from_headers(headers: &std::collections::HashMap<String, Str
 pub fn cookie_header_value(headers: &std::collections::HashMap<String, String>, sapisid: &str) -> String {
     headers
         .iter()
-        .find(|(k, _)| k.to_ascii_lowercase() == "cookie")
+        .find(|(k, _)| k.eq_ignore_ascii_case("cookie"))
         .map(|(_, v)| v.clone())
         .filter(|v| v.contains("__Secure-3PAPISID="))
         .unwrap_or_else(|| format!("__Secure-3PAPISID={sapisid}"))

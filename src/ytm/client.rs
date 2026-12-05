@@ -309,7 +309,7 @@ impl Transport for UreqTransport {
                 parts.push(format!("{k}={v}"));
             }
         }
-        full.push_str(&sep.to_string());
+        full.push(sep);
         full.push_str(&parts.join("&"));
         let mut req = self.agent.get(&full);
         for (key, value) in &self.extra_headers {
@@ -500,7 +500,7 @@ impl YtmClient {
                         let mut files = headers;
                         // Static stale authorization must not win over the
                         // freshly computed per-request one.
-                        files.retain(|k, _v| k.to_ascii_lowercase() != "authorization");
+                        files.retain(|k, _v| !k.eq_ignore_ascii_case("authorization"));
                         // The `__Secure-3PAPISID` config key is not a wire
                         // header — drop it.
                         files.retain(|k, _v| !k.eq_ignore_ascii_case("__secure-3papisid"));
@@ -509,9 +509,9 @@ impl YtmClient {
                         // (unconditionally, and required for library state).
                         let carried = files
                             .iter()
-                            .find(|(k, _)| k.to_ascii_lowercase() == "cookie")
+                            .find(|(k, _)| k.eq_ignore_ascii_case("cookie"))
                             .map(|(_, v)| v.clone());
-                        files.retain(|k, _v| k.to_ascii_lowercase() != "cookie");
+                        files.retain(|k, _v| !k.eq_ignore_ascii_case("cookie"));
                         let cookie = match carried {
                             Some(c) => c,
                             None => {

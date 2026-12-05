@@ -638,16 +638,19 @@ fn run_player_with<A: Driver>(rx: Receiver<Command>, tx: Sender<Event>, mpv: Mpv
     };
     'outer: while let Ok(cmd) = rx.recv() {
         let mut to_run = vec![cmd];
-        // Skip-chain guard: QueueSync is deferrable — keep only the newest
-        // and run anything behind it (loads, seeks, pauses) first.
-        if matches!(to_run[0], Command::QueueSync(_, _)) {
+        // Skip-chain guard: QueueSync and Seek are deferrable — keep only
+        // the newest of each and run anything behind them (loads, pauses)
+        // first.
+        if matches!(to_run[0], Command::QueueSync(_, _) | Command::Seek(_)) {
             while let Ok(c) = rx.try_recv() { to_run.push(c); }
-            let mut newest: Option<(Vec<String>, u64)> = None;
+            let mut newest_sync: Option<(Vec<String>, u64)> = None;
+            let mut newest_seek: Option<f64> = None;
             let mut others: Vec<Command> = Vec::new();
             let mut saw_load = false;
             for c in to_run.drain(..) {
                 match c {
-                    Command::QueueSync(pids, epoch) => newest = Some((pids, epoch)),
+                    Command::QueueSync(pids, epoch) => newest_sync = Some((pids, epoch)),
+                    Command::Seek(secs) => newest_seek = Some(secs),
                     Command::LoadAndPlay(..) | Command::LoadInQueue(..) => {
                         saw_load = true;
                         others.push(c);
@@ -656,12 +659,13 @@ fn run_player_with<A: Driver>(rx: Receiver<Command>, tx: Sender<Event>, mpv: Mpv
                 }
             }
             if saw_load {
-                // A load re-mirrors the current window itself. A pending sync
-                // in the same batch is stale — never let it overwrite the
-                // load's mirror.
+                // A load re-mirrors the current window itself and re-loads
+                // the track. Pending syncs and seeks in the same batch are
+                // stale — never let them overwrite the load.
                 to_run = others;
             } else {
-                if let Some((pids, epoch)) = newest { others.push(Command::QueueSync(pids, epoch)); }
+                if let Some((pids, epoch)) = newest_sync { others.push(Command::QueueSync(pids, epoch)); }
+                if let Some(secs) = newest_seek { others.push(Command::Seek(secs)); }
                 to_run = others;
             }
         }

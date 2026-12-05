@@ -115,6 +115,12 @@ impl App {
         // Supersede any in-flight mirror for an older window. Verification
         // happens in poll_player_events on QueueSyncOk.
         let epoch = self.bump_mirror_epoch();
+        // The old window's verified key is now stale — it must not read as
+        // verified for the new window (or anything else) until QueueSyncOk
+        // lands. This window is also why loss checks are exempted for a
+        // few seconds.
+        self.mirror_sync_key = None;
+        self.queue_sync_in_flight = true;
         let _ = self.players.tx.send(crate::player::Command::QueueSync(pids, epoch));
     }
 
@@ -325,6 +331,8 @@ impl App {
         self.queue_cleared = true;
         if started {
             let epoch = self.bump_mirror_epoch();
+            self.mirror_sync_key = None;
+            self.queue_sync_in_flight = true;
             let _ = self.players.tx.send(crate::player::Command::QueueSync(Vec::new(), epoch));
         }
         self.rebuild_view();

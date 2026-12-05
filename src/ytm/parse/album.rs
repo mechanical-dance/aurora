@@ -258,7 +258,7 @@ pub fn parse_album(result: &Value) -> Value {
             &nav::THUMBNAIL_OVERLAY_NAVIGATION,
             true,
         ))
-        .map(|id| Value::String(id))
+        .map(Value::String)
         .unwrap_or(Value::Null),
     );
     album.insert("thumbnails".into(), nav::nav(result, &nav::THUMBNAIL_RENDERER, true).cloned().unwrap_or(Value::Null));

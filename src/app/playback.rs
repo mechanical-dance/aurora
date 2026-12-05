@@ -33,6 +33,12 @@ impl App {
         // The previous track is stopped by the player-core thread before
         // the new one loads. The UI just queues the command and waits for
         // the Loaded/Error event.
+        // --no-apple: never touch Music.app, even for an Apple item.
+        if self.no_apple && item.source_type == SourceType::AppleMusic {
+            remove_apple_marker();
+            self.status = "apple disabled (--no-apple)".to_string();
+            return;
+        }
         if item.source_type == SourceType::AppleMusic {
             write_apple_marker();
         } else {
@@ -89,6 +95,7 @@ impl App {
         }
         self.pending_load = Some(item.clone());
         self.pending_load_seq = Some(seq);
+        self.seek_in_flight = None;
         self.last_watcher_state = None;
         self.apple_end_consumed_for = None;
         self.apple_end_since = None;
@@ -201,6 +208,12 @@ impl App {
                 crate::player::Event::TimePos { position } => {
                     if self.pending_load.is_some() { continue; }
                     if self.current.is_none() { continue; }
+                    // Position tick for the old spot — the seek hasn't landed
+                    // yet. Ignore it; the clock waits for Music.app.
+                    if let Some(target) = self.seek_in_flight {
+                        if (position - target).abs() > 1.0 { continue; }
+                        self.seek_in_flight = None;
+                    }
                     let dur = self.clock.duration();
                     self.clock.hard_sync(position, dur);
                     // Redraw only when the whole second shown changes.
@@ -269,6 +282,7 @@ impl App {
                         // Discard work superseded by a newer edit/load/clear.
                         continue;
                     }
+                    self.queue_sync_in_flight = false;
                     if actual == pids && missing.is_empty() {
                         self.mirror_sync_key = Some(pids.clone());
                         self.mirror_failure = None;
@@ -286,6 +300,7 @@ impl App {
                     if epoch < self.mirror_epoch {
                         continue;
                     }
+                    self.queue_sync_in_flight = false;
                     self.mirror_sync_key = None;
                     self.mirror_failure = Some(message.clone());
                     if message.contains("JXA did not answer") {
@@ -322,6 +337,7 @@ impl App {
                                 let pos = self.clock.estimated_position();
                                 self.clock.set_running(false);
                                 self.pending_seek = None;
+                                self.seek_in_flight = None;
                                 let mut c = c.clone();
                                 c.resume_from = Some(pos);
                                 c.paused = true;
@@ -526,6 +542,7 @@ impl App {
         // window and clears the verified key — the queue sent by the resume
         // path must be re-verified.
         self.bump_mirror_epoch();
+        self.mirror_sync_key = None;
         let mut queue = crate::queue::Queue::from_parts(
             items.clone(), original_ids, saved_cursor_live, state.shuffle, repeat,
         );
@@ -541,7 +558,7 @@ impl App {
 
         // Native track at-or-after the saved cursor. Duplicates are never
         // resolved by id alone — the first occurrence at/after the cursor wins.
-        let native_match = if is_apple && music_running {
+        let native_match = if is_apple && music_running && !self.no_apple {
             current_pid.as_deref().filter(|p| !p.trim().is_empty()).and_then(|pid| {
                 let matches: Vec<usize> = items.iter().enumerate()
                     .filter(|(live_idx, it)| {
@@ -579,7 +596,7 @@ impl App {
         // Music.app is not resuming/re-attaching to a known in-queue track:
         // take control. If it is playing something foreign, stop it — never
         // leave it running. Local sessions never own Music.app.
-        let take_control = music_running && is_apple;
+        let take_control = music_running && is_apple && !self.no_apple;
         if take_control {
             self.record("session-restore", &format!(
                 "queue={} pos={} (take control: stopping Music.app)",
@@ -924,9 +941,17 @@ impl App {
             self.status = "player thread stopped".to_string();
             return;
         }
+        if self.pending_load.is_some() {
+            // Load in flight: a direct seek command would land on the wrong
+            // track. Queue the seek for after the load confirms instead.
+            self.pending_seek = Some(pos);
+            return;
+        }
         self.record("cmd-seek", &format!("pos={:.1}", pos));
         let _ = self.players.tx.send(crate::player::Command::Seek(pos));
-        self.clock.hard_sync(pos, dur);
+        // Do NOT hard_sync the clock: the position Music.app reports is
+        // authoritative. Ignore position ticks until it lands near the target.
+        self.seek_in_flight = Some(pos);
     }
 
 }

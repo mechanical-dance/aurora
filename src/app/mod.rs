@@ -360,6 +360,19 @@ pub struct App {
     /// One-shot seek request: set by the resume-track in toggle_pause, then
     /// sent to the driver after the next load confirms.
     pub pending_seek: Option<f64>,
+    /// Mid-track seek in flight: the target position we asked the driver to
+    /// seek to. Position ticks are ignored until the reported position lands
+    /// near it — the clock follows Music.app, never our prediction.
+    pub seek_in_flight: Option<f64>,
+    /// True while an explicit queue edit (a mirror sync) is in flight — an
+    /// in-flight sync is not a loss condition.
+    pub queue_sync_in_flight: bool,
+    /// Last position confirmed by Music.app's watcher (or the local player's
+    /// confirmed state). Session-restore and pending-seek paths must use this
+    /// rather than a predicted clock position.
+    pub confirmed_position: Option<f64>,
+    /// --no-apple: local-only mode — never send Music.app commands.
+    pub no_apple: bool,
     pub queue: Option<crate::queue::Queue>,
     /// Playlists from the local cache (name-sorted). Loaded on entry to the Playlists section.
     pub playlists: Vec<crate::db::PlaylistSummary>,
@@ -547,6 +560,7 @@ impl App {
         items: Vec<MediaItem>,
         db_path: std::path::PathBuf,
     ) -> App {
+        let (rung3_last, rung3_history) = crate::app::recovery::load_restart_rate_limit(&db);
         let mut app = App {
             db,
             db_path,
@@ -592,6 +606,10 @@ impl App {
             session_save_pending: false,
             last_position_save: None,
             pending_seek: None,
+            seek_in_flight: None,
+            queue_sync_in_flight: false,
+            confirmed_position: None,
+            no_apple: false,
             pending_snapshot: false,
             needs_draw: true,
             panes: Panes::default(),
@@ -694,8 +712,8 @@ impl App {
             restart_rx: None,
             restart_pre: None,
             restart_reason: None,
-            rung3_last: None,
-            rung3_history: Vec::new(),
+            rung3_last,
+            rung3_history,
             music_process: std::sync::Arc::new(crate::music_process::LiveMusicProcess),
             radio_stub: None,
             playlist_probe: std::sync::Arc::new(crate::art::apple_current_playlist),
@@ -1003,11 +1021,12 @@ impl App {
     }
 
     /// Bump the mirror-window supersession token — the mirror now reflects
-    /// the new intention. Also clears any stale verified key: no order is
-    /// applied until a mirror reply confirms it.
+    /// the new intention. Does NOT clear the verified key: a bump paired with
+    /// no resync must not leave the key stale. Callers that dispatch a resync
+    /// clear the key explicitly (see queue_sync_window, play_item,
+    /// restore_session_with).
     pub(super) fn bump_mirror_epoch(&mut self) -> u64 {
         self.mirror_epoch += 1;
-        self.mirror_sync_key = None;
         self.mirror_epoch
     }
 

@@ -163,7 +163,7 @@ pub fn find_object_by_key<'a>(items: &'a [Value], key: &str) -> Option<&'a Value
 
 /// `to_int` — strip non-digits and parse; None when no digits remain.
 pub fn to_int(string: &str) -> Option<i64> {
-    let digits: String = string.chars().filter(|c| c.to_digit(10).is_some()).collect();
+    let digits: String = string.chars().filter(|c| c.is_ascii_digit()).collect();
     if digits.is_empty() { return None; }
     digits.parse::<i64>().ok()
 }

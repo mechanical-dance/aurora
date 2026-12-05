@@ -125,7 +125,7 @@ pub fn get_continuations_2025<T>(
     let mut items = Vec::new();
     let mut token = results
         .get("contents")
-        .and_then(|c| get_continuation_token(c));
+        .and_then(get_continuation_token);
     while let Some(tok) = token {
         if let Some(limit) = limit {
             if items.len() >= limit {

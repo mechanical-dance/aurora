@@ -451,6 +451,7 @@ impl Db {
     }
 
     /// Aliases learned for an artist (A2). Returns the stored artist name list.
+    #[allow(dead_code)] // reserved for the artist-alias UI; unused so far
     pub fn aliases_for_artist(&self, artist_id: &str) -> Result<Vec<String>> {
         let mut stmt = self.conn.prepare(
             "SELECT alias_norm FROM artist_aliases WHERE artist_id=?1 ORDER BY alias_norm",

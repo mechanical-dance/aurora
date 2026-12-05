@@ -57,10 +57,7 @@ pub fn parse_playlist_item(data: &Value, is_album: bool, is_collaborative: bool)
         }
     }
 
-    let is_available = match data.get("musicItemRendererDisplayPolicy").and_then(|v| v.as_str()) {
-        Some("MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT") => false,
-        _ => true,
-    };
+    let is_available = !matches!(data.get("musicItemRendererDisplayPolicy").and_then(|v| v.as_str()), Some("MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT"));
 
     // For unavailable items and for album track lists, defaults are indexes are preset
     let use_preset_columns = !is_available || is_album;
@@ -184,11 +181,11 @@ pub fn parse_playlist_item(data: &Value, is_album: bool, is_collaborative: bool)
     let song_menu_data = parse_song_menu_data(data);
 
     let mut song = Map::new();
-    song.insert("videoId".into(), video_id.map(|v| Value::String(v)).unwrap_or(Value::Null));
-    song.insert("title".into(), title.map(|t| Value::String(t)).unwrap_or(Value::Null));
-    song.insert("artists".into(), artists.map(|a| Value::Array(a)).unwrap_or(Value::Null));
+    song.insert("videoId".into(), video_id.map(Value::String).unwrap_or(Value::Null));
+    song.insert("title".into(), title.map(Value::String).unwrap_or(Value::Null));
+    song.insert("artists".into(), artists.map(Value::Array).unwrap_or(Value::Null));
     song.insert("album".into(), album.unwrap_or(Value::Null));
-    song.insert("likeStatus".into(), like.map(|l| Value::String(l)).unwrap_or(Value::Null));
+    song.insert("likeStatus".into(), like.map(Value::String).unwrap_or(Value::Null));
     song.insert("inLibrary".into(), song_menu_data.get("inLibrary").cloned().unwrap_or(Value::Null));
     song.insert("pinnedToListenAgain".into(), song_menu_data.get("pinnedToListenAgain").cloned().unwrap_or(Value::Null));
     for key in ["feedbackTokens", "feedbackToken", "listenAgainFeedbackTokens"] {
@@ -199,8 +196,8 @@ pub fn parse_playlist_item(data: &Value, is_album: bool, is_collaborative: bool)
     song.insert("thumbnails".into(), thumbnails.unwrap_or(Value::Null));
     song.insert("isAvailable".into(), Value::Bool(is_available));
     song.insert("isExplicit".into(), Value::Bool(is_explicit));
-    song.insert("videoType".into(), video_type.map(|v| Value::String(v)).unwrap_or(Value::Null));
-    song.insert("views".into(), views.map(|v| Value::String(v)).unwrap_or(Value::Null));
+    song.insert("videoType".into(), video_type.map(Value::String).unwrap_or(Value::Null));
+    song.insert("views".into(), views.map(Value::String).unwrap_or(Value::Null));
     song.insert("communityVoteStatus".into(), community_vote_status.unwrap_or(Value::Null));
 
     if is_album {
@@ -308,8 +305,7 @@ pub fn parse_playlist_header_meta(header: &Value) -> Map<String, Value> {
                                     .and_then(|a| a.get("image"))
                                     .and_then(|i| i.get("sources"))
                                     .and_then(|s| s.as_array())
-                                    .and_then(|sources| sources.first())
-                                    .map(|source| source.clone())
+                                    .and_then(|sources| sources.first()).cloned()
                             })
                             .collect::<Vec<_>>()
                     })
@@ -340,7 +336,7 @@ pub fn parse_playlist_header_meta(header: &Value) -> Map<String, Value> {
             } else {
                 runs.first()
                     .and_then(|r| r.get("text").and_then(|t| t.as_str()))
-                    .and_then(|t| to_int(t))
+                    .and_then(to_int)
                     .map(|v| json!(v))
                     .unwrap_or(Value::Null)
             },
@@ -358,7 +354,7 @@ pub fn parse_playlist_header_meta(header: &Value) -> Map<String, Value> {
             },
         );
         let digits: String = runs
-            .get(has_views + 0)
+            .get(has_views)
             .and_then(|r| r.get("text").and_then(|t| t.as_str()))
             .map(|text| text.chars().filter(|c| c.is_ascii_digit()).collect())
             .unwrap_or_default();
@@ -559,7 +555,7 @@ mod tests {
         let tracks = playlist.get("tracks").and_then(|t| t.as_array()).cloned().unwrap_or_default();
         assert!(!tracks.is_empty());
         for track in &tracks {
-            assert!(track.get("title").and_then(|t| t.as_str()).unwrap_or("").len() > 0);
+            assert!(!track.get("title").and_then(|t| t.as_str()).unwrap_or("").is_empty());
         }
     }
 

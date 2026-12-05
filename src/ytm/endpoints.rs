@@ -179,6 +179,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    type Recorded = (YtmClient, std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>);
+
     #[test]
     fn history_ping_builds_documented_url_and_params() {
         let log: std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>> = Default::default();
@@ -232,7 +234,7 @@ mod tests {
         assert!(err.is_err());
     }
 
-    fn fake() -> (YtmClient, std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>) {
+    fn fake() -> Recorded {
         let log: std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>> = Default::default();
         let log2 = log.clone();
         struct Recorder {

@@ -1,6 +1,6 @@
 //! Loss-of-control detection and the recovery ladder (FIXES-CTRL-1 C3).
 //!
-//! Loss conditions (any, holding ~5 s while Aurora has a queue and the last
+//! Loss conditions (any, holding ~10 s while Aurora has a queue and the last
 //! intent was playing an Apple track):
 //!   * the mirror is failed or unverified (`mirror_sync_key` is None),
 //!   * Music.app is playing a track outside the verified mirror,
@@ -78,6 +78,11 @@ impl LossState {
 pub struct PreRestartState {
     pub item: MediaItem,
     pub pos: usize,
+    /// Persistent id of the cursor item — restore resolves the cursor by id
+    /// and never trusts the captured index (a follow pass may have moved the
+    /// queue cursor in between). Items without a persistent id fall back to
+    /// the saved occurrence.
+    pub cursor_music_id: Option<String>,
     pub position: f64,
     pub was_paused: bool,
     pub volume: u8,
@@ -93,11 +98,13 @@ pub struct RestartOutcome {
 }
 
 /// How long a loss condition must hold before the ladder does anything.
-const HOLD: std::time::Duration = std::time::Duration::from_secs(5);
+/// Hold before rung 1 is allowed. Exceeds the measured load latency
+/// (5-9 s) so an in-flight load is never mistaken for a loss.
+const HOLD: std::time::Duration = std::time::Duration::from_secs(10);
 /// Backoff after rung 1 fires before rung 2 is allowed.
-const RUNG2_BACKOFF: std::time::Duration = std::time::Duration::from_secs(10);
+const RUNG2_BACKOFF: std::time::Duration = std::time::Duration::from_secs(20);
 /// Backoff after rung 2 fires before rung 3 is allowed.
-const RUNG3_BACKOFF: std::time::Duration = std::time::Duration::from_secs(20);
+const RUNG3_BACKOFF: std::time::Duration = std::time::Duration::from_secs(30);
 /// Rate limits for rung 3 (background restart).
 const RESTART_MIN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(600);
 const RESTART_HOURLY_CAP: usize = 3;
@@ -121,6 +128,13 @@ fn background_restart(
     wait_until(|| process.responsive(), timing.launch_wait)
 }
 
+fn epoch_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+
 fn wait_until(mut f: impl FnMut() -> bool, timeout: std::time::Duration) -> bool {
     let deadline = std::time::Instant::now() + timeout;
     loop {
@@ -130,6 +144,40 @@ fn wait_until(mut f: impl FnMut() -> bool, timeout: std::time::Duration) -> bool
         let remaining = deadline - now;
         std::thread::sleep(std::time::Duration::from_millis(25).min(remaining));
     }
+}
+
+/// Is the saved occurrence still the item at `pos`? Used when a persistent id
+/// cannot be resolved (e.g. ids are absent or duplicated).
+fn saved_occurrence(
+    q: &crate::queue::Queue,
+    pos: usize,
+    item: &MediaItem,
+) -> Option<usize> {
+    q.items.get(pos).filter(|it| it.id == item.id).map(|_| pos)
+}
+
+/// Load persisted rung-3 rate limits (epoch millis in the meta store) as
+/// in-memory Instants, pruned to the last hour.
+pub(crate) fn load_restart_rate_limit(
+    db: &crate::db::Db,
+) -> (Option<std::time::Instant>, Vec<std::time::Instant>) {
+    let now_ms = epoch_millis();
+    let max_age_ms: i64 = 3_600_000;
+    let last = db.get_meta("restart_rate_last_ms").and_then(|v| v.parse::<i64>().ok()).map(|t| {
+        let age = (now_ms - t).max(0) as u64;
+        std::time::Instant::now() - std::time::Duration::from_millis(age)
+    });
+    let history = db.get_meta("restart_rate_history_ms")
+        .and_then(|v| serde_json::from_str::<Vec<i64>>(&v).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|t| {
+            let age = now_ms - t;
+            if age < 0 || age >= max_age_ms { return None; }
+            Some(std::time::Instant::now() - std::time::Duration::from_millis(age as u64))
+        })
+        .collect::<Vec<_>>();
+    (last, history)
 }
 
 impl App {
@@ -155,6 +203,8 @@ impl App {
     /// be playing; an explicit queue edit (sync in flight) is not one.
     pub(super) fn loss_reason(&self) -> Option<&'static str> {
         if !self.has_queue() || !self.apple_intent_playing() { return None; }
+        // An explicit queue edit (sync in flight) is not a loss.
+        if self.queue_sync_in_flight { return None; }
         if self.consecutive_timeouts >= 2 { return Some("2+ JXA timeouts"); }
         if self.mirror_failure.is_some() { return Some("mirror failed"); }
         if self.mirror_sync_key.is_none() { return Some("mirror unverified"); }
@@ -210,68 +260,89 @@ impl App {
         if self.pending_load.is_some() { return; } // never mid-load
         if self.loss.is_some() && !self.apple_intent_playing() { self.end_loss_episode(); return; }
         let primary_reason = self.loss_reason();
-        if self.loss.as_ref().map(|l| l.playlist_mismatch).unwrap_or(false)
-            && matches!(self.cached_playlist().as_deref(), Some("aurora queue"))
-        {
-            if let Some(l) = self.loss.as_mut() { l.playlist_mismatch = false; }
-            if primary_reason.is_none() { self.end_loss_episode(); return; }
-        }
-        let episode_same = self.loss.as_ref()
-            .map(|l| l.primary_reason == primary_reason)
-            .unwrap_or(false);
-        if episode_same {
-            let reason = self.loss.as_ref().unwrap().reason();
-            let held = self.loss.as_ref().map(|l| l.since.elapsed()).unwrap_or_default();
-            if held < HOLD { return; }
-            let (last_rung, last_rung_at) = {
-                let l = self.loss.as_ref().unwrap();
-                (l.last_rung, l.last_rung_at)
-            };
-            let backoff_ok = match last_rung {
-                0 => true,
-                1 => last_rung_at.map(|t| t.elapsed() >= RUNG2_BACKOFF).unwrap_or(false),
-                2 => last_rung_at.map(|t| t.elapsed() >= RUNG3_BACKOFF).unwrap_or(false),
-                _ => false,
-            };
-            if !backoff_ok { return; }
-            if !self.reclaim_auto {
-                // Manual mode: no automatic rungs — show the loss and
-                // offer the palette command only.
-                if last_rung == 0 {
-                    self.record("loss-rung", &format!("manual mode: loss ({}) — palette apple-restart to restart", reason));
-                    if let Some(l) = self.loss.as_mut() { l.last_rung = 1; }
-                }
-                self.status = format!("control lost ({}) — palette apple-restart to restart Music.app", reason);
+        // Fresh episode: no in-flight loss to keep. Probe the playlist once
+        // (one-shot JXA call, never per tick).
+        if self.loss.is_none() {
+            let playlist_mismatch = self.playlist_mismatch();
+            let lost = primary_reason.is_some() || playlist_mismatch;
+            if !lost {
+                self.end_loss_episode();
                 return;
             }
-            match last_rung {
-                0 => self.rung1_remirror(reason),
-                1 => self.rung2_controlled_playback(reason),
-                2 => self.rung3_restart(reason),
-                _ => {}
-            }
+            let reason = if playlist_mismatch {
+                "playlist is not aurora queue"
+            } else {
+                primary_reason.unwrap_or("mirror unverified")
+            };
+            self.loss = Some(LossState {
+                since: std::time::Instant::now(),
+                primary_reason,
+                playlist_mismatch,
+                last_rung: 0,
+                last_rung_at: None,
+            });
+            self.record("loss-start", reason);
             return;
         }
-        // Episode absent or its primary condition changed — fresh probe.
-        let playlist_mismatch = self.playlist_mismatch();
-        if primary_reason.is_none() && !playlist_mismatch {
+        // Keep the sticky playlist mismatch in sync with the cached probe
+        // (the probe is never issued per tick). Only poll when the episode
+        // holds a sticky mismatch — an episode without one has nothing to
+        // re-check.
+        if self.loss.as_ref().map(|l| l.playlist_mismatch).unwrap_or(false) {
+            if let Some(name) = self.cached_playlist() {
+                let mismatch = name != "aurora queue";
+                if let Some(l) = self.loss.as_mut() { l.playlist_mismatch = mismatch; }
+            }
+        }
+        let primary_reason_unchanged = self.loss.as_ref()
+            .map(|l| l.primary_reason == primary_reason)
+            .unwrap_or(false);
+        let sticky_mismatch = self.loss.as_ref().map(|l| l.playlist_mismatch).unwrap_or(false);
+        // Nothing holds → the episode is over.
+        if primary_reason.is_none() && !sticky_mismatch {
             self.end_loss_episode();
             return;
         }
-        let reason = if playlist_mismatch {
-            "playlist is not aurora queue"
-        } else {
-            primary_reason.unwrap_or("mirror unverified")
+        if !primary_reason_unchanged {
+            // A changed condition (e.g. "mirror unverified" -> "2+ JXA
+            // timeouts") must NOT reset the HOLD/backoff clocks — the whole
+            // loss must hold before the ladder acts. Update the episode's
+            // reason but keep `since`, `last_rung`, `since_rung`.
+            if let Some(l) = self.loss.as_mut() {
+                l.primary_reason = primary_reason;
+            }
+            self.record("loss-change", &format!("condition changed: {}", self.loss.as_ref().unwrap().reason()));
+        }
+        let (last_rung, last_rung_at) = {
+            let l = self.loss.as_ref().unwrap();
+            (l.last_rung, l.last_rung_at)
         };
-        self.exit_loss_episode("condition changed");
-        self.loss = Some(LossState {
-            since: std::time::Instant::now(),
-            primary_reason,
-            playlist_mismatch,
-            last_rung: 0,
-            last_rung_at: None,
-        });
-        self.record("loss-start", reason);
+        let reason = self.loss.as_ref().unwrap().reason();
+        let held = self.loss.as_ref().map(|l| l.since.elapsed()).unwrap_or_default();
+        if held < HOLD { return; }
+        let backoff_ok = match last_rung {
+            0 => true,
+            1 => last_rung_at.map(|t| t.elapsed() >= RUNG2_BACKOFF).unwrap_or(false),
+            2 => last_rung_at.map(|t| t.elapsed() >= RUNG3_BACKOFF).unwrap_or(false),
+            _ => false,
+        };
+        if !backoff_ok { return; }
+        if !self.reclaim_auto {
+            // Manual mode: no automatic rungs — show the loss and
+            // offer the palette command only.
+            if last_rung == 0 {
+                self.record("loss-rung", &format!("manual mode: loss ({}) — palette apple-restart to restart", reason));
+                if let Some(l) = self.loss.as_mut() { l.last_rung = 1; }
+            }
+            self.status = format!("control lost ({}) — palette apple-restart to restart Music.app", reason);
+            return;
+        }
+        match last_rung {
+            0 => self.rung1_remirror(reason),
+            1 => self.rung2_controlled_playback(reason),
+            2 => self.rung3_restart(reason),
+            _ => {}
+        }
     }
 
     /// Loss condition cleared (or changed): close the episode.
@@ -322,7 +393,9 @@ impl App {
             .map(|c| c.item.id == item.id)
             .unwrap_or(false);
         if same_track && self.pending_seek.is_none() {
-            let position = self.clock.estimated_position();
+            let position = self.confirmed_position
+                .filter(|p| *p > 1.0)
+                .unwrap_or_else(|| self.clock.estimated_position());
             if position > 1.0 {
                 self.pending_seek = Some(position);
             }
@@ -349,6 +422,14 @@ impl App {
         if self.cursor_apple_item().is_none() {
             if let Some(l) = self.loss.as_mut() { l.last_rung_at = Some(std::time::Instant::now()); }
             self.record("loss-rung", "rung 3: no Apple cursor — skipped");
+            return;
+        }
+        // Negative probe from rung 2: only restart when controlled playback
+        // did not restore the mirror. A verified mirror means control was
+        // regained — restarting Music.app would just make it worse.
+        if self.mirror_sync_key.is_some() {
+            if let Some(l) = self.loss.as_mut() { l.last_rung_at = Some(std::time::Instant::now()); }
+            self.record("loss-rung", "rung 3: skipped — mirror verified (rung 2 effective)");
             return;
         }
         self.note_rung(3);
@@ -415,16 +496,44 @@ impl App {
         let (item, pos) = self.cursor_apple_item()?;
         let q = self.queue.as_ref()?;
         let was_paused = self.current.as_ref().map(|c| c.paused).unwrap_or(true);
+        let cursor_music_id = item.music_id.clone();
+        let position = self.confirmed_position
+            .filter(|p| *p > 1.0)
+            .unwrap_or_else(|| self.clock.estimated_position());
         Some(PreRestartState {
             item,
             pos,
-            position: self.clock.estimated_position(),
+            cursor_music_id,
+            position,
             was_paused,
             volume: self.volume,
             muted: self.muted,
             shuffle: q.shuffle,
             repeat: q.repeat,
         })
+    }
+
+    /// Persist the restart rate limit (last restart + last hour of
+    /// restarts) so it survives a launch.
+    fn persist_restart_rate_limit(&self) {
+        let now = std::time::Instant::now();
+        let now_ms = epoch_millis();
+        let max_age_ms: i64 = 3_600_000;
+        let mut history: Vec<i64> = Vec::new();
+        for t in &self.rung3_history {
+            let age_ms = now.duration_since(*t).as_millis() as i64;
+            if age_ms < max_age_ms {
+                history.push(now_ms - age_ms);
+            }
+        }
+        let mut w = match crate::db::Db::open_migrated(&self.db_path) { Ok(d) => d, Err(_) => return };
+        if let Some(last) = self.rung3_last {
+            let age_ms = now.duration_since(last).as_millis() as i64;
+            let _ = w.set_meta("restart_rate_last_ms", &(now_ms - age_ms).to_string());
+        }
+        if let Ok(json) = serde_json::to_string(&history) {
+            let _ = w.set_meta("restart_rate_history_ms", &json);
+        }
     }
 
     /// Apply the restart outcome (sent by the spawned thread).
@@ -440,6 +549,7 @@ impl App {
             self.controlled_mode = false;
             self.rung3_last = Some(std::time::Instant::now());
             self.rung3_history.push(std::time::Instant::now());
+            self.persist_restart_rate_limit();
             if let Some(pre) = pre {
                 self.restore_after_restart(pre);
             }
@@ -453,11 +563,41 @@ impl App {
     /// repeat, volume/mute, pause, then a reload at the cursor and a seek.
     fn restore_after_restart(&mut self, pre: PreRestartState) {
         self.record("apple-restart", &format!("restoring ({}) pos {} → cursor", pre.item.title, pre.pos));
+        let cursor_id = pre.cursor_music_id.as_deref();
         let Some((item, pos)) = self.queue.as_mut().and_then(|q| {
             if pre.shuffle && q.shuffle { q.toggle_shuffle(); }
             q.repeat = pre.repeat;
-            let item = q.items.get(q.pos).cloned()?;
-            Some((item, q.pos))
+            // Resolve the cursor by persistent id, never by a drifted index.
+            // Duplicate ids are never resolved by id alone; fall back to the
+            // saved occurrence when the id is not unique.
+            let resolved: Option<usize> = if let Some(id) = cursor_id {
+                if !id.is_empty() {
+                    let occurrences: Vec<usize> = q.items.iter().enumerate()
+                        .filter(|(_, it)| it.music_id.as_deref()
+                            .map(|m| m.eq_ignore_ascii_case(id))
+                            .unwrap_or(false))
+                        .map(|(i, _)| i)
+                        .collect();
+                    if occurrences.len() == 1 {
+                        Some(occurrences[0])
+                    } else {
+                        let saved_ok = q.items.get(pre.pos)
+                            .map(|it| it.id == pre.item.id)
+                            .unwrap_or(false);
+                        if saved_ok {
+                            Some(pre.pos)
+                        } else {
+                            occurrences.first().copied()
+                        }
+                    }
+                } else {
+                    saved_occurrence(q, pre.pos, &pre.item)
+                }
+            } else {
+                saved_occurrence(q, pre.pos, &pre.item)
+            };
+            let pos = resolved?;
+            q.items.get(pos).cloned().map(|item| (item, pos))
         }) else { return; };
 
         // Belief from the dead Music.app session is gone — the confirm path

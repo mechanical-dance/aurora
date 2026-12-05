@@ -739,9 +739,7 @@ pub fn run_ytm_job(
             .and_then(|t| t.as_array())
             .and_then(|t| {
                 t.iter()
-                    .filter_map(|u| u.get("url").and_then(|s| s.as_str()))
-                    .filter(|s| !s.is_empty())
-                    .last()
+                    .filter_map(|u| u.get("url").and_then(|s| s.as_str())).rfind(|s| !s.is_empty())
                     .map(|s| s.to_string())
             });
         // The parsed song carries playbackTracking.videostatsPlaybackUrl.baseUrl
@@ -970,6 +968,8 @@ mod tests {
 #[cfg(test)]
 mod apple_bulk_tests {
     use super::*;
+
+    type Credits = Vec<(String, Vec<(String, String)>)>;
 
     #[test]
     fn parse_apple_bulk_output_populates_album_artist() {
@@ -1248,7 +1248,7 @@ mod apple_bulk_tests {
         let (tx, rx) = std::sync::mpsc::channel::<IndexEvent>();
         let ids = run_ytm_job(&client, Some(tx)).unwrap();
         assert!(ids.contains("V1") && ids.contains("V2"));
-        let mut got: Option<Vec<(String, Vec<(String, String)>)>> = None;
+        let mut got: Option<Credits> = None;
         while let Ok(ev) = rx.recv() {
             if let IndexEvent::YtmCredits { credits } = ev {
                 got = Some(credits);

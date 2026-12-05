@@ -33,8 +33,8 @@ pub fn related_shelf(response: &Value) -> Option<Value> {
             nav::P::K("contents"),
         ], true)
     });
-    let Some(array) = contents.and_then(|c| c.as_array()) else { return None; };
-    let Some(shelf) = array.iter().find_map(|item| {
+    let array = contents.and_then(|c| c.as_array())?;
+    let shelf = array.iter().find_map(|item| {
         let shelf = item.get("musicCarouselShelfRenderer")?;
         let header_title = nav::nav(shelf, &nav::CAROUSEL_TITLE, true)
             .and_then(|run| run.get("text"))
@@ -44,7 +44,7 @@ pub fn related_shelf(response: &Value) -> Option<Value> {
         } else {
             None
         }
-    }) else { return None; };
+    })?;
 
     let title_text = nav::nav(shelf, &nav::CAROUSEL_TITLE, true)
         .and_then(|run| run.get("text"))
