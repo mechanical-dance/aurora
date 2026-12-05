@@ -133,6 +133,25 @@ pub fn parse_library_artists(response: &Value) -> Vec<Value> {
 
 /// Parse the library songs list (music shelf). Returns
 /// `{"results": <raw contents object>, "parsed": [...]}`.
+/// Track credits (A2): (channel_id, name) pairs in the song's position
+/// order. Artists without a channel id are kept with an empty id so the
+/// caller can still record the name.
+pub fn track_artist_credits(song: &Value) -> Vec<(String, String)> {
+    song.get("artists")
+        .and_then(|a| a.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|a| {
+                    let name = a.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
+                    if name.is_empty() { return None; }
+                    let id = a.get("id").and_then(|i| i.as_str()).unwrap_or("").to_string();
+                    Some((id, name))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 pub fn parse_library_songs(response: &Value) -> Map<String, Value> {
     let Some(mut results) = get_library_contents(response, "musicShelfRenderer") else {
         let mut out = empty_object();
@@ -156,6 +175,30 @@ pub fn parse_library_songs(response: &Value) -> Map<String, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn track_artist_credits_keeps_ids_in_order() {
+        let song = serde_json::json!({
+            "artists": [
+                {"name": "Artist One", "id": "UC111"},
+                {"name": "Artist Two", "id": "UC222"},
+                {"name": "", "id": "UC333"},
+                {"name": "Unlinked", "id": null},
+            ]
+        });
+        let credits = track_artist_credits(&song);
+        assert_eq!(credits, vec![
+            ("UC111".to_string(), "Artist One".to_string()),
+            ("UC222".to_string(), "Artist Two".to_string()),
+            ("".to_string(), "Unlinked".to_string()),
+        ]);
+    }
+
+    #[test]
+    fn track_artist_credits_empty_without_artists() {
+        assert!(track_artist_credits(&serde_json::json!({})).is_empty());
+        assert!(track_artist_credits(&serde_json::json!({"artists": null})).is_empty());
+    }
 
     #[test]
     fn parse_artists_splits_songs_and_subscribers() {

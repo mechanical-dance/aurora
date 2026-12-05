@@ -63,9 +63,50 @@ CREATE TABLE IF NOT EXISTS lyrics (
     ttml TEXT NOT NULL,
     fetched_at INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS artists (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS artist_aliases (
+    alias_norm TEXT PRIMARY KEY,
+    artist_id TEXT NOT NULL REFERENCES artists(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS track_artists (
+    media_id TEXT NOT NULL REFERENCES media_items(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    artist_id TEXT NOT NULL REFERENCES artists(id) ON DELETE CASCADE,
+    PRIMARY KEY (media_id, position)
+);
+CREATE INDEX IF NOT EXISTS idx_track_artists_artist ON track_artists(artist_id);
 CREATE INDEX IF NOT EXISTS idx_media_source ON media_items(source_type);
 CREATE INDEX IF NOT EXISTS idx_media_title ON media_items(title);
 ";
+
+/// Normalized alias key (A2): NFKD casefold, drop diacritics and punctuation,
+/// collapse whitespace, drop a leading "the ". Applied to aliases, never shown.
+pub fn alias_key(name: &str) -> String {
+    let folded = unicode_normalization::UnicodeNormalization::nfkd(name)
+        .collect::<String>()
+        .to_lowercase();
+    let mut s = String::new();
+    for c in folded.chars() {
+        // ASCII alnum only: after NFKD the combining diacritic marks land
+        // outside the ASCII alphanumeric range and are skipped (not turned
+        // into a space), punctuation collapses to a space.
+        if c.is_ascii_alphanumeric() {
+            s.push(c);
+        } else if ('\u{0300}'..='\u{036F}').contains(&c) {
+            // skip combining mark
+        } else {
+            s.push(' ');
+        }
+    }
+    let collapsed = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    match collapsed.strip_prefix("the ") {
+        Some(rest) => rest.to_string(),
+        None => collapsed,
+    }
+}
 
 impl Db {
     /// Run `f` inside a transaction; commit on success, roll back on error.
@@ -352,6 +393,44 @@ impl Db {
         Ok(())
     }
 
+
+    /// Insert (or refresh) an artist by its YouTube Music channel id / local id.
+    pub fn upsert_artist(&mut self, id: &str, name: &str) -> Result<()> {
+        self.count_write_op();
+        self.conn.execute(
+            "INSERT INTO artists(id, name) VALUES(?1, ?2) ON CONFLICT(id) DO UPDATE SET name=excluded.name",
+            params![id, name],
+        )?;
+        Ok(())
+    }
+
+    /// Record which artists played a track (position-ordered). The track_artists
+    /// rows cascade with the media item; artists are upserted first so the
+    /// FK holds on duplicate re-indexes.
+    pub fn set_track_artists(&mut self, media_id: &str, artists: &[(String, String)]) -> Result<()> {
+        self.count_write_op();
+        self.in_tx(|db| {
+            db.conn.execute("DELETE FROM track_artists WHERE media_id=?1", params![media_id])?;
+            for (pos, (artist_id, artist_name)) in artists.iter().enumerate() {
+                db.upsert_artist(artist_id, artist_name)?;
+                db.conn.execute(
+                    "INSERT INTO track_artists(media_id, position, artist_id) VALUES(?1, ?2, ?3) ON CONFLICT(media_id, position) DO UPDATE SET artist_id=excluded.artist_id",
+                    params![media_id, pos as i64, artist_id],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Aliases learned for an artist (A2). Returns the stored artist name list.
+    pub fn aliases_for_artist(&self, artist_id: &str) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT alias_norm FROM artist_aliases WHERE artist_id=?1 ORDER BY alias_norm",
+        )?;
+        let rows = stmt.query_map(params![artist_id], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
 
     /// Batch-update a list of items in a single transaction.
     pub fn upsert_many(&mut self, items: &[MediaItem]) -> Result<()> {
@@ -807,6 +886,50 @@ mod tests {
         ));
         let db = Db::open(&dir.join("t.db")).unwrap();
         (db, dir)
+    }
+
+    #[test]
+    fn alias_key_normalizes_nfkd_casefold_and_drops_the() {
+        assert_eq!(alias_key("Beyoncé"), "beyonce");
+        assert_eq!(alias_key("The Beatles"), "beatles");
+        assert_eq!(alias_key("A Perfect Circle"), "a perfect circle");
+        assert_eq!(alias_key("Björk (feat.)"), "bjork feat");
+        assert_eq!(alias_key("  Artist!!  Name  "), "artist name");
+    }
+
+    #[test]
+    fn track_artists_round_trip_and_upsert_refresh_name() {
+        let (mut db, dir) = tmp_db();
+        let mut item = MediaItem::new("Song".into(), "A".into(), "al".into(), 10, SourceType::YouTubeMusic, None);
+        item.id = "yt:test-track".to_string();
+        db.upsert_media(&item).unwrap();
+        let credits = vec![
+            ("UCaaa".to_string(), "Artist One".to_string()),
+            ("UCbbb".to_string(), "Artist Two".to_string()),
+        ];
+        db.set_track_artists("yt:test-track", &credits).unwrap();
+        let rows: Vec<(String, i64)> = {
+            let mut stmt = db.conn.prepare(
+                "SELECT artist_id, position FROM track_artists WHERE media_id=?1 ORDER BY position").unwrap();
+            stmt.query_map(params!["yt:test-track"], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+                .map(|r| r.unwrap()).collect()
+        };
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].0, "UCaaa");
+        assert_eq!(rows[1].0, "UCbbb");
+        // Refreshing the credits replaces the row set, keeping artist names fresh.
+        db.set_track_artists("yt:test-track", &[
+            ("UCaaa".to_string(), "Artist One (Remastered)".to_string()),
+        ]).unwrap();
+        let name: String = db.conn.prepare("SELECT name FROM artists WHERE id='UCaaa'").unwrap()
+            .query_row([], |r| r.get(0)).unwrap();
+        assert_eq!(name, "Artist One (Remastered)");
+        let rows: Vec<String> = {
+            let mut stmt = db.conn.prepare("SELECT DISTINCT artist_id FROM track_artists WHERE media_id='yt:test-track'").unwrap();
+            stmt.query_map([], |r| r.get::<_, String>(0)).unwrap().map(|r| r.unwrap()).collect()
+        };
+        assert_eq!(rows, vec!["UCaaa".to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
