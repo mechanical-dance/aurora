@@ -1,5 +1,5 @@
-//! Lyrics loading: local .lrc/embedded-tag, and Apple via the signed-in
-//! web-player API (L3).
+//! Lyrics loading: local .lrc/embedded-tag, Apple via the signed-in
+//! web-player API (L3), and YouTube Music via the `MPLYt…` browse (N4).
 //!
 //! [`Lyrics::Synced`] is timestamped; [`Lyrics::Plain`] is untimed. Fetching
 //! happens off the UI thread (see [`spawn_load`]); the caller caches per
@@ -10,6 +10,7 @@ use crate::models::{MediaItem, SourceType};
 use unicode_segmentation::UnicodeSegmentation;
 use crate::catalog;
 use std::path::PathBuf;
+use serde_json::Value;
 
 /// One sung word (or syllable) with its time span. `text` keeps a
 /// trailing space when whitespace followed it in the TTML.
@@ -108,11 +109,12 @@ pub type LyricsMsg = (String, Option<Lyrics>, Option<String>);
 pub fn spawn_load(
     item: MediaItem,
     db_path: PathBuf,
+    ytm_auth: Option<String>,
 ) -> std::sync::mpsc::Receiver<LyricsMsg> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let id = item.id.clone();
-        let (lyrics, status) = load(&item, &db_path);
+        let (lyrics, status) = load(&item, &db_path, ytm_auth.as_deref());
         let _ = tx.send((id, lyrics, status));
     });
     rx
@@ -121,12 +123,123 @@ pub fn spawn_load(
 /// Synchronous load. Called off the UI thread by [`spawn_load`]. Every
 /// exit returns a status line; a load that yields no lyrics always carries
 /// one (the lyrics pane renders it verbatim).
-pub fn load(item: &MediaItem, db_path: &std::path::Path) -> (Option<Lyrics>, Option<String>) {
+pub fn load(item: &MediaItem, db_path: &std::path::Path, ytm_auth: Option<&str>) -> (Option<Lyrics>, Option<String>) {
     match item.source_type {
         SourceType::Local => load_local(item),
         SourceType::AppleMusic => load_apple(item, db_path),
-        SourceType::YouTubeMusic => (None, Some("no lyrics for this song".to_string())),
+        SourceType::YouTubeMusic => load_ytm(item, ytm_auth),
     }
+}
+
+/// YouTube Music lyrics: the watch playlist (`next`) is fetched to pick up
+/// the lyrics browseId from its tabs, then a `browse` request returns the
+/// lyrics payload (the `MPLYt…` shape) parsed by [`parse_browse_lyrics`].
+fn load_ytm(item: &MediaItem, ytm_auth: Option<&str>) -> (Option<Lyrics>, Option<String>) {
+    let Some(video_id) = item.yt_video_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        return (None, Some("no lyrics for this song".to_string()));
+    };
+    let client = crate::ytm::client::YtmClient::client_for_auth(ytm_auth);
+    load_ytm_with(&client, video_id)
+}
+
+/// The two-request YouTube Music lyrics flow, with the client injected so
+/// tests can drive it with a fake transport.
+fn load_ytm_with(client: &crate::ytm::client::YtmClient, video_id: &str) -> (Option<Lyrics>, Option<String>) {
+    let body = match crate::ytm::endpoints::watch_body(Some(video_id), None, false, false) {
+        Ok(b) => b,
+        Err(_) => return (None, Some("no lyrics for this song".to_string())),
+    };
+    let watch_payload = match client.post("next", &body, None) {
+        Ok(p) => p,
+        Err(_) => return (None, Some("youtube music lyrics unavailable — is the yt-music token set?".to_string())),
+    };
+    let render = crate::ytm::nav::nav(
+        &watch_payload,
+        &[
+            crate::ytm::nav::P::K("contents"),
+            crate::ytm::nav::P::K("singleColumnMusicWatchNextResultsRenderer"),
+            crate::ytm::nav::P::K("tabbedRenderer"),
+            crate::ytm::nav::P::K("watchNextTabbedResultsRenderer"),
+        ],
+        true,
+    );
+    let browse_ids = render
+        .map(crate::ytm::parse::watch::get_tab_browse_ids)
+        .unwrap_or_default();
+    let Some(browse_id) = browse_ids.get("MUSIC_PAGE_TYPE_TRACK_LYRICS").and_then(|v| v.as_str()).map(str::to_owned) else {
+        return (None, Some("no lyrics for this song".to_string()));
+    };
+    let payload = match client.post("browse", &serde_json::json!({ "browseId": browse_id }), None) {
+        Ok(p) => p,
+        Err(_) => return (None, Some("youtube music lyrics unavailable".to_string())),
+    };
+    match parse_browse_lyrics(&payload) {
+        Some(lyrics) => (Some(lyrics), None),
+        None => (None, Some("no lyrics for this song".to_string())),
+    }
+}
+
+/// Parse the `MPLYt…` browse response into [`Lyrics`]. The timed shape is
+/// tried first (it carries per-line timing — the only shape with it); the
+/// desktop description-shelf shape is the fallback. Returns `None` when
+/// neither shape is present or the lyrics array is empty.
+pub fn parse_browse_lyrics(response: &Value) -> Option<Lyrics> {
+    parse_timed_lyrics(response).or_else(|| parse_plain_lyrics(response))
+}
+
+/// Timed shape (`MPLYt…` responses with a `timedLyricsModel`): all lines
+/// carry a cueRange → [`Lyrics::Synced`] (seconds, document order);
+/// otherwise the lines are joined into untimed text. A line whose cue
+/// cannot be read is treated as untimed (the whole lyrics falls back to
+/// plain), never as an empty synced entry.
+pub fn parse_timed_lyrics(response: &Value) -> Option<Lyrics> {
+    let data = crate::ytm::nav::nav(response, &crate::ytm::nav::TIMESTAMPED_LYRICS, true)?;
+    let timed = data.get("timedLyricsData").and_then(|v| v.as_array())?;
+    if timed.is_empty() {
+        return None;
+    }
+    let mut plain: Vec<String> = Vec::new();
+    let mut synced = Vec::new();
+    let mut all_timed = true;
+    for line in timed {
+        let text = line.get("lyricLine").and_then(|v| v.as_str()).map(str::trim).unwrap_or("").to_string();
+        if text.is_empty() {
+            continue;
+        }
+        plain.push(text.clone());
+        let cue = line.get("cueRange");
+        let start_ms = cue
+            .and_then(|c| c.get("startTimeMilliseconds"))
+            .and_then(|v| v.as_str().and_then(|s| s.parse::<i64>().ok()).or_else(|| v.as_i64()));
+        match start_ms {
+            Some(ms) => synced.push((ms as f64 / 1000.0, text)),
+            None => all_timed = false,
+        }
+    }
+    if plain.is_empty() {
+        // Every line was empty — not a lyrics response.
+        return None;
+    }
+    if all_timed && !synced.is_empty() {
+        Some(Lyrics::Synced(synced))
+    } else {
+        Some(Lyrics::Plain(plain.join("\n")))
+    }
+}
+
+/// Plain shape: the desktop description shelf — one line per `runs[0].text`
+/// value, joined verbatim. Returns `None` when no description text exists.
+pub fn parse_plain_lyrics(response: &Value) -> Option<Lyrics> {
+    let mut path = vec![crate::ytm::nav::P::K("contents")];
+    path.extend(crate::ytm::nav::SECTION_LIST_ITEM.iter().copied());
+    path.push(crate::ytm::nav::P::K("musicDescriptionShelfRenderer"));
+    path.extend(crate::ytm::nav::DESCRIPTION.iter().copied());
+    let text = crate::ytm::nav::nav(response, &path, true).and_then(|v| v.as_str())?;
+    let trimmed = text.trim().to_string();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(Lyrics::Plain(trimmed))
 }
 
 fn load_local(item: &MediaItem) -> (Option<Lyrics>, Option<String>) {
@@ -793,5 +906,168 @@ mod tests {
         let ttml = r#"<tt><p begin="1.0" end="2.0">hello</p></tt>"#;
         let Lyrics::Words(lines) = parse_ttml(ttml) else { panic!("expected Words") };
         assert!(lines[0].line_only);
+    }
+
+    // ---- YouTube Music lyrics (N4) ----
+
+    fn load_fixture(name: &str) -> Value {
+        let path = format!("tests/ytm/{}", name);
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    struct FakeTransport {
+        pages: std::sync::Mutex<Vec<Result<Value, crate::ytm::YtmError>>>,
+        log: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl crate::ytm::client::Transport for FakeTransport {
+        fn post(&self, endpoint: &str, _body: &Value, _params: Option<&str>) -> Result<Value, crate::ytm::YtmError> {
+            self.log.lock().unwrap().push(endpoint.to_string());
+            let mut pages = self.pages.lock().unwrap();
+            if pages.is_empty() {
+                return Err(crate::ytm::YtmError::Transport("no page left".into()));
+            }
+            pages.remove(0)
+        }
+    }
+
+    fn fake(pages: Vec<Result<Value, crate::ytm::YtmError>>) -> crate::ytm::client::YtmClient {
+        let ckpt = FakeTransport {
+            pages: std::sync::Mutex::new(pages),
+            log: std::sync::Mutex::new(Vec::new()),
+        };
+        crate::ytm::client::YtmClient::with_transport(Box::new(ckpt))
+    }
+
+    /// The `next` response carrying the lyrics tab, as returned by the live
+    /// watch playlist endpoint.
+    fn next_with_lyrics_tab(browse_id: &str) -> Value {
+        serde_json::json!({
+            "contents": {
+                "singleColumnMusicWatchNextResultsRenderer": {
+                    "tabbedRenderer": {
+                        "watchNextTabbedResultsRenderer": {
+                            "tabs": [
+                                {
+                                    "tabRenderer": {
+                                        "endpoint": {
+                                            "browseEndpoint": {
+                                                "browseId": browse_id,
+                                                "browseEndpointContextSupportedConfigs": {
+                                                    "browseEndpointContextMusicConfig": {
+                                                        "pageType": "MUSIC_PAGE_TYPE_TRACK_LYRICS"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn parse_timed_lyrics_reads_timed_fixture() {
+        let f = load_fixture("lyrics_browse_timed.json");
+        let Some(Lyrics::Synced(lines)) = parse_timed_lyrics(&f) else { panic!("expected Synced") };
+        assert_eq!(
+            lines,
+            vec![(1.0, "First line".to_string()), (2.2, "Second line".to_string())],
+            "fixture lines must map to seconds, document order"
+        );
+    }
+
+    #[test]
+    fn parse_plain_lyrics_reads_plain_fixture() {
+        let f = load_fixture("lyrics_browse_plain.json");
+        let Some(Lyrics::Plain(text)) = parse_plain_lyrics(&f) else { panic!("expected Plain") };
+        assert_eq!(text, "First line\nSecond line\nThird line");
+    }
+
+    #[test]
+    fn parse_browse_lyrics_falls_back_to_plain_shape() {
+        let f = load_fixture("lyrics_browse_plain.json");
+        let Some(Lyrics::Plain(text)) = parse_browse_lyrics(&f) else { panic!("expected Plain") };
+        assert!(text.contains("First line"));
+    }
+
+    #[test]
+    fn parse_timed_lyrics_mixed_shape_falls_back_to_plain() {
+        let resp = serde_json::json!({
+            "contents": {"elementRenderer": {"newElement": {"type": {"componentType": {"model": {
+                "timedLyricsModel": {"lyricsData": {"timedLyricsData": [
+                    {"lyricLine": "Timed line", "cueRange": {"startTimeMilliseconds": "1000", "endTimeMilliseconds": "2000", "metadata": {"id": "1"}}},
+                    {"lyricLine": "Untimed line"}
+                ]}}
+            }}}}}}
+        });
+        let Some(Lyrics::Plain(text)) = parse_timed_lyrics(&resp) else { panic!("expected Plain") };
+        assert_eq!(text, "Timed line\nUntimed line");
+    }
+
+    #[test]
+    fn parse_timed_lyrics_tolerates_unparseable_cue_as_plain() {
+        let resp = serde_json::json!({
+            "contents": {"elementRenderer": {"newElement": {"type": {"componentType": {"model": {
+                "timedLyricsModel": {"lyricsData": {"timedLyricsData": [
+                    {"lyricLine": "Line", "cueRange": {"startTimeMilliseconds": "nope", "endTimeMilliseconds": "2000", "metadata": {"id": "1"}}}
+                ]}}
+            }}}}}}
+        });
+        let Some(Lyrics::Plain(text)) = parse_timed_lyrics(&resp) else { panic!("expected Plain") };
+        assert_eq!(text, "Line");
+    }
+
+    #[test]
+    fn parse_browse_lyrics_returns_none_for_empty_or_absent_shape() {
+        let absent = serde_json::json!({"contents": {}});
+        assert!(parse_browse_lyrics(&absent).is_none());
+        let empty = serde_json::json!({
+            "contents": {"elementRenderer": {"newElement": {"type": {"componentType": {"model": {
+                "timedLyricsModel": {"lyricsData": {"timedLyricsData": []}}
+            }}}}}}
+        });
+        assert!(parse_browse_lyrics(&empty).is_none());
+    }
+
+    #[test]
+    fn load_ytm_with_drives_full_flow_through_fake_transport() {
+        let pages = vec![
+            Ok(next_with_lyrics_tab("MPLYt_fake-lyrics-id")),
+            Ok(load_fixture("lyrics_browse_timed.json")),
+        ];
+        let client = fake(pages);
+        let (lyrics, status) = load_ytm_with(&client, "vid123");
+        assert!(status.is_none(), "status must be None on success: {:?}", status);
+        let Some(Lyrics::Synced(lines)) = lyrics else { panic!("expected Synced, got {:?}", lyrics) };
+        assert_eq!(
+            lines,
+            vec![(1.0, "First line".to_string()), (2.2, "Second line".to_string())]
+        );
+    }
+
+    #[test]
+    fn load_ytm_with_reports_no_lyrics_when_tab_absent() {
+        let next = serde_json::json!({
+            "contents": {"singleColumnMusicWatchNextResultsRenderer": {"tabbedRenderer": {
+                "watchNextTabbedResultsRenderer": {"tabs": [{"tabRenderer": {"unselectable": {}}}]}
+            }}}
+        });
+        let client = fake(vec![Ok(next)]);
+        let (lyrics, status) = load_ytm_with(&client, "vid123");
+        assert!(lyrics.is_none());
+        assert_eq!(status.as_deref(), Some("no lyrics for this song"));
+    }
+
+    #[test]
+    fn load_ytm_item_without_video_id_is_no_lyrics() {
+        let item = MediaItem::new("title".into(), "artist".into(), "album".into(), 100, SourceType::YouTubeMusic, None);
+        let (lyrics, status) = load(&item, std::path::Path::new("/tmp/whatever-db"), None);
+        assert!(lyrics.is_none());
+        assert_eq!(status.as_deref(), Some("no lyrics for this song"));
     }
 }

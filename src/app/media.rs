@@ -211,7 +211,7 @@ impl App {
             // In-flight load for this exact item.
             return;
         }
-        let rx = lyrics::spawn_load(current.item.clone(), self.db_path.clone());
+        let rx = lyrics::spawn_load(current.item.clone(), self.db_path.clone(), self.ytm_auth.clone());
         self.lyrics_rx = Some(rx);
     }
 

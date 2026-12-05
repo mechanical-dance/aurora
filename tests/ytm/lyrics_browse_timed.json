@@ -1,0 +1,37 @@
+{
+  "contents": {
+    "elementRenderer": {
+      "newElement": {
+        "type": {
+          "componentType": {
+            "model": {
+              "timedLyricsModel": {
+                "lyricsData": {
+                  "timedLyricsData": [
+                    {
+                      "lyricLine": "First line",
+                      "cueRange": {
+                        "startTimeMilliseconds": "1000",
+                        "endTimeMilliseconds": "2200",
+                        "metadata": { "id": "1" }
+                      }
+                    },
+                    {
+                      "lyricLine": "Second line",
+                      "cueRange": {
+                        "startTimeMilliseconds": "2200",
+                        "endTimeMilliseconds": "4000",
+                        "metadata": { "id": "2" }
+                      }
+                    }
+                  ],
+                  "sourceMessage": "Source: Example"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

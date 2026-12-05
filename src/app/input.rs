@@ -544,7 +544,7 @@ impl App {
                     return;
                 }
                 if self.lyrics_rx.is_none() {
-                    self.lyrics_rx = Some(crate::lyrics::spawn_load(current.item.clone(), self.db_path.clone()));
+                    self.lyrics_rx = Some(crate::lyrics::spawn_load(current.item.clone(), self.db_path.clone(), self.ytm_auth.clone()));
                 }
                 // If a fetch is already in flight, its reply will show the notice.
             }

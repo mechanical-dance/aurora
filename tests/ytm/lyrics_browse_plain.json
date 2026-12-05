@@ -1,0 +1,20 @@
+{
+  "contents": {
+    "sectionListRenderer": {
+      "contents": [
+        {
+          "musicDescriptionShelfRenderer": {
+            "description": {
+              "runs": [
+                { "text": "First line\nSecond line\nThird line" }
+              ]
+            },
+            "source": {
+              "runs": [ { "text": "Source: Example" } ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}
