@@ -156,6 +156,49 @@ fn parse_auth_json(text: &str) -> Result<std::collections::HashMap<String, Strin
     Ok(headers)
 }
 
+/// Browser (cookie) auth state — the SAPISIDHASH is recomputed per request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrowserAuth {
+    /// `__Secure-3PAPISID` value from the cookie header.
+    pub sapisid: String,
+    /// Origin used for the hash input (defaults to the YTM domain).
+    pub origin: String,
+}
+
+/// Build browser-auth state from parsed (percent-encoded) headers. Returns
+/// `Some` only when the cookie carries `__Secure-3PAPISID` — i.e. when the
+/// file actually looks like a browser session. The file's static
+/// `authorization` header (if any) is deliberately not used: a fresh one is
+/// recomputed per request.
+pub fn browser_auth_from_headers(headers: &std::collections::HashMap<String, String>) -> Option<BrowserAuth> {
+    let cookie_key = headers.keys().find(|k| k.to_ascii_lowercase() == "cookie")?;
+    let cookie = headers.get(cookie_key)?;
+    let sapisid = sapisid_from_cookie(cookie).ok()?;
+    let origin = headers
+        .iter()
+        .find(|(k, _)| {
+            let k = k.to_ascii_lowercase();
+            k == "origin" || k == "x-origin"
+        })
+        .map(|(_, v)| v.clone())
+        .unwrap_or_else(|| "https://music.youtube.com".to_string());
+    Some(BrowserAuth { sapisid, origin })
+}
+
+/// Fresh SAPISIDHASH `authorization` value for one request — port of the
+/// reference's `get_authorization` applied to `sapisid + " " + origin`.
+pub fn fresh_authorization(browser: &BrowserAuth, unix_timestamp: i64) -> String {
+    sapisid_hash(&format!("{} {}", browser.sapisid, browser.origin), unix_timestamp)
+}
+
+/// Seconds since the Unix epoch (UTC).
+pub fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
 fn parse_auth_json_encoding(
     headers: std::collections::HashMap<String, String>,
     auth_path: Option<String>,
@@ -266,6 +309,64 @@ mod tests {
         assert!(err.is_err());
         let err = parse_auth_str("not-json-not-file");
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn browser_auth_extracts_sapisid_and_defaults_origin() {
+        let headers: std::collections::HashMap<String, String> = [
+            ("cookie".to_string(), "foo=bar; __Secure-3PAPISID=abc123".to_string()),
+            ("x-goog-authuser".to_string(), "0".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        let auth = browser_auth_from_headers(&headers).unwrap();
+        assert_eq!(auth.sapisid, "abc123");
+        assert_eq!(auth.origin, "https://music.youtube.com");
+    }
+
+    #[test]
+    fn browser_auth_uses_file_origin_when_present() {
+        let headers: std::collections::HashMap<String, String> = [
+            ("cookie".to_string(), "__Secure-3PAPISID=abc123".to_string()),
+            ("origin".to_string(), "https://music.youtube.com/watch".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        let auth = browser_auth_from_headers(&headers).unwrap();
+        assert_eq!(auth.origin, "https://music.youtube.com/watch");
+    }
+
+    #[test]
+    fn browser_auth_is_none_without_sapisid() {
+        let headers: std::collections::HashMap<String, String> = [
+            ("cookie".to_string(), "foo=bar".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        assert!(browser_auth_from_headers(&headers).is_none());
+        let empty: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        assert!(browser_auth_from_headers(&empty).is_none());
+    }
+
+    #[test]
+    fn browser_auth_is_none_on_placeholder_cookie() {
+        // The template placeholder must not look like a session.
+        let headers: std::collections::HashMap<String, String> = [
+            ("cookie".to_string(), "PASTE_THE_COOKIE_HEADER_VALUE_HERE".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        assert!(browser_auth_from_headers(&headers).is_none());
+    }
+
+    #[test]
+    fn fresh_authorization_shape_and_freshness() {
+        let browser = BrowserAuth { sapisid: "S".to_string(), origin: "https://music.youtube.com".to_string() };
+        let a = fresh_authorization(&browser, 1700000000);
+        assert!(a.starts_with("SAPISIDHASH 1700000000_"));
+        assert_eq!(a.len(), "SAPISIDHASH 1700000000_".len() + 40);
+        let b = fresh_authorization(&browser, 1700000001);
+        assert_ne!(a, b, "fresh timestamps must produce fresh hashes");
     }
 }
 

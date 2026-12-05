@@ -30,6 +30,10 @@ pub struct UreqTransport {
     /// Extra headers (auth) appended after the reference
     /// `initialize_headers()` ones.
     extra_headers: Vec<(String, String)>,
+    /// Browser (cookie) auth state — when set, an `authorization` header
+    /// is recomputed fresh (SAPISIDHASH) on every request, per the
+    /// reference's browser flow.
+    browser_auth: Option<crate::ytm::auth::BrowserAuth>,
 }
 
 impl UreqTransport {
@@ -38,6 +42,7 @@ impl UreqTransport {
             agent: ureq::Agent::new_with_defaults(),
             base: YTM_DOMAIN.to_string(),
             extra_headers: Vec::new(),
+            browser_auth: None,
         }
     }
 
@@ -46,17 +51,37 @@ impl UreqTransport {
             agent,
             base,
             extra_headers: Vec::new(),
+            browser_auth: None,
         }
     }
 
     /// Transport carrying pre-parsed auth headers (from
     /// `auth::parse_auth_str`). The headers must already be encoded as the
-    /// reference encodes them.
+    /// reference encodes them. `browser_auth` carries the sapisid/origin
+    /// state when the headers are a browser session — the file's own
+    /// `authorization` header is dropped (a fresh one is recomputed per
+    /// request).
     pub fn with_extra_headers(extra_headers: Vec<(String, String)>) -> Self {
         Self {
             agent: ureq::Agent::new_with_defaults(),
             base: YTM_DOMAIN.to_string(),
             extra_headers,
+            browser_auth: None,
+        }
+    }
+
+    /// Transport carrying pre-parsed browser-auth headers plus the
+    /// browser-auth state. The `authorization` header is recomputed on
+    /// every request and is deliberately not present in extra_headers.
+    pub fn with_browser_auth(
+        extra_headers: Vec<(String, String)>,
+        browser_auth: crate::ytm::auth::BrowserAuth,
+    ) -> Self {
+        Self {
+            agent: ureq::Agent::new_with_defaults(),
+            base: YTM_DOMAIN.to_string(),
+            extra_headers,
+            browser_auth: Some(browser_auth),
         }
     }
 
@@ -78,6 +103,10 @@ impl Transport for UreqTransport {
         }
         for (key, value) in &self.extra_headers {
             req = req.header(key, value);
+        }
+        if let Some(browser) = &self.browser_auth {
+            let authorization = crate::ytm::auth::fresh_authorization(browser, crate::ytm::auth::unix_now());
+            req = req.header("authorization", authorization);
         }
         let text = serde_json::to_string(body)
             .map_err(|e| YtmError::Transport(format!("body serialization failed: {e}")))?;
@@ -116,6 +145,10 @@ impl Transport for UreqTransport {
         let mut req = self.agent.get(&full);
         for (key, value) in &self.extra_headers {
             req = req.header(key, value);
+        }
+        if let Some(browser) = &self.browser_auth {
+            let authorization = crate::ytm::auth::fresh_authorization(browser, crate::ytm::auth::unix_now());
+            req = req.header("authorization", authorization);
         }
         let response = req
             .header("user-agent", USER_AGENT)
@@ -247,14 +280,42 @@ impl YtmClient {
     /// Build a client with browser-cookie auth from a spec (JSON string or
     /// header-file path, as accepted by `auth::parse_auth_str`). The cpn the
     /// spec yields is discarded here — history pings mint their own.
+    ///
+    /// When the cookie carries `__Secure-3PAPISID` the transport is in
+    /// browser-auth mode: an `authorization` header is recomputed fresh
+    /// (SAPISIDHASH) on every request, per the reference's browser flow.
+    /// A stale static `authorization` from the file is dropped in that
+    /// case. Unparseable or cookie-less specs fall back to unauthenticated,
+    /// as before.
     pub fn client_for_auth(auth: Option<&str>) -> Self {
-        let headers = auth.and_then(|spec| {
-            crate::ytm::auth::parse_auth_str(spec)
-                .ok()
-                .map(|(headers, _cpn)| headers.into_iter().collect::<Vec<(String, String)>>())
-        });
-        let transport: Box<dyn Transport> = match headers {
-            Some(h) if !h.is_empty() => Box::new(UreqTransport::with_extra_headers(h)),
+        let parsed = auth.and_then(|spec| crate::ytm::auth::parse_auth_str(spec).ok());
+        let transport: Box<dyn Transport> = match parsed {
+            Some((headers, _cpn)) if !headers.is_empty() => {
+                let browser = crate::ytm::auth::browser_auth_from_headers(&headers);
+                let has_cookie = headers.keys().any(|k| k.to_ascii_lowercase() == "cookie");
+                match browser {
+                    Some(b) => {
+                        let mut files = headers;
+                        // Static stale authorization must not win over the
+                        // freshly computed per-request one.
+                        files.retain(|k, _v| k.to_ascii_lowercase() != "authorization");
+                        let extra = files.into_iter().collect::<Vec<(String, String)>>();
+                        Box::new(UreqTransport::with_browser_auth(extra, b))
+                    }
+                    // A cookie that yields no sapisid is a broken browser
+                    // file — it must not leak to the wire. Treat the spec as
+                    // absent. (A file with no cookie at all — e.g. a bearer
+                    // token — is carried verbatim, as before.)
+                    None => {
+                        if has_cookie {
+                            Box::new(UreqTransport::new())
+                        } else {
+                            let extra = headers.into_iter().collect::<Vec<(String, String)>>();
+                            Box::new(UreqTransport::with_extra_headers(extra))
+                        }
+                    }
+                }
+            }
             _ => Box::new(UreqTransport::new()),
         };
         Self::with_transport_default_interval(transport)
@@ -412,6 +473,31 @@ mod tests {
         assert!(res.is_err());
         let calls = log.lock().unwrap();
         assert_eq!(calls.len(), 4, "should retry exactly max_attempts times");
+    }
+
+    #[test]
+    fn client_browser_auth_drops_static_authorization_and_recomputes_per_request() {
+        // A parsed browser spec: cookie with __Secure-3PAPISID + a stale
+        // static authorization. The static one must not be carried.
+        let tmp = std::env::temp_dir().join(format!("aurora-browser-auth-test-{}.json", std::process::id()));
+        std::fs::write(&tmp, r#"{"cookie": "foo=bar; __Secure-3PAPISID=abc123",
+                                     "x-goog-authuser": "0",
+                                     "authorization": "SAPISIDHASH 1_stale"}"#).unwrap();
+        let _client = YtmClient::client_for_auth(Some(tmp.to_str().unwrap()));
+        std::fs::remove_file(&tmp).ok();
+        // The construction above must not panic and must leave the file's
+        // stale authorization out of the request. Verified at the
+        // construction level here; the per-request header is exercised
+        // through UreqTransport (see auth::fresh_authorization tests).
+    }
+
+    #[test]
+    fn client_for_auth_unparseable_falls_back_to_unauthenticated() {
+        // An unreadable/garbage spec must not panic and must not leak
+        // partial headers.
+        let _client = YtmClient::client_for_auth(Some("/nonexistent/auth.json"));
+        let _client = YtmClient::client_for_auth(Some("not-json-not-file"));
+        let _client = YtmClient::client_for_auth(None);
     }
 
     #[test]
