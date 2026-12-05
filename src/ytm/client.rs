@@ -45,6 +45,43 @@ fn truncate_error_body(body: &str, max: usize) -> String {
     format!("{}…", &body[..cut])
 }
 
+
+/// Scrape `VISITOR_DATA` from the home page's `ytcfg.set({...})` script —
+/// the reference `get_visitor_id` (helpers.py). Best effort: any failure
+/// (network, missing ytcfg, missing/unparseable key) yields an empty string
+/// and the caller skips the header. Result is cached per transport instance.
+fn scrape_visitor_id(agent: &ureq::Agent, base: &str) -> String {
+    let response = agent
+        .get(base)
+        .header("user-agent", USER_AGENT)
+        .header("accept", "*/*")
+        .header("origin", base)
+        .call();
+    let Ok(response) = response else { return String::new() };
+    let Ok(text) = response.into_body().read_to_string() else { return String::new() };
+    let Some(start) = text.find("ytcfg.set") else { return String::new() };
+    let rest = &text[start..];
+    let Some(brace_open) = rest.find('{') else { return String::new() };
+    let mut depth = 0usize;
+    let mut end = None;
+    for (i, ch) in rest[brace_open..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    end = Some(brace_open + i + 1);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(end) = end else { return String::new() };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&rest[brace_open..end]) else { return String::new() };
+    value.get("VISITOR_DATA").and_then(|v| v.as_str()).unwrap_or("").to_string()
+}
+
 /// Production transport — ureq-based.
 pub struct UreqTransport {
     agent: ureq::Agent,
@@ -56,6 +93,10 @@ pub struct UreqTransport {
     /// is recomputed fresh (SAPISIDHASH) on every request, per the
     /// reference's browser flow.
     browser_auth: Option<crate::ytm::auth::BrowserAuth>,
+    /// Lazily-fetched `VISITOR_DATA` (reference `get_visitor_id`), cached
+    /// for the instance's lifetime. `None` means "not fetched yet"; `Some("")`
+    /// means "fetched, unavailable" — both skip the header.
+    visitor_id: std::sync::Mutex<Option<String>>,
 }
 
 impl UreqTransport {
@@ -70,6 +111,7 @@ impl UreqTransport {
             base: YTM_DOMAIN.to_string(),
             extra_headers: Vec::new(),
             browser_auth: None,
+            visitor_id: std::sync::Mutex::new(None),
         }
     }
 
@@ -79,6 +121,7 @@ impl UreqTransport {
             base,
             extra_headers: Vec::new(),
             browser_auth: None,
+            visitor_id: std::sync::Mutex::new(None),
         }
     }
 
@@ -97,6 +140,7 @@ impl UreqTransport {
             base: YTM_DOMAIN.to_string(),
             extra_headers,
             browser_auth: None,
+            visitor_id: std::sync::Mutex::new(None),
         }
     }
 
@@ -115,17 +159,38 @@ impl UreqTransport {
             base: YTM_DOMAIN.to_string(),
             extra_headers,
             browser_auth: Some(browser_auth),
+            visitor_id: std::sync::Mutex::new(None),
         }
     }
 
     pub fn base_url(&self) -> &str {
         &self.base
     }
+
+    /// Lazily-fetched `VISITOR_DATA`, cached for the instance's lifetime.
+    /// Empty string = unavailable (caller skips the header).
+    fn visitor_id(&self) -> String {
+        let mut cached = match self.visitor_id.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if let Some(id) = cached.as_ref() {
+            return id.clone();
+        }
+        let id = scrape_visitor_id(&self.agent, &self.base);
+        *cached = Some(id.clone());
+        id
+    }
 }
 
 impl Transport for UreqTransport {
     fn post(&self, endpoint: &str, body: &Value, params: Option<&str>) -> Result<Value, YtmError> {
-        let base_url = format!("{}/youtubei/v1/{}?alt=json", self.base, endpoint);
+        let mut base_url = format!("{}/youtubei/v1/{}?alt=json", self.base, endpoint);
+        // Browser auth: the reference appends the public API key to every
+        // POST URL (`YTM_PARAMS_KEY`).
+        if self.browser_auth.is_some() {
+            base_url.push_str("&key=AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30");
+        }
         let url = match params {
             Some(p) => format!("{}{}", base_url, p),
             None => base_url,
@@ -140,6 +205,10 @@ impl Transport for UreqTransport {
         if let Some(browser) = &self.browser_auth {
             let authorization = crate::ytm::auth::fresh_authorization(browser, crate::ytm::auth::unix_now());
             req = req.header("authorization", authorization);
+        }
+        let visitor_id = self.visitor_id();
+        if !visitor_id.is_empty() {
+            req = req.header("x-goog-visitor-id", &visitor_id);
         }
         let text = serde_json::to_string(body)
             .map_err(|e| YtmError::Transport(format!("body serialization failed: {e}")))?;
@@ -192,6 +261,10 @@ impl Transport for UreqTransport {
         if let Some(browser) = &self.browser_auth {
             let authorization = crate::ytm::auth::fresh_authorization(browser, crate::ytm::auth::unix_now());
             req = req.header("authorization", authorization);
+        }
+        let visitor_id = self.visitor_id();
+        if !visitor_id.is_empty() {
+            req = req.header("x-goog-visitor-id", &visitor_id);
         }
         let response = req
             .header("user-agent", USER_AGENT)
@@ -349,16 +422,21 @@ impl YtmClient {
                         // freshly computed per-request one.
                         files.retain(|k, _v| k.to_ascii_lowercase() != "authorization");
                         // The `__Secure-3PAPISID` config key is not a wire
-                        // header — drop it and synthesize the Cookie value if
-                        // the file doesn't carry one.
-                        let has_cookie_header =
-                            files.keys().any(|k| k.to_ascii_lowercase() == "cookie");
+                        // header — drop it.
                         files.retain(|k, _v| !k.eq_ignore_ascii_case("__secure-3papisid"));
-                        if !has_cookie_header {
-                            let cookie =
-                                crate::ytm::auth::cookie_header_value(&files, &b.sapisid);
-                            files.insert("cookie".to_string(), cookie);
-                        }
+                        // Normalize the cookie key, then append the `SOCS=CAI`
+                        // session cookie the reference sends on every request
+                        // (unconditionally, and required for library state).
+                        let carried = files
+                            .iter()
+                            .find(|(k, _)| k.to_ascii_lowercase() == "cookie")
+                            .map(|(_, v)| v.clone());
+                        files.retain(|k, _v| k.to_ascii_lowercase() != "cookie");
+                        let cookie = match carried {
+                            Some(c) => c,
+                            None => crate::ytm::auth::cookie_header_value(&files, &b.sapisid),
+                        };
+                        files.insert("cookie".to_string(), format!("{cookie}; SOCS=CAI"));
                         let extra = files.into_iter().collect::<Vec<(String, String)>>();
                         Box::new(UreqTransport::with_browser_auth(extra, b))
                     }
