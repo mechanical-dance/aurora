@@ -533,9 +533,12 @@ fn library_response_shape(response: &Value) -> String {
     format!("shape: top=[{}] tabs={}", top, tab_descs.join(" "))
 }
 
-/// YouTube Music job: fetch the user's liked-songs library through the
+/// YouTube Music job: fetch the Library > Songs tab
+/// (`FEmusic_liked_videos`, ytmusicapi `get_library_songs`) through the
 /// injected client, map each row to a MediaItem, and emit batches.
 /// Returns the set of video ids seen (for stale removal).
+/// Note: this is the Library > Songs tab, NOT the Liked Songs playlist
+/// (`LM`, ytmusicapi `get_liked_songs`) — the two are different sources.
 pub fn run_ytm_job(
     client: &crate::ytm::client::YtmClient,
     events: Option<std::sync::mpsc::Sender<IndexEvent>>,

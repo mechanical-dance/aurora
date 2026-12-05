@@ -820,7 +820,8 @@ fn run_ytm_library(cfg: &Config) -> Result<()> {
     let songs = parsed.get("parsed").and_then(|p| p.as_array()).map(|a| a.len()).unwrap_or(0);
     println!("  songs parsed (this page): {songs}");
     // Walk the continuation pages the same way run_ytm_job does, bounded at
-    // 500 songs, so the probe shows the full liked-songs library size.
+    // Walk the full browse (no limit, same as run_ytm_job) so the probe
+    // reports the Library > Songs count.
     let results = parsed.get("results").cloned().unwrap_or(serde_json::Value::Null);
     let rest = crate::ytm::continuation::get_continuations(
         &results,
