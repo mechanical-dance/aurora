@@ -184,14 +184,43 @@ impl App {
     /// (network, auth, parsing) is the caller's responsibility — this keeps
     /// the queue mechanics and the UI-state update in one place. Returns the
     /// number appended.
-    /// One-shot radio fetch seam. Production: no radio fetch is configured
-    /// (no recorded `next` fixture exists in this run and the live fetch is
-    /// out of scope), so the seam always returns an empty list. Tests set
-    /// `app.radio_stub` to drive the trigger through a fake driver.
+    /// One-shot test seam. When `radio_stub` is set (tests only) it returns
+    /// the stub and consumes it; production fetches the radio playlist for
+    /// the current YouTube Music track via the `next` endpoint.
     fn radio_fetch_songs(&mut self) -> Vec<crate::models::MediaItem> {
-        let songs = self.radio_stub.clone().unwrap_or_default();
-        self.radio_stub = None;
-        songs
+        if let Some(stub) = self.radio_stub.take() {
+            return stub;
+        }
+        self.fetch_radio_for_current()
+    }
+
+    /// Fetch the radio playlist for the currently playing YouTube Music
+    /// track and return it as queue suffix. Sessions without a YouTube
+    /// Music track or a video id short-circuit to an empty list (the
+    /// trigger then falls through to the end of queue). Otherwise one
+    /// synchronous `next` request is made here — on a short call when the
+    /// queue runs low, this is at most one network round-trip per queued
+    /// track.
+    fn fetch_radio_for_current(&mut self) -> Vec<crate::models::MediaItem> {
+        let Some(current) = self.current.as_ref() else { return Vec::new() };
+        let Some(video_id) = current.item.yt_video_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+            return Vec::new();
+        };
+        let client = crate::ytm::client::YtmClient::client_for_auth(self.ytm_auth.as_deref());
+        self.fetch_radio_with(&client, video_id)
+    }
+
+    /// The fetch with the client injected (production: real, tests: fake).
+    /// Excludes the current track itself — radio continues it.
+    pub(crate) fn fetch_radio_with(&self, client: &crate::ytm::client::YtmClient, video_id: &str) -> Vec<crate::models::MediaItem> {
+        let items = match crate::ytm::radio::fetch_radio_songs(client, video_id) {
+            Ok(items) => items,
+            Err(_) => return Vec::new(),
+        };
+        items
+            .into_iter()
+            .filter(|it| it.yt_video_id.as_deref() != Some(video_id))
+            .collect()
     }
 
     /// N3 — radio trigger. When the queue runs low, fire the radio fetch

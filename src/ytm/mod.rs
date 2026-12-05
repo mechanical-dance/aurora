@@ -21,6 +21,7 @@ pub mod client;
 pub mod continuation;
 pub mod auth;
 pub mod endpoints;
+pub mod radio;
 
 /// Parsed result + raw JSON, kept side by side.
 #[derive(Debug, Clone)]

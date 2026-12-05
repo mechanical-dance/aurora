@@ -808,9 +808,10 @@ impl App {
             }
             None => {
                 // N3 — the queue ran out. Let the radio trigger top it up
-                // before declaring the end. The fetch seam is inert in
-                // production (no recorded `next` fixture exists in this
-                // run), so this is a no-op there and the queue simply ends.
+                // from the current track's `next` before declaring the end.
+                // The trigger is a no-op for local/Apple Music sessions and
+                // for sessions without YouTube Music auth — the queue then
+                // simply ends.
                 self.extend_radio_queue();
                 let next = self.queue.as_mut().and_then(|q| q.next_skipping(|it| !self.queue_sources.contains_item(it)).cloned());
                 if let Some(item) = next {

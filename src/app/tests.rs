@@ -1134,6 +1134,71 @@ fn album_done_lands_in_items_and_db() {
     }
 
     #[test]
+    fn radio_production_path_fetches_and_filters_current() {
+        // N3 — production path: no stub set; the fetch is driven by a fake
+        // transport and the current track is excluded from the suffix.
+        struct FakeTransport {
+            page: std::sync::Mutex<Option<Result<serde_json::Value, crate::ytm::YtmError>>>,
+        }
+        impl crate::ytm::client::Transport for FakeTransport {
+            fn post(&self, _endpoint: &str, _body: &serde_json::Value, _params: Option<&str>) -> Result<serde_json::Value, crate::ytm::YtmError> {
+                let mut page = self.page.lock().unwrap();
+                page.take().unwrap_or_else(|| Err(crate::ytm::YtmError::Transport("no page".into())))
+            }
+        }
+        let page = serde_json::json!({
+            "contents": {
+                "singleColumnMusicWatchNextResultsRenderer": {
+                    "tabbedRenderer": {
+                        "watchNextTabbedResultsRenderer": {
+                            "tabs": [
+                                {"tabRenderer": {"content": {
+                                    "musicQueueRenderer": {
+                                        "content": {
+                                            "playlistPanelRenderer": {
+                                                "contents": [
+                                                    {"playlistPanelVideoRenderer": {
+                                                        "videoId": "vid1",
+                                                        "title": {"runs": [{"text": "Current Song"}]},
+                                                    }},
+                                                    {"playlistPanelVideoRenderer": {
+                                                        "videoId": "vid2",
+                                                        "title": {"runs": [{"text": "Radio One"}]},
+                                                    }},
+                                                    {"playlistPanelVideoRenderer": {
+                                                        "videoId": "vid3",
+                                                        "title": {"runs": [{"text": "Radio Two"}]},
+                                                    }},
+                                                ]
+                                            }
+                                        }
+                                    }
+                                }}},
+                                {"tabRenderer": {"content": {}}}
+                            ]
+                        }
+                    }
+                }
+            }
+        });
+        let transport = FakeTransport { page: std::sync::Mutex::new(Some(Ok(page))) };
+        let client = crate::ytm::client::YtmClient::with_transport(Box::new(transport));
+        let mut app = multi_app(alpha_items());
+        let mut current = MediaItem::new(
+            "Current Song".to_string(), "Artist".to_string(), "Album".to_string(),
+            60, SourceType::YouTubeMusic, None,
+        );
+        current.id = "yt:vid1".to_string();
+        current.yt_video_id = Some("vid1".to_string());
+        app.current = Some(CurrentPlay { item: current, paused: false, resume_from: None });
+        let items = app.fetch_radio_with(&client, "vid1");
+        assert_eq!(items.len(), 2, "current track is excluded");
+        assert_eq!(items[0].id, "yt:vid2");
+        assert_eq!(items[0].title, "Radio One");
+        assert_eq!(items[1].id, "yt:vid3");
+    }
+
+    #[test]
     fn queue_extension_empty_fetch_is_a_noop() {
         let mut app = multi_app(alpha_items());
         app.queue = Some(crate::queue::Queue::new(app.items.clone(), 0));
