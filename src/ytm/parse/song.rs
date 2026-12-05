@@ -170,6 +170,25 @@ pub fn parse_song_artists(data: &Value, index: usize) -> Vec<serde_json::Value> 
     parse_artists_runs(runs)
 }
 
+/// Parse the album at flex-column `index`: `{"name": ..., "id": ...}`.
+pub fn parse_song_album(data: &Value, index: usize) -> Option<serde_json::Value> {
+    let flex_item = get_flex_column_item(data, index)?;
+    let browse_id = nav::nav(flex_item, &[
+        crate::ytm::nav::P::K("text"),
+        crate::ytm::nav::P::K("runs"),
+        crate::ytm::nav::P::I(0),
+        crate::ytm::nav::P::K("navigationEndpoint"),
+        crate::ytm::nav::P::K("browseEndpoint"),
+        crate::ytm::nav::P::K("browseId"),
+    ], true)
+    .and_then(|v| v.as_str())
+    .map(|s| s.to_string());
+    Some(serde_json::json!({
+        "name": get_item_text(data, index, 0, false),
+        "id": browse_id,
+    }))
+}
+
 /// Play-counter-style views parse for a sub-run; `None` for ordinary text.
 pub fn parse_song_art(data: &Value, index: usize) -> Option<serde_json::Value> {
     let flex_item = get_flex_column_item(data, index)?;

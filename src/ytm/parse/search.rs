@@ -6,34 +6,9 @@ use serde_json::Value;
 
 use crate::ytm::nav;
 use crate::ytm::parse::song::{parse_song_menu_data, parse_song_runs};
-use crate::ytm::parse::{get_flex_column_item, get_item_text, parse_album_playlistid_if_exists, parse_artists_runs, parse_id_name};
+use crate::ytm::parse::{get_flex_column_item, get_item_text, parse_album_playlistid_if_exists, parse_artists_runs, parse_id_name, parse_menu_playlists};
 
 /// Artist list from alternating runs — see song.rs :: parse_artists_runs.
-
-fn parse_menu_playlists(data: &Value, result: &mut serde_json::Map<String, Value>) {
-    let Some(menu_items) = nav::nav(data, &nav::MENU_ITEMS, true).and_then(|v| v.as_array()) else {
-        return;
-    };
-    let items: Vec<Value> = menu_items
-        .iter()
-        .filter_map(|item| item.get("menuNavigationItemRenderer").cloned())
-        .collect();
-    for item in items {
-        let icon = nav::nav(&item, &nav::ICON_TYPE, true).and_then(|v| v.as_str()).map(|s| s.to_string());
-        let watch_key = match icon.as_deref() {
-            Some("MUSIC_SHUFFLE") => "shuffleId",
-            Some("MIX") => "radioId",
-            _ => continue,
-        };
-        let watch_id = nav::nav(&item, &[nav::P::K("navigationEndpoint"), nav::P::K("watchPlaylistEndpoint"), nav::P::K("playlistId")], true)
-            .or_else(|| nav::nav(&item, &[nav::P::K("navigationEndpoint"), nav::P::K("watchEndpoint"), nav::P::K("playlistId")], true))
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
-        if let Some(watch_id) = watch_id {
-            result.insert(watch_key.to_string(), serde_json::Value::String(watch_id));
-        }
-    }
-}
 
 /// The result types the reference recognizes (the `ALL_RESULT_TYPES` set).
 pub const ALL_RESULT_TYPES: [&str; 9] =

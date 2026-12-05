@@ -1,1 +1,220 @@
-//! Stub — worker fills in during Wave 1/2.
+//! Library parsers (N2): songs, albums, artists.
+
+use serde_json::{Map, Value};
+
+use crate::ytm::nav::{self, P};
+use crate::ytm::parse::album::parse_albums;
+use crate::ytm::parse::playlist::parse_playlist_items;
+use crate::ytm::parse::{find_object_by_key, get_item_text, parse_menu_playlists};
+
+/// Internal empty contents marker for methods that yielded nothing.
+fn empty_object() -> Map<String, Value> {
+    Map::new()
+}
+
+/// Find the library contents renderer in a library page response.
+/// `renderer` is either `"gridRenderer"` or `"musicShelfRenderer"`.
+/// Returns the renderer object (owned).
+pub fn get_library_contents(response: &Value, renderer: &'static str) -> Option<Value> {
+    let single_column_tab_path: Vec<P> = vec![
+        P::K("contents"), P::K("singleColumnBrowseResultsRenderer"), P::K("tabs"), P::I(0),
+        P::K("tabRenderer"), P::K("content"), P::K("sectionListRenderer"), P::K("contents"),
+    ];
+    if let Some(section) = nav::nav(response, &single_column_tab_path, true) {
+        let Some(contents) = section.as_array() else { return None };
+        if let Some(results) = find_object_by_key(contents, "itemSectionRenderer") {
+            // itemSectionRenderer is the first section; the grid/shelf is
+            // nested one level deeper.
+            return nav::nav(
+                results,
+                &[
+                    P::K("itemSectionRenderer"), P::K("contents"), P::I(0), P::K(renderer),
+                ],
+                true,
+            )
+            .cloned();
+        }
+        let path: Vec<P> = vec![
+            P::K("contents"), P::K("singleColumnBrowseResultsRenderer"), P::K("tabs"), P::I(0),
+            P::K("tabRenderer"), P::K("content"), P::K("sectionListRenderer"), P::K("contents"),
+            P::I(0), P::K(renderer),
+        ];
+        return nav::nav(response, &path, true).cloned();
+    }
+
+    // Empty library or uploads: no tab content; read the right tab by tab count.
+    let num_tabs = nav::nav(
+        response,
+        &[P::K("contents"), P::K("singleColumnBrowseResultsRenderer"), P::K("tabs")],
+        true,
+    )
+    .and_then(|t| t.as_array())
+    .map(|a| a.len())
+    .unwrap_or(0);
+    let library_tab_index = if num_tabs < 3 { 1usize } else { 2usize };
+    let path: Vec<P> = vec![
+        P::K("contents"), P::K("singleColumnBrowseResultsRenderer"), P::K("tabs"),
+        P::I(library_tab_index), P::K("tabRenderer"), P::K("content"), P::K("sectionListRenderer"),
+        P::K("contents"), P::I(0), P::K(renderer),
+    ];
+    nav::nav(response, &path, true).cloned()
+}
+
+/// Remove the random mix that conditionally appears at the start of a
+/// library songs shelf (`results["contents"][0]`). Mutates `contents` in place.
+pub fn pop_songs_random_mix(contents: &mut Vec<Value>) {
+    if contents.len() >= 2 {
+        contents.remove(0);
+    }
+}
+
+/// Parse the library artists list.
+pub fn parse_artists(results: &[Value], uploaded: bool) -> Vec<Value> {
+    let mut artists = Vec::new();
+    for result in results {
+        let Some(data) = result.get("musicResponsiveListItemRenderer") else { continue };
+        let mut artist = Map::new();
+        artist.insert(
+            "browseId".into(),
+            nav::nav(data, &[P::K("title"), P::K("runs"), P::I(0), P::K("navigationEndpoint"), P::K("browseEndpoint"), P::K("browseId")], true)
+                .cloned()
+                .unwrap_or(Value::Null),
+        );
+        let artist_text = get_item_text(data, 0, 0, false);
+        artist.insert("artist".into(), artist_text.map(Value::String).unwrap_or(Value::Null));
+        let page_type = nav::nav(data, &[
+            P::K("navigationEndpoint"), P::K("browseEndpoint"), P::K("browseEndpointContextSupportedConfigs"),
+            P::K("browseEndpointContextMusicConfig"), P::K("pageType"),
+        ], true)
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+        if page_type.as_deref() == Some("MUSIC_PAGE_TYPE_USER_CHANNEL") {
+            artist.insert("type".into(), Value::String("channel".into()));
+        } else if page_type.as_deref() == Some("MUSIC_PAGE_TYPE_ARTIST") {
+            artist.insert("type".into(), Value::String("artist".into()));
+        }
+        parse_menu_playlists(data, &mut artist);
+        if uploaded {
+            if let Some(text) = get_item_text(data, 1, 0, false) {
+                artist.insert(
+                    "songs".into(),
+                    Value::String(text.split(' ').next().unwrap_or("").to_string()),
+                );
+            }
+        } else if let Some(subtitle) = get_item_text(data, 1, 0, false) {
+            artist.insert(
+                "subscribers".into(),
+                Value::String(subtitle.split(' ').next().unwrap_or("").to_string()),
+            );
+        }
+        artist.insert(
+            "thumbnails".into(),
+            nav::nav(data, &nav::THUMBNAILS, true).cloned().unwrap_or(Value::Null),
+        );
+        artists.push(Value::Object(artist));
+    }
+    artists
+}
+
+/// Parse the library albums list (grid).
+pub fn parse_library_albums(response: &Value) -> Vec<Value> {
+    let Some(mut results) = get_library_contents(response, "gridRenderer") else { return Vec::new() };
+    let Some(items) = results.get("items").cloned().map(|i| i.as_array().cloned().unwrap_or_default()) else { return Vec::new() };
+    let _ = &mut results;
+    parse_albums(&items)
+}
+
+/// Parse the library artists list (music shelf).
+pub fn parse_library_artists(response: &Value) -> Vec<Value> {
+    let Some(results) = get_library_contents(response, "musicShelfRenderer") else { return Vec::new() };
+    let Some(contents) = results.get("contents").cloned().map(|c| c.as_array().cloned().unwrap_or_default()) else { return Vec::new() };
+    parse_artists(&contents, false)
+}
+
+/// Parse the library songs list (music shelf). Returns
+/// `{"results": <raw contents object>, "parsed": [...]}`.
+pub fn parse_library_songs(response: &Value) -> Map<String, Value> {
+    let Some(mut results) = get_library_contents(response, "musicShelfRenderer") else {
+        let mut out = empty_object();
+        out.insert("results".into(), Value::Null);
+        out.insert("parsed".into(), Value::Null);
+        return out;
+    };
+    if let Some(contents) = results.get_mut("contents").and_then(|c| c.as_array_mut()) {
+        pop_songs_random_mix(contents);
+    }
+    let contents = results.get("contents").cloned().unwrap_or(Value::Array(Vec::new()));
+    let contents = contents.as_array().cloned().unwrap_or_default();
+    let mut parsed = parse_playlist_items(&contents, false, false);
+    parsed.shrink_to_fit();
+    let mut out = Map::new();
+    out.insert("results".into(), results);
+    out.insert("parsed".into(), Value::Array(parsed));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_artists_splits_songs_and_subscribers() {
+        let data = serde_json::json!({
+            "musicResponsiveListItemRenderer": {
+                "title": {"runs": [
+                    {"text": "Artist One", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCartist1"}}}
+                ]},
+                "navigationEndpoint": {"browseEndpoint": {"browseId": "UCartist1", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}}},
+                "flexColumns": [
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [
+                        {"text": "Artist One"}
+                    ]}}},
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "1,234 subscribers"}]}}}
+                ],
+                "thumbnail": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [
+                    {"url": "https://img/1", "width": 60, "height": 60}
+                ]}}}
+            }
+        });
+        let artists = parse_artists(&[data], false);
+        assert_eq!(artists.len(), 1);
+        assert_eq!(artists[0]["browseId"], "UCartist1");
+        assert_eq!(artists[0]["artist"], "Artist One");
+        assert_eq!(artists[0]["type"], "artist");
+        assert_eq!(artists[0]["subscribers"], "1,234");
+        assert_eq!(artists[0]["thumbnails"][0]["url"], "https://img/1");
+    }
+
+    #[test]
+    fn parse_artists_uploaded_uses_songs_count() {
+        let data = serde_json::json!({
+            "musicResponsiveListItemRenderer": {
+                "title": {"runs": [
+                    {"text": "Artist Two", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCartist2"}}}
+                ]},
+                "navigationEndpoint": {"browseEndpoint": {"browseId": "UCartist2", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"}}}},
+                "flexColumns": [
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [
+                        {"text": "Artist Two"}
+                    ]}}},
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "42 songs"}]}}}
+                ]
+            }
+        });
+        let artists = parse_artists(&[data], true);
+        assert_eq!(artists.len(), 1);
+        assert_eq!(artists[0]["type"], "channel");
+        assert_eq!(artists[0]["songs"], "42");
+    }
+
+    #[test]
+    fn pop_random_mix_removes_first_item_when_at_least_two() {
+        let mut contents = vec![serde_json::json!({"a": 1}), serde_json::json!({"b": 2})];
+        pop_songs_random_mix(&mut contents);
+        assert_eq!(contents.len(), 1);
+        assert_eq!(contents[0]["b"], 2);
+        let mut single = vec![serde_json::json!({"a": 1})];
+        pop_songs_random_mix(&mut single);
+        assert_eq!(single.len(), 1);
+    }
+}

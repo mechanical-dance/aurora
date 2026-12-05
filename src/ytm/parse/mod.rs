@@ -152,6 +152,51 @@ pub fn parse_album_playlistid_if_exists(data: Option<&Value>) -> Option<String> 
         .map(|s| s.to_string())
 }
 
+/// Find the first object in `items` that contains `key` (e.g. a button
+/// whose key is the renderer name, like `musicPlayButtonRenderer`).
+pub fn find_object_by_key<'a>(items: &'a [Value], key: &str) -> Option<&'a Value> {
+    items
+        .iter()
+        .find(|item| item.get(key).is_some())
+}
+
+/// `to_int` — strip non-digits and parse; None when no digits remain.
+pub fn to_int(string: &str) -> Option<i64> {
+    let digits: String = string.chars().filter(|c| c.to_digit(10).is_some()).collect();
+    if digits.is_empty() { return None; }
+    digits.parse::<i64>().ok()
+}
+
+/// `parse_description_runs` — join run texts and collect per-run url when the
+/// run carries a `navigationEndpoint.urlEndpoint.url` link.
+pub fn parse_description_runs(runs: Option<&Value>) -> (String, Vec<serde_json::Value>) {
+    let Some(runs) = runs else { return (String::new(), Vec::new()); };
+    let Some(runs) = runs.as_array() else { return (String::new(), Vec::new()); };
+    let mut description = String::new();
+    let mut description_runs = Vec::new();
+    for run in runs {
+        let Some(text) = run.get("text").and_then(|t| t.as_str()) else { continue };
+        description.push_str(text);
+        let mut description_run = serde_json::json!({"text": text});
+        if let Some(url) = nav::nav(run, &[nav::P::K("navigationEndpoint"), nav::P::K("urlEndpoint"), nav::P::K("url")], true)
+            .and_then(|v| v.as_str())
+        {
+            description_run["url"] = Value::String(url.to_string());
+        }
+        description_runs.push(description_run);
+    }
+    (description, description_runs)
+}
+
+/// Sum `duration_seconds` over the item's `tracks` array.
+pub fn sum_total_duration(item: &Value) -> i64 {
+    let Some(tracks) = item.get("tracks").and_then(|t| t.as_array()) else { return 0; };
+    tracks
+        .iter()
+        .filter_map(|track| track.get("duration_seconds").and_then(|v| v.as_i64()))
+        .sum()
+}
+
 #[cfg(test)]
 mod helper_tests {
     use super::*;
