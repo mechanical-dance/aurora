@@ -495,6 +495,44 @@ pub fn run_apple_job(
     }
 }
 
+/// Structural summary of the response the job can't parse, for the
+/// `index-failed` telemetry line. No item data, no auth headers, no keys.
+fn library_response_shape(response: &Value) -> String {
+    let mut top_keys: Vec<String> = response
+        .as_object()
+        .map(|o| o.keys().cloned().collect())
+        .unwrap_or_default();
+    top_keys.sort();
+    let top = top_keys.join(",");
+    let tabs: Vec<Value> = response
+        .pointer("/contents/singleColumnBrowseResultsRenderer/tabs")
+        .and_then(|t| t.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut tab_descs: Vec<String> = Vec::new();
+    for (i, tab) in tabs.iter().enumerate() {
+        let counts = tab
+            .pointer("/tabRenderer/content/sectionListRenderer/contents")
+            .map(|c| {
+                if c.is_array() { c.as_array().map(|a| a.len()).unwrap_or(0) } else { 0 }
+            })
+            .unwrap_or(0);
+        let renderers = tab
+            .pointer("/tabRenderer/content/sectionListRenderer/contents")
+            .and_then(|c| c.as_array())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|it| it.as_object().and_then(|o| o.keys().next().cloned()))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            })
+            .unwrap_or_default();
+        tab_descs.push(format!("tab{i}:sections={counts}:{renderers}"));
+    }
+    format!("shape: top=[{}] tabs={}", top, tab_descs.join(" "))
+}
+
 /// YouTube Music job: fetch the user's liked-songs library through the
 /// injected client, map each row to a MediaItem, and emit batches.
 /// Returns the set of video ids seen (for stale removal).
@@ -522,7 +560,7 @@ pub fn run_ytm_job(
         .cloned()
         .unwrap_or_default();
     if songs.is_empty() {
-        anyhow::bail!("ytm library returned 0 songs");
+        anyhow::bail!("ytm library returned 0 songs ({})", library_response_shape(&response));
     }
 
     // Follow the continuation pages (first-page token is in

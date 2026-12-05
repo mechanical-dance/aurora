@@ -33,6 +33,18 @@ fn has_cookie_or_sapisid(headers: &std::collections::HashMap<String, String>) ->
     })
 }
 
+
+/// Compact a response body for an error message — truncated with a
+/// trailing ellipsis so the telemetry line stays readable.
+fn truncate_error_body(body: &str, max: usize) -> String {
+    let body = body.trim();
+    if body.len() <= max {
+        return body.to_string();
+    }
+    let cut = body.char_indices().map(|(i, _)| i).nth(max).unwrap_or(max);
+    format!("{}…", &body[..cut])
+}
+
 /// Production transport — ureq-based.
 pub struct UreqTransport {
     agent: ureq::Agent,
@@ -48,8 +60,13 @@ pub struct UreqTransport {
 
 impl UreqTransport {
     pub fn new() -> Self {
+        // 4xx/5xx responses must not be swallowed: reading the body is
+        // what makes a failed library request diagnosable from telemetry.
+        let config = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build();
         Self {
-            agent: ureq::Agent::new_with_defaults(),
+            agent: ureq::Agent::new_with_config(config),
             base: YTM_DOMAIN.to_string(),
             extra_headers: Vec::new(),
             browser_auth: None,
@@ -72,8 +89,11 @@ impl UreqTransport {
     /// `authorization` header is dropped (a fresh one is recomputed per
     /// request).
     pub fn with_extra_headers(extra_headers: Vec<(String, String)>) -> Self {
+        let config = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build();
         Self {
-            agent: ureq::Agent::new_with_defaults(),
+            agent: ureq::Agent::new_with_config(config),
             base: YTM_DOMAIN.to_string(),
             extra_headers,
             browser_auth: None,
@@ -87,8 +107,11 @@ impl UreqTransport {
         extra_headers: Vec<(String, String)>,
         browser_auth: crate::ytm::auth::BrowserAuth,
     ) -> Self {
+        let config = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build();
         Self {
-            agent: ureq::Agent::new_with_defaults(),
+            agent: ureq::Agent::new_with_config(config),
             base: YTM_DOMAIN.to_string(),
             extra_headers,
             browser_auth: Some(browser_auth),
@@ -123,14 +146,24 @@ impl Transport for UreqTransport {
         let response = req.send(text).map_err(|e| match e {
             ureq::Error::StatusCode(status) => YtmError::Http {
                 status,
-                body: format!("http status: {status}"),
+                body: "http status: {status}".to_string(),
             },
             other => YtmError::Transport(other.to_string()),
         })?;
+        let status = response.status().as_u16();
         let text = response
             .into_body()
             .read_to_string()
             .map_err(|e| YtmError::Transport(format!("read body failed: {e}")))?;
+        if status >= 400 {
+            // HTTP failure: keep a truncated body so the telemetry line can
+            // distinguish "login required", "invalid params", etc. from a
+            // bare status code.
+            return Err(YtmError::Http {
+                status,
+                body: truncate_error_body(&text, 300),
+            });
+        }
         serde_json::from_str::<Value>(&text)
             .map_err(|e| YtmError::Transport(format!("invalid json response: {e}")))
     }
@@ -171,7 +204,14 @@ impl Transport for UreqTransport {
                 },
                 other => YtmError::Transport(other.to_string()),
             })?;
-        let _ = response.into_body().read_to_string().unwrap_or_default();
+        let status = response.status().as_u16();
+        let text = response.into_body().read_to_string().unwrap_or_default();
+        if status >= 400 {
+            return Err(YtmError::Http {
+                status,
+                body: truncate_error_body(&text, 300),
+            });
+        }
         Ok(Value::Null)
     }
 }
