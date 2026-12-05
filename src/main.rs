@@ -442,6 +442,9 @@ fn run_headless_index(cfg: &Config, no_local: bool) -> Result<()> {
                     live_paths = lp;
                     break;
                 }
+                indexer::IndexEvent::YtmCredits { .. } => {
+                    // Headless indexer (local+Apple only) never emits this.
+                }
             },
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,

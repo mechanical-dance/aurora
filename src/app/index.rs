@@ -32,6 +32,11 @@ pub enum WriterCmd {
     AppendToPlaylist { id: String, name: String, ids: Vec<String>, reply: std::sync::mpsc::Sender<WriterReply> },
     /// Replace the Apple Music playlists and add their tracks.
     ReplaceApplePlaylists { playlists: Vec<crate::db::ApplePlaylistImport>, reply: std::sync::mpsc::Sender<WriterReply> },
+    /// A2: persist YouTube Music artist credits (one entry per indexed song:
+    /// (video_id, [(artist_id, artist_name)])). Artists are upserted first,
+    /// then set as the track's credits; credits without a channel id are
+    /// skipped (no FK target). No reply.
+    RecordYtmCredits(Vec<(String, Vec<(String, String)>)>),
 }
 
 /// What the App does when a CreatePlaylist write fails with "playlist
@@ -68,6 +73,7 @@ impl WriterCmd {
             WriterCmd::DeletePlaylist { .. } => "delete-playlist",
             WriterCmd::AppendToPlaylist { .. } => "append-to-playlist",
             WriterCmd::ReplaceApplePlaylists { .. } => "replace-apple-playlists",
+            WriterCmd::RecordYtmCredits(_) => "record-ytm-credits",
         }
     }
 }
@@ -183,6 +189,7 @@ impl App {
                         indexer::IndexEvent::Done { source, live_paths, apple_ok, apple_ids, ytm_ids } => {
                             IndexMsg::Done { source, live_paths, apple_ok, apple_ids, ytm_ids }
                         }
+                        indexer::IndexEvent::YtmCredits { credits } => IndexMsg::YtmCredits { credits },
                     };
                     if tx2.send(msg).is_err() { return; }
                 }
@@ -219,6 +226,7 @@ impl App {
                             indexer::IndexEvent::Done { source, live_paths, apple_ok, apple_ids, ytm_ids } => {
                                 IndexMsg::Done { source, live_paths, apple_ok, apple_ids, ytm_ids }
                             }
+                            indexer::IndexEvent::YtmCredits { credits } => IndexMsg::YtmCredits { credits },
                             };
                         if tx2.send(msg).is_err() { return; }
                     }
@@ -257,6 +265,7 @@ impl App {
                             indexer::IndexEvent::Done { source, live_paths, apple_ok, apple_ids, ytm_ids } => {
                                 IndexMsg::Done { source, live_paths, apple_ok, apple_ids, ytm_ids }
                             }
+                            indexer::IndexEvent::YtmCredits { credits } => IndexMsg::YtmCredits { credits },
                         };
                         if tx2.send(msg).is_err() { return; }
                     }
@@ -343,6 +352,23 @@ impl App {
                             n: ids.len(),
                             result: result.clone(),
                         });
+                        result
+                    }
+                    WriterCmd::RecordYtmCredits(credits) => {
+                        let mut result: Result<(), String> = Ok(());
+                        for (video_id, artists) in credits {
+                            if result.is_err() { break; }
+                            let media_id = format!("yt:{}", video_id);
+                            let creds: Vec<(String, String)> = artists
+                                .iter()
+                                .filter(|(id, _)| !id.is_empty())
+                                .cloned()
+                                .collect();
+                            if creds.is_empty() { continue; }
+                            if let Err(e) = db.set_track_artists(&media_id, &creds) {
+                                result = Err(e.to_string());
+                            }
+                        }
                         result
                     }
                     WriterCmd::ReplaceApplePlaylists { playlists, reply } => {
@@ -482,6 +508,11 @@ impl App {
             IndexMsg::Batch { source: _src, items } => {
                 if !items.is_empty() {
                     self.queue_writer(WriterCmd::Upsert(items));
+                }
+            }
+            IndexMsg::YtmCredits { credits } => {
+                if !credits.is_empty() {
+                    self.queue_writer(WriterCmd::RecordYtmCredits(credits));
                 }
             }
             IndexMsg::Done { source, live_paths, apple_ok, apple_ids, ytm_ids } => {

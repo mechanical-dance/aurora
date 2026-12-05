@@ -384,6 +384,11 @@ pub enum IndexEvent {
     /// set, if applicable.
     // Job-level failures are surfaced as IndexMsg::Failed by the caller.
     Done { source: IndexSource, live_paths: HashSet<PathBuf>, apple_ok: bool, apple_ids: Option<std::collections::HashSet<String>>, ytm_ids: Option<std::collections::HashSet<String>> },
+    /// Per-song artist credits from the YouTube Music library (A2): one
+    /// entry per indexed song, carrying the position-ordered
+    /// (channel id, name) pairs. Sent before the Done event so the app
+    /// can queue the writer-thread write while the UI keeps flowing.
+    YtmCredits { credits: Vec<(String, Vec<(String, String)>)> },
 }
 
 const BATCH_SIZE: usize = 100;
@@ -553,6 +558,7 @@ pub fn run_ytm_job(
 
     let mut items: Vec<MediaItem> = Vec::new();
     let mut ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut credits: Vec<(String, Vec<(String, String)>)> = Vec::new();
     for song in &songs {
         let Some(video_id) = song.get("videoId").and_then(|v| v.as_str()).map(|s| s.to_string()) else {
             continue;
@@ -601,6 +607,10 @@ pub fn run_ytm_job(
         .map(|s| s.to_string());
 
         ids.insert(video_id.clone());
+        let track_credits = crate::ytm::parse::library::track_artist_credits(song);
+        if !track_credits.is_empty() {
+            credits.push((video_id.clone(), track_credits));
+        }
         items.push(MediaItem {
             id: format!("yt:{}", video_id),
             title,
@@ -636,6 +646,9 @@ pub fn run_ytm_job(
             source: IndexSource::YouTubeMusic,
             line: format!("yt music: {}/{} songs", indexed, total),
         });
+    }
+    if !credits.is_empty() {
+        let _ = events.send(IndexEvent::YtmCredits { credits });
     }
     Ok(ids)
 }
@@ -734,6 +747,7 @@ mod tests {
                 IndexEvent::Batch { items: v, .. } => { batches += 1; items += v.len(); }
                 IndexEvent::Status { .. } => statuses += 1,
                 IndexEvent::Done { .. } => done = true,
+                IndexEvent::YtmCredits { .. } => {}
             }
         }
         assert!(done, "indexer must emit Done");
@@ -988,6 +1002,49 @@ mod apple_bulk_tests {
         assert!(ids.contains("V2"), "V2 missing from {:?}", ids);
         assert!(ids.contains("V3"), "V3 missing from {:?}", ids);
         assert_eq!(ids.len(), 3);
+    }
+
+    #[test]
+    fn run_ytm_job_emits_ytm_credits_per_song() {
+        // Two songs plus the leading random-mix placeholder (as the real
+        // library page carries), no continuation token. The first song
+        // carries a single artist, the second a single artist — the emitted
+        // YtmCredits event must carry both songs with their position-ordered
+        // (id, name) pairs.
+        let page1 = ytm_library_page(
+            vec![
+                serde_json::json!({"musicResponsiveListItemRenderer": {"title": {"runs": [{"text": "Shuffle"}]}}}),
+                ytm_song_item("V1", "Title 1", "Artist 1"),
+                ytm_song_item("V2", "Title 2", "Artist 2"),
+            ],
+            None,
+        );
+        let transport = TwoPageTransport {
+            page1,
+            page2: serde_json::json!({}),
+            fail_page2: false,
+            calls: std::sync::Mutex::new(Vec::new()),
+        };
+        let client = YtmClient::with_transport(Box::new(transport));
+        let (tx, rx) = std::sync::mpsc::channel::<IndexEvent>();
+        let ids = run_ytm_job(&client, Some(tx)).unwrap();
+        assert!(ids.contains("V1") && ids.contains("V2"));
+        let mut got: Option<Vec<(String, Vec<(String, String)>)>> = None;
+        while let Ok(ev) = rx.recv() {
+            if let IndexEvent::YtmCredits { credits } = ev {
+                got = Some(credits);
+                break;
+            }
+        }
+        let credits = got.expect("ytm job must emit YtmCredits");
+        assert_eq!(credits.len(), 2, "one credit entry per indexed song: {:?}", credits);
+        assert_eq!(
+            credits.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
+            vec!["V1", "V2"]
+        );
+        // Both songs carry a single artist from the fixture ("UCartist1").
+        assert_eq!(credits[0].1, vec![("UCartist1".to_string(), "Artist 1".to_string())]);
+        assert_eq!(credits[1].1, vec![("UCartist1".to_string(), "Artist 2".to_string())]);
     }
 
     #[test]

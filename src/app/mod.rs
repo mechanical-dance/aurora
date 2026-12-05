@@ -83,6 +83,10 @@ pub enum IndexMsg {
     Status { source: indexer::IndexSource, line: String },
     Batch { source: indexer::IndexSource, items: Vec<MediaItem> },
     Done { source: indexer::IndexSource, live_paths: std::collections::HashSet<PathBuf>, apple_ok: bool, apple_ids: Option<std::collections::HashSet<String>>, ytm_ids: Option<std::collections::HashSet<String>> },
+    /// A2: per-song artist credits from the YouTube Music library. Forwarded
+    /// to the writer thread so the track_artists rows are written in the
+    /// same writer-owned flow as the items (one DB connection).
+    YtmCredits { credits: Vec<(String, Vec<(String, String)>)> },
     Failed { source: indexer::IndexSource, error: String },
 }
 
