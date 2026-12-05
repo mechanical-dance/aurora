@@ -176,6 +176,40 @@ pub fn fetch_apple_art(cache_file: &std::path::Path, pid: &str) -> Result<Dynami
     Ok(img)
 }
 
+/// Spawn a background download + decode of a YouTube Music thumbnail.
+/// The receiver yields the decoded image; the download is cached under
+/// `cache_file` so a later visit doesn't re-fetch.
+pub fn spawn_ytm_art(
+    cache_file: std::path::PathBuf,
+    url: String,
+    key: String,
+) -> std::sync::mpsc::Receiver<(String, Result<DynamicImage>)> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let result = (|| -> Result<DynamicImage> {
+            if let Some(parent) = cache_file.parent() {
+                std::fs::create_dir_all(parent)
+                    .with_context(|| format!("creating {}", parent.display()))?;
+            }
+            let bytes = download_image_bytes(&url)?;
+            if bytes.is_empty() {
+                anyhow::bail!("empty download for {}", url);
+            }
+            std::fs::write(&cache_file, &bytes)
+                .with_context(|| format!("writing {}", cache_file.display()))?;
+            let img = image::ImageReader::open(&cache_file)
+                .with_context(|| format!("opening {}", cache_file.display()))?
+                .with_guessed_format()
+                .with_context(|| format!("guessing format of {}", cache_file.display()))?
+                .decode()
+                .with_context(|| format!("decoding {}", cache_file.display()))?;
+            Ok(img)
+        })();
+        let _ = tx.send((key, result));
+    });
+    rx
+}
+
 /// Plain curl download of one image URL (no auth headers).
 fn download_image_bytes(url: &str) -> Result<Vec<u8>> {
     let out = std::process::Command::new("curl")

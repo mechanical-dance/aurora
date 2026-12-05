@@ -835,6 +835,8 @@ mod tests {
             album: album.to_string(), duration_secs: dur, source_type: crate::models::SourceType::AppleMusic,
             file_path: None, art_path: None, music_id: None, catalog_id: None, disc_no: None, track_no: None, album_artist: None,
         yt_video_id: None,
+        thumbnail_url: None,
+        ytm_playback_url: None,
         }
     }
 
@@ -1107,6 +1109,8 @@ mod queue_view_tests {
             album: album.to_string(), duration_secs: dur, source_type: crate::models::SourceType::Local,
             file_path: None, art_path: None, music_id: None, catalog_id: None, disc_no: None, track_no: None, album_artist: None,
         yt_video_id: None,
+        thumbnail_url: None,
+        ytm_playback_url: None,
         }
     }
 

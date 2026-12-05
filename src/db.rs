@@ -39,7 +39,9 @@ CREATE TABLE IF NOT EXISTS media_items (
     disc_no INTEGER,
     track_no INTEGER,
     album_artist TEXT,
-    yt_video_id TEXT
+    yt_video_id TEXT,
+    thumbnail_url TEXT,
+    ytm_playback_url TEXT
 );
 CREATE TABLE IF NOT EXISTS playlists (
     id TEXT PRIMARY KEY,
@@ -154,6 +156,12 @@ impl Db {
         }
         if !media_cols.contains(&"yt_video_id".to_string()) {
             conn.execute("ALTER TABLE media_items ADD COLUMN yt_video_id TEXT", [])?;
+        }
+        if !media_cols.contains(&"thumbnail_url".to_string()) {
+            conn.execute("ALTER TABLE media_items ADD COLUMN thumbnail_url TEXT", [])?;
+        }
+        if !media_cols.contains(&"ytm_playback_url".to_string()) {
+            conn.execute("ALTER TABLE media_items ADD COLUMN ytm_playback_url TEXT", [])?;
         }
         // Existing rows are not re-read by an ALTER; flag a one-time
         // re-read so the app can populate disc/track without pressing I.
@@ -315,8 +323,8 @@ impl Db {
             None => (None, None),
         };
         self.conn.execute(
-            "INSERT INTO media_items(id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,mtime,size,disc_no,track_no,album_artist,yt_video_id)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
+            "INSERT INTO media_items(id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,mtime,size,disc_no,track_no,album_artist,yt_video_id,thumbnail_url,ytm_playback_url)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
              ON CONFLICT(id) DO UPDATE SET title=excluded.title, artist=excluded.artist,
                album=excluded.album, duration_secs=excluded.duration_secs,
                file_path=excluded.file_path, art_path=COALESCE(excluded.art_path, media_items.art_path), music_id=excluded.music_id,
@@ -324,7 +332,9 @@ impl Db {
                disc_no=COALESCE(excluded.disc_no, media_items.disc_no),
                track_no=COALESCE(excluded.track_no, media_items.track_no),
                album_artist=excluded.album_artist,
-               yt_video_id=excluded.yt_video_id",
+               yt_video_id=excluded.yt_video_id,
+               thumbnail_url=excluded.thumbnail_url,
+               ytm_playback_url=excluded.ytm_playback_url",
             params![
                 item.id, item.title, item.artist, item.album, item.duration_secs,
                 item.source_type.to_string(),
@@ -335,6 +345,8 @@ impl Db {
                 item.disc_no.map(|n| n as i64), item.track_no.map(|n| n as i64),
                 item.album_artist.clone(),
                 item.yt_video_id.clone(),
+                item.thumbnail_url.clone(),
+                item.ytm_playback_url.clone(),
             ],
         )?;
         Ok(())
@@ -365,6 +377,34 @@ impl Db {
         for (id, path) in rows {
             let p = path.map(std::path::PathBuf::from);
             let alive = p.as_ref().map(|p| live_paths.contains(p)).unwrap_or(false);
+            if !alive {
+                db.conn.execute("DELETE FROM media_items WHERE id=?1", params![id])?;
+                deleted += 1;
+            }
+        }
+        Ok(deleted)
+        })
+    }
+
+    /// Remove YouTube Music rows whose video id is not in `ids`. Returns
+    /// rows deleted.
+    pub fn remove_stale_youtube_music(&mut self, ids: &std::collections::HashSet<String>) -> Result<usize> {
+        self.count_write_op();
+        self.in_tx(|db| -> Result<usize> {
+        let mut stmt = db.conn.prepare(
+            "SELECT id, yt_video_id FROM media_items WHERE source_type='youtube_music'",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut deleted = 0usize;
+        for (id, vid) in rows {
+            let alive = vid.as_ref().map(|v| {
+                let v = v.trim();
+                !v.is_empty() && ids.contains(v)
+            }).unwrap_or(false);
             if !alive {
                 db.conn.execute("DELETE FROM media_items WHERE id=?1", params![id])?;
                 deleted += 1;
@@ -492,7 +532,7 @@ impl Db {
     pub fn list(&self, filter: &str) -> Result<Vec<MediaItem>> {
         let needle = format!("%{}%", filter.to_lowercase());
         let mut stmt = self.conn.prepare(
-            "SELECT id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,catalog_id,disc_no,track_no,album_artist,yt_video_id
+            "SELECT id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,catalog_id,disc_no,track_no,album_artist,yt_video_id,thumbnail_url,ytm_playback_url
              FROM media_items
              WHERE lower(title||' '||artist||' '||album) LIKE ?1
              ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE, title COLLATE NOCASE",
@@ -700,6 +740,8 @@ fn row_to_item(r: &rusqlite::Row) -> rusqlite::Result<MediaItem> {
     let track: Option<i64> = r.get::<_, Option<i64>>(11).ok().flatten();
     let album_artist: Option<String> = r.get::<_, Option<String>>(12).ok().flatten().filter(|s| !s.trim().is_empty());
     let yt_video_id: Option<String> = r.get::<_, Option<String>>(13).ok().flatten().filter(|s| !s.trim().is_empty());
+    let thumbnail_url: Option<String> = r.get::<_, Option<String>>(14).ok().flatten().filter(|s| !s.trim().is_empty());
+    let ytm_playback_url: Option<String> = r.get::<_, Option<String>>(15).ok().flatten().filter(|s| !s.trim().is_empty());
     Ok(MediaItem {
         id: r.get(0)?,
         title: r.get(1)?,
@@ -715,6 +757,8 @@ fn row_to_item(r: &rusqlite::Row) -> rusqlite::Result<MediaItem> {
         track_no: track.filter(|&n| n > 0).map(|n| n as u32),
         album_artist,
         yt_video_id,
+        thumbnail_url,
+        ytm_playback_url,
     })
 }
 
@@ -743,6 +787,8 @@ impl MediaItem {
             track_no: None,
             album_artist: None,
             yt_video_id: None,
+            thumbnail_url: None,
+            ytm_playback_url: None,
         }
     }
 
@@ -980,6 +1026,8 @@ mod playlist_tests {
             track_no: None,
             album_artist: None,
         yt_video_id: None,
+        thumbnail_url: None,
+        ytm_playback_url: None,
         }
     }
 
@@ -1038,6 +1086,8 @@ mod playlist_tests {
             file_path: None, art_path: None, music_id: Some("sid".to_string()),
             catalog_id: None, disc_no: None, track_no: None, album_artist: None,
         yt_video_id: None,
+        thumbnail_url: None,
+        ytm_playback_url: None,
         }).unwrap();
         let pid_import = ApplePlaylistImport {
             pid: "pl1".to_string(),

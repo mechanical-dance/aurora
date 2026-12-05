@@ -26,6 +26,29 @@ impl App {
         let mut art_path = item.art_path.clone();
         // No local artwork? Fall back to Apple Music's cached artwork.
         let pid = if item.source_type == SourceType::AppleMusic { item.music_id.clone() } else { None };
+        // YouTube Music has no local artwork: the thumbnail comes from the
+        // library row, cached under the video id. Failures fall back to the
+        // visualizer (never a retry loop — the failure is recorded).
+        if art_path.is_none() && item.source_type == SourceType::YouTubeMusic {
+            if let Some(url) = item.thumbnail_url.clone() {
+                let video_id = item.yt_video_id.clone().unwrap_or_else(|| item.id.clone());
+                let cache_file = self.art_cache_dir.join(format!("ytm-{video_id}.img"));
+                if cache_file.exists() {
+                    art_path = Some(cache_file);
+                } else {
+                    let pending = format!("ytm-pending:{video_id}");
+                    let none = format!("ytm-none:{video_id}");
+                    if matches!(self.art_key.as_deref(), Some(k) if k == pending || k == none) {
+                        return;
+                    }
+                    let pending2 = pending.clone();
+                    self.clear_art_pipeline();
+                    self.art_rx = Some(crate::art::spawn_ytm_art(cache_file.clone(), url, pending2));
+                    self.art_key = Some(pending);
+                    return;
+                }
+            }
+        }
         if let (true, Some(pid)) = (art_path.is_none(), pid) {
             let album_key = album_art_key(&item.artist, &item.album);
             let album_file = self.art_cache_dir.join(format!("apple-album-{album_key}.img"));

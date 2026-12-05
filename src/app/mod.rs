@@ -82,7 +82,7 @@ impl LyricsMode {
 pub enum IndexMsg {
     Status { source: indexer::IndexSource, line: String },
     Batch { source: indexer::IndexSource, items: Vec<MediaItem> },
-    Done { source: indexer::IndexSource, live_paths: std::collections::HashSet<PathBuf>, apple_ok: bool, apple_ids: Option<std::collections::HashSet<String>> },
+    Done { source: indexer::IndexSource, live_paths: std::collections::HashSet<PathBuf>, apple_ok: bool, apple_ids: Option<std::collections::HashSet<String>>, ytm_ids: Option<std::collections::HashSet<String>> },
     Failed { source: indexer::IndexSource, error: String },
 }
 
@@ -177,6 +177,12 @@ pub struct App {
     /// Whether the playlists row's children (the individual playlists) are
     /// shown in the sidebar.
     pub playlists_expanded: bool,
+    /// Whether the YouTube Music index job is enabled (mirrors the
+    /// `index_youtube_music` config). Set by main at startup.
+    pub index_youtube_music: bool,
+    /// YouTube Music auth specification (JSON string or file path) or
+    /// `None` to skip the YouTube Music index job. Set by main at startup.
+    pub ytm_auth: Option<String>,
     /// True when the Apple Music scan failed (no permission/failed JXA). Unavailable
     /// sources are dimmed in the sidebar — they cannot be indexed either way.
     pub apple_unavailable: bool,
@@ -538,6 +544,8 @@ impl App {
             queue_sources: crate::source_set::SourceSet::ALL,
             queue_expanded: false,
             playlists_expanded: false,
+            index_youtube_music: true,
+            ytm_auth: None,
             apple_unavailable: false,
             child_status: std::collections::HashMap::new(),
             sidebar_cursor: crate::nav::SidebarCursor::Section(crate::nav::Section::Songs),

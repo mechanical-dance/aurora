@@ -58,4 +58,11 @@ pub struct MediaItem {
     /// resolve history — the column is never overloaded with music_id or
     /// catalog_id.
     pub yt_video_id: Option<String>,
+    /// YouTube Music thumbnail URL (YouTube Music only). NULL = not stored
+    /// (e.g. a pre-existing row); downloaded lazily on track start.
+    pub thumbnail_url: Option<String>,
+    /// YouTube Music history-ping baseUrl, from the song's
+    /// `playbackTracking.videostatsPlaybackUrl.baseUrl` (YouTube Music only).
+    /// Used for the history ping on track start; skipped when absent.
+    pub ytm_playback_url: Option<String>,
 }

@@ -1622,6 +1622,7 @@ fn album_done_lands_in_items_and_db() {
             live_paths: std::collections::HashSet::new(),
             apple_ok: false,
             apple_ids: None,
+            ytm_ids: None,
         });
         app.handle_index_msg(IndexMsg::Failed {
             source: crate::indexer::IndexSource::Apple,

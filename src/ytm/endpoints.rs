@@ -117,6 +117,39 @@ pub fn watch(
     client.post("next", &body)
 }
 
+/// `get_song` — the documented `player` endpoint call for a video id,
+/// keeping only the documented response keys (`videoDetails`,
+/// `playabilityStatus`, `streamingData`, `microformat`, `playbackTracking`).
+pub fn get_song(
+    client: &YtmClient,
+    video_id: &str,
+) -> Result<Value, YtmError> {
+    // Days since the epoch, minus one (matches the reference's
+    // `get_datestamp() - 1`). Live URLs are not replayed here.
+    let days = (std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default())
+    .as_secs()
+        / 86_400;
+    let params = serde_json::json!({
+        "playbackContext": {
+            "contentPlaybackContext": {"signatureTimestamp": days.saturating_sub(1)}
+        },
+        "video_id": video_id,
+    });
+    let response = client.post("player", &params)?;
+    const KEEP: [&str; 5] = ["videoDetails", "playabilityStatus", "streamingData", "microformat", "playbackTracking"];
+    let mut kept = serde_json::Map::new();
+    if let Some(obj) = response.as_object() {
+        for (k, v) in obj {
+            if KEEP.contains(&k.as_str()) {
+                kept.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    Ok(Value::Object(kept))
+}
+
 /// History ping — GET the track's documented `videostatsPlaybackUrl` with
 /// the documented parameters (`ver=2`, `c=WEB_REMIX`, `cpn=<16-char>`). A 204/200
 /// through the transport is a success. The `cpn` parameter is caller-supplied
@@ -254,6 +287,49 @@ mod tests {
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].0, "search");
         assert_eq!(calls[0].1["query"], "Wonderwall");
+    }
+
+    #[test]
+    fn get_song_sends_player_endpoint_with_signature_timestamp() {
+        let (client, log) = fake();
+        get_song(&client, "vid123").unwrap();
+        let calls = log.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "player");
+        let body = &calls[0].1;
+        assert_eq!(body["video_id"], "vid123");
+        let ts = body["playbackContext"]["contentPlaybackContext"]["signatureTimestamp"]
+            .as_i64().unwrap();
+        let days = (std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).unwrap()).as_secs() / 86_400;
+        assert_eq!(ts, (days - 1) as i64);
+    }
+
+    #[test]
+    fn get_song_forwards_documented_keys_only() {
+        let log: std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>> = Default::default();
+        let log2 = log.clone();
+        struct Recorder {
+            log: std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>,
+        }
+        impl crate::ytm::client::Transport for Recorder {
+            fn post(&self, _endpoint: &str, _body: &Value) -> Result<Value, YtmError> {
+                self.log.lock().unwrap().push(("player".to_string(), Value::Null));
+                Ok(json!({
+                    "videoDetails": {"title": "T"},
+                    "playabilityStatus": {},
+                    "streamingData": {},
+                    "microformat": {},
+                    "playbackTracking": {"videostatsPlaybackUrl": {"baseUrl": "https://x"}},
+                    "unexpectedKey": {"drop": true}
+                }))
+            }
+        }
+        let client = YtmClient::with_transport(Box::new(Recorder { log: log2 }));
+        let song = get_song(&client, "vid123").unwrap();
+        assert_eq!(song["videoDetails"]["title"], "T");
+        assert_eq!(song["playbackTracking"]["videostatsPlaybackUrl"]["baseUrl"], "https://x");
+        assert!(song.get("unexpectedKey").is_none());
     }
 
     #[test]

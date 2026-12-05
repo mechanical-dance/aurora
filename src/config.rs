@@ -20,6 +20,11 @@ pub struct Config {
     pub index_apple_music: bool,
     /// YouTube Music source toggle.
     pub index_youtube_music: bool,
+    /// YouTube Music auth specification — a JSON string with auth headers
+    /// (same shape as ytmusicapi's `auth` argument) or an absolute path to
+    /// a JSON file with them. When unset the YouTube Music index job is
+    /// skipped.
+    pub ytm_auth: Option<String>,
     /// Local SQLite path (default ~/.local/share/aurora/aurora.db)
     pub db_path: PathBuf,
     /// Artwork cache dir (default ~/.cache/aurora/art)
@@ -56,6 +61,7 @@ impl Default for Config {
             exclude_dirs: Vec::new(),
             index_apple_music: true,
             index_youtube_music: true,
+            ytm_auth: None,
             db_path: h.join(".local/share/aurora/aurora.db"),
             art_cache_dir: h.join(".cache/aurora/art"),
             log_path: h.join(".local/share/aurora/error.log"),
@@ -133,6 +139,7 @@ struct Partial {
     #[serde(default)] exclude_dirs: Option<Vec<PathBuf>>,
     #[serde(default)] index_apple_music: Option<bool>,
     #[serde(default)] index_youtube_music: Option<bool>,
+    #[serde(default)] ytm_auth: Option<String>,
     #[serde(default)] db_path: Option<PathBuf>,
     #[serde(default)] art_cache_dir: Option<PathBuf>,
     #[serde(default)] log_path: Option<PathBuf>,
@@ -148,6 +155,7 @@ impl Partial {
         if let Some(v) = self.exclude_dirs { cfg.exclude_dirs = v; }
         if let Some(v) = self.index_apple_music { cfg.index_apple_music = v; }
         if let Some(v) = self.index_youtube_music { cfg.index_youtube_music = v; }
+        if let Some(v) = self.ytm_auth { cfg.ytm_auth = Some(v); }
         if let Some(v) = self.db_path { cfg.db_path = v; }
         if let Some(v) = self.art_cache_dir { cfg.art_cache_dir = v; }
         if let Some(v) = self.log_path { cfg.log_path = v; }
@@ -177,6 +185,7 @@ struct PartialToml {
     #[serde(default)] exclude_dirs: Option<Vec<PathBuf>>,
     #[serde(default)] index_apple_music: Option<bool>,
     #[serde(default)] index_youtube_music: Option<bool>,
+    #[serde(default)] ytm_auth: Option<String>,
     #[serde(default)] db_path: Option<PathBuf>,
     #[serde(default)] art_cache_dir: Option<PathBuf>,
     #[serde(default)] log_path: Option<PathBuf>,
@@ -245,6 +254,7 @@ impl PartialToml {
         if let Some(v) = self.exclude_dirs { cfg.exclude_dirs = v; }
         if let Some(v) = self.index_apple_music { cfg.index_apple_music = v; }
         if let Some(v) = self.index_youtube_music { cfg.index_youtube_music = v; }
+        if let Some(v) = self.ytm_auth { cfg.ytm_auth = Some(v); }
         if let Some(v) = self.db_path { cfg.db_path = v; }
         if let Some(v) = self.art_cache_dir { cfg.art_cache_dir = v; }
         if let Some(v) = self.log_path { cfg.log_path = v; }

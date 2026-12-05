@@ -15,6 +15,7 @@ pub enum WriterCmd {
     RemoveStaleLocal(std::collections::HashSet<std::path::PathBuf>),
     RemoveExcludedLocal { dirs: Vec<std::path::PathBuf>, excludes: Vec<std::path::PathBuf> },
     RemoveStaleApple(std::collections::HashSet<String>),
+    RemoveStaleYouTubeMusic(std::collections::HashSet<String>),
     SetMeta(String, String),
     ResetCatalogIds,
     /// Persist a catalog id for one media item (follow-up handled in memory
@@ -59,6 +60,7 @@ impl WriterCmd {
             WriterCmd::RemoveStaleLocal(_) => "remove-stale-local",
             WriterCmd::RemoveExcludedLocal { .. } => "remove-excluded-local",
             WriterCmd::RemoveStaleApple(_) => "remove-stale-apple",
+            WriterCmd::RemoveStaleYouTubeMusic(_) => "remove-stale-ytm",
             WriterCmd::SetMeta(_, _) => "set-meta",
             WriterCmd::ResetCatalogIds => "reset-catalog-ids",
             WriterCmd::SetCatalogId { .. } => "set-catalog-id",
@@ -99,6 +101,13 @@ fn source_label(source: indexer::IndexSource) -> &'static str {
     }
 }
 
+/// Build a YouTube Music client. If `auth` is set, the parsed auth headers
+/// are attached to the transport (the library endpoint works unauthenticated,
+/// so a client is always constructed).
+fn build_ytm_client(auth: Option<&str>) -> crate::ytm::client::YtmClient {
+    crate::ytm::client::YtmClient::client_for_auth(auth)
+}
+
 impl App {
     pub fn start_index(&mut self, dirs: Vec<PathBuf>, exclude_dirs: Vec<PathBuf>, apple: bool, cache_dir: PathBuf, force: bool) {
         if self.index_rx.is_some() {
@@ -133,8 +142,16 @@ impl App {
         // lifetime so UI writes are routed through it too.
         self.ensure_writer();
 
-        // Apple re-scan only when stale or forced.
-        let expected = if apple { 2u8 } else { 1u8 };
+        // The Apple re-scan only runs when stale or forced. The
+        // YouTube Music job is independent of Apple and is always
+        // spawned when enabled (it has no stale-check by design).
+        let ytm_enabled = self.index_youtube_music;
+        let expected = match (apple, ytm_enabled) {
+            (true, true) => 3u8,
+            (true, false) => 2u8,
+            (false, true) => 2u8,
+            (false, false) => 1u8,
+        };
         self.expected_sources = expected;
         self.sources_done = 0;
         self.apple_ok_pending = false;
@@ -144,7 +161,7 @@ impl App {
         let (tx, rx) = channel::<IndexMsg>();
         self.index_rx = Some(rx);
         self.index_status = "indexing…".to_string();
-        self.record("index-start", &format!("force={} incremental={} apple={}", force, !force, apple));
+        self.record("index-start", &format!("force={} incremental={} apple={} ytm={}", force, !force, apple, self.index_youtube_music));
 
         if force {
             self.queue_writer(WriterCmd::ResetCatalogIds);
@@ -163,8 +180,8 @@ impl App {
                     let msg = match ev {
                         indexer::IndexEvent::Batch { source, items } => IndexMsg::Batch { source, items },
                         indexer::IndexEvent::Status { source, line } => IndexMsg::Status { source, line },
-                        indexer::IndexEvent::Done { source, live_paths, apple_ok, apple_ids } => {
-                            IndexMsg::Done { source, live_paths, apple_ok, apple_ids }
+                        indexer::IndexEvent::Done { source, live_paths, apple_ok, apple_ids, ytm_ids } => {
+                            IndexMsg::Done { source, live_paths, apple_ok, apple_ids, ytm_ids }
                         }
                     };
                     if tx2.send(msg).is_err() { return; }
@@ -177,6 +194,7 @@ impl App {
                         live_paths,
                         apple_ok: false,
                         apple_ids: None,
+                        ytm_ids: None,
                     });
                 }
                 Err(e) => {
@@ -198,8 +216,8 @@ impl App {
                         let msg = match ev {
                             indexer::IndexEvent::Batch { source, items } => IndexMsg::Batch { source, items },
                             indexer::IndexEvent::Status { source, line } => IndexMsg::Status { source, line },
-                            indexer::IndexEvent::Done { source, live_paths, apple_ok, apple_ids } => {
-                                IndexMsg::Done { source, live_paths, apple_ok, apple_ids }
+                            indexer::IndexEvent::Done { source, live_paths, apple_ok, apple_ids, ytm_ids } => {
+                                IndexMsg::Done { source, live_paths, apple_ok, apple_ids, ytm_ids }
                             }
                             };
                         if tx2.send(msg).is_err() { return; }
@@ -212,10 +230,50 @@ impl App {
                             live_paths: std::collections::HashSet::new(),
                             apple_ok: true,
                             apple_ids: ids,
+                            ytm_ids: None,
                         });
                     }
                     Err(e) => {
                         let _ = tx_apple.send(IndexMsg::Failed { source: indexer::IndexSource::Apple, error: e.to_string() });
+                    }
+                }
+                drop(events_tx);
+                fwd.join().ok();
+            });
+        }
+
+        // YouTube Music job (independent; skipped unless enabled).
+        if self.index_youtube_music {
+            let tx_ytm = tx.clone();
+            let ytm_auth = self.ytm_auth.clone();
+            std::thread::spawn(move || {
+                let tx2 = tx_ytm.clone();
+                let (events_tx, events_rx) = channel();
+                let fwd = std::thread::spawn(move || {
+                    while let Ok(ev) = events_rx.recv() {
+                        let msg = match ev {
+                            indexer::IndexEvent::Batch { source, items } => IndexMsg::Batch { source, items },
+                            indexer::IndexEvent::Status { source, line } => IndexMsg::Status { source, line },
+                            indexer::IndexEvent::Done { source, live_paths, apple_ok, apple_ids, ytm_ids } => {
+                                IndexMsg::Done { source, live_paths, apple_ok, apple_ids, ytm_ids }
+                            }
+                        };
+                        if tx2.send(msg).is_err() { return; }
+                    }
+                });
+                let client = build_ytm_client(ytm_auth.as_deref());
+                match indexer::run_ytm_job(&client, Some(events_tx.clone())) {
+                    Ok(ids) => {
+                        let _ = events_tx.send(indexer::IndexEvent::Done {
+                            source: indexer::IndexSource::YouTubeMusic,
+                            live_paths: std::collections::HashSet::new(),
+                            apple_ok: false,
+                            apple_ids: None,
+                            ytm_ids: Some(ids),
+                        });
+                    }
+                    Err(e) => {
+                        let _ = tx_ytm.send(IndexMsg::Failed { source: indexer::IndexSource::YouTubeMusic, error: e.to_string() });
                     }
                 }
                 drop(events_tx);
@@ -254,6 +312,7 @@ impl App {
                         db.remove_excluded_local(dirs, excludes).map(|_| ()).map_err(|e| e.to_string())
                     }
                     WriterCmd::RemoveStaleApple(ids) => db.remove_stale_apple(ids).map(|_| ()).map_err(|e| e.to_string()),
+                    WriterCmd::RemoveStaleYouTubeMusic(ids) => db.remove_stale_youtube_music(ids).map(|_| ()).map_err(|e| e.to_string()),
                     WriterCmd::SetMeta(k, v) => db.set_meta(k, v).map_err(|e| e.to_string()),
                     WriterCmd::ResetCatalogIds => db.reset_empty_catalog_ids().map_err(|e| e.to_string()),
                     WriterCmd::SetCatalogId { item_id, catalog_id } => {
@@ -425,7 +484,7 @@ impl App {
                     self.queue_writer(WriterCmd::Upsert(items));
                 }
             }
-            IndexMsg::Done { source, live_paths, apple_ok, apple_ids } => {
+            IndexMsg::Done { source, live_paths, apple_ok, apple_ids, ytm_ids } => {
                 self.sources_done += 1;
                 self.child_status.remove(&source_id(source));
                 match source {
@@ -435,7 +494,11 @@ impl App {
                     indexer::IndexSource::Apple => {
                         self.handle_apple_done(apple_ok, apple_ids);
                     }
-                    indexer::IndexSource::YouTubeMusic => {}
+                    indexer::IndexSource::YouTubeMusic => {
+                        if let Some(ids) = ytm_ids {
+                            self.queue_writer(WriterCmd::RemoveStaleYouTubeMusic(ids));
+                        }
+                    }
                 }
                 self.queue_final_metas();
                 self.maybe_finish();

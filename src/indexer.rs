@@ -379,9 +379,10 @@ pub enum IndexEvent {
     /// Human-readable progress line.
     Status { source: IndexSource, line: String },
     /// Index finished for this source; carries the full live local-path set
-    /// (for stale removal) / Apple persistent-id set, if applicable.
+    /// (for stale removal) / Apple persistent-id set / YouTube Music video-id
+    /// set, if applicable.
     // Job-level failures are surfaced as IndexMsg::Failed by the caller.
-    Done { source: IndexSource, live_paths: HashSet<PathBuf>, apple_ok: bool, apple_ids: Option<std::collections::HashSet<String>> },
+    Done { source: IndexSource, live_paths: HashSet<PathBuf>, apple_ok: bool, apple_ids: Option<std::collections::HashSet<String>>, ytm_ids: Option<std::collections::HashSet<String>> },
 }
 
 const BATCH_SIZE: usize = 100;
@@ -488,6 +489,125 @@ pub fn run_apple_job(
     }
 }
 
+/// YouTube Music job: fetch the user's liked-songs library through the
+/// injected client, map each row to a MediaItem, and emit batches.
+/// Returns the set of video ids seen (for stale removal).
+pub fn run_ytm_job(
+    client: &crate::ytm::client::YtmClient,
+    events: Option<std::sync::mpsc::Sender<IndexEvent>>,
+) -> std::result::Result<std::collections::HashSet<String>, anyhow::Error> {
+    let events = events.unwrap_or_else(|| {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        tx
+    });
+    let _ = events.send(IndexEvent::Status {
+        source: IndexSource::YouTubeMusic,
+        line: "loading YouTube Music library…".to_string(),
+    });
+
+    let body = serde_json::json!({ "browseId": "FEmusic_liked_videos" });
+    let response = client
+        .post("browse", &body)
+        .context("ytm library request failed")?;
+    let parsed = crate::ytm::parse::library::parse_library_songs(&response);
+    let songs = parsed
+        .get("parsed")
+        .and_then(|p| p.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if songs.is_empty() {
+        anyhow::bail!("ytm library returned 0 songs");
+    }
+
+    let mut items: Vec<MediaItem> = Vec::new();
+    let mut ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for song in &songs {
+        let Some(video_id) = song.get("videoId").and_then(|v| v.as_str()).map(|s| s.to_string()) else {
+            continue;
+        };
+        let title = song.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let artist = song
+            .get("artists")
+            .and_then(|a| a.as_array())
+            .and_then(|a| a.first())
+            .and_then(|a| a.get("name"))
+            .and_then(|n| n.as_str())
+            .unwrap_or("")
+            .to_string();
+        let album = song
+            .get("album")
+            .and_then(|a| a.get("name"))
+            .and_then(|n| n.as_str())
+            .unwrap_or("")
+            .to_string();
+        let duration_secs = song
+            .get("duration_seconds")
+            .and_then(|d| d.as_i64())
+            .unwrap_or(0);
+        let thumbnail_url = song
+            .get("thumbnails")
+            .and_then(|t| t.as_array())
+            .and_then(|t| {
+                t.iter()
+                    .filter_map(|u| u.get("url").and_then(|s| s.as_str()))
+                    .filter(|s| !s.is_empty())
+                    .last()
+                    .map(|s| s.to_string())
+            });
+        // The parsed song carries playbackTracking.videostatsPlaybackUrl.baseUrl
+        // (see parse_playlist_item); fall back to the expected key chain.
+        let ytm_playback_url = crate::ytm::nav::nav(
+            song,
+            &[
+                crate::ytm::nav::P::K("playbackTracking"),
+                crate::ytm::nav::P::K("videostatsPlaybackUrl"),
+                crate::ytm::nav::P::K("baseUrl"),
+            ],
+            true,
+        )
+        .and_then(|u| u.as_str())
+        .map(|s| s.to_string());
+
+        ids.insert(video_id.clone());
+        items.push(MediaItem {
+            id: format!("yt:{}", video_id),
+            title,
+            artist,
+            album,
+            duration_secs,
+            source_type: SourceType::YouTubeMusic,
+            file_path: None,
+            art_path: None,
+            music_id: None,
+            catalog_id: None,
+            disc_no: None,
+            track_no: None,
+            album_artist: None,
+            yt_video_id: Some(video_id),
+            thumbnail_url,
+            ytm_playback_url,
+        });
+    }
+
+    if items.is_empty() {
+        anyhow::bail!("ytm library returned 0 playable songs");
+    }
+
+    let total = items.len();
+    let mut indexed = 0usize;
+    for chunk in items.chunks(BATCH_SIZE) {
+        if events.send(IndexEvent::Batch { source: IndexSource::YouTubeMusic, items: chunk.to_vec() }).is_err() {
+            break;
+        }
+        indexed += chunk.len();
+        let _ = events.send(IndexEvent::Status {
+            source: IndexSource::YouTubeMusic,
+            line: format!("yt music: {}/{} songs", indexed, total),
+        });
+    }
+    Ok(ids)
+}
+
 /// Background indexer: local + optional apple music, one combined channel.
 /// Used by the headless path (main.rs). The app spawns per-source jobs instead.
 pub fn run_index(
@@ -543,6 +663,7 @@ pub fn run_index_incremental(
         live_paths: live,
         apple_ok,
         apple_ids,
+        ytm_ids: None,
     });
     Ok(())
 }

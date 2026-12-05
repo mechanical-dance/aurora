@@ -676,6 +676,8 @@ fn main() -> Result<()> {
         app.status = format!("config warnings: {}", cfg.warnings.join("; "));
     }
     app.has_apple_token = catalog::apple_token().is_some();
+    app.index_youtube_music = cfg.index_youtube_music;
+    app.ytm_auth = cfg.ytm_auth.clone();
     app.ensure_apple_ids_fresh();
     app.record("session", "start");
     // Catalog pass: rows with no catalog id yet get matched in the

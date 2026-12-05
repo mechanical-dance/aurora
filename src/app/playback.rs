@@ -67,6 +67,26 @@ impl App {
         } else {
             let _ = self.players.tx.send(crate::player::Command::LoadAndPlay(item.clone(), seq));
         }
+        // YouTube Music: ride the play on the account's history — a fresh
+        // `get_song` fetch, then the documented history ping. Best-effort:
+        // failures never surface to the UI. Only logged in users get the
+        // ping; no auth, no ping.
+        if item.source_type == SourceType::YouTubeMusic {
+            if let Some(video_id) = item.yt_video_id.clone() {
+                if let Some(auth) = self.ytm_auth.clone() {
+                    std::thread::spawn(move || {
+                        let client = crate::ytm::client::YtmClient::client_for_auth(Some(&auth));
+                        if let Ok(song) = crate::ytm::endpoints::get_song(&client, &video_id) {
+                            let _ = crate::ytm::endpoints::history_ping(
+                                &client,
+                                &song,
+                                &crate::ytm::auth::random_cpn(),
+                            );
+                        }
+                    });
+                }
+            }
+        }
         self.pending_load = Some(item.clone());
         self.pending_load_seq = Some(seq);
         self.last_watcher_state = None;

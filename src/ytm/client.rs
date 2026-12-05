@@ -27,6 +27,9 @@ pub trait Transport: Send + Sync {
 pub struct UreqTransport {
     agent: ureq::Agent,
     base: String,
+    /// Extra headers (auth) appended after the reference
+    /// `initialize_headers()` ones.
+    extra_headers: Vec<(String, String)>,
 }
 
 impl UreqTransport {
@@ -34,11 +37,27 @@ impl UreqTransport {
         Self {
             agent: ureq::Agent::new_with_defaults(),
             base: YTM_DOMAIN.to_string(),
+            extra_headers: Vec::new(),
         }
     }
 
     pub fn with_agent(agent: ureq::Agent, base: String) -> Self {
-        Self { agent, base }
+        Self {
+            agent,
+            base,
+            extra_headers: Vec::new(),
+        }
+    }
+
+    /// Transport carrying pre-parsed auth headers (from
+    /// `auth::parse_auth_str`). The headers must already be encoded as the
+    /// reference encodes them.
+    pub fn with_extra_headers(extra_headers: Vec<(String, String)>) -> Self {
+        Self {
+            agent: ureq::Agent::new_with_defaults(),
+            base: YTM_DOMAIN.to_string(),
+            extra_headers,
+        }
     }
 
     pub fn base_url(&self) -> &str {
@@ -51,6 +70,9 @@ impl Transport for UreqTransport {
         let url = format!("{}/youtubei/v1/{}?alt=json", self.base, endpoint);
         let mut req = self.agent.post(&url);
         for (key, value) in initialize_headers() {
+            req = req.header(key, value);
+        }
+        for (key, value) in &self.extra_headers {
             req = req.header(key, value);
         }
         let text = serde_json::to_string(body)
@@ -87,7 +109,11 @@ impl Transport for UreqTransport {
         }
         full.push_str(&sep.to_string());
         full.push_str(&parts.join("&"));
-        let response = self.agent.get(&full)
+        let mut req = self.agent.get(&full);
+        for (key, value) in &self.extra_headers {
+            req = req.header(key, value);
+        }
+        let response = req
             .header("user-agent", USER_AGENT)
             .header("accept", "*/*")
             .call()
@@ -167,6 +193,32 @@ impl YtmClient {
             min_interval_ms: 0,
             max_attempts: 4,
         }
+    }
+
+    /// Production client with a custom transport (e.g. auth headers) —
+    /// keeps the default rate limiting and backoff settings.
+    pub fn with_transport_default_interval(transport: Box<dyn Transport>) -> Self {
+        Self {
+            transport,
+            min_interval_ms: 250,
+            max_attempts: 4,
+        }
+    }
+
+    /// Build a client with browser-cookie auth from a spec (JSON string or
+    /// header-file path, as accepted by `auth::parse_auth_str`). The cpn the
+    /// spec yields is discarded here — history pings mint their own.
+    pub fn client_for_auth(auth: Option<&str>) -> Self {
+        let headers = auth.and_then(|spec| {
+            crate::ytm::auth::parse_auth_str(spec)
+                .ok()
+                .map(|(headers, _cpn)| headers.into_iter().collect::<Vec<(String, String)>>())
+        });
+        let transport: Box<dyn Transport> = match headers {
+            Some(h) if !h.is_empty() => Box::new(UreqTransport::with_extra_headers(h)),
+            _ => Box::new(UreqTransport::new()),
+        };
+        Self::with_transport_default_interval(transport)
     }
 
     /// Send a POST to `<base>/youtubei/v1/<endpoint>` with the context added
