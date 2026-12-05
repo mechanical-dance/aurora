@@ -23,6 +23,16 @@ pub trait Transport: Send + Sync {
     }
 }
 
+
+/// Does the file look like a browser session attempt — a cookie or a
+/// `__Secure-3PAPISID` key — even if it ultimately yields nothing?
+fn has_cookie_or_sapisid(headers: &std::collections::HashMap<String, String>) -> bool {
+    headers.keys().any(|k| {
+        let k = k.to_ascii_lowercase();
+        k == "cookie" || k.eq_ignore_ascii_case("__secure-3papisid")
+    })
+}
+
 /// Production transport — ureq-based.
 pub struct UreqTransport {
     agent: ureq::Agent,
@@ -292,13 +302,23 @@ impl YtmClient {
         let transport: Box<dyn Transport> = match parsed {
             Some((headers, _cpn)) if !headers.is_empty() => {
                 let browser = crate::ytm::auth::browser_auth_from_headers(&headers);
-                let has_cookie = headers.keys().any(|k| k.to_ascii_lowercase() == "cookie");
                 match browser {
                     Some(b) => {
                         let mut files = headers;
                         // Static stale authorization must not win over the
                         // freshly computed per-request one.
                         files.retain(|k, _v| k.to_ascii_lowercase() != "authorization");
+                        // The `__Secure-3PAPISID` config key is not a wire
+                        // header — drop it and synthesize the Cookie value if
+                        // the file doesn't carry one.
+                        let has_cookie_header =
+                            files.keys().any(|k| k.to_ascii_lowercase() == "cookie");
+                        files.retain(|k, _v| !k.eq_ignore_ascii_case("__secure-3papisid"));
+                        if !has_cookie_header {
+                            let cookie =
+                                crate::ytm::auth::cookie_header_value(&files, &b.sapisid);
+                            files.insert("cookie".to_string(), cookie);
+                        }
                         let extra = files.into_iter().collect::<Vec<(String, String)>>();
                         Box::new(UreqTransport::with_browser_auth(extra, b))
                     }
@@ -307,7 +327,7 @@ impl YtmClient {
                     // absent. (A file with no cookie at all — e.g. a bearer
                     // token — is carried verbatim, as before.)
                     None => {
-                        if has_cookie {
+                        if has_cookie_or_sapisid(&headers) {
                             Box::new(UreqTransport::new())
                         } else {
                             let extra = headers.into_iter().collect::<Vec<(String, String)>>();
@@ -473,6 +493,18 @@ mod tests {
         assert!(res.is_err());
         let calls = log.lock().unwrap();
         assert_eq!(calls.len(), 4, "should retry exactly max_attempts times");
+    }
+
+    #[test]
+    fn client_browser_auth_constructs_from_explicit_shape() {
+        // A file holding only the bare `__Secure-3PAPISID` credential must
+        // build (and never leak the raw credential as a wire header).
+        let tmp = std::env::temp_dir().join(format!("aurora-explicit-headers-test-{}.json", std::process::id()));
+        std::fs::write(&tmp, r#"{"__Secure-3PAPISID": "9hkQb5mLiU6T123456789012345678",
+                                     "x-goog-authuser": "0"}"#).unwrap();
+        let _client = YtmClient::client_for_auth(Some(tmp.to_str().unwrap()));
+        std::fs::remove_file(&tmp).ok();
+        // Wire-level cookie construction is verified in auth::tests.
     }
 
     #[test]

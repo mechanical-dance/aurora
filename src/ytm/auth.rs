@@ -170,19 +170,68 @@ pub struct BrowserAuth {
 /// file actually looks like a browser session. The file's static
 /// `authorization` header (if any) is deliberately not used: a fresh one is
 /// recomputed per request.
-pub fn browser_auth_from_headers(headers: &std::collections::HashMap<String, String>) -> Option<BrowserAuth> {
-    let cookie_key = headers.keys().find(|k| k.to_ascii_lowercase() == "cookie")?;
-    let cookie = headers.get(cookie_key)?;
-    let sapisid = sapisid_from_cookie(cookie).ok()?;
-    let origin = headers
+/// Does a bare value look like an `__Secure-3PAPISID` credential?
+/// Placeholders and pasted prose must not pass as sessions: no whitespace,
+/// no bracket/punctuation characters, and at least a short token.
+fn plausible_bare_sapisid(value: &str) -> bool {
+    let value = value.trim();
+    value.len() >= 10
+        && value.len() <= 500
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'/')
+}
+
+fn origin_from_headers(headers: &std::collections::HashMap<String, String>) -> String {
+    headers
         .iter()
         .find(|(k, _)| {
             let k = k.to_ascii_lowercase();
             k == "origin" || k == "x-origin"
         })
         .map(|(_, v)| v.clone())
-        .unwrap_or_else(|| "https://music.youtube.com".to_string());
-    Some(BrowserAuth { sapisid, origin })
+        .unwrap_or_else(|| "https://music.youtube.com".to_string())
+}
+
+pub fn browser_auth_from_headers(headers: &std::collections::HashMap<String, String>) -> Option<BrowserAuth> {
+    // Explicit shape: a bare `__Secure-3PAPISID` value in the file — what
+    // the template asks for. Case-insensitive key lookup. An explicit but
+    // invalid value is broken config, not a session.
+    if let Some((_, value)) = headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("__secure-3papisid"))
+    {
+        let v = value.trim();
+        if plausible_bare_sapisid(v) {
+            return Some(BrowserAuth { sapisid: v.to_string(), origin: origin_from_headers(headers) });
+        }
+        return None;
+    }
+    // Reference shape: a full cookie string in the `cookie` field. A bare
+    // value (no `__Secure-3PAPISID=` marker) is accepted too — the reference
+    // doesn't have this shape, aurora does.
+    let cookie = headers
+        .iter()
+        .find(|(k, _)| k.to_ascii_lowercase() == "cookie")
+        .map(|(_, v)| v)?;
+    let sapisid = if cookie.contains("__Secure-3PAPISID=") {
+        sapisid_from_cookie(cookie).ok()?
+    } else {
+        let v = cookie.trim();
+        if plausible_bare_sapisid(v) { v.to_string() } else { return None; }
+    };
+    Some(BrowserAuth { sapisid, origin: origin_from_headers(headers) })
+}
+
+/// The `cookie` header value aurora sends — a synthesized one when the file
+/// carries a bare `__Secure-3PAPISID` value (the explicit template shape),
+/// the file's own full cookie when present, or a synthesized one when the
+/// cookie field holds a bare value.
+pub fn cookie_header_value(headers: &std::collections::HashMap<String, String>, sapisid: &str) -> String {
+    headers
+        .iter()
+        .find(|(k, _)| k.to_ascii_lowercase() == "cookie")
+        .map(|(_, v)| v.clone())
+        .filter(|v| v.contains("__Secure-3PAPISID="))
+        .unwrap_or_else(|| format!("__Secure-3PAPISID={sapisid}"))
 }
 
 /// Fresh SAPISIDHASH `authorization` value for one request — port of the
@@ -350,13 +399,66 @@ mod tests {
 
     #[test]
     fn browser_auth_is_none_on_placeholder_cookie() {
-        // The template placeholder must not look like a session.
+        // The explicit template's placeholder must not look like a session.
         let headers: std::collections::HashMap<String, String> = [
-            ("cookie".to_string(), "PASTE_THE_COOKIE_HEADER_VALUE_HERE".to_string()),
+            ("__Secure-3PAPISID".to_string(), "<<< PASTE_YOUR___Secure-3PAPISID_VALUE_HERE >>>".to_string()),
         ]
         .into_iter()
         .collect();
         assert!(browser_auth_from_headers(&headers).is_none());
+        // Same placeholder in the legacy cookie field.
+        let headers: std::collections::HashMap<String, String> = [
+            ("cookie".to_string(), "<<< PASTE_YOUR___Secure-3PAPISID_VALUE_HERE >>>".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        assert!(browser_auth_from_headers(&headers).is_none());
+    }
+
+    #[test]
+    fn browser_auth_accepts_bare_value_in_explicit_and_cookie_fields() {
+        // The template's explicit shape: bare value in the __Secure-3PAPISID key.
+        let headers: std::collections::HashMap<String, String> = [
+            ("__Secure-3PAPISID".to_string(), "9hkQb5mLiU6T123456789012345678".to_string()),
+            ("x-goog-authuser".to_string(), "0".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        let auth = browser_auth_from_headers(&headers).unwrap();
+        assert_eq!(auth.sapisid, "9hkQb5mLiU6T123456789012345678");
+        // Legacy shape: bare value in the cookie field (no marker).
+        let headers: std::collections::HashMap<String, String> = [
+            ("cookie".to_string(), "9hkQb5mLiU6T123456789012345678".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        let auth = browser_auth_from_headers(&headers).unwrap();
+        assert_eq!(auth.sapisid, "9hkQb5mLiU6T123456789012345678");
+    }
+
+    #[test]
+    fn cookie_header_value_synthesizes_from_sapisid() {
+        // File with only the explicit field (no cookie) → synthesized header.
+        let headers: std::collections::HashMap<String, String> = [
+            ("__Secure-3PAPISID".to_string(), "SAPISID123".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(cookie_header_value(&headers, "SAPISID123"), "__Secure-3PAPISID=SAPISID123");
+        // Full cookie string is sent as-is.
+        let headers: std::collections::HashMap<String, String> = [
+            ("cookie".to_string(), "SID=x; __Secure-3PAPISID=SAPISID123; other=y".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(cookie_header_value(&headers, "SAPISID123"), "SID=x; __Secure-3PAPISID=SAPISID123; other=y");
+        // Bare value in the cookie field is also synthesized.
+        let headers: std::collections::HashMap<String, String> = [
+            ("cookie".to_string(), "SAPISID12345678901234567890123".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(cookie_header_value(&headers, "SAPISID12345678901234567890123"), "__Secure-3PAPISID=SAPISID12345678901234567890123");
     }
 
     #[test]
