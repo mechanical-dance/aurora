@@ -819,6 +819,23 @@ fn run_ytm_library(cfg: &Config) -> Result<()> {
     let parsed = crate::ytm::parse::library::parse_library_songs(&response);
     let songs = parsed.get("parsed").and_then(|p| p.as_array()).map(|a| a.len()).unwrap_or(0);
     println!("  songs parsed (this page): {songs}");
+    // Walk the continuation pages the same way run_ytm_job does, bounded at
+    // 500 songs, so the probe shows the full liked-songs library size.
+    let results = parsed.get("results").cloned().unwrap_or(serde_json::Value::Null);
+    let rest = crate::ytm::continuation::get_continuations(
+        &results,
+        "musicShelfContinuation",
+        None,
+        &|params| {
+            client.post("browse", &serde_json::json!({ "browseId": "FEmusic_liked_videos" }), Some(params))
+        },
+        &|contents| {
+            let arr = contents.as_array().cloned().unwrap_or_default();
+            crate::ytm::parse::playlist::parse_playlist_items(&arr, false, false)
+        },
+    );
+    let total = songs + rest.len();
+    println!("  after continuation pages: {} songs total ({} first page + {} continuation)", total, songs, rest.len());
     if songs == 0 {
         eprintln!("FAIL: library parse returned 0 songs ({})", indexer_shape_hint(&response));
         std::process::exit(1);

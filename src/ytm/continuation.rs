@@ -70,18 +70,28 @@ pub fn get_continuations<T>(
             Ok(response) => response,
             Err(_) => break,
         };
-        let Some(contents) = response
+        let Some(raw_contents) = response
             .get("continuationContents")
             .and_then(|c| c.get(continuation_type))
         else {
             break;
         };
-        let parsed = parse_func(contents);
+        // Live shape: the continuation shelf is an OBJECT carrying the next
+        // page under its own "contents" array and the next token under its
+        // own "continuations" array — not a bare array. Unwrap both.
+        let (contents, next_token) = if raw_contents.is_object() {
+            let token = token_from_results(raw_contents);
+            let contents = raw_contents.get("contents").cloned().unwrap_or(Value::Array(Vec::new()));
+            (contents, token)
+        } else {
+            (raw_contents.clone(), get_continuation_token(raw_contents))
+        };
+        let parsed = parse_func(&contents);
         if parsed.is_empty() {
             break;
         }
         items.extend(parsed);
-        token = get_continuation_token(contents);
+        token = next_token;
     }
     items
 }

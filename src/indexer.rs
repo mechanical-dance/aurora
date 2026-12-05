@@ -578,6 +578,8 @@ pub fn run_ytm_job(
             }
         }
     };
+    // get_continuations unwraps the live musicShelfContinuation object into
+    // the bare contents array before calling this.
     let parse_func = |contents: &Value| -> Vec<Value> {
         let arr = contents.as_array().cloned().unwrap_or_default();
         crate::ytm::parse::playlist::parse_playlist_items(&arr, false, false)
