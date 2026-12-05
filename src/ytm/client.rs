@@ -14,7 +14,7 @@ pub(crate) const USER_AGENT: &str =
 
 /// A transport that can perform one browse POST and return parsed JSON.
 pub trait Transport: Send + Sync {
-    fn post(&self, endpoint: &str, body: &Value) -> Result<Value, YtmError>;
+    fn post(&self, endpoint: &str, body: &Value, params: Option<&str>) -> Result<Value, YtmError>;
 
     /// GET a full URL with documented query params (e.g. the history ping).
     /// Default: returns an error.
@@ -66,8 +66,12 @@ impl UreqTransport {
 }
 
 impl Transport for UreqTransport {
-    fn post(&self, endpoint: &str, body: &Value) -> Result<Value, YtmError> {
-        let url = format!("{}/youtubei/v1/{}?alt=json", self.base, endpoint);
+    fn post(&self, endpoint: &str, body: &Value, params: Option<&str>) -> Result<Value, YtmError> {
+        let base_url = format!("{}/youtubei/v1/{}?alt=json", self.base, endpoint);
+        let url = match params {
+            Some(p) => format!("{}{}", base_url, p),
+            None => base_url,
+        };
         let mut req = self.agent.post(&url);
         for (key, value) in initialize_headers() {
             req = req.header(key, value);
@@ -224,11 +228,11 @@ impl YtmClient {
     /// Send a POST to `<base>/youtubei/v1/<endpoint>` with the context added
     /// by the caller; returns parsed JSON. Retries with exponential backoff
     /// on 429 / 5xx (`YtmError::Transport` otherwise).
-    pub fn post(&self, endpoint: &str, body: &Value) -> Result<Value, YtmError> {
+    pub fn post(&self, endpoint: &str, body: &Value, params: Option<&str>) -> Result<Value, YtmError> {
         let mut attempt = 0u32;
         let mut delay = self.min_interval_ms;
         loop {
-            match self.transport.post(endpoint, body) {
+            match self.transport.post(endpoint, body, params) {
                 Ok(value) => return Ok(value),
                 Err(err) => {
                     let retryable = match &err {
@@ -274,7 +278,7 @@ mod tests {
     }
 
     impl Transport for Recorder {
-        fn post(&self, endpoint: &str, body: &Value) -> Result<Value, YtmError> {
+        fn post(&self, endpoint: &str, body: &Value, _params: Option<&str>) -> Result<Value, YtmError> {
             self.log.lock().unwrap().push((endpoint.to_string(), body.clone()));
             let mut fails = self.fail_first.lock().unwrap();
             if *fails > 0 {
@@ -308,7 +312,7 @@ mod tests {
             fail_first: Mutex::new(0),
         }));
         let body = json!({"query": "Wonderwall", "context": {"client": {"clientName": "WEB_REMIX"}}});
-        let out = client.post("search", &body).unwrap();
+        let out = client.post("search", &body, None).unwrap();
         assert_eq!(out["contents"][0]["ok"], true);
         let calls = log.lock().unwrap();
         assert_eq!(calls.len(), 1);
@@ -324,7 +328,7 @@ mod tests {
             response: json!({"ok": true}),
             fail_first: Mutex::new(100),
         }));
-        let res = client.post("search", &json!({"query": "x"}));
+        let res = client.post("search", &json!({"query": "x"}), None);
         assert!(res.is_err());
         let calls = log.lock().unwrap();
         assert_eq!(calls.len(), 4, "should retry exactly max_attempts times");
@@ -338,7 +342,7 @@ mod tests {
             response: json!({"ok": true}),
             fail_first: Mutex::new(2),
         }));
-        let out = client.post("search", &json!({"query": "x"})).unwrap();
+        let out = client.post("search", &json!({"query": "x"}), None).unwrap();
         assert_eq!(out["ok"], true);
         assert_eq!(log.lock().unwrap().len(), 3, "two 429s then success");
     }

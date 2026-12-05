@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::models::{MediaItem, SourceType};
+use serde_json::Value;
 
 const AUDIO_EXTS: &[&str] = &["mp3", "m4a", "flac", "ogg", "wav", "opus", "aac", "wma", "aiff", "aif"];
 
@@ -507,10 +508,10 @@ pub fn run_ytm_job(
 
     let body = serde_json::json!({ "browseId": "FEmusic_liked_videos" });
     let response = client
-        .post("browse", &body)
+        .post("browse", &body, None)
         .context("ytm library request failed")?;
     let parsed = crate::ytm::parse::library::parse_library_songs(&response);
-    let songs = parsed
+    let mut songs = parsed
         .get("parsed")
         .and_then(|p| p.as_array())
         .cloned()
@@ -518,6 +519,37 @@ pub fn run_ytm_job(
     if songs.is_empty() {
         anyhow::bail!("ytm library returned 0 songs");
     }
+
+    // Follow the continuation pages (first-page token is in
+    // results["continuations"]). If any page fails, abort the job —
+    // RemoveStaleYouTubeMusic must never run on a partial id set.
+    let results = parsed.get("results").cloned().unwrap_or(Value::Null);
+    let failure = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+    let failure_clone = failure.clone();
+    let request_func = |params: &str| -> std::result::Result<Value, crate::ytm::YtmError> {
+        match client.post("browse", &body, Some(params)) {
+            Ok(resp) => Ok(resp),
+            Err(e) => {
+                *failure_clone.lock().unwrap() = Some(e.to_string());
+                Err(e)
+            }
+        }
+    };
+    let parse_func = |contents: &Value| -> Vec<Value> {
+        let arr = contents.as_array().cloned().unwrap_or_default();
+        crate::ytm::parse::playlist::parse_playlist_items(&arr, false, false)
+    };
+    let rest = crate::ytm::continuation::get_continuations(
+        &results,
+        "musicShelfContinuation",
+        None,
+        &request_func,
+        &parse_func,
+    );
+    if let Some(err) = failure.lock().unwrap().take() {
+        anyhow::bail!("ytm library pagination failed: {}", err);
+    }
+    songs.extend(rest);
 
     let mut items: Vec<MediaItem> = Vec::new();
     let mut ids: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -845,6 +877,144 @@ mod apple_bulk_tests {
         let items = apple_bulk().expect("bulk failed");
         assert!(!items.is_empty(), "expected at least one track");
         assert!(items.iter().all(|i| !i.title.is_empty()));
+    }
+
+    // ---- run_ytm_job pagination ----
+
+    use crate::ytm::client::{Transport, YtmClient};
+
+    fn ytm_song_item(video_id: &str, title: &str, artist: &str) -> Value {
+        serde_json::json!({
+            "musicResponsiveListItemRenderer": {
+                "overlay": {
+                    "musicItemThumbnailOverlayRenderer": {
+                        "content": {
+                            "musicPlayButtonRenderer": {
+                                "playNavigationEndpoint": {"watchEndpoint": {"videoId": video_id}}
+                            }
+                        }
+                    }
+                },
+                "flexColumns": [
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [
+                        {"text": title, "navigationEndpoint": {"watchEndpoint": {"videoId": video_id}}}
+                    ]}}},
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [
+                        {"text": artist, "navigationEndpoint": {"browseEndpoint": {
+                            "browseId": "UCartist1",
+                            "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}
+                        }}}
+                    ]}}}
+                ],
+                "thumbnail": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [
+                    {"url": "https://img/1", "width": 60, "height": 60}
+                ]}}}
+            }
+        })
+    }
+
+    fn ytm_library_page(contents: Vec<Value>, continuation_token: Option<&str>) -> Value {
+        let mut shelf = serde_json::json!({"contents": contents});
+        if let Some(tok) = continuation_token {
+            shelf["continuations"] = serde_json::json!([{"nextContinuationData": {"continuation": tok}}]);
+        }
+        serde_json::json!({
+            "contents": {
+                "singleColumnBrowseResultsRenderer": {
+                    "tabs": [{
+                        "tabRenderer": {
+                            "content": {
+                                "sectionListRenderer": {
+                                    "contents": [
+                                        {"itemSectionRenderer": {"contents": [
+                                            {"musicShelfRenderer": shelf}
+                                        ]}}
+                                    ]
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        })
+    }
+
+    struct TwoPageTransport {
+        page1: Value,
+        page2: Value,
+        fail_page2: bool,
+        calls: std::sync::Mutex<Vec<Option<String>>>,
+    }
+
+    impl Transport for TwoPageTransport {
+        fn post(&self, _endpoint: &str, _body: &Value, params: Option<&str>) -> std::result::Result<Value, crate::ytm::YtmError> {
+            self.calls.lock().unwrap().push(params.map(|s| s.to_string()));
+            if params.is_none() {
+                return Ok(self.page1.clone());
+            }
+            if self.fail_page2 {
+                return Err(crate::ytm::YtmError::Transport("boom".to_string()));
+            }
+            Ok(self.page2.clone())
+        }
+    }
+
+    #[test]
+    fn run_ytm_job_follows_continuations() {
+        // First page: random-mix item + two songs (the random mix is popped),
+        // continuation token TOK2 -> second page with one song, no more tokens.
+        let page1 = ytm_library_page(
+            vec![
+                serde_json::json!({"musicResponsiveListItemRenderer": {"title": {"runs": [{"text": "Shuffle"}]}}}),
+                ytm_song_item("V1", "Title 1", "Artist 1"),
+                ytm_song_item("V2", "Title 2", "Artist 2"),
+            ],
+            Some("TOK2"),
+        );
+        let page2 = serde_json::json!({
+            "continuationContents": {
+                "musicShelfContinuation": [ytm_song_item("V3", "Title 3", "Artist 3")]
+            }
+        });
+        let transport = TwoPageTransport {
+            page1,
+            page2,
+            fail_page2: false,
+            calls: std::sync::Mutex::new(Vec::new()),
+        };
+        let client = YtmClient::with_transport(Box::new(transport));
+        let ids = run_ytm_job(&client, None).unwrap();
+        assert!(ids.contains("V1"), "V1 missing from {:?}", ids);
+        assert!(ids.contains("V2"), "V2 missing from {:?}", ids);
+        assert!(ids.contains("V3"), "V3 missing from {:?}", ids);
+        assert_eq!(ids.len(), 3);
+    }
+
+    #[test]
+    fn run_ytm_job_errors_when_a_page_fails() {
+        let page1 = ytm_library_page(
+            vec![
+                serde_json::json!({"musicResponsiveListItemRenderer": {"title": {"runs": [{"text": "Shuffle"}]}}}),
+                ytm_song_item("V1", "Title 1", "Artist 1"),
+            ],
+            Some("TOK2"),
+        );
+        let page2 = serde_json::json!({
+            "continuationContents": {
+                "musicShelfContinuation": [ytm_song_item("V2", "Title 2", "Artist 2")]
+            }
+        });
+        let transport = TwoPageTransport {
+            page1,
+            page2,
+            fail_page2: true,
+            calls: std::sync::Mutex::new(Vec::new()),
+        };
+        let client = YtmClient::with_transport(Box::new(transport));
+        let err = run_ytm_job(&client, None);
+        assert!(err.is_err(), "page two failing must abort the job");
+        let msg = err.unwrap_err().to_string();
+        assert!(msg.contains("pagination"), "expected pagination error, got: {msg}");
     }
 }
 

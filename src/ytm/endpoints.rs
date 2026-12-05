@@ -61,7 +61,7 @@ pub fn search(
     ignore_spelling: bool,
 ) -> Result<Value, YtmError> {
     let body = search_body(query, filter, scope, ignore_spelling)?;
-    client.post("search", &body)
+    client.post("search", &body, None)
 }
 
 /// Build the watch request body (`next` endpoint; videoId/playlistId).
@@ -114,7 +114,7 @@ pub fn watch(
     shuffle: bool,
 ) -> Result<Value, YtmError> {
     let body = watch_body(video_id, playlist_id, shuffle, radio)?;
-    client.post("next", &body)
+    client.post("next", &body, None)
 }
 
 /// `get_song` — the documented `player` endpoint call for a video id,
@@ -137,7 +137,7 @@ pub fn get_song(
         },
         "video_id": video_id,
     });
-    let response = client.post("player", &params)?;
+    let response = client.post("player", &params, None)?;
     const KEEP: [&str; 5] = ["videoDetails", "playabilityStatus", "streamingData", "microformat", "playbackTracking"];
     let mut kept = serde_json::Map::new();
     if let Some(obj) = response.as_object() {
@@ -187,7 +187,7 @@ mod tests {
             log: std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>,
         }
         impl crate::ytm::client::Transport for Recorder {
-            fn post(&self, _endpoint: &str, _body: &Value) -> Result<Value, YtmError> {
+            fn post(&self, _endpoint: &str, _body: &Value, _params: Option<&str>) -> Result<Value, YtmError> {
                 panic!("post not supported");
             }
             fn get(&self, url: &str, params: &Value) -> Result<Value, YtmError> {
@@ -220,7 +220,7 @@ mod tests {
             log: std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>,
         }
         impl crate::ytm::client::Transport for Recorder {
-            fn post(&self, _endpoint: &str, _body: &Value) -> Result<Value, YtmError> {
+            fn post(&self, _endpoint: &str, _body: &Value, _params: Option<&str>) -> Result<Value, YtmError> {
                 panic!("post not supported");
             }
             fn get(&self, _url: &str, _params: &Value) -> Result<Value, YtmError> {
@@ -239,7 +239,7 @@ mod tests {
             log: std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>,
         }
         impl crate::ytm::client::Transport for Recorder {
-            fn post(&self, endpoint: &str, body: &Value) -> Result<Value, YtmError> {
+            fn post(&self, endpoint: &str, body: &Value, _params: Option<&str>) -> Result<Value, YtmError> {
                 self.log.lock().unwrap().push((endpoint.to_string(), body.clone()));
                 Ok(json!({"contents": [{"musicShelfRenderer": {"contents": []}}]}))
             }
@@ -313,7 +313,7 @@ mod tests {
             log: std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>,
         }
         impl crate::ytm::client::Transport for Recorder {
-            fn post(&self, _endpoint: &str, _body: &Value) -> Result<Value, YtmError> {
+            fn post(&self, _endpoint: &str, _body: &Value, _params: Option<&str>) -> Result<Value, YtmError> {
                 self.log.lock().unwrap().push(("player".to_string(), Value::Null));
                 Ok(json!({
                     "videoDetails": {"title": "T"},
