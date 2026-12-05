@@ -755,7 +755,7 @@ impl App {
     /// Indices/items of the library that pass the source filter.
     /// The library views read this; the queue never does.
     pub fn filtered_items(&self) -> Vec<MediaItem> {
-        self.items.iter().filter(|it| self.library_sources.contains_item(it)).cloned().collect()
+        self.items.iter().filter(|it| self.library_sources.contains_group(it)).cloned().collect()
     }
 
     /// Visible playlists (not hidden by the library filter), in the

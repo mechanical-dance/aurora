@@ -837,6 +837,8 @@ mod tests {
         yt_video_id: None,
         thumbnail_url: None,
         ytm_playback_url: None,
+        link_id: None,
+        group_sources: Vec::new(),
         }
     }
 
@@ -1111,6 +1113,8 @@ mod queue_view_tests {
         yt_video_id: None,
         thumbnail_url: None,
         ytm_playback_url: None,
+        link_id: None,
+        group_sources: Vec::new(),
         }
     }
 

@@ -204,6 +204,31 @@ impl Db {
         if !media_cols.contains(&"ytm_playback_url".to_string()) {
             conn.execute("ALTER TABLE media_items ADD COLUMN ytm_playback_url TEXT", [])?;
         }
+        // Cross-library linking: songs table + media_items.first_seen/link_id.
+        conn.execute_batch("CREATE TABLE IF NOT EXISTS songs (
+            id INTEGER PRIMARY KEY,
+            title TEXT NOT NULL,
+            artist TEXT NOT NULL,
+            album TEXT NOT NULL,
+            duration_secs INTEGER DEFAULT 0,
+            display_source TEXT NOT NULL,
+            first_seen INTEGER DEFAULT 0,
+            video_id TEXT,
+            video_url TEXT,
+            video_thumb TEXT
+        );")?;
+        if !media_cols.contains(&"first_seen".to_string()) {
+            conn.execute("ALTER TABLE media_items ADD COLUMN first_seen INTEGER NOT NULL DEFAULT 0", [])?;
+        }
+        if !media_cols.contains(&"link_id".to_string()) {
+            conn.execute("ALTER TABLE media_items ADD COLUMN link_id INTEGER", [])?;
+        }
+        // Backfill first_seen once for legacy rows (inserted by older builds
+        // without a first_seen stamp). A stored 0 marks an unstamped row;
+        // upserts always write a real timestamp, so 0 can never be a real value.
+        let now_epoch = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+        conn.execute("UPDATE media_items SET first_seen=?1 WHERE first_seen=0", params![now_epoch])?;
         // Existing rows are not re-read by an ALTER; flag a one-time
         // re-read so the app can populate disc/track without pressing I.
         if added_track_cols {
@@ -363,9 +388,11 @@ impl Db {
             }
             None => (None, None),
         };
+        let first_seen = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
         self.conn.execute(
-            "INSERT INTO media_items(id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,mtime,size,disc_no,track_no,album_artist,yt_video_id,thumbnail_url,ytm_playback_url)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
+            "INSERT INTO media_items(id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,mtime,size,disc_no,track_no,album_artist,yt_video_id,thumbnail_url,ytm_playback_url,first_seen)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)
              ON CONFLICT(id) DO UPDATE SET title=excluded.title, artist=excluded.artist,
                album=excluded.album, duration_secs=excluded.duration_secs,
                file_path=excluded.file_path, art_path=COALESCE(excluded.art_path, media_items.art_path), music_id=excluded.music_id,
@@ -388,6 +415,7 @@ impl Db {
                 item.yt_video_id.clone(),
                 item.thumbnail_url.clone(),
                 item.ytm_playback_url.clone(),
+                first_seen,
             ],
         )?;
         Ok(())
@@ -650,6 +678,272 @@ impl Db {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// Re-derive the canonical song grouping from raw media items and
+    /// rewrite `songs` + `media_items.link_id` to match. Pure: no I/O other
+    /// than the DB. Idempotent — writes nothing when the derived mapping
+    /// already matches the stored one.
+    pub fn relink(&mut self) -> Result<()> {
+        self.count_write_op();
+        self.in_tx(|db| -> Result<()> {
+            // ---- load all items ----
+            let mut stmt = db.conn.prepare(
+                "SELECT id, source_type, title, artist, album, duration_secs, first_seen, yt_video_id, thumbnail_url, ytm_playback_url FROM media_items",
+            )?;
+            struct ItemRow {
+                id: String, source_type: String, title: String, artist: String, album: String,
+                duration_secs: i64, first_seen: i64, yt_video_id: Option<String>,
+                ytm_playback_url: Option<String>, thumbnail_url: Option<String>,
+            }
+            let rows: Vec<ItemRow> = stmt.query_map([], |r| {
+                Ok(ItemRow {
+                    id: r.get(0)?,
+                    source_type: r.get(1)?,
+                    title: r.get(2)?,
+                    artist: r.get(3)?,
+                    album: r.get(4)?,
+                    duration_secs: r.get(5)?,
+                    first_seen: r.get(6)?,
+                    yt_video_id: r.get(7)?,
+                    thumbnail_url: r.get(8)?,
+                    ytm_playback_url: r.get(9)?,
+                })
+            })?.collect::<Result<Vec<_>, _>>()?;
+
+            // ---- derive groups ----
+            let inputs: Vec<crate::linking::LinkInput> = rows.iter().map(|r| crate::linking::LinkInput {
+                id: r.id.clone(),
+                source_type: r.source_type.clone(),
+                title: r.title.clone(),
+                artist: r.artist.clone(),
+                album: r.album.clone(),
+                duration_secs: r.duration_secs,
+                first_seen: r.first_seen,
+            }).collect();
+            let groups = crate::linking::link_items(&inputs);
+
+            struct Desired {
+                title: String, artist: String, album: String,
+                duration_secs: i64, display_source: String, first_seen: i64,
+                video_id: Option<String>, video_url: Option<String>, video_thumb: Option<String>,
+                members: Vec<usize>,
+                sid: Option<i64>,
+            }
+            let member_key = |ids: &[String]| -> String {
+                let mut s = ids.to_vec();
+                s.sort();
+                s.join("\u{1}")
+            };
+
+            // current songs + item -> song map
+            let mut stmt = db.conn.prepare("SELECT id, title, artist, album, duration_secs, display_source, first_seen, video_id, video_url, video_thumb FROM songs")?;
+            struct Existing {
+                id: i64, title: String, artist: String, album: String, duration_secs: i64,
+                display_source: String, first_seen: i64,
+                video_id: Option<String>, video_url: Option<String>, video_thumb: Option<String>,
+            }
+            let existing: Vec<Existing> = stmt.query_map([], |r| {
+                Ok(Existing {
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                    artist: r.get(2)?,
+                    album: r.get(3)?,
+                    duration_secs: r.get(4)?,
+                    display_source: r.get(5)?,
+                    first_seen: r.get(6)?,
+                    video_id: r.get(7)?,
+                    video_url: r.get(8)?,
+                    video_thumb: r.get(9)?,
+                })
+            })?.collect::<Result<Vec<_>, _>>()?;
+            let mut stmt = db.conn.prepare("SELECT id, link_id FROM media_items WHERE link_id IS NOT NULL")?;
+            let mut cur_item_links: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+            let mut song_members: std::collections::HashMap<i64, Vec<String>> = std::collections::HashMap::new();
+            let member_rows: Vec<(String, i64)> = stmt.query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            })?.collect::<Result<Vec<_>, _>>()?;
+            for (id, link_id) in member_rows {
+                cur_item_links.insert(id.clone(), link_id);
+                song_members.entry(link_id).or_default().push(id);
+            }
+            // reuse map: member-set -> existing song id
+            let mut reuse: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+            for (song_id, members) in &song_members {
+                reuse.insert(member_key(members), *song_id);
+            }
+
+            let mut desired: Vec<Desired> = Vec::new();
+            for g in &groups {
+                let display_idx = crate::linking::display_member(&inputs, &crate::linking::LinkGroup { members: g.clone() });
+                let disp = &rows[display_idx];
+                let member_ids: Vec<String> = g.iter().map(|&i| rows[i].id.clone()).collect();
+                let key = member_key(&member_ids);
+                let first_seen = g.iter().map(|&i| rows[i].first_seen).min().unwrap_or(0);
+                // canonical video provenance from the YTM occurrence (YTM is
+                // the future video source; stored now for the future feature).
+                let ytm = g.iter().copied().find(|&i| rows[i].source_type == "youtube_music");
+                let video_id = ytm.and_then(|i| rows[i].yt_video_id.clone());
+                let video_url = ytm.and_then(|i| rows[i].ytm_playback_url.clone());
+                let video_thumb = ytm.and_then(|i| rows[i].thumbnail_url.clone());
+                let sid = reuse.get(&key).copied();
+                desired.push(Desired {
+                    title: disp.title.clone(), artist: disp.artist.clone(), album: disp.album.clone(),
+                    duration_secs: disp.duration_secs, display_source: disp.source_type.clone(),
+                    first_seen, video_id, video_url, video_thumb,
+                    members: g.clone(), sid,
+                });
+            }
+
+            // ---- unchanged fast path ----
+            let desired_ids: std::collections::HashSet<i64> = desired.iter().filter_map(|d| d.sid).collect();
+            let mut all_ok = true;
+            for d in &desired {
+                match d.sid {
+                    None => { all_ok = false; break; }
+                    Some(sid) => {
+                        let Some(es) = existing.iter().find(|s| s.id == sid) else { all_ok = false; break; };
+                        if es.title != d.title || es.artist != d.artist || es.album != d.album
+                            || es.duration_secs != d.duration_secs || es.display_source != d.display_source
+                            || es.first_seen != d.first_seen || es.video_id != d.video_id
+                            || es.video_url != d.video_url || es.video_thumb != d.video_thumb
+                        { all_ok = false; break; }
+                        for &i in &d.members {
+                            if cur_item_links.get(&rows[i].id).copied() != Some(sid) { all_ok = false; break; }
+                        }
+                        if !all_ok { break; }
+                    }
+                }
+            }
+            if all_ok {
+                for s in &existing {
+                    if !desired_ids.contains(&s.id) { all_ok = false; break; }
+                }
+            }
+            if all_ok { return Ok(()); }
+
+            // ---- write ----
+            // 1. delete stale songs (not reused by any desired group)
+            for s in &existing {
+                if !desired_ids.contains(&s.id) {
+                    db.conn.execute("DELETE FROM songs WHERE id=?1", params![s.id])?;
+                }
+            }
+            // 2. insert new songs / refresh retained rows
+            let mut final_sids: Vec<i64> = Vec::with_capacity(desired.len());
+            for d in &desired {
+                if let Some(sid) = d.sid {
+                    db.conn.execute(
+                        "UPDATE songs SET title=?1, artist=?2, album=?3, duration_secs=?4, display_source=?5, first_seen=?6, video_id=?7, video_url=?8, video_thumb=?9 WHERE id=?10",
+                        params![d.title, d.artist, d.album, d.duration_secs, d.display_source, d.first_seen, d.video_id, d.video_url, d.video_thumb, sid],
+                    )?;
+                    final_sids.push(sid);
+                } else {
+                    db.conn.execute(
+                        "INSERT INTO songs(title, artist, album, duration_secs, display_source, first_seen, video_id, video_url, video_thumb) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                        params![d.title, d.artist, d.album, d.duration_secs, d.display_source, d.first_seen, d.video_id, d.video_url, d.video_thumb],
+                    )?;
+                    final_sids.push(db.conn.last_insert_rowid());
+                }
+            }
+            // 3. update media_items.link_id for rows whose link changed
+            for (d, sid) in desired.iter().zip(final_sids.iter()) {
+                for &i in &d.members {
+                    let cur = cur_item_links.get(&rows[i].id).copied();
+                    if cur != Some(*sid) {
+                        db.conn.execute("UPDATE media_items SET link_id=?1 WHERE id=?2", params![sid, rows[i].id])?;
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// One MediaItem per canonical song group (the display occurrence, with
+    /// merged art and group_sources). Ordered like `list()`.
+    pub fn list_songs(&self, filter: &str) -> Result<Vec<MediaItem>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,catalog_id,disc_no,track_no,album_artist,yt_video_id,thumbnail_url,ytm_playback_url,link_id,first_seen
+             FROM media_items",
+        )?;
+        struct Row { item: MediaItem, first_seen: i64, link_id: Option<i64> }
+        let rows: Vec<Row> = stmt.query_map([], |r| {
+            let mut it = row_to_item(r)?;
+            let link_id: Option<i64> = r.get::<_, Option<i64>>(16).ok().flatten();
+            let first_seen: i64 = r.get::<_, Option<i64>>(17).ok().flatten().unwrap_or(0);
+            it.link_id = link_id;
+            Ok(Row { item: it, first_seen, link_id })
+        })?.collect::<Result<Vec<_>, _>>()?;
+
+        // group by link_id; unlinked items each stand alone
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        let mut by_link: std::collections::HashMap<i64, usize> = std::collections::HashMap::new();
+        for (i, row) in rows.iter().enumerate() {
+            match row.link_id {
+                Some(lid) => {
+                    let gi = match by_link.get(&lid) {
+                        Some(&g) => g,
+                        None => {
+                            groups.push(Vec::new());
+                            by_link.insert(lid, groups.len() - 1);
+                            groups.len() - 1
+                        }
+                    };
+                    groups[gi].push(i);
+                }
+                None => groups.push(vec![i]),
+            }
+        }
+
+        let mut out: Vec<MediaItem> = Vec::new();
+        for members in &groups {
+            // Build LinkInputs for this group so display/group helpers come
+            // from linking.rs — the same tested code the relink path uses.
+            let group_inputs: Vec<crate::linking::LinkInput> = members.iter().map(|&i| crate::linking::LinkInput {
+                id: rows[i].item.id.clone(),
+                source_type: rows[i].item.source_type.to_string(),
+                title: rows[i].item.title.clone(),
+                artist: rows[i].item.artist.clone(),
+                album: rows[i].item.album.clone(),
+                duration_secs: rows[i].item.duration_secs,
+                first_seen: rows[i].first_seen,
+            }).collect();
+            let link_group = crate::linking::LinkGroup { members: (0..group_inputs.len()).collect() };
+            // display occurrence: highest-priority source, then first-seen
+            let best_local = crate::linking::display_member(&group_inputs, &link_group);
+            let best = members[best_local];
+            let mut display = rows[best].item.clone();
+            display.link_id = rows[best].link_id;
+            display.group_sources = crate::linking::group_sources(&group_inputs, &link_group);
+            // merged art: display occurrence's art, else sibling by priority
+            if display.art_path.is_none() && display.thumbnail_url.is_none() {
+                let mut ordered: Vec<usize> = members.clone();
+                ordered.sort_by(|&a, &b| {
+                    crate::linking::source_priority(&rows[a].item.source_type.to_string())
+                        .cmp(&crate::linking::source_priority(&rows[b].item.source_type.to_string()))
+                        .then_with(|| rows[a].first_seen.cmp(&rows[b].first_seen))
+                });
+                for &i in &ordered {
+                    if rows[i].item.art_path.is_some() || rows[i].item.thumbnail_url.is_some() {
+                        display.art_path = rows[i].item.art_path.clone();
+                        display.thumbnail_url = rows[i].item.thumbnail_url.clone();
+                        break;
+                    }
+                }
+            }
+            out.push(display);
+        }
+
+        out.sort_by(|a, b| {
+            a.artist.to_lowercase().cmp(&b.artist.to_lowercase())
+                .then_with(|| a.album.to_lowercase().cmp(&b.album.to_lowercase()))
+                .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+        });
+        let out: Vec<MediaItem> = out.into_iter().filter(|it| {
+            let hay = format!("{} {} {}", it.title, it.artist, it.album).to_lowercase();
+            hay.contains(&filter.to_lowercase())
+        }).collect();
+        Ok(out)
+    }
+
     pub fn delete_source(&mut self, source: SourceType) -> Result<usize> {
         let n = self.conn.execute(
             "DELETE FROM media_items WHERE source_type=?1",
@@ -868,6 +1162,8 @@ fn row_to_item(r: &rusqlite::Row) -> rusqlite::Result<MediaItem> {
         yt_video_id,
         thumbnail_url,
         ytm_playback_url,
+        link_id: None,
+        group_sources: Vec::new(),
     })
 }
 
@@ -898,6 +1194,8 @@ impl MediaItem {
             yt_video_id: None,
             thumbnail_url: None,
             ytm_playback_url: None,
+            link_id: None,
+            group_sources: Vec::new(),
         }
     }
 
@@ -1187,6 +1485,125 @@ mod tests {
         assert_eq!(a.id, b.id);
         assert!(a.id.starts_with("local:"));
     }
+
+    fn put_3_occurrences(db: &mut Db) -> (String, String, String) {
+        let mut local = MediaItem::new("Test Song".into(), "Artist".into(), "Album".into(), 200, SourceType::Local, Some(PathBuf::from("/tmp/fixture-a.mp3")));
+        local.id = "local:fixture-a".into();
+        let mut am = MediaItem::new("Test Song".into(), "Artist".into(), "Album".into(), 201, SourceType::AppleMusic, None);
+        am.id = "apple:fixture-b".into();
+        let mut ytm = MediaItem::new("Test Song".into(), "Artist".into(), "Album".into(), 199, SourceType::YouTubeMusic, None);
+        ytm.id = "yt:fixture-c".into();
+        ytm.yt_video_id = Some("vid123".into());
+        ytm.thumbnail_url = Some("https://img/thumb.jpg".into());
+        ytm.ytm_playback_url = Some("https://playback/base".into());
+        for item in [&local, &am, &ytm] {
+            db.upsert_media(item).unwrap();
+        }
+        ("local:fixture-a".into(), "apple:fixture-b".into(), "yt:fixture-c".into())
+    }
+
+    fn song_count(db: &Db) -> usize {
+        let mut stmt = db.conn.prepare("SELECT COUNT(*) FROM songs").unwrap();
+        stmt.query_row([], |r| r.get::<_, i64>(0)).unwrap() as usize
+    }
+
+    fn link_ids(db: &Db) -> Vec<(String, Option<i64>)> {
+        let mut stmt = db.conn.prepare("SELECT id, link_id FROM media_items ORDER BY id").unwrap();
+        stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?))).unwrap()
+            .map(|r| r.unwrap()).collect()
+    }
+
+    #[test]
+    fn relink_groups_across_sources_and_is_idempotent() {
+        let (mut db, dir) = tmp_db();
+        let (lid, aid, yid) = put_3_occurrences(&mut db);
+
+        db.relink().unwrap();
+        assert_eq!(song_count(&db), 1, "three occurrences of one song must merge into one group");
+        let links = link_ids(&db);
+        assert_eq!(links.len(), 3);
+        let ids: Vec<i64> = links.iter().filter_map(|(_, l)| *l).collect();
+        assert_eq!(ids.len(), 3, "every occurrence must carry the group's link_id");
+        assert!(ids.iter().all(|&i| i == ids[0]), "all occurrences must share the same link_id");
+
+        // Display occurrence is local; video provenance from the YTM occurrence.
+        let (display_source, video_id, video_url, video_thumb) = {
+            let mut stmt = db.conn.prepare("SELECT display_source, video_id, video_url, video_thumb FROM songs").unwrap();
+            stmt.query_row([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?))
+            }).unwrap()
+        };
+        assert_eq!(display_source, "local");
+        assert_eq!(video_id.as_deref(), Some("vid123"));
+        assert_eq!(video_url.as_deref(), Some("https://playback/base"));
+        assert_eq!(video_thumb.as_deref(), Some("https://img/thumb.jpg"));
+
+        // Idempotent: a second relink changes nothing.
+        let before = link_ids(&db);
+        db.relink().unwrap();
+        assert_eq!(song_count(&db), 1);
+        assert_eq!(link_ids(&db), before, "second relink must not rewrite link_id");
+
+        // Removing an occurrence rebuilds the group: 2 occurrences now, 1 song.
+        db.conn.execute("DELETE FROM media_items WHERE id=?1", params![aid]).unwrap();
+        db.relink().unwrap();
+        assert_eq!(song_count(&db), 1);
+        let remaining = link_ids(&db);
+        assert_eq!(remaining.len(), 2);
+        let ids: Vec<i64> = remaining.iter().filter_map(|(_, l)| *l).collect();
+        assert_eq!(ids.len(), 2);
+        assert_eq!(ids[0], ids[1]);
+        let _ = (lid, yid);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn list_songs_display_priority_merged_art_and_group_sources() {
+        let (mut db, dir) = tmp_db();
+        put_3_occurrences(&mut db);
+        db.relink().unwrap();
+
+        let songs = db.list_songs("").unwrap();
+        assert_eq!(songs.len(), 1, "three occurrences must collapse to one display row");
+        let song = &songs[0];
+        assert_eq!(song.id, "local:fixture-a", "display occurrence must be the local one");
+        assert_eq!(song.source_type, SourceType::Local);
+        assert_eq!(song.group_sources, vec!["local".to_string(), "apple_music".to_string(), "youtube_music".to_string()]);
+        assert!(song.link_id.is_some());
+
+        // The display row (local, no art) falls back to the YTM sibling's
+        // thumbnail for its art.
+        assert_eq!(song.art_path, None);
+        assert_eq!(song.thumbnail_url.as_deref(), Some("https://img/thumb.jpg"), "display row should fall back to the YTM sibling's thumbnail");
+
+        // Filtering still works.
+        assert!(db.list_songs("nothing-matches").unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lyrics_resolve_via_group_across_sources() {
+        let (mut db, dir) = tmp_db();
+        let (lid, _aid, yid) = put_3_occurrences(&mut db);
+        db.relink().unwrap();
+        db.set_lyrics_ttml(&yid, "ytm", "<ttml>lyrics-via-group</ttml>", 123).unwrap();
+
+        // Ask the local occurrence: no lyrics of its own, but the group
+        // resolves to the YTM lyrics.
+        assert_eq!(db.get_lyrics_ttml(&lid), Some("<ttml>lyrics-via-group</ttml>".to_string()));
+
+        // Local lyrics win when both exist (higher priority first).
+        db.set_lyrics_ttml(&lid, "local", "<ttml>local-wins</ttml>", 124).unwrap();
+        assert_eq!(db.get_lyrics_ttml(&lid), Some("<ttml>local-wins</ttml>".to_string()));
+
+        // Unlinked items keep their own lyrics row.
+        let mut solo = MediaItem::new("Solo".into(), "A".into(), "al".into(), 100, SourceType::Local, Some(PathBuf::from("/tmp/solo.mp3")));
+        solo.id = "local:solo".into();
+        db.upsert_media(&solo).unwrap();
+        db.set_lyrics_ttml("local:solo", "local", "<ttml>solo</ttml>", 1).unwrap();
+        assert_eq!(db.get_lyrics_ttml("local:solo"), Some("<ttml>solo</ttml>".to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]
@@ -1212,6 +1629,8 @@ mod playlist_tests {
         yt_video_id: None,
         thumbnail_url: None,
         ytm_playback_url: None,
+        link_id: None,
+        group_sources: Vec::new(),
         }
     }
 
@@ -1272,6 +1691,8 @@ mod playlist_tests {
         yt_video_id: None,
         thumbnail_url: None,
         ytm_playback_url: None,
+        link_id: None,
+        group_sources: Vec::new(),
         }).unwrap();
         let pid_import = ApplePlaylistImport {
             pid: "pl1".to_string(),
@@ -1402,7 +1823,42 @@ impl Db {
     }
 
     /// Fetch the raw TTML for an item, if ever stored (fetched once ever).
+    /// Resolve lyrics for an item through its song group (cross-library):
+    /// reads the group's canonical display occurrence's lyrics first, then
+    /// sibling occurrences by source priority, then the item's own row.
     pub fn get_lyrics_ttml(&self, item_id: &str) -> Option<String> {
+        let sid: Option<i64> = self
+            .conn
+            .query_row("SELECT link_id FROM media_items WHERE id=?1", params![item_id], |r| r.get::<_, Option<i64>>(0))
+            .ok()
+            .flatten();
+        if let Some(sid) = sid {
+            // sibling order: display occurrence (priority, first-seen) first,
+            // then the rest in priority order, then the item's own row last.
+            let mut stmt = self.conn.prepare(
+                "SELECT id, source_type, first_seen FROM media_items WHERE link_id=?1",
+            ).ok()?;
+            let rows: Vec<(String, String, i64)> = stmt.query_map(params![sid], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+            }).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
+            let mut ordered = rows.clone();
+            ordered.sort_by(|a, b| {
+                crate::linking::source_priority(&a.1)
+                    .cmp(&crate::linking::source_priority(&b.1))
+                    .then_with(|| a.2.cmp(&b.2))
+            });
+            for (id, _, _) in &ordered {
+                if let Some(ttml) = self
+                    .conn
+                    .query_row("SELECT ttml FROM lyrics WHERE item_id=?1", params![id], |r| r.get::<_, String>(0))
+                    .ok()
+                    .filter(|s: &String| !s.is_empty())
+                {
+                    return Some(ttml);
+                }
+            }
+            // no sibling had lyrics — fall back to the item's own row
+        }
         self.conn
             .query_row("SELECT ttml FROM lyrics WHERE item_id=?1", params![item_id], |r| r.get(0))
             .ok()

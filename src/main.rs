@@ -22,6 +22,7 @@ mod picker_cache;
 mod music_process;
 mod ytm;
 mod source_set;
+mod linking;
 
 use std::time::Duration;
 

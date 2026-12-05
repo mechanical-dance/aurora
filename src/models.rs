@@ -1,10 +1,11 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceType {
     AppleMusic,
+    #[default]
     Local,
     YouTubeMusic,
 }
@@ -31,7 +32,7 @@ impl SourceType {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct MediaItem {
     pub id: String,
     pub title: String,
@@ -65,4 +66,10 @@ pub struct MediaItem {
     /// `playbackTracking.videostatsPlaybackUrl.baseUrl` (YouTube Music only).
     /// Used for the history ping on track start; skipped when absent.
     pub ytm_playback_url: Option<String>,
+    /// Canonical song (link group) id this occurrence belongs to. NULL = not
+    /// linked (singleton). Display/filter-only for the library view.
+    pub link_id: Option<i64>,
+    /// Canonical source types of all members of the linked group (in
+    /// member order). Empty when unlinked. Display/filter-only.
+    pub group_sources: Vec<String>,
 }

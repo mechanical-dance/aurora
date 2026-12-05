@@ -389,6 +389,8 @@ mod tests {
         yt_video_id: None,
         thumbnail_url: None,
         ytm_playback_url: None,
+        link_id: None,
+        group_sources: Vec::new(),
         }
     }
 
@@ -486,6 +488,8 @@ mod tests {
         yt_video_id: None,
         thumbnail_url: None,
         ytm_playback_url: None,
+        link_id: None,
+        group_sources: Vec::new(),
         };
         q.append(extra.clone());
         assert_eq!(q.items.len(), 4);
@@ -503,6 +507,8 @@ mod tests {
         yt_video_id: None,
         thumbnail_url: None,
         ytm_playback_url: None,
+        link_id: None,
+        group_sources: Vec::new(),
         };
         let before = q.pos;
         q.insert_next(extra.clone());
@@ -561,6 +567,8 @@ mod tests {
         yt_video_id: None,
         thumbnail_url: None,
         ytm_playback_url: None,
+        link_id: None,
+        group_sources: Vec::new(),
         }
     }
 

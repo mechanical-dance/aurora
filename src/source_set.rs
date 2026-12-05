@@ -97,6 +97,25 @@ impl SourceSet {
         }
     }
 
+    /// Is this canonical source string enabled? Unknown source types fail
+    /// open — the filter has no bit for them yet.
+    pub fn contains_source(&self, source_type: &str) -> bool {
+        match SourceId::from_source_type(source_type) {
+            Some(id) => self.contains(id),
+            None => true,
+        }
+    }
+
+    /// Group-aware visibility: a song group is visible if any of its
+    /// members' source types is enabled. Falls back to `contains_item`
+    /// for unlinked items (empty group_sources).
+    pub fn contains_group(&self, item: &crate::models::MediaItem) -> bool {
+        if item.group_sources.is_empty() {
+            return self.contains_item(item);
+        }
+        item.group_sources.iter().any(|s| self.contains_source(s))
+    }
+
     /// Is a playlist with this canonical source type visible? A local
     /// playlist always is — it may hold tracks from any source, and
     /// hiding it would lose whatever it points at.
@@ -195,5 +214,22 @@ mod tests {
         assert!(s.apple, "missing apple must default to on");
         assert!(!s.local);
         assert!(s.youtube_music, "missing youtube_music must default to on");
+    }
+
+    #[test]
+    fn contains_group_matches_any_member_source() {
+        use crate::models::SourceType;
+        let mut it = crate::models::MediaItem::new("t".into(), "a".into(), "al".into(), 100, SourceType::AppleMusic, None);
+        it.group_sources = vec!["apple_music".into(), "local".into()];
+        let s = SourceSet::ALL.toggle(SourceId::Apple);
+        assert!(s.contains_group(&it), "group visible via its surviving local member");
+        let s = SourceSet::ALL.toggle(SourceId::Apple).toggle(SourceId::Local);
+        assert!(!s.contains_group(&it), "no surviving member source → hidden");
+        // Unlinked items keep the plain source-type check.
+        let it2 = crate::models::MediaItem::new("t".into(), "a".into(), "al".into(), 100, SourceType::YouTubeMusic, None);
+        assert!(!SourceSet::ALL.toggle(SourceId::YouTubeMusic).contains_group(&it2));
+        let mut it3 = crate::models::MediaItem::new("t".into(), "a".into(), "al".into(), 100, SourceType::YouTubeMusic, None);
+        it3.group_sources = vec!["unknown_source".into()];
+        assert!(SourceSet::ALL.toggle(SourceId::YouTubeMusic).contains_group(&it3), "unknown sources fail open");
     }
 }

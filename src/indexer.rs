@@ -780,6 +780,8 @@ pub fn run_ytm_job(
             yt_video_id: Some(video_id),
             thumbnail_url,
             ytm_playback_url,
+            link_id: None,
+            group_sources: Vec::new(),
         });
     }
 

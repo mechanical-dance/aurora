@@ -318,7 +318,17 @@ impl App {
                 // travels on the reply channel, so the ack loop neither
                 // double-logs nor mistakes a failed write for a clean one.
                 let reply_ack = describe_reply_ack(&cmd);
-                let r: Result<(), String> = match &cmd {
+                // After media writes land, re-derive the canonical song
+                // groups so the library view stays in sync.
+                let relink_after = matches!(
+                    cmd,
+                    WriterCmd::Upsert(_)
+                        | WriterCmd::RemoveStaleLocal(_)
+                        | WriterCmd::RemoveExcludedLocal { .. }
+                        | WriterCmd::RemoveStaleApple(_)
+                        | WriterCmd::RemoveStaleYouTubeMusic(_)
+                );
+                let r_raw: Result<(), String> = match &cmd {
                     WriterCmd::Upsert(items) => db.upsert_many(items).map(|_| ()).map_err(|e| e.to_string()),
                     WriterCmd::RemoveStaleLocal(paths) => db.remove_stale_local(paths).map(|_| ()).map_err(|e| e.to_string()),
                     WriterCmd::RemoveExcludedLocal { dirs, excludes } => {
@@ -387,6 +397,11 @@ impl App {
                         });
                         result.map(|_| ())
                     }
+                };
+                let r = if relink_after {
+                    r_raw.and_then(|()| db.relink().map_err(|e| e.to_string()))
+                } else {
+                    r_raw
                 };
                 let ack_result = if reply_ack { Ok(()) } else { r };
                 let _ = ack_tx.send((label, ack_result));
@@ -577,7 +592,7 @@ impl App {
     }
 
     pub(super) fn refresh_list(&mut self) {
-        let items = match self.db.list("") {
+        let items = match self.db.list_songs("") {
             Ok(v) => v,
             Err(e) => {
                 self.set_error("index", &format!("refresh failed: {}", e));
