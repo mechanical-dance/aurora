@@ -41,7 +41,7 @@ fn print_usage() {
         "aurora v{} — unified macOS TUI music player\n\
          \n\
          USAGE:\n  aurora [OPTIONS]\n\n\
-         OPTIONS:\n  --selftest    Run headless sanity checks (db, index, artifacts) and exit\n  --ytm-selftest  Live YouTube Music check: search/watch/playlist parsers, exit fails on empty\n  --no-apple    Skip Apple Music indexing\n  --no-local    Skip local file indexing\n  --no-ytm      Skip YouTube Music indexing\n  --dirs DIR[,DIR]  Override local directories to scan\n  --apple-cmd-bench  Bench persistent JXA vs one-shot osascript\n  --print-config  Print the effective config as TOML and exit\n  --help         Show this help",
+         OPTIONS:\n  --selftest    Run headless sanity checks (db, index, artifacts) and exit\n  --ytm-selftest  Live YouTube Music check: search/watch/playlist parsers, exit fails on empty\n  --ytm-library   Live, authenticated library probe: one browse, structural output, exit fails on empty\n  --no-apple    Skip Apple Music indexing\n  --no-local    Skip local file indexing\n  --no-ytm      Skip YouTube Music indexing\n  --dirs DIR[,DIR]  Override local directories to scan\n  --apple-cmd-bench  Bench persistent JXA vs one-shot osascript\n  --print-config  Print the effective config as TOML and exit\n  --help         Show this help",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -49,7 +49,7 @@ fn print_usage() {
 struct CliArgs {
     cfg: Config, selftest: bool, no_local: bool, draw_once: bool, shot: bool,
     mpv_smoke: bool, mpv_events: bool, mpv_respawn: bool, apple_cmd_bench: bool,
-    headless_index: bool, print_config: bool, ytm_selftest: bool,
+    headless_index: bool, print_config: bool, ytm_selftest: bool, ytm_library: bool,
 }
 
 fn parse_args() -> Result<CliArgs> {
@@ -66,6 +66,7 @@ fn parse_args() -> Result<CliArgs> {
     let mut headless_index = false;
     let mut print_config = false;
     let mut ytm_selftest = false;
+    let mut ytm_library = false;
     let mut dirs: Option<Vec<std::path::PathBuf>> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -76,6 +77,7 @@ fn parse_args() -> Result<CliArgs> {
             "--shot" => shot = true,
             "--print-config" => print_config = true,
             "--ytm-selftest" => ytm_selftest = true,
+            "--ytm-library" => ytm_library = true,
             "--mpv-smoke" => mpv_smoke = true,
             "--mpv-events" => mpv_events = true,
             "--mpv-respawn" => mpv_respawn = true,
@@ -107,7 +109,7 @@ fn parse_args() -> Result<CliArgs> {
     if let Some(d) = dirs { cfg.local_dirs = d; }
     Ok(CliArgs {
         cfg, selftest, no_local, draw_once, shot, mpv_smoke, mpv_events,
-        mpv_respawn, apple_cmd_bench, headless_index, print_config, ytm_selftest,
+        mpv_respawn, apple_cmd_bench, headless_index, print_config, ytm_selftest, ytm_library,
     })
 }
 
@@ -755,6 +757,90 @@ fn run_ytm_selftest(cfg: &Config) -> Result<()> {
     finalize_ytm_selftest(failures)
 }
 
+/// Bounded live library probe — authenticated. One browse POST and
+/// structural output only (never the credential, never item data).
+/// Exits 1 when the library cannot be parsed — this is the fastest way
+/// to see whether the wire works.
+fn run_ytm_library(cfg: &Config) -> Result<()> {
+    let auth = cfg.ytm_auth.as_deref().unwrap_or("").trim().to_string();
+    if auth.is_empty() {
+        eprintln!("--ytm-library: no ytm_auth configured in config.toml — cannot probe the library");
+        std::process::exit(2);
+    }
+    println!("ytm library probe (live, authenticated)");
+    let client = crate::ytm::client::YtmClient::client_for_auth(Some(&auth));
+    let body = serde_json::json!({ "browseId": "FEmusic_liked_videos" });
+    let response = match client.post("browse", &body, None) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("FAIL: library browse failed: {e}");
+            std::process::exit(1);
+        }
+    };
+    let mut top_keys: Vec<String> = response
+        .as_object()
+        .map(|o| o.keys().cloned().collect())
+        .unwrap_or_default();
+    top_keys.sort();
+    let tabs = response
+        .pointer("/contents/singleColumnBrowseResultsRenderer/tabs")
+        .and_then(|t| t.as_array())
+        .map(|a| a.len())
+        .unwrap_or(0);
+    let msg = response.to_string().contains("messageRenderer");
+    let shelf = response.to_string().contains("musicShelfRenderer");
+    let carousel = response.to_string().contains("musicCarouselShelfRenderer");
+    // Logged-in signal from GFEEDBACK/CSI — service status, not a credential.
+    let csi: Vec<String> = response
+        .pointer("/responseContext/serviceTrackingParams")
+        .and_then(|p| p.as_array())
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|s| {
+            let service = s.get("service").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let logged = s.get("params").and_then(|p| p.as_array()).map(|params| {
+                params.iter()
+                    .filter_map(|p| {
+                        let key = p.get("key").and_then(|v| v.as_str()).unwrap_or("");
+                        if key == "logged_in" || key == "yt_li" || key == "c" || key == "cver" {
+                            let value = p.get("value").and_then(|v| v.as_str()).unwrap_or("");
+                            Some(format!("{key}={value}"))
+                        } else { None }
+                    })
+                    .collect::<Vec<_>>()
+            }).unwrap_or_default();
+            Some(format!("{service}:{logged:?}"))
+        })
+        .collect();
+    println!("  top-level keys: {}", top_keys.join(","));
+    println!("  tabs: {tabs} | shelf: {shelf} | carousel: {carousel} | messageRenderer: {msg}");
+    println!("  responseContext: {}", csi.join(" | "));
+    let parsed = crate::ytm::parse::library::parse_library_songs(&response);
+    let songs = parsed.get("parsed").and_then(|p| p.as_array()).map(|a| a.len()).unwrap_or(0);
+    println!("  songs parsed (this page): {songs}");
+    if songs == 0 {
+        eprintln!("FAIL: library parse returned 0 songs ({})", indexer_shape_hint(&response));
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+fn indexer_shape_hint(response: &serde_json::Value) -> String {
+    // Structural-only summary of the first tab's renderer composition.
+    let mut out = String::new();
+    if let Some(tabs) = response.pointer("/contents/singleColumnBrowseResultsRenderer/tabs").and_then(|t| t.as_array()) {
+        for (i, tab) in tabs.iter().enumerate() {
+            let section_list = tab.pointer("/tabRenderer/content/sectionListRenderer/contents").and_then(|c| c.as_array()).cloned().unwrap_or_default();
+            let renderers: Vec<String> = section_list.iter()
+                .filter_map(|it| it.as_object().and_then(|o| o.keys().next().cloned()))
+                .collect();
+            out.push_str(&format!("tab{i}:sections={}:{}; ", section_list.len(), renderers.join(",")));
+        }
+    }
+    out
+}
+
 /// Print every failure and exit non-zero on any, or print "OK" and return Ok.
 fn finalize_ytm_selftest(failures: Vec<String>) -> Result<()> {
     if !failures.is_empty() {
@@ -786,6 +872,9 @@ fn main() -> Result<()> {
     }
     if args.ytm_selftest {
         return run_ytm_selftest(&cfg);
+    }
+    if args.ytm_library {
+        return run_ytm_library(&cfg);
     }
     if args.headless_index {
         return run_headless_index(&cfg, args.no_local);

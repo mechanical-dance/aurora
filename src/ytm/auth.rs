@@ -6,12 +6,28 @@ use sha1::{Digest, Sha1};
 
 use crate::ytm::YtmError;
 
-/// Returns the `__Secure-3PAPISID` cookie value from a raw cookie string
-/// (port of `sapisid_from_cookie`).
+/// Returns the main `SAPISID` cookie value from a raw cookie string — the
+/// value the page's cookie reader uses for the SAPISIDHASH part (it reads
+/// `SAPISID` first, falling back to `__Secure-3PAPISID`).
 pub fn sapisid_from_cookie(raw_cookie: &str) -> Result<String, YtmError> {
     let cookie = parse_cookie_string(raw_cookie)?;
-    let value = cookie.get("__Secure-3PAPISID").map(|v| v.to_string());
-    value.ok_or_else(|| YtmError::Auth("Your cookie is missing the required value __Secure-3PAPISID".to_string()))
+    let value = cookie
+        .get("SAPISID")
+        .or_else(|| cookie.get("__Secure-3PAPISID"))
+        .map(|v| v.to_string());
+    value.ok_or_else(|| YtmError::Auth("Your cookie is missing the required value SAPISID (or __Secure-3PAPISID)".to_string()))
+}
+
+/// Cookie value for the SAPISID3PHASH part (`__Secure-3PAPISID`).
+pub fn sapisid_3p_from_cookie(raw_cookie: &str) -> Option<String> {
+    let cookie = parse_cookie_string(raw_cookie).ok()?;
+    cookie.get("__Secure-3PAPISID").map(|v| v.to_string())
+}
+
+/// Cookie value for the SAPISID1PHASH part (`__Secure-1PAPISID`).
+pub fn sapisid_1p_from_cookie(raw_cookie: &str) -> Option<String> {
+    let cookie = parse_cookie_string(raw_cookie).ok()?;
+    cookie.get("__Secure-1PAPISID").map(|v| v.to_string())
 }
 
 /// Parse a cookie string like `foo=bar; __Secure-3PAPISID="xyz"` into a map.
@@ -157,10 +173,17 @@ fn parse_auth_json(text: &str) -> Result<std::collections::HashMap<String, Strin
 }
 
 /// Browser (cookie) auth state — the SAPISIDHASH is recomputed per request.
+/// The three parts hash from three different cookies, exactly as the page's
+/// `ih` function does: main `SAPISID`, 1P `__Secure-1PAPISID`, 3P
+/// `__Secure-3PAPISID`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrowserAuth {
-    /// `__Secure-3PAPISID` value from the cookie header.
+    /// Main `SAPISID` value from the cookie (with `__Secure-3PAPISID` fallback).
     pub sapisid: String,
+    /// `__Secure-1PAPISID` value for the SAPISID1PHASH part (optional).
+    pub sapisid_1p: Option<String>,
+    /// `__Secure-3PAPISID` value for the SAPISID3PHASH part (optional).
+    pub sapisid_3p: Option<String>,
     /// Origin used for the hash input (defaults to the YTM domain).
     pub origin: String,
 }
@@ -201,7 +224,15 @@ pub fn browser_auth_from_headers(headers: &std::collections::HashMap<String, Str
     {
         let v = value.trim();
         if plausible_bare_sapisid(v) {
-            return Some(BrowserAuth { sapisid: v.to_string(), origin: origin_from_headers(headers) });
+            // The explicit template shape carries one credential; the page's
+            // cookie reader would use it for the main SAPISIDHASH part and the
+            // 3P part alike (no 1P cookie to work from).
+            return Some(BrowserAuth {
+                sapisid: v.to_string(),
+                sapisid_1p: None,
+                sapisid_3p: Some(v.to_string()),
+                origin: origin_from_headers(headers),
+            });
         }
         return None;
     }
@@ -218,7 +249,19 @@ pub fn browser_auth_from_headers(headers: &std::collections::HashMap<String, Str
         let v = cookie.trim();
         if plausible_bare_sapisid(v) { v.to_string() } else { return None; }
     };
-    Some(BrowserAuth { sapisid, origin: origin_from_headers(headers) })
+    let sapisid_1p = sapisid_1p_from_cookie(cookie);
+    let sapisid_3p = if cookie.contains("__Secure-3PAPISID=") {
+        sapisid_3p_from_cookie(cookie)
+    } else {
+        // Bare-value shape: treat the credential as the 3P value too.
+        Some(sapisid.clone())
+    };
+    Some(BrowserAuth {
+        sapisid,
+        sapisid_1p,
+        sapisid_3p,
+        origin: origin_from_headers(headers),
+    })
 }
 
 /// The `cookie` header value aurora sends — a synthesized one when the file
@@ -236,23 +279,32 @@ pub fn cookie_header_value(headers: &std::collections::HashMap<String, String>, 
 
 /// Fresh three-part `authorization` value for one request — the live wire's
 /// shape, derived from the page's `ytcfg` and the `ih` function in the
-/// shipped JS (`Rha`/`Qha`): one shared hash, repeated in all three parts,
-/// with a `_u` suffix when the page's ytcfg carries a session ID
-/// (`USER_SESSION_ID`). Without a session ID the hash is plain
-/// `<ts> <sapisid> <origin>` with no suffix — which is what the reference
-/// formula reproduces.
+/// shipped JS (`Rha`/`Qha`): each part hashes its own cookie, `<sessionId> <ts>
+/// <cookie> <origin>` (or `<ts> <cookie> <origin>` without a session ID), the
+/// `_u` suffix is appended when a session ID is present, and a part is omitted
+/// when its cookie is absent. Same shared timestamp across all parts.
 pub fn fresh_authorization(browser: &BrowserAuth, session_id: Option<&str>, unix_timestamp: i64) -> String {
     let ts = unix_timestamp.to_string();
     let session = session_id.map(str::trim).filter(|s| !s.is_empty());
-    let hash_input = match session {
-        Some(s) => format!("{s} {ts} {} {}", browser.sapisid, browser.origin),
-        None => format!("{ts} {} {}", browser.sapisid, browser.origin),
-    };
-    let mut hasher = Sha1::new();
-    hasher.update(hash_input.as_bytes());
     let suffix = if session.is_some() { "_u" } else { "" };
-    let auth = format!("{ts}_{}{suffix}", hex_lower(&hasher.finalize()));
-    format!("SAPISIDHASH {auth} SAPISID1PHASH {auth} SAPISID3PHASH {auth}")
+    let hash_part = |cookie: &str| -> String {
+        let hash_input = match session {
+            Some(s) => format!("{s} {ts} {cookie} {}", browser.origin),
+            None => format!("{ts} {cookie} {}", browser.origin),
+        };
+        let mut hasher = Sha1::new();
+        hasher.update(hash_input.as_bytes());
+        format!("{ts}_{}{suffix}", hex_lower(&hasher.finalize()))
+    };
+    let mut parts: Vec<String> = Vec::new();
+    parts.push(format!("SAPISIDHASH {}", hash_part(&browser.sapisid)));
+    if let Some(p) = &browser.sapisid_1p {
+        parts.push(format!("SAPISID1PHASH {}", hash_part(p)));
+    }
+    if let Some(p) = &browser.sapisid_3p {
+        parts.push(format!("SAPISID3PHASH {}", hash_part(p)));
+    }
+    parts.join(" ")
 }
 
 /// Seconds since the Unix epoch (UTC).
@@ -478,30 +530,61 @@ mod tests {
 
     #[test]
     fn fresh_authorization_shape_and_freshness() {
-        let browser = BrowserAuth { sapisid: "S".to_string(), origin: "https://music.youtube.com".to_string() };
+        // All three cookies present → three named parts, distinct hashes.
+        let browser = BrowserAuth {
+            sapisid: "S".to_string(),
+            sapisid_1p: Some("ONE".to_string()),
+            sapisid_3p: Some("THR".to_string()),
+            origin: "https://music.youtube.com".to_string(),
+        };
         let a = fresh_authorization(&browser, None, 1700000000);
         let parts: Vec<&str> = a.split(" ").collect();
         assert_eq!(parts.len(), 6, "three named parts, each '<ts>_<hash>'");
         assert_eq!(parts[0], "SAPISIDHASH");
         assert_eq!(parts[2], "SAPISID1PHASH");
         assert_eq!(parts[4], "SAPISID3PHASH");
-        // all three parts carry the same value
-        assert_eq!(parts[1], parts[3]);
-        assert_eq!(parts[3], parts[5]);
-        assert!(parts[1].starts_with("1700000000_"));
-        assert_eq!(parts[1].len(), "1700000000_".len() + 40);
+        // each part hashes its own cookie — the three values differ
+        assert_ne!(parts[1], parts[3]);
+        assert_ne!(parts[1], parts[5]);
+        assert_ne!(parts[3], parts[5]);
+        // every part carries the shared timestamp shape
+        for idx in [1, 3, 5] {
+            assert!(parts[idx].starts_with("1700000000_"));
+            assert_eq!(parts[idx].len(), "1700000000_".len() + 40);
+        }
         // fresh timestamps must produce fresh hashes
         let b = fresh_authorization(&browser, None, 1700000001);
         assert_ne!(a, b);
     }
 
     #[test]
+    fn fresh_authorization_omits_parts_without_their_cookies() {
+        // Only the main sapisid → just the SAPISIDHASH part.
+        let browser = BrowserAuth {
+            sapisid: "S".to_string(),
+            sapisid_1p: None,
+            sapisid_3p: None,
+            origin: "https://music.youtube.com".to_string(),
+        };
+        let a = fresh_authorization(&browser, None, 1700000000);
+        let parts: Vec<&str> = a.split(" ").collect();
+        assert_eq!(parts, vec!["SAPISIDHASH", parts[1]], "missing 1P/3P cookies yield a single-part authorization");
+    }
+
+    #[test]
     fn fresh_authorization_with_session_id_adds_u_suffix() {
-        let browser = BrowserAuth { sapisid: "S".to_string(), origin: "https://music.youtube.com".to_string() };
+        let browser = BrowserAuth {
+            sapisid: "S".to_string(),
+            sapisid_1p: Some("ONE".to_string()),
+            sapisid_3p: Some("THR".to_string()),
+            origin: "https://music.youtube.com".to_string(),
+        };
         let a = fresh_authorization(&browser, Some("SESSION-ID"), 1700000000);
         let parts: Vec<&str> = a.split(" ").collect();
         assert!(parts[1].starts_with("1700000000_"));
         assert!(parts[1].ends_with("_u"), "session-id variant adds _u suffix");
+        assert!(parts[3].ends_with("_u"));
+        assert!(parts[5].ends_with("_u"));
         // no session ID → no suffix
         let b = fresh_authorization(&browser, None, 1700000000);
         assert!(!b.split(" ").nth(1).unwrap().ends_with("_u"));

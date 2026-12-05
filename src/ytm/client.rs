@@ -4,6 +4,7 @@
 //! Tests inject `FakeTransport`; production builds `UreqTransport`.
 
 use serde_json::Value;
+use std::io::Write;
 
 use crate::ytm::YtmError;
 
@@ -62,14 +63,23 @@ struct Ytcfg {
     client_version: Option<String>,
 }
 
-fn scrape_ytcfg(agent: &ureq::Agent, base: &str) -> Ytcfg {
+fn scrape_ytcfg(agent: &ureq::Agent, base: &str, cookie_headers: &[(String, String)]) -> Ytcfg {
     let mut cfg = Ytcfg::default();
-    let response = agent
+    let mut req = agent
         .get(base)
         .header("user-agent", USER_AGENT)
         .header("accept", "*/*")
-        .header("origin", base)
-        .call();
+        .header("origin", base);
+    // Scrape like a real page load: send the browser session cookie so the
+    // page embeds the logged-in session data the wire needs. No auth header —
+    // this is a navigation.
+    for (key, value) in cookie_headers {
+        let k = key.to_ascii_lowercase();
+        if k == "cookie" || k == "x-goog-authuser" {
+            req = req.header(key, value);
+        }
+    }
+    let response = req.call();
     let Ok(response) = response else { return cfg };
     let Ok(text) = response.into_body().read_to_string() else { return cfg };
     let Some(start) = text.find("ytcfg.set") else { return cfg };
@@ -205,7 +215,7 @@ impl UreqTransport {
         if let Some(cfg) = cached.as_ref() {
             return cfg.clone();
         }
-        let cfg = scrape_ytcfg(&self.agent, &self.base);
+        let cfg = scrape_ytcfg(&self.agent, &self.base, &self.extra_headers);
         *cached = Some(cfg.clone());
         cfg
     }
@@ -252,7 +262,14 @@ impl Transport for UreqTransport {
         }
         let text = serde_json::to_string(body)
             .map_err(|e| YtmError::Transport(format!("body serialization failed: {e}")))?;
-        let response = req.send(text).map_err(|e| match e {
+        // The live wire gzips the request body (Content-Encoding: gzip).
+        let mut compressed = Vec::new();
+        {
+            let mut encoder = flate2::write::GzEncoder::new(&mut compressed, flate2::Compression::default());
+            encoder.write_all(text.as_bytes()).map_err(|e| YtmError::Transport(format!("body compression failed: {e}")))?;
+            encoder.finish().map_err(|e| YtmError::Transport(format!("body compression failed: {e}")))?;
+        }
+        let response = req.send(compressed).map_err(|e| match e {
             ureq::Error::StatusCode(status) => YtmError::Http {
                 status,
                 body: "http status: {status}".to_string(),
@@ -463,7 +480,18 @@ impl YtmClient {
     /// case. Unparseable or cookie-less specs fall back to unauthenticated,
     /// as before.
     pub fn client_for_auth(auth: Option<&str>) -> Self {
-        let parsed = auth.and_then(|spec| crate::ytm::auth::parse_auth_str(spec).ok());
+        // Surface a misconfigured auth spec loudly instead of silently
+        // shipping an unauthenticated client (Y7). The bearer-only shape is
+        // fine — it is carried verbatim.
+        let parsed = auth.and_then(|spec| {
+            match crate::ytm::auth::parse_auth_str(spec) {
+                Ok(v) => Some(v),
+                Err(e) => {
+                    eprintln!("ytm auth: configured ytm_auth was not used — {e}");
+                    None
+                }
+            }
+        });
         let transport: Box<dyn Transport> = match parsed {
             Some((headers, _cpn)) if !headers.is_empty() => {
                 let browser = crate::ytm::auth::browser_auth_from_headers(&headers);
@@ -486,7 +514,10 @@ impl YtmClient {
                         files.retain(|k, _v| k.to_ascii_lowercase() != "cookie");
                         let cookie = match carried {
                             Some(c) => c,
-                            None => crate::ytm::auth::cookie_header_value(&files, &b.sapisid),
+                            None => {
+                                let value = b.sapisid_3p.as_deref().unwrap_or(&b.sapisid);
+                                crate::ytm::auth::cookie_header_value(&files, value)
+                            }
                         };
                         files.insert("cookie".to_string(), format!("{cookie}; SOCS=CAI"));
                         let extra = files.into_iter().collect::<Vec<(String, String)>>();
@@ -498,6 +529,7 @@ impl YtmClient {
                     // token — is carried verbatim, as before.)
                     None => {
                         if has_cookie_or_sapisid(&headers) {
+                            eprintln!("ytm auth: cookie header carried no sapisid — auth file not usable, requests will be unauthenticated");
                             Box::new(UreqTransport::new())
                         } else {
                             let extra = headers.into_iter().collect::<Vec<(String, String)>>();

@@ -116,6 +116,9 @@ impl Config {
         }
         cfg.local_dirs = cfg.local_dirs.into_iter().map(expand_home).collect();
         cfg.exclude_dirs = cfg.exclude_dirs.into_iter().map(expand_home).collect();
+        cfg.ytm_auth = cfg
+            .ytm_auth
+            .map(|spec| expand_home(PathBuf::from(&spec)).to_string_lossy().into_owned());
         Ok(cfg)
     }
 }
