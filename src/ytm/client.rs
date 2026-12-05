@@ -9,8 +9,13 @@ use crate::ytm::YtmError;
 
 /// Reference constants (ytmusicapi/constants.py).
 pub(crate) const YTM_DOMAIN: &str = "https://music.youtube.com";
+/// User agent for every wire request. The reference's hardcoded Firefox/88
+/// UA is deprecated upstream (the home page answers a modern-browser probe
+/// with a "browser is deprecated" page) — the live wire's browser UA is
+/// what the logged-in session actually sends. Single const, kept in sync
+/// with the saved fetch the user pastes for the live check.
 pub(crate) const USER_AGENT: &str =
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:88.0) Gecko/20100101 Firefox/88.0";
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15";
 
 /// A transport that can perform one browse POST and return parsed JSON.
 pub trait Transport: Send + Sync {
@@ -46,22 +51,30 @@ fn truncate_error_body(body: &str, max: usize) -> String {
 }
 
 
-/// Scrape `VISITOR_DATA` from the home page's `ytcfg.set({...})` script —
-/// the reference `get_visitor_id` (helpers.py). Best effort: any failure
-/// (network, missing ytcfg, missing/unparseable key) yields an empty string
-/// and the caller skips the header. Result is cached per transport instance.
-fn scrape_visitor_id(agent: &ureq::Agent, base: &str) -> String {
+/// Everything the page's `ytcfg.set({...})` bootstrap carries that the live
+/// wire needs. Best effort: any failure yields a value with empty fields and
+/// every caller skips its header. Cached per transport instance.
+#[derive(Debug, Default, Clone)]
+struct Ytcfg {
+    visitor_id: String,
+    session_id: Option<String>,
+    client_name: Option<String>,
+    client_version: Option<String>,
+}
+
+fn scrape_ytcfg(agent: &ureq::Agent, base: &str) -> Ytcfg {
+    let mut cfg = Ytcfg::default();
     let response = agent
         .get(base)
         .header("user-agent", USER_AGENT)
         .header("accept", "*/*")
         .header("origin", base)
         .call();
-    let Ok(response) = response else { return String::new() };
-    let Ok(text) = response.into_body().read_to_string() else { return String::new() };
-    let Some(start) = text.find("ytcfg.set") else { return String::new() };
+    let Ok(response) = response else { return cfg };
+    let Ok(text) = response.into_body().read_to_string() else { return cfg };
+    let Some(start) = text.find("ytcfg.set") else { return cfg };
     let rest = &text[start..];
-    let Some(brace_open) = rest.find('{') else { return String::new() };
+    let Some(brace_open) = rest.find('{') else { return cfg };
     let mut depth = 0usize;
     let mut end = None;
     for (i, ch) in rest[brace_open..].char_indices() {
@@ -77,9 +90,25 @@ fn scrape_visitor_id(agent: &ureq::Agent, base: &str) -> String {
             _ => {}
         }
     }
-    let Some(end) = end else { return String::new() };
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(&rest[brace_open..end]) else { return String::new() };
-    value.get("VISITOR_DATA").and_then(|v| v.as_str()).unwrap_or("").to_string()
+    let Some(end) = end else { return cfg };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&rest[brace_open..end]) else { return cfg };
+    cfg.visitor_id = value.get("VISITOR_DATA").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    cfg.session_id = value
+        .get("USER_SESSION_ID")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    cfg.client_name = value
+        .get("INNERTUBE_CONTEXT_CLIENT_NAME")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .filter(|s| !s.is_empty());
+    cfg.client_version = value
+        .get("INNERTUBE_CONTEXT_CLIENT_VERSION")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .filter(|s| !s.is_empty());
+    cfg
 }
 
 /// Production transport — ureq-based.
@@ -93,10 +122,9 @@ pub struct UreqTransport {
     /// is recomputed fresh (SAPISIDHASH) on every request, per the
     /// reference's browser flow.
     browser_auth: Option<crate::ytm::auth::BrowserAuth>,
-    /// Lazily-fetched `VISITOR_DATA` (reference `get_visitor_id`), cached
-    /// for the instance's lifetime. `None` means "not fetched yet"; `Some("")`
-    /// means "fetched, unavailable" — both skip the header.
-    visitor_id: std::sync::Mutex<Option<String>>,
+    /// Lazily-fetched page `ytcfg` (reference `get_visitor_id`), cached for
+    /// the instance's lifetime. `None` means "not fetched yet".
+    ytcfg: std::sync::Mutex<Option<Ytcfg>>,
 }
 
 impl UreqTransport {
@@ -111,7 +139,7 @@ impl UreqTransport {
             base: YTM_DOMAIN.to_string(),
             extra_headers: Vec::new(),
             browser_auth: None,
-            visitor_id: std::sync::Mutex::new(None),
+            ytcfg: std::sync::Mutex::new(None),
         }
     }
 
@@ -121,7 +149,7 @@ impl UreqTransport {
             base,
             extra_headers: Vec::new(),
             browser_auth: None,
-            visitor_id: std::sync::Mutex::new(None),
+            ytcfg: std::sync::Mutex::new(None),
         }
     }
 
@@ -140,7 +168,7 @@ impl UreqTransport {
             base: YTM_DOMAIN.to_string(),
             extra_headers,
             browser_auth: None,
-            visitor_id: std::sync::Mutex::new(None),
+            ytcfg: std::sync::Mutex::new(None),
         }
     }
 
@@ -159,7 +187,7 @@ impl UreqTransport {
             base: YTM_DOMAIN.to_string(),
             extra_headers,
             browser_auth: Some(browser_auth),
-            visitor_id: std::sync::Mutex::new(None),
+            ytcfg: std::sync::Mutex::new(None),
         }
     }
 
@@ -167,19 +195,19 @@ impl UreqTransport {
         &self.base
     }
 
-    /// Lazily-fetched `VISITOR_DATA`, cached for the instance's lifetime.
-    /// Empty string = unavailable (caller skips the header).
-    fn visitor_id(&self) -> String {
-        let mut cached = match self.visitor_id.lock() {
+    /// Lazily-fetched page `ytcfg`, cached for the instance's lifetime.
+    /// Empty fields = unavailable (callers skip the corresponding headers).
+    fn ytcfg(&self) -> Ytcfg {
+        let mut cached = match self.ytcfg.lock() {
             Ok(g) => g,
             Err(poisoned) => poisoned.into_inner(),
         };
-        if let Some(id) = cached.as_ref() {
-            return id.clone();
+        if let Some(cfg) = cached.as_ref() {
+            return cfg.clone();
         }
-        let id = scrape_visitor_id(&self.agent, &self.base);
-        *cached = Some(id.clone());
-        id
+        let cfg = scrape_ytcfg(&self.agent, &self.base);
+        *cached = Some(cfg.clone());
+        cfg
     }
 }
 
@@ -202,13 +230,25 @@ impl Transport for UreqTransport {
         for (key, value) in &self.extra_headers {
             req = req.header(key, value);
         }
+        let cfg = self.ytcfg();
         if let Some(browser) = &self.browser_auth {
-            let authorization = crate::ytm::auth::fresh_authorization(browser, crate::ytm::auth::unix_now());
+            let authorization = crate::ytm::auth::fresh_authorization(
+                browser,
+                cfg.session_id.as_deref(),
+                crate::ytm::auth::unix_now(),
+            );
             req = req.header("authorization", authorization);
+            req = req.header("x-youtube-bootstrap-logged-in", "true");
+            req = req.header("x-origin", &self.base);
         }
-        let visitor_id = self.visitor_id();
-        if !visitor_id.is_empty() {
-            req = req.header("x-goog-visitor-id", &visitor_id);
+        if !cfg.visitor_id.is_empty() {
+            req = req.header("x-goog-visitor-id", &cfg.visitor_id);
+        }
+        if let Some(name) = &cfg.client_name {
+            req = req.header("x-youtube-client-name", name);
+        }
+        if let Some(version) = &cfg.client_version {
+            req = req.header("x-youtube-client-version", version);
         }
         let text = serde_json::to_string(body)
             .map_err(|e| YtmError::Transport(format!("body serialization failed: {e}")))?;
@@ -258,13 +298,25 @@ impl Transport for UreqTransport {
         for (key, value) in &self.extra_headers {
             req = req.header(key, value);
         }
+        let cfg = self.ytcfg();
         if let Some(browser) = &self.browser_auth {
-            let authorization = crate::ytm::auth::fresh_authorization(browser, crate::ytm::auth::unix_now());
+            let authorization = crate::ytm::auth::fresh_authorization(
+                browser,
+                cfg.session_id.as_deref(),
+                crate::ytm::auth::unix_now(),
+            );
             req = req.header("authorization", authorization);
+            req = req.header("x-youtube-bootstrap-logged-in", "true");
+            req = req.header("x-origin", &self.base);
         }
-        let visitor_id = self.visitor_id();
-        if !visitor_id.is_empty() {
-            req = req.header("x-goog-visitor-id", &visitor_id);
+        if !cfg.visitor_id.is_empty() {
+            req = req.header("x-goog-visitor-id", &cfg.visitor_id);
+        }
+        if let Some(name) = &cfg.client_name {
+            req = req.header("x-youtube-client-name", name);
+        }
+        if let Some(version) = &cfg.client_version {
+            req = req.header("x-youtube-client-version", version);
         }
         let response = req
             .header("user-agent", USER_AGENT)

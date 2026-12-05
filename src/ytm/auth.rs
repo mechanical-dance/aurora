@@ -234,10 +234,25 @@ pub fn cookie_header_value(headers: &std::collections::HashMap<String, String>, 
         .unwrap_or_else(|| format!("__Secure-3PAPISID={sapisid}"))
 }
 
-/// Fresh SAPISIDHASH `authorization` value for one request — port of the
-/// reference's `get_authorization` applied to `sapisid + " " + origin`.
-pub fn fresh_authorization(browser: &BrowserAuth, unix_timestamp: i64) -> String {
-    sapisid_hash(&format!("{} {}", browser.sapisid, browser.origin), unix_timestamp)
+/// Fresh three-part `authorization` value for one request — the live wire's
+/// shape, derived from the page's `ytcfg` and the `ih` function in the
+/// shipped JS (`Rha`/`Qha`): one shared hash, repeated in all three parts,
+/// with a `_u` suffix when the page's ytcfg carries a session ID
+/// (`USER_SESSION_ID`). Without a session ID the hash is plain
+/// `<ts> <sapisid> <origin>` with no suffix — which is what the reference
+/// formula reproduces.
+pub fn fresh_authorization(browser: &BrowserAuth, session_id: Option<&str>, unix_timestamp: i64) -> String {
+    let ts = unix_timestamp.to_string();
+    let session = session_id.map(str::trim).filter(|s| !s.is_empty());
+    let hash_input = match session {
+        Some(s) => format!("{s} {ts} {} {}", browser.sapisid, browser.origin),
+        None => format!("{ts} {} {}", browser.sapisid, browser.origin),
+    };
+    let mut hasher = Sha1::new();
+    hasher.update(hash_input.as_bytes());
+    let suffix = if session.is_some() { "_u" } else { "" };
+    let auth = format!("{ts}_{}{suffix}", hex_lower(&hasher.finalize()));
+    format!("SAPISIDHASH {auth} SAPISID1PHASH {auth} SAPISID3PHASH {auth}")
 }
 
 /// Seconds since the Unix epoch (UTC).
@@ -464,11 +479,35 @@ mod tests {
     #[test]
     fn fresh_authorization_shape_and_freshness() {
         let browser = BrowserAuth { sapisid: "S".to_string(), origin: "https://music.youtube.com".to_string() };
-        let a = fresh_authorization(&browser, 1700000000);
-        assert!(a.starts_with("SAPISIDHASH 1700000000_"));
-        assert_eq!(a.len(), "SAPISIDHASH 1700000000_".len() + 40);
-        let b = fresh_authorization(&browser, 1700000001);
-        assert_ne!(a, b, "fresh timestamps must produce fresh hashes");
+        let a = fresh_authorization(&browser, None, 1700000000);
+        let parts: Vec<&str> = a.split(" ").collect();
+        assert_eq!(parts.len(), 6, "three named parts, each '<ts>_<hash>'");
+        assert_eq!(parts[0], "SAPISIDHASH");
+        assert_eq!(parts[2], "SAPISID1PHASH");
+        assert_eq!(parts[4], "SAPISID3PHASH");
+        // all three parts carry the same value
+        assert_eq!(parts[1], parts[3]);
+        assert_eq!(parts[3], parts[5]);
+        assert!(parts[1].starts_with("1700000000_"));
+        assert_eq!(parts[1].len(), "1700000000_".len() + 40);
+        // fresh timestamps must produce fresh hashes
+        let b = fresh_authorization(&browser, None, 1700000001);
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn fresh_authorization_with_session_id_adds_u_suffix() {
+        let browser = BrowserAuth { sapisid: "S".to_string(), origin: "https://music.youtube.com".to_string() };
+        let a = fresh_authorization(&browser, Some("SESSION-ID"), 1700000000);
+        let parts: Vec<&str> = a.split(" ").collect();
+        assert!(parts[1].starts_with("1700000000_"));
+        assert!(parts[1].ends_with("_u"), "session-id variant adds _u suffix");
+        // no session ID → no suffix
+        let b = fresh_authorization(&browser, None, 1700000000);
+        assert!(!b.split(" ").nth(1).unwrap().ends_with("_u"));
+        // different session IDs → different hashes
+        let c = fresh_authorization(&browser, Some("OTHER-SESSION"), 1700000000);
+        assert_ne!(a, c);
     }
 }
 
