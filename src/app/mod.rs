@@ -406,6 +406,9 @@ pub struct App {
     pub theme_name: String,
     /// Original theme + name while the palette is live-previewing a theme.
     pub palette_preview_orig: Option<(crate::theme::Theme, String)>,
+    /// First artist picked in the `merge` palette flow: (id, name) — the
+    /// canonical artist. The second pick is recorded as its alias.
+    pub palette_merge_first: Option<(String, String)>,
     pub keymap: Keymap,
     /// Configured jump-to-letter modifier (`None` disables the jump).
     /// `Some(JumpModifier::default())` is the default Alt/Option binding.
@@ -658,6 +661,7 @@ impl App {
             theme_overrides: crate::config::PartialTheme::default(),
             theme_name: "default".to_string(),
             palette_preview_orig: None,
+            palette_merge_first: None,
             keymap: default_keymap(),
             jump_modifier: Some(crate::action::JumpModifier::default()),
             marks: Vec::new(),

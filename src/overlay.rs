@@ -341,9 +341,9 @@ pub fn palette_matches(_app: &App, query: &str, max_rows: usize) -> Vec<(Action,
 ///   * `apple-restart [<reason>]` — shows the restart row, on-demand
 ///     Music.app restart (argument is the reason; empty = manual palette).
 ///
-/// Returns ("theme", argument) or ("apple-restart", argument).
+/// Returns ("theme", argument), ("apple-restart", argument), or ("merge", argument).
 pub fn palette_command(query: &str) -> Option<(&'static str, &str)> {
-    for word in ["apple-restart", "theme"] {
+    for word in ["apple-restart", "merge", "theme"] {
         let Some(rest) = query.strip_prefix(word) else { continue };
         if rest.is_empty() { return Some((word, "")); }
         if let Some(after) = rest.strip_prefix(' ') {
@@ -362,6 +362,22 @@ pub fn theme_rows(arg: &str) -> Vec<String> {
     rows
 }
 
+/// Artist rows for the `merge` palette command: the `(id, name)` of every
+/// artist in the artist table whose name contains `arg` (case-insensitive,
+/// empty arg lists everything), capped at `max_rows`. The already-picked
+/// first artist is excluded, so each pick cannot be re-picked.
+pub fn artist_matches(app: &App, arg: &str, max_rows: usize) -> Vec<(String, String)> {
+    let needle = arg.trim().to_lowercase();
+    let first = app.palette_merge_first.as_ref().map(|(id, _)| id.clone());
+    let mut out: Vec<(String, String)> = app.db.list_artists().unwrap_or_default()
+        .into_iter()
+        .filter(|(id, _)| Some(id.as_str()) != first.as_deref())
+        .filter(|(_, name)| needle.is_empty() || name.to_lowercase().contains(&needle))
+        .collect();
+    out.truncate(max_rows);
+    out
+}
+
 /// Draw the command palette (box above the hints line).
 pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
     let query = match &app.overlay {
@@ -371,11 +387,14 @@ pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
     let palette_cmd = palette_command(&query);
     let theme_cmd = palette_cmd.filter(|(cmd, _)| *cmd == "theme").map(|(_, arg)| arg.to_string());
     let apple_cmd = palette_cmd.filter(|(cmd, _)| *cmd == "apple-restart").map(|(_, arg)| arg.to_string());
+    let merge_cmd = palette_cmd.filter(|(cmd, _)| *cmd == "merge").map(|(_, arg)| arg.to_string());
     let theme_list: Option<Vec<String>> = theme_cmd.as_deref().map(theme_rows);
-    let rows = match (&theme_list, &apple_cmd) {
-        (Some(_), _) => Vec::new(), // actions are not used in theme mode
-        (None, Some(_)) => Vec::new(), // single apple row, drawn separately
-        (None, None) => palette_matches(app, &query, 10),
+    let merge_rows: Option<Vec<(String, String)>> = merge_cmd.as_deref().map(|arg| artist_matches(app, arg, 10));
+    let rows = match (&theme_list, &apple_cmd, &merge_rows) {
+        (Some(_), _, _) => Vec::new(), // actions are not used in theme mode
+        (None, Some(_), _) => Vec::new(), // single apple row, drawn separately
+        (None, None, Some(_)) => Vec::new(), // merge rows are drawn separately
+        (None, None, None) => palette_matches(app, &query, 10),
     };
     let apple_rows: Option<Vec<String>> = apple_cmd.as_ref().map(|reason| {
         let reason = reason.trim();
@@ -386,10 +405,11 @@ pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
         };
         vec![format!("apple-restart — restart Music.app to regain control{}", suffix)]
     });
-    let n_rows = match (&theme_list, &apple_rows) {
-        (Some(r), _) => r.len(),
-        (None, Some(r)) => r.len(),
-        (None, None) => rows.len(),
+    let n_rows = match (&theme_list, &apple_rows, &merge_rows) {
+        (Some(r), _, _) => r.len(),
+        (None, Some(r), _) => r.len(),
+        (None, None, Some(r)) => r.len(),
+        (None, None, None) => rows.len(),
     };
     let selected = match &app.overlay {
         Overlay::Palette { selected, .. } => *selected,
@@ -400,10 +420,18 @@ pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
     let box_area = Rect::new(area.x + 2, area.y + area.height.saturating_sub(box_height + 1), box_width, box_height.min(area.height.saturating_sub(1)));
     clear_themed(f, box_area, &app.theme);
 
+    let palette_box_title = if merge_rows.is_some() {
+        match &app.palette_merge_first {
+            Some((_, name)) => format!(" : merge {} → ", name),
+            None => " : merge ".to_string(),
+        }
+    } else {
+        " :  ".to_string()
+    };
     let block = Block::default()
         .borders(Borders::ALL)
         .border_style(Style::default().fg(crate::theme::color(app.theme.overlay_border)))
-        .title(Line::styled(" :  ", Style::default().fg(crate::theme::color(app.theme.section_header))));
+        .title(Line::styled(palette_box_title, Style::default().fg(crate::theme::color(app.theme.section_header))));
     f.render_widget(block, box_area);
 
     let inner = Rect::new(box_area.x + 1, box_area.y + 1, box_area.width.saturating_sub(2), box_area.height.saturating_sub(2));
@@ -423,6 +451,20 @@ pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
                 format!("{marker}{row}"),
                 Style::default().fg(fg).add_modifier(ratatui::style::Modifier::BOLD),
             )));
+        }
+    } else if let Some(artists) = &merge_rows {
+        if artists.is_empty() {
+            lines.push(Line::from(Span::styled(
+                "  no match",
+                Style::default().fg(crate::theme::color(app.theme.dim)),
+            )));
+        }
+        for (i, (_id, name)) in artists.iter().enumerate() {
+            let selected_row = i == selected;
+            let fg = if selected_row { crate::theme::color(app.theme.overlay_selected) } else { crate::theme::color(app.theme.overlay_unselected) };
+            let marker = if selected_row { "▶ " } else { "  " };
+            let row = format!("{marker}{name}");
+            lines.push(Line::from(Span::styled(row, Style::default().fg(fg).add_modifier(ratatui::style::Modifier::BOLD))));
         }
     } else if let Some(theme_names) = &theme_list {
         if theme_names.is_empty() {

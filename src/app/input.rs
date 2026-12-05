@@ -15,7 +15,11 @@ impl App {
         let apple_cmd: Option<String> = if is_palette {
             overlay::palette_command(&query).filter(|(cmd, _)| *cmd == "apple-restart").map(|(_, arg)| arg.to_string())
         } else { None };
-        let rows = if is_palette && theme_cmd.is_none() && apple_cmd.is_none() { overlay::palette_matches(self, &query, 10) } else { Vec::new() };
+        let merge_cmd: Option<String> = if is_palette {
+            overlay::palette_command(&query).filter(|(cmd, _)| *cmd == "merge").map(|(_, arg)| arg.to_string())
+        } else { None };
+        let merge_rows = if let Some(arg) = merge_cmd.as_deref() { overlay::artist_matches(self, arg, 10) } else { Vec::new() };
+        let rows = if is_palette && theme_cmd.is_none() && apple_cmd.is_none() && merge_cmd.is_none() { overlay::palette_matches(self, &query, 10) } else { Vec::new() };
         let theme_names = if let Some(arg) = theme_cmd.as_deref() { overlay::theme_rows(arg) } else { Vec::new() };
         let total = if is_help { overlay::help_lines(self).len() } else { 0usize };
         let max_scroll = total.saturating_sub(self.help_page.max(1));
@@ -48,7 +52,8 @@ impl App {
                 let mut leave = false;
                 let theme_active = theme_cmd.is_some();
                 let apple_active = apple_cmd.is_some();
-                let max = if theme_active { theme_names.len().saturating_sub(1) } else if apple_active { 0 } else { rows.len().saturating_sub(1) };
+                let merge_active = merge_cmd.is_some();
+                let max = if theme_active { theme_names.len().saturating_sub(1) } else if apple_active { 0 } else if merge_active { merge_rows.len().saturating_sub(1) } else { rows.len().saturating_sub(1) };
                 // Only consult the keymap for navigation when the key is not a
                 // plain printable: plain characters always type, whatever any
                 // remap says (j/k must type letters in the palette).
@@ -78,6 +83,7 @@ impl App {
                 match key.code {
                     crossterm::event::KeyCode::Esc => {
                         self.restore_theme_preview();
+                        self.palette_merge_first = None;
                         self.overlay = Overlay::None;
                         leave = true;
                     }
@@ -98,6 +104,29 @@ impl App {
                                 self.overlay = Overlay::None;
                                 leave = true;
                             }
+                        } else if merge_active {
+                            self.restore_theme_preview();
+                            if let Some((id, name)) = merge_rows.get(selected).cloned() {
+                                match self.palette_merge_first.clone() {
+                                    None => {
+                                        // First pick: record the canonical artist and
+                                        // reset the search for the alias artist.
+                                        self.palette_merge_first = Some((id, name.clone()));
+                                        query = "merge ".to_string();
+                                        selected = 0;
+                                    }
+                                    Some((fid, fname)) => {
+                                        self.palette_merge_first = None;
+                                        self.queue_writer(crate::app::index::WriterCmd::SetArtistAliases {
+                                            artist_id: fid,
+                                            names: vec![name.clone()],
+                                        });
+                                        self.overlay = Overlay::None;
+                                        self.status = format!("merged \"{name}\" into \"{fname}\" (alias recorded)");
+                                        leave = true;
+                                    }
+                                }
+                            }
                         } else {
                             // Leaving the theme preview: revert it before
                             // dispatching (or closing the palette) — an action
@@ -114,6 +143,9 @@ impl App {
                     crossterm::event::KeyCode::Backspace => {
                         query.pop();
                         selected = 0;
+                        if overlay::palette_command(&query).map(|(cmd, _)| cmd) != Some("merge") {
+                            self.palette_merge_first = None;
+                        }
                         needs_theme_restore = overlay::palette_command(&query).is_none()
                             && self.palette_preview_orig.is_some();
                     }
@@ -121,6 +153,9 @@ impl App {
                         if !key.modifiers.intersects(crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::ALT) => {
                             query.push(c);
                             selected = 0;
+                            if overlay::palette_command(&query).map(|(cmd, _)| cmd) != Some("merge") {
+                                self.palette_merge_first = None;
+                            }
                             needs_theme_restore = overlay::palette_command(&query).is_none()
                                 && self.palette_preview_orig.is_some();
                         }
@@ -547,6 +582,7 @@ impl App {
             Action::SetAppleToken => { self.open_prompt_set_apple_token(); }
             // Theme: keep the palette open and switch it to the theme picker.
             Action::Theme => {
+                self.palette_merge_first = None;
                 self.overlay = Overlay::Palette { query: "theme".to_string(), selected: 0 };
             }
             Action::VolumeUp => self.adjust_volume(5),
@@ -578,7 +614,7 @@ impl App {
                 self.refresh_list();
             }
             Action::Help => { self.overlay = Overlay::Help { scroll: 0 }; }
-            Action::Palette => { self.overlay = Overlay::Palette { query: String::new(), selected: 0 }; }
+            Action::Palette => { self.palette_merge_first = None; self.overlay = Overlay::Palette { query: String::new(), selected: 0 }; }
             Action::ContextMenu => self.open_context_menu(),
             Action::Mark => {}
             Action::RangeMarkUp => self.range_mark_step(-1),

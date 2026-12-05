@@ -1259,6 +1259,67 @@ fn palette_theme_lists_at_least_five_names() {
     }
 }
 
+#[test]
+fn palette_merge_picker_lists_artists_in_name_order() {
+    let mut app = snap_app(items());
+    app.db.upsert_artist("UCbbb", "Zeta Artist").unwrap();
+    app.db.upsert_artist("UCaaa", "Alpha Artist").unwrap();
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));
+    for c in "merge".chars() {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Char(c)));
+    }
+    let rows = overlay::artist_matches(&app, "", 10);
+    assert_eq!(rows.len(), 2, "both artists should list: {rows:?}");
+    assert_eq!(rows[0].1, "Alpha Artist", "artists must be name-sorted");
+    let s = render(&mut app, 100, 30);
+    assert!(s.contains("Alpha Artist"), "palette should list the names:\n{s}");
+    assert!(s.contains("merge"), "box title should announce the merge flow:\n{s}");
+}
+
+#[test]
+fn palette_merge_first_pick_reset_then_second_records_alias() {
+    let mut app = snap_app(items());
+    app.db.upsert_artist("UCaaa", "Alpha Artist").unwrap();
+    app.db.upsert_artist("UCbbb", "Beta Artist").unwrap();
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));
+    for c in "merge".chars() {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Char(c)));
+    }
+    // First pick: the first row (Alpha Artist) — the palette stays open with
+    // the first pick recorded and the query reset for the second pick.
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    assert!(matches!(app.overlay, Overlay::Palette { .. }), "palette stays open for the second pick");
+    assert_eq!(app.palette_merge_first.as_ref().unwrap().1, "Alpha Artist");
+    // The one remaining artist row is Beta Artist.
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    app.drain_writer();
+    assert!(matches!(app.overlay, Overlay::None), "palette closes after the merge");
+    assert!(app.palette_merge_first.is_none(), "merge bookkeeping must clear");
+    // status is not asserted: snap_app's fake player sender drops when the
+    // helper returns, so drain_writer's poll_player_events sees the channel
+    // as disconnected and overwrites the status line. The DB write is the
+    // substance.
+    assert_eq!(app.db.aliases_for_artist("UCaaa").unwrap(), vec!["beta artist".to_string()]);
+    assert!(app.db.aliases_for_artist("UCbbb").unwrap().is_empty(), "the canonical artist keeps no self-alias");
+}
+
+#[test]
+fn palette_merge_esc_clears_bookkeeping_and_records_nothing() {
+    let mut app = snap_app(items());
+    app.db.upsert_artist("UCaaa", "Alpha Artist").unwrap();
+    app.db.upsert_artist("UCbbb", "Beta Artist").unwrap();
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));
+    for c in "merge".chars() {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Char(c)));
+    }
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    assert_eq!(app.palette_merge_first.as_ref().unwrap().1, "Alpha Artist");
+    app.handle_key(plain_key(crossterm::event::KeyCode::Esc));
+    assert!(matches!(app.overlay, Overlay::None));
+    assert!(app.palette_merge_first.is_none(), "Esc must clear the first pick");
+    assert!(app.db.aliases_for_artist("UCaaa").unwrap().is_empty(), "Esc must record nothing");
+}
+
 // --- Y1b / Y2: lyrics modes ---
 
 /// Scene for lyrics mini/full mode tests: local item playing, lyrics loaded.

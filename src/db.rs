@@ -432,6 +432,36 @@ impl Db {
         Ok(rows)
     }
 
+    /// List every artist known to the index, ordered by name (for the palette's artist picker).
+    pub fn list_artists(&self) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare("SELECT id, name FROM artists ORDER BY name COLLATE NOCASE")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<(String, String)>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Record that `names` are aliases of the artist `artist_id` (A2 alias learning /
+    /// the manual merge). Normalized with `alias_key`, and re-pointed on conflict so a
+    /// manual merge wins over any earlier recording. Returns how many aliases were written.
+    pub fn set_artist_aliases(&mut self, artist_id: &str, names: &[&str]) -> Result<usize> {
+        self.count_write_op();
+        self.in_tx(|db| {
+            let mut written = 0usize;
+            for name in names {
+                let key = alias_key(name);
+                if key.is_empty() { continue; }
+                db.conn.execute(
+                    "INSERT INTO artist_aliases(alias_norm, artist_id) VALUES(?1, ?2) ON CONFLICT(alias_norm) DO UPDATE SET artist_id=excluded.artist_id",
+                    params![key, artist_id],
+                )?;
+                written += 1;
+            }
+            Ok(written)
+        })
+    }
+
     /// Batch-update a list of items in a single transaction.
     pub fn upsert_many(&mut self, items: &[MediaItem]) -> Result<()> {
         self.count_write_op();
@@ -929,6 +959,37 @@ mod tests {
             stmt.query_map([], |r| r.get::<_, String>(0)).unwrap().map(|r| r.unwrap()).collect()
         };
         assert_eq!(rows, vec!["UCaaa".to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_artist_aliases_records_and_repoints() {
+        let (mut db, dir) = tmp_db();
+        db.upsert_artist("UCaaa", "Artist One").unwrap();
+        db.upsert_artist("UCbbb", "Artist Two").unwrap();
+        let written = db.set_artist_aliases("UCaaa", &["Alias Name", "other alias"]).unwrap();
+        assert_eq!(written, 2);
+        let aliases = db.aliases_for_artist("UCaaa").unwrap();
+        assert_eq!(aliases, vec!["alias name".to_string(), "other alias".to_string()]);
+        // A second artist claiming the same alias re-points it to itself.
+        db.set_artist_aliases("UCbbb", &["Alias Name"]).unwrap();
+        assert_eq!(db.aliases_for_artist("UCaaa").unwrap(), vec!["other alias".to_string()]);
+        assert_eq!(db.aliases_for_artist("UCbbb").unwrap(), vec!["alias name".to_string()]);
+        // Empty-after-normalization names are skipped.
+        assert_eq!(db.set_artist_aliases("UCaaa", &["!!"]).unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn list_artists_is_sorted_and_complete() {
+        let (mut db, dir) = tmp_db();
+        db.upsert_artist("UCbbb", "Zeta").unwrap();
+        db.upsert_artist("UCaaa", "Alpha").unwrap();
+        let artists = db.list_artists().unwrap();
+        assert_eq!(artists, vec![
+            ("UCaaa".to_string(), "Alpha".to_string()),
+            ("UCbbb".to_string(), "Zeta".to_string()),
+        ]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

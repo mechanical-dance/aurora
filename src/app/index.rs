@@ -37,6 +37,9 @@ pub enum WriterCmd {
     /// then set as the track's credits; credits without a channel id are
     /// skipped (no FK target). No reply.
     RecordYtmCredits(Vec<(String, Vec<(String, String)>)>),
+    /// A2: record that the given names are aliases of `artist_id` (the
+    /// manual "merge two artists" command). No reply.
+    SetArtistAliases { artist_id: String, names: Vec<String> },
 }
 
 /// What the App does when a CreatePlaylist write fails with "playlist
@@ -74,6 +77,7 @@ impl WriterCmd {
             WriterCmd::AppendToPlaylist { .. } => "append-to-playlist",
             WriterCmd::ReplaceApplePlaylists { .. } => "replace-apple-playlists",
             WriterCmd::RecordYtmCredits(_) => "record-ytm-credits",
+            WriterCmd::SetArtistAliases { .. } => "set-artist-aliases",
         }
     }
 }
@@ -370,6 +374,10 @@ impl App {
                             }
                         }
                         result
+                    }
+                    WriterCmd::SetArtistAliases { artist_id, names } => {
+                        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+                        db.set_artist_aliases(&artist_id, &refs).map(|_| ()).map_err(|e| e.to_string())
                     }
                     WriterCmd::ReplaceApplePlaylists { playlists, reply } => {
                         let result = db.replace_apple_playlists(playlists).map_err(|e| e.to_string());
