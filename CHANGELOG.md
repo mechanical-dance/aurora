@@ -1,5 +1,55 @@
 # aurora — release notes
 
+## 0.9.4 — layout, data and tooling fixes
+
+The F3/F4/F5/F7 fix round — the ledger in `docs/FIX-PLAN.md`, all items DONE.
+
+### Layout and art (F3)
+- Compact mode no longer resets the section, cursor or drill on entry/exit;
+  it honors the collapsed panes instead of forcing Now Playing off.
+- `1`/`2`/`3` now switch panes instead of refusing when the library and Now
+  Playing would both be hidden (toggling the library shows Now Playing, and
+  vice versa).
+- Short layouts (window too short for the full cover) show a small 1x1 cover
+  centered over the visualizer; the visualizer keeps its wide aspect. Cover
+  and visualizer are no longer exclusive when the window is short.
+
+### Index and data (F4)
+- `remove_stale_local` keeps rows whose file is gone because the directory is
+  unmounted or symlinked away (by checking disk + parent existence), and
+  only deletes rows under a live directory.
+- Session saves now route through the shared writer thread
+  (`WriterCmd::SaveSession`) instead of opening a fresh write connection on
+  the UI thread (5 s timeout, mapped to anyhow).
+- Startup restore uses an `items_by_id` HashMap instead of a quadratic
+  `.find` per id.
+- The Up Next section caps the per-frame build (64 items); the uncapped
+  builder is gone.
+- The picker cache is read-only; the caller persists through the writer
+  thread (`queue_set_meta` / `queue_delete_meta`).
+- `rebuild_view` only recomputes library counts when dirty
+  (`counts_dirty`), so search keystrokes and cursor moves no longer trigger
+  a full recount.
+- Albums are grouped by artist (composite key) — two artists sharing an
+  album name stay separate rows, with the detail showing the artist. Search
+  and sort score the album name only.
+
+### Tooling (F5)
+- The two JXA_LOCK-sensitive art tests now poll against a real 30 s deadline
+  with an early break instead of a fixed 6 s / iteration budget — the full
+  suite is stable under parallel load.
+- `cargo clippy --release --all-targets -- -D warnings` passes.
+
+### Screenshot fixes (F7)
+- Narrow queue rows show title + artist (~60/40 split) instead of a
+  title-only row; album and duration drop out.
+- `/` search filters the queue in place (title/artist/album) while keeping
+  `queue_idx` for Enter; no longer a no-op.
+- Narrow compact opens on the Now Playing pane with the queue behind a key;
+  section/cursor/drill are preserved.
+- Karaoke view reversed: current line on top (next line below it), bright words
+  as they are sung, sung lines not drawn.
+
 ## 0.9.2 — linked songs
 
 Canonical cross-library song grouping: the same song in Apple Music, YouTube

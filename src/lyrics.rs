@@ -62,9 +62,10 @@ pub fn current_line(lines: &[(f64, String)], pos: f64) -> Option<usize> {
     lines.iter().rposition(|(t, _)| *t <= pos)
 }
 
-/// Word brightness: 1.0 before `begin` (bright), ramps down to 0.0 at `end`, 0.0 after.
+/// Word brightness as the word is sung: 0.0 before `begin`, ramps up from
+/// 0.0 to 1.0 across `[begin, end]` and holds at 1.0 after.
 pub fn word_level(pos: f64, begin: f64, end: f64) -> f32 {
-    if pos <= begin { 1.0 } else if pos >= end { 0.0 } else { 1.0 - ((pos - begin) / (end - begin)) as f32 }
+    if pos < begin { 0.0 } else if pos >= end { 1.0 } else { ((pos - begin) / (end - begin)) as f32 }
 }
 
 /// The sweep interval for a line-only line: `(begin, end)`, where `end` is
@@ -742,10 +743,10 @@ mod tests {
     }
 
     #[test]
-    fn word_level_ramps_from_one_to_zero() {
-        assert_eq!(word_level(0.5, 1.0, 2.0), 1.0);
+    fn word_level_ramps_from_zero_to_one() {
+        assert_eq!(word_level(0.5, 1.0, 2.0), 0.0);
         assert!((word_level(1.5, 1.0, 2.0) - 0.5).abs() < 1e-6);
-        assert_eq!(word_level(3.0, 1.0, 2.0), 0.0);
+        assert_eq!(word_level(3.0, 1.0, 2.0), 1.0);
     }
 
     #[test]

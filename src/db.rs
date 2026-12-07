@@ -514,7 +514,16 @@ impl Db {
         let mut deleted = 0usize;
         for (id, path) in rows {
             let p = path.map(std::path::PathBuf::from);
-            let alive = p.as_ref().map(|p| live_paths.contains(p)).unwrap_or(false);
+            let alive = p.as_ref().map(|p| {
+                // A row is alive when the scan saw it, when the file still
+                // exists on disk, or when its parent directory no longer
+                // exists (unmounted / missing volume) — the scan cannot
+                // distinguish "file deleted" from "dir unmounted", so an
+                // absent directory keeps the row.
+                live_paths.contains(p)
+                    || p.exists()
+                    || p.parent().map(|dir| !dir.exists()).unwrap_or(false)
+            }).unwrap_or(false);
             if !alive {
                 db.conn.execute("DELETE FROM media_items WHERE id=?1", params![id])?;
                 deleted += 1;
@@ -1603,6 +1612,57 @@ mod tests {
         db.upsert_media(&solo).unwrap();
         db.set_lyrics_ttml("local:solo", "local", "<ttml>solo</ttml>", 1).unwrap();
         assert_eq!(db.get_lyrics_ttml("local:solo"), Some("<ttml>solo</ttml>".to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn remove_stale_local_keeps_rows_under_missing_dirs() {
+        let (mut db, dir) = tmp_db();
+        let live_dir = dir.join("live");
+        std::fs::create_dir_all(&live_dir).unwrap();
+        let mounted_dir = dir.join("mounted");
+        std::fs::create_dir_all(&mounted_dir).unwrap();
+        let missing_dir = dir.join("unmounted"); // never created: unmounted volume
+        std::fs::create_dir_all(mounted_dir.join("sub")).unwrap();
+
+        let mk = |id: &str, dir_path: &PathBuf, file: &str| MediaItem {
+            id: id.into(), title: id.to_string(), artist: "A".into(), album: "al".into(),
+            duration_secs: 10, source_type: SourceType::Local,
+            file_path: Some(dir_path.join(file)), art_path: None, music_id: None,
+            catalog_id: None, disc_no: None, track_no: None, album_artist: None,
+            yt_video_id: None, thumbnail_url: None, ytm_playback_url: None, link_id: None,
+            group_sources: Vec::new(),
+        };
+
+        // Row whose file exists on disk but is absent from the scan's live set.
+        let kept_on_disk = mk("local:kept", &live_dir, "kept.mp3");
+        std::fs::write(kept_on_disk.file_path.as_ref().unwrap(), b"x").unwrap();
+        db.upsert_media(&kept_on_disk).unwrap();
+
+        // Row under an unmounted dir (parent missing): kept even though the
+        // scan saw nothing.
+        let kept_unmounted = mk("local:unmounted", &missing_dir, "gone.mp3");
+        db.upsert_media(&kept_unmounted).unwrap();
+
+        // Row whose file was genuinely deleted from a live dir: removed.
+        let deleted = mk("local:deleted", &mounted_dir.join("sub"), "deleted.mp3");
+        std::fs::write(deleted.file_path.as_ref().unwrap(), b"x").unwrap();
+        db.upsert_media(&deleted).unwrap();
+        std::fs::remove_file(deleted.file_path.as_ref().unwrap()).unwrap();
+
+        // A live row the scan saw: kept.
+        let live = mk("local:live", &live_dir, "live.mp3");
+        std::fs::write(live.file_path.as_ref().unwrap(), b"x").unwrap();
+        db.upsert_media(&live).unwrap();
+        let live_paths: std::collections::HashSet<PathBuf> =
+            [live.file_path.clone().unwrap()].into_iter().collect();
+
+        let removed = db.remove_stale_local(&live_paths).unwrap();
+        assert_eq!(removed, 1, "only the genuinely-deleted row is removed");
+        let remaining: Vec<String> = {
+            let mut stmt = db.conn.prepare("SELECT id FROM media_items WHERE source_type='local' ORDER BY id").unwrap();
+            stmt.query_map([], |r| r.get(0)).unwrap().collect::<Result<Vec<String>, _>>().unwrap()
+        };
+        assert_eq!(remaining, vec!["local:kept".to_string(), "local:live".to_string(), "local:unmounted".to_string()]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

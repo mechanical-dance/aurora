@@ -23,18 +23,29 @@ impl TableCols {
     /// `total` is the full inner width available to the table (minus borders).
     /// Layout: 1 col marker + 4 gaps of 2 + 5 col duration. Title gets 40% of
     /// the remainder, artist gets 25%, album gets the rest. If the remainder
-    /// when the remainder is smaller than 30 columns, the table falls back to
-    /// a title-only layout (artist and album are hidden).
+    /// is smaller than 20 columns, the table falls back to a title-only
+    /// layout (artist and album are hidden). In between — the narrow queue
+    /// pane (~34 columns) — the title gets ~60% of the usable width and the
+    /// artist the rest: the user prefers the artist over the length
+    /// (duration) and the album column is dropped.
     pub fn from_width(total: u16) -> Self {
         let fixed = 9u16; // 1 marker + 4 gaps of 2
         let dur = 5u16;
         let rest = total.saturating_sub(fixed + dur);
+        if rest < 20 {
+            return TableCols { title: rest, artist: 0, album: 0 };
+        }
+        if rest < 30 {
+            // Narrow layout: no album column, no duration — the title and
+            // artist share the cells the whole table would otherwise use.
+            let narrow_rest = total.saturating_sub(4); // marker + space + 2 gaps
+            let title = narrow_rest * 60 / 100;
+            let artist = narrow_rest - title;
+            return TableCols { title, artist, album: 0 };
+        }
         let artist = rest * 25 / 100;
         let title = rest * 40 / 100;
         let album = rest.saturating_sub(artist + title);
-        if rest < 30 {
-            return TableCols { title: rest, artist: 0, album: 0 };
-        }
         TableCols { title, artist, album }
     }
 }

@@ -40,6 +40,13 @@ pub enum WriterCmd {
     /// A2: record that the given names are aliases of `artist_id` (the
     /// manual "merge two artists" command). No reply.
     SetArtistAliases { artist_id: String, names: Vec<String> },
+    /// Delete one meta row (used by the picker-cache clear, which cannot
+    /// write through the read-only UI handle).
+    DeleteMeta(String),
+    /// Persist (or, for `None`, delete) the session. Routed through the
+    /// writer thread so the UI never opens a fresh write connection
+    /// behind an in-flight writer; the caller waits on the reply.
+    SaveSession { state: Option<crate::session::SessionState>, reply: std::sync::mpsc::Sender<Result<(), String>> },
 }
 
 /// What the App does when a CreatePlaylist write fails with "playlist
@@ -70,6 +77,7 @@ impl WriterCmd {
             WriterCmd::RemoveStaleApple(_) => "remove-stale-apple",
             WriterCmd::RemoveStaleYouTubeMusic(_) => "remove-stale-ytm",
             WriterCmd::SetMeta(_, _) => "set-meta",
+            WriterCmd::DeleteMeta(_) => "delete-meta",
             WriterCmd::ResetCatalogIds => "reset-catalog-ids",
             WriterCmd::SetCatalogId { .. } => "set-catalog-id",
             WriterCmd::CreatePlaylist { .. } => "create-playlist",
@@ -78,6 +86,7 @@ impl WriterCmd {
             WriterCmd::ReplaceApplePlaylists { .. } => "replace-apple-playlists",
             WriterCmd::RecordYtmCredits(_) => "record-ytm-credits",
             WriterCmd::SetArtistAliases { .. } => "set-artist-aliases",
+            WriterCmd::SaveSession { .. } => "save-session",
         }
     }
 }
@@ -92,6 +101,7 @@ fn describe_reply_ack(cmd: &WriterCmd) -> bool {
             | WriterCmd::DeletePlaylist { .. }
             | WriterCmd::AppendToPlaylist { .. }
             | WriterCmd::ReplaceApplePlaylists { .. }
+            | WriterCmd::SaveSession { .. }
     )
 }
 
@@ -337,6 +347,7 @@ impl App {
                     WriterCmd::RemoveStaleApple(ids) => db.remove_stale_apple(ids).map(|_| ()).map_err(|e| e.to_string()),
                     WriterCmd::RemoveStaleYouTubeMusic(ids) => db.remove_stale_youtube_music(ids).map(|_| ()).map_err(|e| e.to_string()),
                     WriterCmd::SetMeta(k, v) => db.set_meta(k, v).map_err(|e| e.to_string()),
+                    WriterCmd::DeleteMeta(k) => db.delete_meta(k).map_err(|e| e.to_string()),
                     WriterCmd::ResetCatalogIds => db.reset_empty_catalog_ids().map_err(|e| e.to_string()),
                     WriterCmd::SetCatalogId { item_id, catalog_id } => {
                         db.set_catalog_id(item_id, catalog_id).map_err(|e| e.to_string())
@@ -389,6 +400,14 @@ impl App {
                         let refs: Vec<&str> = names.iter().map(String::as_str).collect();
                         db.set_artist_aliases(artist_id, &refs).map(|_| ()).map_err(|e| e.to_string())
                     }
+                    WriterCmd::SaveSession { state, reply } => {
+                        let r = match state {
+                            Some(state) => crate::session::save(&mut db, state).map_err(|e| e.to_string()),
+                            None => crate::session::delete(&mut db).map_err(|e| e.to_string()),
+                        };
+                        let _ = reply.send(r.clone());
+                        r
+                    }
                     WriterCmd::ReplaceApplePlaylists { playlists, reply } => {
                         let result = db.replace_apple_playlists(playlists).map_err(|e| e.to_string());
                         let _ = reply.send(WriterReply::ApplePlaylistsReplaced {
@@ -409,6 +428,19 @@ impl App {
         });
         self.writer_cmd_tx = Some(cmd_tx);
         self.writer_ack_rx = Some(ack_rx);
+    }
+
+    /// Queue a meta write through the writer thread. Only safe for the
+    /// session store and the picker cache — the App's own handle is
+    /// read-only, so direct writes there are silent no-ops.
+    pub fn queue_set_meta(&mut self, key: String, value: String) {
+        self.queue_writer(WriterCmd::SetMeta(key, value));
+    }
+
+    /// Queue a meta delete through the writer thread (same read-only
+    /// rationale as `queue_set_meta`).
+    pub fn queue_delete_meta(&mut self, key: String) {
+        self.queue_writer(WriterCmd::DeleteMeta(key));
     }
 
     /// Send a reply-carrying command. The reply travels on a channel stored
@@ -601,7 +633,7 @@ impl App {
             }
         };
         self.items = items;
+        self.counts_dirty = true;
         self.rebuild_view();
-        self.recompute_counts();
     }
 }

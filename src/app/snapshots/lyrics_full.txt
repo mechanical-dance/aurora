@@ -7,16 +7,16 @@ aurora                   3 tracks, 2 artists, 2 albums, 0 art   vol 100         
 │▶ songs   3             ││                                                ││ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
 │· artists   2           ││                                                ││▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
 │· albums   2            ││                                                ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
-│· playlists   0 ▸       ││                     line 0                     ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
-│· queue   3 ▸           ││                     line 1                     ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
-│                        ││                     line 2                     ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
-│ sort: title            ││                     line 3                     ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│· playlists   0 ▸       ││                                                ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│· queue   3 ▸           ││                                                ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│                        ││                                                ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│ sort: title            ││                                                ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
 │                        ││                   l i n e   4                  ││      Alpha Song      │
 │ queue: 1/3             ││                     line 5                     ││      Ada Artist      │
-│                        ││                     line 6                     ││     First Album 󰆼    │
-│                        ││                     line 7                     ││     ▶ 0:45 / 3:20    │
-│                        ││                     line 8                     ││                      │
-│                        ││                     line 9                     ││ ───── up next ────── │
+│                        ││                                                ││     First Album 󰆼    │
+│                        ││                                                ││     ▶ 0:45 / 3:20    │
+│                        ││                                                ││                      │
+│                        ││                                                ││ ───── up next ────── │
 │                        ││                                                ││ Bravo Tune · Bo Band │
 │                        ││                                                ││Charlie Track · Ada A…│
 │                        ││                                                ││                      │

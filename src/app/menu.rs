@@ -175,12 +175,12 @@ impl App {
         match target {
             MenuEntry::GoArtist => {
                 self.nav.section = Section::Artists;
-                self.nav.drill = Some(Drill::Artist(item.artist.trim().to_lowercase()));
+                self.nav.drill = Some(Drill::Artist(crate::nav::artist_grouping_key(item)));
                 self.nav.song_sort = crate::nav::SongSort::Title;
             }
             MenuEntry::GoAlbum => {
                 self.nav.section = Section::Albums;
-                self.nav.drill = Some(Drill::Album(item.album.trim().to_lowercase()));
+                self.nav.drill = Some(Drill::Album(crate::nav::canon_album(item)));
                 self.nav.song_sort = crate::nav::SongSort::Track;
             }
             _ => { self.nav.section = Section::Songs; self.nav.drill = None; self.reset_drill_sort(); }

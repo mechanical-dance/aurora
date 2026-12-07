@@ -79,10 +79,17 @@ impl App {
                     return;
                 }
                 match crate::art::try_music_is_running() {
+                    // Draw path must not block on the mirror edit's JXA_LOCK.
+                    // The album fetch goes through the lock and is skipped;
+                    // the song fallback needs no lock (HTTP), so a cached
+                    // song file is still applied. A missing one leaves the
+                    // caller to retry on the next draw.
                     None => {
-                        // Draw path must not block on the mirror edit's JXA_LOCK.
-                        // Leave art_key untouched so the next draw retries.
-                        return;
+                        if let Some(f) = song_file.as_ref().filter(|f| f.exists()) {
+                            art_path = Some(f.clone());
+                        } else {
+                            return;
+                        }
                     }
                     Some(true) => {
                         // Album fetch already failed for this album? Fall

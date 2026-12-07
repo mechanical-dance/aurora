@@ -952,7 +952,12 @@ fn main() -> Result<()> {
 
     app.restore_session();
     let mut terminal = init_terminal()?;
-    app.picker = picker_cache::load(&mut app.db);
+    let (picker, picker_cache_write) = picker_cache::load(&app.db);
+    app.picker = picker;
+    if let Some((key, value)) = picker_cache_write {
+        // The picker's handle is read-only: persist through the writer thread.
+        app.queue_set_meta(key, value);
+    }
     let zellij_set = std::env::var_os("ZELLIJ").is_some();
     let tmux_set = std::env::var_os("TMUX").is_some();
     app.art_backend = match cfg.art_protocol.as_str() {

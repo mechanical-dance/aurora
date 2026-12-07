@@ -434,8 +434,11 @@ pub struct App {
     pub selection: Option<SelectionSession>,
     /// Start instant for the visualizer animation clock.
     pub anim_start: std::time::Instant,
-    /// Cached counts for the top bar — computed once in rebuild_view, not
-    /// on every frame.
+    /// Set when items or the library filter change; rebuild_view drains it
+    /// by recomputing the cached counts (search keystrokes never do).
+    /// Marks the cached counts stale; consumed by rebuild_view.
+    pub counts_dirty: bool,
+    /// Cached counts for the top bar — recomputed only when stale.
     pub cached_artist_count: usize,
     pub cached_album_count: usize,
     pub cached_art_count: usize,
@@ -685,6 +688,7 @@ impl App {
             marks: Vec::new(),
             copied: Vec::new(),
             selection: None,
+            counts_dirty: true,
             cached_artist_count: 0,
             cached_album_count: 0,
             cached_art_count: 0,
@@ -757,7 +761,8 @@ impl App {
             if !self.library_sources.contains_item(it) { continue; }
             let key = crate::nav::artist_grouping_key(it);
             if !key.is_empty() { artists.insert(key); }
-            if !it.album.trim().is_empty() { albums.insert(it.album.trim().to_lowercase()); }
+            let canon = crate::nav::canon_album(it);
+            if !canon.is_empty() { albums.insert(canon); }
         }
         self.cached_artist_count = artists.len();
         self.cached_album_count = albums.len();
@@ -907,6 +912,7 @@ impl App {
                 self.selected = 0;
             }
         }
+        self.counts_dirty = true;
         self.rebuild_view();
         self.maybe_save_session_throttled("library-filter");
     }
@@ -921,7 +927,10 @@ impl App {
         if self.list_height > 0 {
             self.ensure_selection_visible();
         }
-        self.recompute_counts();
+        if self.counts_dirty {
+            self.recompute_counts();
+            self.counts_dirty = false;
+        }
         if self.selection.is_some() {
             self.reanchor_selection();
         }
@@ -948,6 +957,7 @@ impl App {
             }
         };
         self.items.retain(|it| it.source_type != SourceType::AppleMusic);
+        self.counts_dirty = true;
         self.rebuild_view();
         self.record(
             "startup",

@@ -595,7 +595,7 @@ impl App {
                 self.search_mode = !self.search_mode;
             }
             Action::Index => {
-                crate::picker_cache::clear(&mut self.db);
+                self.queue_delete_meta(crate::picker_cache::cache_key());
                 if let Some((dirs, exclude, apple, cache)) = self.index_config.clone() {
                     self.start_index(dirs, exclude, apple, cache, false);
                 } else {
@@ -939,7 +939,7 @@ impl App {
     /// result rows are groups, the best match is row 0, Enter opens it.
     fn search_scoped(&self) -> bool {
         self.nav.drill.is_none()
-            && matches!(self.nav.section, Section::Artists | Section::Albums | Section::Playlists)
+            && matches!(self.nav.section, Section::Artists | Section::Albums | Section::Playlists | Section::Queue)
     }
 
     /// Library and now playing can't both be collapsed.
@@ -951,9 +951,11 @@ impl App {
             Action::ToggleNowPlaying => c.now_playing = !c.now_playing,
             _ => return,
         }
+        // Hiding both library and now playing is impossible; the toggle
+        // switches instead — hiding the library shows Now Playing, and
+        // hiding Now Playing shows the library.
         if c.library && c.now_playing {
-            self.status = "library and now playing can't both be hidden".to_string();
-            return;
+            if matches!(a, Action::ToggleLibrary) { c.now_playing = false; } else { c.library = false; }
         }
         self.collapsed = c;
         self.queue_writer(crate::app::index::WriterCmd::SetMeta("collapsed".to_string(), c.to_meta()));

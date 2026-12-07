@@ -1335,6 +1335,25 @@ fn lyrics_scene(lines: Vec<(f64, String)>, mode: crate::app::LyricsMode) -> App 
 }
 
 #[test]
+fn lyrics_full_shows_only_current_and_next_line() {
+    let mut app = lyrics_scene((0..10).map(|i| (i as f64 * 10.0, format!("line {}", i))).collect(), crate::app::LyricsMode::Full);
+    app.clock.on_load(45.0, 200.0);
+    app.clock.set_running(false);
+    let s = render(&mut app, 100, 30);
+    // The current line (letter-spaced) and the next line (plain) are drawn.
+    assert!(s.contains("l i n e   4"), "current line should be drawn letter-spaced:\n{s}");
+    assert!(s.contains("line 5"), "next line should be drawn:\n{s}");
+    // Sung lines are never drawn.
+    for i in 0..4 {
+        assert!(!s.contains(&format!("line {}", i)), "sung line {i} must not be drawn:\n{s}");
+    }
+    // Lines beyond the next are not drawn either.
+    for i in 6..10 {
+        assert!(!s.contains(&format!("line {}", i)), "line {i} beyond the next must not be drawn:\n{s}");
+    }
+}
+
+#[test]
 fn lyrics_mini_renders_lines_above_bar() {
     let mut app = lyrics_scene(vec![
         (0.0, "first line".to_string()),
@@ -1533,7 +1552,7 @@ fn search_enter_in_albums_opens_the_album() {
     app.dispatch(Action::Search);
     for c in "second".chars() { app.handle_key(key(crossterm::event::KeyCode::Char(c))); }
     app.handle_key(key(crossterm::event::KeyCode::Enter));
-    assert_eq!(app.nav.drill, Some(Drill::Album("second album".to_string())));
+    assert_eq!(app.nav.drill, Some(Drill::Album("second album\u{1f}bo band".to_string())));
     assert!(app.nav.search.is_empty());
     assert!(app.current.is_none(), "enter must open the album, not play a song");
 }
@@ -1871,21 +1890,21 @@ fn line_timed_ttml_sweeps() {
     app.lyrics_mode = crate::app::LyricsMode::Full;
 
     // Padded sweep behaviour: the sweep finishes at 85% of the interval
-    // (pos 0.5 of 0..1 finished at 0.85) so sung chars stay dim, unsung bright;
-    // all bright at begin, all dim at end.
+    // (pos 0.5 of 0..1 finished at 0.85) so sung chars stay bright, unsung dim;
+    // all dim at begin, all bright at end.
     let mid = app.lyric_spans(&line, 0, 0.5);
     let colors: Vec<Option<ratatui::style::Color>> = mid.spans.iter().map(|s| s.style.fg).collect();
     assert_eq!(colors.len(), 2, "mid-line sweep should split the line into two spans: {colors:?}");
-    assert_eq!(colors[0], Some(crate::theme::color(app.theme.dim)), "sung chars should be dim");
-    assert_eq!(colors[1], Some(crate::theme::color(app.theme.bright)), "unsung chars should be bright");
+    assert_eq!(colors[0], Some(crate::theme::color(app.theme.bright)), "sung chars should be bright");
+    assert_eq!(colors[1], Some(crate::theme::color(app.theme.dim)), "unsung chars should be dim");
     let mid_text: String = mid.spans.iter().map(|s| s.content.as_ref()).collect();
     assert_eq!(mid_text, "first line", "sweep must not drop or add chars: {mid_text:?}");
     let at_begin = app.lyric_spans(&line, 0, 0.0);
-    assert!(at_begin.spans.iter().all(|s| s.style.fg == Some(crate::theme::color(app.theme.bright))),
-        "at begin the line is all bright");
+    assert!(at_begin.spans.iter().all(|s| s.style.fg == Some(crate::theme::color(app.theme.dim))),
+        "at begin the line is all dim");
     let at_end = app.lyric_spans(&line, 0, 1.0);
-    assert!(at_end.spans.iter().all(|s| s.style.fg == Some(crate::theme::color(app.theme.dim))),
-        "at end the line is all dim");
+    assert!(at_end.spans.iter().all(|s| s.style.fg == Some(crate::theme::color(app.theme.bright))),
+        "at end the line is all bright");
 
     let s = render(&mut app, 100, 30);
 
@@ -1913,8 +1932,8 @@ fn line_timed_sweep_padded_and_holds() {
     // Hold: at 0.85 the sweep is complete and stays complete through the interval.
     for pos in [0.85, 0.95, 1.0] {
         let l = app.lyric_spans(&line, 0, pos);
-        assert!(l.spans.iter().all(|s| s.style.fg == Some(crate::theme::color(app.theme.dim))),
-            "in the hold the line stays fully sung (dim) at pos {pos}: {:?}", l);
+        assert!(l.spans.iter().all(|s| s.style.fg == Some(crate::theme::color(app.theme.bright))),
+            "in the hold the line stays fully sung (bright) at pos {pos}: {:?}", l);
     }
 
     // Final line with no end: no invented endpoint — never panics, sweeps by begin→end.
@@ -1924,10 +1943,10 @@ fn line_timed_sweep_padded_and_holds() {
         words: vec![crate::lyrics::Word { begin: 5.0, end: 5.0, text: "last line".to_string() }],
     }]);
     let l = app.lyric_spans(&line, 0, 5.0);
-    assert!(l.spans.iter().all(|s| s.style.fg == Some(crate::theme::color(app.theme.bright))),
-        "at begin the (unpadded fallback) line is all bright: {:?}", l);
-    let l = app.lyric_spans(&line, 0, 6.0);
     assert!(l.spans.iter().all(|s| s.style.fg == Some(crate::theme::color(app.theme.dim))),
+        "at begin the (unpadded fallback) line is all dim: {:?}", l);
+    let l = app.lyric_spans(&line, 0, 6.0);
+    assert!(l.spans.iter().all(|s| s.style.fg == Some(crate::theme::color(app.theme.bright))),
         "past begin with no endpoint the fallback sweep completes: {:?}", l);
 }
 
@@ -3071,7 +3090,7 @@ fn jump_to_letter_follows_the_current_sort_order() {
 fn jump_to_letter_in_drill_view() {
     let mut app = snap_app(items());
     // Drill into "First Album" — the drill view lists its tracks.
-    app.nav.drill = Some(Drill::Album("first album".to_string()));
+    app.nav.drill = Some(Drill::Album("first album\u{1f}ada artist".to_string()));
     app.nav.section = Section::Songs;
     app.rebuild_view();
     let labels: Vec<&str> = app.view.iter().filter(|r| r.kind == RowKind::Song).map(|r| r.label.as_str()).collect();
@@ -3466,35 +3485,35 @@ fn compact_smoke_app() -> (Vec<MediaItem>, App) {
 }
 
 #[test]
-fn entering_compact_mode_lands_on_queue() {
+fn entering_compact_mode_keeps_the_user_section() {
     let (_its, mut app) = compact_smoke_app();
     assert_eq!(app.nav.section, Section::Songs, "startup must not pre-switch to Queue");
     render(&mut app, 40, 30);
-    assert_eq!(app.nav.section, Section::Queue, "entering compact mode must land on Queue");
+    assert_eq!(app.nav.section, Section::Songs, "entering compact mode must not force a section");
 }
 
 #[test]
-fn entering_compact_mode_without_current_track_also_lands_on_queue() {
+fn entering_compact_mode_without_current_track_keeps_the_section() {
     let its = items();
     let mut app = snap_app(its.clone());
     let s = render(&mut app, 100, 30);
     assert!(!s.contains("up next"), "regular layout idle view:
 {s}");
     render(&mut app, 40, 13);
-    assert_eq!(app.nav.section, Section::Queue, "entering compact mode with no track must still land on Queue");
+    assert_eq!(app.nav.section, Section::Songs, "entering compact mode with no track must not force a section");
 }
 
 #[test]
 fn entering_compact_mode_is_not_reapplied_every_draw() {
     let (_its, mut app) = compact_smoke_app();
     render(&mut app, 40, 30);
-    assert_eq!(app.nav.section, Section::Queue);
+    assert_eq!(app.nav.section, Section::Songs, "entering compact mode must not force a section");
     // The user moves to another section with h/l inside compact mode…
     app.handle_key(plain_key(crossterm::event::KeyCode::Left));
-    assert_eq!(app.nav.section, Section::Playlists, "h/l must still navigate sections");
-    // …and an ordinary redraw must not force the section back to Queue.
+    assert_eq!(app.nav.section, Section::Queue, "h/l must still navigate sections");
+    // …and an ordinary redraw must not force the section back.
     render(&mut app, 40, 30);
-    assert_eq!(app.nav.section, Section::Playlists, "redraw must not force Queue");
+    assert_eq!(app.nav.section, Section::Queue, "redraw must not force a section");
 }
 
 #[test]
@@ -3506,9 +3525,9 @@ fn ordinary_redraws_do_not_reset_cursor_or_viewport() {
     let mut app = snap_app(its);
     app.queue = Some(crate::queue::Queue::new(app.items.clone(), 0));
     app.current = Some(CurrentPlay { item: app.items[0].clone(), paused: false, resume_from: None });
-    // Enter compact mode: Queue section, selection and viewport reset.
+    // Enter compact mode: section, selection and viewport stay put.
     render(&mut app, 40, 30);
-    assert_eq!(app.nav.section, Section::Queue);
+    assert_eq!(app.nav.section, Section::Songs);
     // User drills down the list inside compact mode.
     for _ in 0..10 {
         app.handle_key(plain_key(crossterm::event::KeyCode::Down));
@@ -3516,7 +3535,7 @@ fn ordinary_redraws_do_not_reset_cursor_or_viewport() {
     let selected = app.selected;
     let start = app.list_start;
     render(&mut app, 40, 30);
-    assert_eq!(app.nav.section, Section::Queue, "section unchanged");
+    assert_eq!(app.nav.section, Section::Songs, "section unchanged");
     assert_eq!(app.selected, selected, "cursor must not reset on ordinary redraws");
     assert_eq!(app.list_start, start, "viewport must not reset on ordinary redraws");
 }
@@ -3526,12 +3545,12 @@ fn empty_queue_still_allows_browsing_other_sections() {
     let (_its, mut app) = compact_smoke_app();
     app.queue = Some(crate::queue::Queue::new(Vec::new(), 0));
     render(&mut app, 40, 30);
-    assert_eq!(app.nav.section, Section::Queue, "entering compact mode must land on Queue");
-    // Section navigation still works from the empty Queue.
+    assert_eq!(app.nav.section, Section::Songs, "entering compact mode must not force a section");
+    // Section navigation still works inside compact mode.
     app.handle_key(plain_key(crossterm::event::KeyCode::Left));
-    assert_eq!(app.nav.section, Section::Playlists);
+    assert_eq!(app.nav.section, Section::Queue);
     render(&mut app, 40, 30);
-    assert_eq!(app.nav.section, Section::Playlists);
+    assert_eq!(app.nav.section, Section::Queue);
 }
 
 #[test]
@@ -3554,11 +3573,113 @@ fn resizes_do_not_modify_the_queue() {
 fn returning_to_regular_layout_keeps_the_user_section() {
     let (_its, mut app) = compact_smoke_app();
     render(&mut app, 40, 30);
-    assert_eq!(app.nav.section, Section::Queue);
-    // User leaves Queue for another section inside compact mode…
+    assert_eq!(app.nav.section, Section::Songs);
+    // User leaves Songs for another section inside compact mode…
     app.handle_key(plain_key(crossterm::event::KeyCode::Left));
-    assert_eq!(app.nav.section, Section::Playlists);
+    assert_eq!(app.nav.section, Section::Queue);
     // …then the window goes back to a regular size — the section stays.
     render(&mut app, 100, 30);
-    assert_eq!(app.nav.section, Section::Playlists, "returning to the regular layout must not force a section");
+    assert_eq!(app.nav.section, Section::Queue, "returning to the regular layout must not force a section");
+}
+
+#[test]
+fn search_in_queue_filters_rows_and_enter_plays_selected() {
+    let mut app = snap_app(items());
+    app.queue = Some(crate::queue::Queue::new(items(), 0));
+    app.nav.section = Section::Queue;
+    app.rebuild_view();
+    assert_eq!(app.view.iter().filter(|r| r.kind != RowKind::Header).count(), 3, "all 3 queue rows");
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('/')));
+    for c in "ada".chars() { app.handle_key(plain_key(crossterm::event::KeyCode::Char(c))); }
+    let rows: Vec<(String, usize)> = app.view.iter()
+        .filter(|r| r.kind == RowKind::Song)
+        .map(|r| (r.label.clone(), r.queue_idx.unwrap()))
+        .collect();
+    assert_eq!(rows, vec![("Alpha Song".to_string(), 0), ("Charlie Track".to_string(), 2)],
+        "queue rows filter by title/artist/album, keeping queue_idx");
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    assert!(!app.search_mode, "Enter closes the box");
+    assert_eq!(app.queue.as_ref().unwrap().pos, 0, "Enter plays the first matching row");
+    assert!(app.status.contains("loading Alpha Song"), "status names the loading track: {}", app.status);
+}
+
+#[test]
+fn search_in_queue_without_match_shows_hint_header() {
+    let mut app = snap_app(items());
+    app.queue = Some(crate::queue::Queue::new(items(), 0));
+    app.nav.section = Section::Queue;
+    app.rebuild_view();
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('/')));
+    for c in "zzz".chars() { app.handle_key(plain_key(crossterm::event::KeyCode::Char(c))); }
+    let headers: Vec<&str> = app.view.iter().filter(|r| r.kind == RowKind::Header).map(|r| r.label.as_str()).collect();
+    assert_eq!(headers.len(), 1);
+    assert!(headers[0].contains("no queued tracks match"), "header names the needle: {}", headers[0]);
+}
+
+#[test]
+fn narrow_compact_collapsed_library_shows_fullscreen_now_playing() {
+    // The library row is collapsed away in a narrow window: Now Playing must
+    // take the full width instead of the list.
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    app.collapsed.library = true;
+    let s = render(&mut app, 60, 20);
+    assert!(s.contains("Alpha Song"), "Now Playing stays visible:\n{s}");
+    assert!(!s.contains("library —"), "library list hidden:\n{s}");
+    assert_eq!(app.panes.list, ratatui::layout::Rect::default(), "no list pane");
+}
+
+#[test]
+fn narrow_compact_collapsed_now_playing_drops_the_now_playing_block() {
+    // Now Playing collapsed in the narrow window: the list stays, the NP block goes.
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    app.collapsed.now_playing = true;
+    let s = render(&mut app, 60, 20);
+    assert!(s.contains("library —"), "library stays:\n{s}");
+}
+
+#[test]
+fn short_compact_reserve_a_media_strip() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    app.show_visualizer = true;
+    let s = render(&mut app, 50, 10);
+    let lines: Vec<&str> = s.lines().collect();
+    assert_eq!(lines.len(), 10);
+    assert!(lines[1].contains("Alpha Song"), "status line: {:?}", lines[1]);
+    let strip: Vec<String> = lines[2..5].iter().map(|l| l.to_string()).collect();
+    assert!(strip.iter().all(|l| !l.trim().is_empty()),
+        "visualizer fills the media strip:\n{s}");
+    assert!(lines[9].contains("enter"), "hints stay:\n{s}");
+}
+
+#[test]
+fn short_compact_fullscreen_now_playing_drops_the_list() {
+    // Fullscreen Now Playing in the short layout: the media strip takes
+    // what's left, the list disappears.
+    let its = items();
+    let mut app = snap_app(its.clone());
+    app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
+    app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
+    app.clock.on_load(61.0, 185.0);
+    app.clock.set_running(false);
+    app.show_visualizer = true;
+    app.collapsed.library = true;
+    let s = render(&mut app, 50, 10);
+    assert!(s.contains("Alpha Song"), "status line stays:\n{s}");
+    assert!(!s.contains("library —"), "list hidden:\n{s}");
+    assert_eq!(app.panes.list, ratatui::layout::Rect::default(), "no list pane");
 }

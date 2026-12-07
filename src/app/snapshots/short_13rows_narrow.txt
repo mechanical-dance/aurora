@@ -1,12 +1,12 @@
 aurora                         ❚❚ paused
 ❚❚ Alpha Song █████░░░░░░░░░ 1:01 / 3:05
-┌ ² library — queue, 3 tracks ─────────┐
-│▶ Alpha Song                          │
-│  Bravo Tune                          │
-│  Charlie Track                       │
-│                                      │
-│                                      │
-│                                      │
+
+
+
+┌ ² library — 3 tracks ────────────────┐
+│▶ Alpha Song            Ada Artist    │
+│  Bravo Tune            Bo Band       │
+│  Charlie Track         Ada Artist    │
 │                                      │
 │                                      │
 └──────────────────────────────────────┘

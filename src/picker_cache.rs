@@ -38,30 +38,27 @@ fn parse_cached(v: &str) -> Option<((u16, u16), ratatui_image::picker::ProtocolT
 }
 
 /// Load the cached picker for the current environment, or query the terminal.
-/// On a successful query the result is stored in `meta` under the key.
-pub fn load(db: &mut Db) -> ratatui_image::picker::Picker {
+///
+/// Returns the picker plus, on a cache miss that queried successfully, the
+/// (key, value) pair the caller should persist through the writer thread
+/// (the App's handle is read-only, so writing here is a silent no-op).
+pub fn load(db: &Db) -> (ratatui_image::picker::Picker, Option<(String, String)>) {
     let key = cache_key();
     if let Some(v) = db.get_meta(&key) {
         if let Some((size, proto)) = parse_cached(&v) {
             let mut p = ratatui_image::picker::Picker::from_fontsize(size);
             p.set_protocol_type(proto);
-            return p;
+            return (p, None);
         }
     }
     match ratatui_image::picker::Picker::from_query_stdio() {
         Ok(p) => {
             let (w, h) = p.font_size();
-            let _ = db.set_meta(&key, &format!("{}x{}|{}", w, h, protocol_name(p.protocol_type())));
-            p
+            let proto = protocol_name(p.protocol_type());
+            (p, Some((key, format!("{}x{}|{}", w, h, proto))))
         }
-        Err(_) => ratatui_image::picker::Picker::from_fontsize((8, 16)),
+        Err(_) => (ratatui_image::picker::Picker::from_fontsize((8, 16)), None),
     }
-}
-
-/// Drop the cached picker meta (called when the user presses `i` so the
-/// next launch re-queries).
-pub fn clear(db: &mut Db) {
-    let _ = db.delete_meta(&cache_key());
 }
 
 #[cfg(test)]

@@ -494,18 +494,25 @@ impl App {
         // Restore the source filters from the saved session.
         self.library_sources = state.library_sources;
         self.queue_sources = state.queue_sources;
+        self.counts_dirty = true;
 
         // Surviving entries, keeping their saved position alongside them.
+        // Resolve every id through a map, not a per-id scan — a 20k queue
+        // must not do O(n^2) lookups at startup.
+        let items_by_id: std::collections::HashMap<&str, &MediaItem> = self.items
+            .iter()
+            .map(|i| (i.id.as_str(), i))
+            .collect();
         let mut surviving: Vec<(usize, MediaItem)> = Vec::new();
         for (saved_idx, id) in state.queue_ids.iter().enumerate() {
-            if let Some(it) = self.items.iter().find(|i| &i.id == id) {
-                surviving.push((saved_idx, it.clone()));
+            if let Some(it) = items_by_id.get(id.as_str()) {
+                surviving.push((saved_idx, (*it).clone()));
             }
         }
         // Whether the saved session is an Apple Music session: local sessions
         // never own Music.app.
         let is_apple_session = Some(state.item_id.as_str())
-            .and_then(|id| self.items.iter().find(|i| i.id == id))
+            .and_then(|id| items_by_id.get(id))
             .map(|i| i.source_type == crate::models::SourceType::AppleMusic)
             .unwrap_or(false);
         if surviving.is_empty() {
@@ -648,14 +655,15 @@ impl App {
 impl App {
     /// Persist (or, for `None`, delete) the session through a short-lived
     /// write connection — the App's own handle is read-only.
-    /// Session saves are rare, critical writes (quit/autosave): a direct
-    /// write connection is synchronous and must land before the session is
-    /// read back (tests reload it immediately).
-    fn save_session_write(&self, state: Option<&crate::session::SessionState>) -> anyhow::Result<()> {
-        let mut w = crate::db::Db::open_migrated(&self.db_path)?;
-        match state {
-            Some(state) => crate::session::save(&mut w, state),
-            None => crate::session::delete(&mut w),
+    /// Session saves are routed through the shared writer thread and wait
+    /// for the ack, so the UI never blocks on a fresh write connection.
+    fn save_session_write(&mut self, state: Option<&crate::session::SessionState>) -> anyhow::Result<()> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.queue_writer(crate::app::index::WriterCmd::SaveSession { state: state.cloned(), reply: tx });
+        match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => Err(anyhow::anyhow!("session write failed: {}", e)),
+            Err(_) => Err(anyhow::anyhow!("session write timed out")),
         }
     }
 
@@ -669,8 +677,8 @@ impl App {
         self.session_save_pending = false;
         let queue_ids: Vec<String> = self.queue.as_ref().map(|q| q.items.iter().map(|i| i.id.clone()).collect()).unwrap_or_default();
         // No queue, or the user cleared it: the session is gone. The App's
-        // handle is read-only, so this rare critical write goes through a
-        // short-lived write connection.
+        // handle is read-only, so this critical write goes through the
+        // shared writer thread like every other.
         if self.queue_cleared || queue_ids.is_empty() {
             let _ = self.save_session_write(None);
             self.record("session-save", &format!("removed ({})", reason));

@@ -52,12 +52,16 @@
 
     #[test]
     fn table_cols_always_fits_screen() {
-        for width in [30u16, 60, 80, 120, 200] {
+        for width in [30u16, 34, 40, 44, 60, 80, 120, 200] {
             let cols = TableCols::from_width(width);
-            if cols.artist > 0 {
+            if cols.artist > 0 && cols.album > 0 {
                 // Normal layout: total after truncation + gaps is within the frame.
                 let total = cols.title as u32 + cols.artist as u32 + cols.album as u32 + 9;
                 assert!(total <= width as u32, "width {width} too wide");
+            } else if cols.artist > 0 {
+                // Narrow layout (title ~60% + artist rest): marker + space + gaps fit.
+                let total = cols.title as u32 + cols.artist as u32 + 4;
+                assert!(total <= width as u32, "narrow layout too wide at width {width}");
             } else {
                 // Title-only mode: marker + title fits the screen.
                 let total = cols.title as u32 + 9;
@@ -99,6 +103,43 @@
 
     fn test_app(db: Db, db_path: std::path::PathBuf, item: MediaItem) -> App {
         App::new(db, vec![item], db_path)
+    }
+
+    #[test]
+    fn rebuild_view_only_recomputes_counts_when_dirty() {
+        let (db, dbf) = test_db();
+        let items = vec![
+            MediaItem::new("one".to_string(), "Artist A".to_string(), "al".to_string(), 10, SourceType::Local, None),
+        ];
+        let mut app = App::new(db, items, dbf);
+        app.rebuild_view();
+        assert_eq!(app.cached_artist_count, 1);
+        // A plain rebuild (search keystroke, cursor move) must NOT touch counts.
+        app.cached_artist_count = 999;
+        app.counts_dirty = false;
+        app.rebuild_view();
+        assert_eq!(app.cached_artist_count, 999, "search-only rebuild must not recompute counts");
+        // Dirty flag re-arms the count (mirrors refresh_list / restore_session).
+        let two = vec![
+            MediaItem::new("one".to_string(), "Artist A".to_string(), "al".to_string(), 10, SourceType::Local, None),
+            MediaItem::new("two".to_string(), "Artist B".to_string(), "al".to_string(), 10, SourceType::Local, None),
+        ];
+        app.items = two;
+        app.counts_dirty = true;
+        app.rebuild_view();
+        assert_eq!(app.cached_artist_count, 2);
+    }
+
+    #[test]
+    fn album_count_distinguishes_same_named_albums_across_artists() {
+        let (db, dbf) = test_db();
+        let items = vec![
+            MediaItem::new("a".to_string(), "Ada Artist".to_string(), "Live".to_string(), 10, SourceType::Local, None),
+            MediaItem::new("b".to_string(), "Bo Band".to_string(), "Live".to_string(), 10, SourceType::Local, None),
+        ];
+        let mut app = App::new(db, items, dbf);
+        app.rebuild_view();
+        assert_eq!(app.cached_album_count, 2, "same album name under two artists is two albums");
     }
 
     #[test]
@@ -818,16 +859,24 @@ fn album_done_lands_in_items_and_db() {
     }
 
     #[test]
-    fn collapsed_toggle_library_and_now_playing_are_mutually_exclusive() {
+    fn collapsed_toggle_hide_both_switches_panes() {
         let item = local_item("t", 180);
         let (db, dbf) = test_db();
         let mut app = test_app(db, dbf, item);
+        // Normal two-pane: hiding the library sends Now Playing fullscreen.
         app.toggle_collapsed(Action::ToggleLibrary);
         assert!(app.collapsed.library);
+        assert!(!app.collapsed.now_playing);
+        // Hiding Now Playing from that state shows the library instead of
+        // entering a both-hidden state.
         app.toggle_collapsed(Action::ToggleNowPlaying);
-        assert!(!app.collapsed.now_playing, "now_playing must not be set when library is already collapsed");
-        assert!(app.collapsed.library, "library stays collapsed");
-        assert_eq!(app.status, "library and now playing can't both be hidden");
+        assert!(app.collapsed.now_playing, "now playing stays hidden after the switch");
+        assert!(!app.collapsed.library, "library switches back on");
+        // Toggling the library again from the library-shown state leaves
+        // Now Playing fullscreen again.
+        app.toggle_collapsed(Action::ToggleLibrary);
+        assert!(app.collapsed.library);
+        assert!(!app.collapsed.now_playing);
     }
 
     #[test]
@@ -1663,7 +1712,7 @@ fn album_done_lands_in_items_and_db() {
         let idx = app.view.iter().position(|r| r.kind == RowKind::Album && r.label == "Album A").expect("album row");
         app.selected = idx;
         app.dispatch(Action::Play);
-        assert_eq!(app.nav.drill, Some(Drill::Album("album a".to_string())));
+        assert_eq!(app.nav.drill, Some(Drill::Album("album a\u{1f}ada artist".to_string())));
         assert_eq!(app.nav.song_sort, crate::nav::SongSort::Track, "entering an album drill defaults to track order");
         // The view sorts by disc then track (Alpha then Charlie).
         let labels: Vec<&str> = app.view.iter().filter(|r| r.kind == RowKind::Song).map(|r| r.label.as_str()).collect();
@@ -1675,7 +1724,7 @@ fn album_done_lands_in_items_and_db() {
         let items = tracked(alpha_items());
         let mut app = multi_app(items);
         app.nav.section = Section::Albums;
-        app.nav.drill = Some(Drill::Album("album a".to_string()));
+        app.nav.drill = Some(Drill::Album("album a\u{1f}ada artist".to_string()));
         app.nav.song_sort = crate::nav::SongSort::Track;
         app.rebuild_view();
         let order = [crate::nav::SongSort::Title, crate::nav::SongSort::Artist, crate::nav::SongSort::Duration, crate::nav::SongSort::Track];
@@ -1700,7 +1749,7 @@ fn album_done_lands_in_items_and_db() {
         let items = tracked(alpha_items());
         let mut app = multi_app(items);
         app.nav.section = Section::Albums;
-        app.nav.drill = Some(Drill::Album("album a".to_string()));
+        app.nav.drill = Some(Drill::Album("album a\u{1f}ada artist".to_string()));
         app.nav.song_sort = crate::nav::SongSort::Track;
         app.rebuild_view();
         app.dispatch(Action::Left);
@@ -1801,7 +1850,7 @@ fn album_done_lands_in_items_and_db() {
         let items = alpha_items();
         let mut app = multi_app(items);
         app.queue = Some(crate::queue::Queue::new(alpha_items(), 0));
-        app.nav.drill = Some(Drill::Album("album a".to_string()));
+        app.nav.drill = Some(Drill::Album("album a\u{1f}ada artist".to_string()));
         app.rebuild_view();
         let filtered_ids: Vec<String> = app.view.iter()
             .filter(|r| r.kind == RowKind::Song)
@@ -3431,7 +3480,8 @@ fn draw_path_does_not_block_on_the_mirror_lock() {
     let album_key = crate::art::album_art_key(&app.items[0].artist, &app.items[0].album);
     let pending = format!("apple-album-pending:{album_key}");
     let mut fetch_started = false;
-    for _ in 0..100 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
         app.ensure_art();
         if app.art_rx.is_some() { fetch_started = true; break; }
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -3527,7 +3577,8 @@ mod song_art_fallback_tests {
         app.art_key = Some(format!("apple-album-none:{album_key}"));
         std::fs::write(dir.join("apple-song-song-1.img"), b"x").unwrap();
         // Retry until the draw path is not blocked by another test's JXA_LOCK.
-        for _ in 0..120 {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while std::time::Instant::now() < deadline {
             app.ensure_art();
             if app.art_key.as_deref().unwrap_or("").contains("apple-song-song-1.img") { break; }
             std::thread::sleep(std::time::Duration::from_millis(50));
