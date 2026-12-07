@@ -15,16 +15,47 @@ use crate::models::MediaItem;
 /// YouTube Music driver backed by the shared mpv instance.
 pub struct YtmDriver {
     mpv: MpvDriver,
+    /// Temp cookies.txt written from the auth spec at construction —
+    /// kept alive so the path stays valid for mpv's yt-dlp calls and
+    /// removed on drop.
+    cookies_path: Option<std::path::PathBuf>,
 }
 
 impl YtmDriver {
     pub fn new() -> YtmDriver {
+        Self::with_auth(None)
+    }
+
+    /// Driver with YouTube-Music session auth — the same spec the wire
+    /// client uses (JSON object string or header-file path). The session
+    /// cookies are written to a temp Netscape cookies.txt and passed to
+    /// mpv's yt-dlp via --ytdl-raw-options, so private/age-restricted
+    /// tracks can play. Auth that yields no usable cookie (e.g. a
+    /// bearer token) leaves the driver unauthenticated, same as before.
+    pub fn with_auth(auth: Option<String>) -> YtmDriver {
+        let raw_options = auth.as_deref().and_then(|spec| {
+            let path = std::env::temp_dir().join(format!("aurora-{}-ytm-cookies.txt", std::process::id()));
+            match crate::ytm::auth::write_cookies_file(spec, &path) {
+                Ok(0) => None,
+                Ok(_) => Some(path),
+                Err(e) => {
+                    eprintln!("ytm driver: cookies not written ({e}) — yt-dlp will be unauthenticated");
+                    let _ = std::fs::remove_file(&path);
+                    None
+                }
+            }
+        });
+        let mut mpv = MpvDriver::with_socket_path(
+            std::env::temp_dir().join(format!("aurora-{}-ytm.sock", std::process::id())),
+        );
+        if let Some(ref path) = raw_options {
+            mpv = mpv.with_ytdl_raw_options(&format!("cookies={}", path.display()));
+        }
         YtmDriver {
-            // Distinct socket: the local driver owns `aurora-<pid>.sock`,
-            // so the two mpv instances never clobber each other.
-            mpv: MpvDriver::with_socket_path(
-                std::env::temp_dir().join(format!("aurora-{}-ytm.sock", std::process::id())),
-            ),
+            mpv,
+            // On a failed write the file may exist but be empty/invalid —
+            // don't keep tracking it as ours.
+            cookies_path: raw_options,
         }
     }
 
@@ -38,6 +69,14 @@ impl YtmDriver {
 
 impl Default for YtmDriver {
     fn default() -> Self { Self::new() }
+}
+
+impl Drop for YtmDriver {
+    fn drop(&mut self) {
+        if let Some(ref path) = self.cookies_path {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 impl Driver for YtmDriver {

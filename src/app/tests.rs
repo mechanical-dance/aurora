@@ -102,7 +102,7 @@
     }
 
     fn test_app(db: Db, db_path: std::path::PathBuf, item: MediaItem) -> App {
-        App::new(db, vec![item], db_path)
+        App::new(db, vec![item], db_path, None)
     }
 
     #[test]
@@ -111,7 +111,7 @@
         let items = vec![
             MediaItem::new("one".to_string(), "Artist A".to_string(), "al".to_string(), 10, SourceType::Local, None),
         ];
-        let mut app = App::new(db, items, dbf);
+        let mut app = App::new(db, items, dbf, None);
         app.rebuild_view();
         assert_eq!(app.cached_artist_count, 1);
         // A plain rebuild (search keystroke, cursor move) must NOT touch counts.
@@ -137,7 +137,7 @@
             MediaItem::new("a".to_string(), "Ada Artist".to_string(), "Live".to_string(), 10, SourceType::Local, None),
             MediaItem::new("b".to_string(), "Bo Band".to_string(), "Live".to_string(), 10, SourceType::Local, None),
         ];
-        let mut app = App::new(db, items, dbf);
+        let mut app = App::new(db, items, dbf, None);
         app.rebuild_view();
         assert_eq!(app.cached_album_count, 2, "same album name under two artists is two albums");
     }
@@ -158,7 +158,7 @@
             mk("c", "Artist C", Some("Various Artists")),
             mk("d", "Artist D", None),
         ];
-        let mut app = App::new(db, items, dbf);
+        let mut app = App::new(db, items, dbf, None);
         app.recompute_counts();
         assert_eq!(app.cached_artist_count, 3, "expected 3 artist groups, got {}", app.cached_artist_count);
     }
@@ -918,7 +918,7 @@ fn album_done_lands_in_items_and_db() {
         }
         // Same db file, reopened: the collapsed state persists.
         let db3 = Db::open(&dbf).unwrap();
-        let app = App::new(db3, vec![item], dbf);
+        let app = App::new(db3, vec![item], dbf, None);
         assert!(app.collapsed.sidebar, "collapsed sidebar should survive a restart");
     }
 
@@ -994,7 +994,7 @@ fn album_done_lands_in_items_and_db() {
         let path = dir.join("t.db");
         let _ = std::fs::remove_file(&path);
         let db = Db::open(&path).unwrap();
-        let mut app = App::new(db, items, path);
+        let mut app = App::new(db, items, path, None);
         let (cmd_tx, _cmd_rx) = std::sync::mpsc::channel();
         let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -1577,7 +1577,7 @@ fn album_done_lands_in_items_and_db() {
     fn restore_session_preserves_saved_queue() {
         let items = alpha_items();
         let (db, dbf) = test_db();
-        let mut app = App::new(db, items.clone(), dbf);
+        let mut app = App::new(db, items.clone(), dbf, None);
         let state = crate::session::SessionState {
             item_id: items[1].id.clone(),
             position: 42.0,
@@ -1609,7 +1609,7 @@ fn album_done_lands_in_items_and_db() {
         // [A, B, A, C] — second A playing — with B vanished from the library.
         let items = alpha_items();
         let (db, dbf) = test_db();
-        let mut app = App::new(db, items.clone(), dbf);
+        let mut app = App::new(db, items.clone(), dbf, None);
         let state = crate::session::SessionState {
             item_id: items[0].id.clone(),
             position: 42.0,
@@ -1649,7 +1649,7 @@ fn album_done_lands_in_items_and_db() {
         // order is [A, bravo, A, charlie].
         let items = alpha_items();
         let (db, dbf) = test_db();
-        let mut app = App::new(db, items.clone(), dbf);
+        let mut app = App::new(db, items.clone(), dbf, None);
         let state = crate::session::SessionState {
             item_id: items[0].id.clone(),
             position: 42.0,
@@ -2062,7 +2062,7 @@ fn album_done_lands_in_items_and_db() {
     fn clear_queue_sends_empty_mirror_sync_once_playback_started() {
         let item = apple_item();
         let (db, dbf) = test_db();
-        let mut app = App::new(db, vec![item.clone()], dbf);
+        let mut app = App::new(db, vec![item.clone()], dbf, None);
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
         let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -2247,7 +2247,7 @@ fn album_done_lands_in_items_and_db() {
             it
         }).collect();
         let (db, dbf) = test_db();
-        let mut app = App::new(db, items.clone(), dbf);
+        let mut app = App::new(db, items.clone(), dbf, None);
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
         let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -2445,7 +2445,7 @@ fn album_done_lands_in_items_and_db() {
             it
         }).collect();
         let (db, dbf) = test_db();
-        let mut app = App::new(db, items.clone(), dbf);
+        let mut app = App::new(db, items.clone(), dbf, None);
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
         let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -2601,7 +2601,7 @@ fn album_done_lands_in_items_and_db() {
 
     fn q4_app(items: Vec<MediaItem>, pos: usize) -> (App, std::sync::mpsc::Sender<crate::player::Event>, std::sync::mpsc::Receiver<crate::player::Command>) {
         let (db, dbf) = test_db();
-        let mut app = App::new(db, items.clone(), dbf);
+        let mut app = App::new(db, items.clone(), dbf, None);
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
         let (evt_tx, evt_rx) = std::sync::mpsc::channel();
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -2644,7 +2644,7 @@ fn album_done_lands_in_items_and_db() {
     fn clear_queue_during_pending_load_cancels_pending_and_keeps_current() {
         let items = alpha_items();
         let (db, dbf) = test_db();
-        let mut app = App::new(db, items.clone(), dbf);
+        let mut app = App::new(db, items.clone(), dbf, None);
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
         let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -2667,7 +2667,7 @@ fn album_done_lands_in_items_and_db() {
     fn clear_queue_then_quit_restore_does_not_resurrect() {
         let items = alpha_items();
         let (db, dbf) = test_db();
-        let mut app = App::new(db, items.clone(), dbf);
+        let mut app = App::new(db, items.clone(), dbf, None);
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
         let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -2688,7 +2688,7 @@ fn album_done_lands_in_items_and_db() {
     fn add_to_queue_after_clear_starts_new_queue() {
         let items = alpha_items();
         let (db, dbf) = test_db();
-        let mut app = App::new(db, items.clone(), dbf);
+        let mut app = App::new(db, items.clone(), dbf, None);
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
         let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -2712,7 +2712,7 @@ fn album_done_lands_in_items_and_db() {
         let item = apple_item();
         let items = vec![item.clone()];
         let (db, dbf) = test_db();
-        let mut app = App::new(db, items.clone(), dbf);
+        let mut app = App::new(db, items.clone(), dbf, None);
         let (cmd_tx, _cmd_rx) = std::sync::mpsc::channel();
         let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -2735,7 +2735,7 @@ fn album_done_lands_in_items_and_db() {
         item.music_id = Some("5818CD3F0E2640D4".to_string());
         let items = vec![item.clone()];
         let (db, dbf) = test_db();
-        let mut app = App::new(db, items.clone(), dbf);
+        let mut app = App::new(db, items.clone(), dbf, None);
         let (cmd_tx, _cmd_rx) = std::sync::mpsc::channel();
         let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -2781,7 +2781,7 @@ fn album_done_lands_in_items_and_db() {
     fn restore_session_puts_cursor_back_on_saved_row() {
         let items = alpha_items();
         let (db, dbf) = test_db();
-        let mut app = App::new(db, items.clone(), dbf);
+        let mut app = App::new(db, items.clone(), dbf, None);
         let (cmd_tx, _cmd_rx) = std::sync::mpsc::channel();
         let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -2821,7 +2821,7 @@ fn album_done_lands_in_items_and_db() {
         let path = dir.join("t.db");
         let _ = std::fs::remove_file(&path);
         let db = Db::open(&path).unwrap();
-        let mut app = App::new(db, items, path);
+        let mut app = App::new(db, items, path, None);
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
         let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -3187,7 +3187,7 @@ fn apple_queue_app_with_events() -> (App, std::sync::mpsc::Sender<crate::player:
     let path = dir.join("t.db");
     let _ = std::fs::remove_file(&path);
     let db = Db::open(&path).unwrap();
-    let mut app = App::new(db, items.clone(), path);
+    let mut app = App::new(db, items.clone(), path, None);
     let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
     let (evt_tx, evt_rx) = std::sync::mpsc::channel();
     app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -3799,7 +3799,7 @@ mod song_art_fallback_tests {
         let a = local_item("alpha", 100);
         let b = local_item("beta", 100);
         let items = vec![a.clone(), b.clone()];
-        let mut app = App::new(db, items, path);
+        let mut app = App::new(db, items, path, None);
         app.current = Some(CurrentPlay { item: a.clone(), paused: true, resume_from: None });
         app.lyrics = Some(crate::lyrics::Lyrics::Synced(vec![(0.0, "line a".to_string())]));
         app.lyrics_last_id = Some(a.id.clone());
@@ -3818,7 +3818,7 @@ mod song_art_fallback_tests {
         let a = local_item("alpha", 100);
         let b = local_item("beta", 100);
         let items = vec![a.clone(), b.clone()];
-        let mut app = App::new(db, items, path);
+        let mut app = App::new(db, items, path, None);
         app.lyrics_cache.insert(b.id.clone(), Some(crate::lyrics::Lyrics::Synced(vec![(0.0, "line b".to_string())])));
         app.current = Some(CurrentPlay { item: a.clone(), paused: true, resume_from: None });
         app.lyrics_last_id = Some(a.id.clone());
@@ -3835,7 +3835,7 @@ mod song_art_fallback_tests {
     fn manual_scroll_marks_manual_and_disables_auto_center() {
         let (db, path) = test_db();
         let item = local_item("song", 100);
-        let mut app = App::new(db, vec![item.clone()], path);
+        let mut app = App::new(db, vec![item.clone()], path, None);
         let lines: Vec<(f64, String)> = (0..80).map(|i| (i as f64, format!("line {i}"))).collect();
         app.lyrics = Some(crate::lyrics::Lyrics::Synced(lines));
         app.lyrics_last_id = Some(item.id.clone());
@@ -3860,7 +3860,7 @@ mod song_art_fallback_tests {
     fn full_lyrics_pane_draws_scrollbar_when_content_overflows() {
         let (db, path) = test_db();
         let item = local_item("song", 100);
-        let mut app = App::new(db, vec![item.clone()], path);
+        let mut app = App::new(db, vec![item.clone()], path, None);
         let lines: Vec<(f64, String)> = (0..200).map(|i| (i as f64, format!("line {i}"))).collect();
         app.lyrics = Some(crate::lyrics::Lyrics::Synced(lines));
         app.lyrics_last_id = Some(item.id.clone());
@@ -3885,7 +3885,7 @@ mod song_art_fallback_tests {
         let (db, path) = test_db();
         let item = local_item("song", 100);
         let id = item.id.clone();
-        let mut app = App::new(db, vec![item.clone()], path);
+        let mut app = App::new(db, vec![item.clone()], path, None);
         app.current = Some(CurrentPlay { item: item.clone(), paused: true, resume_from: None });
         app.lyrics_mode = crate::app::LyricsMode::Full;
         app.lyrics_detached = true;

@@ -18,7 +18,7 @@ fn snap_app(items: Vec<MediaItem>) -> App {
     let path = dir.join("t.db");
     let _ = std::fs::remove_file(&path);
     let db = Db::open(&path).unwrap();
-    let mut app = App::new(db, items, path);
+    let mut app = App::new(db, items, path, None);
     let (cmd_tx, _cmd_rx) = std::sync::mpsc::channel();
     let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
     app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };

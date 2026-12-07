@@ -11,6 +11,22 @@ use super::Driver;
 /// is respawned.
 const CMD_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// The full mpv argument list for a spawn. Pure so it is unit-testable.
+pub fn argument_list(sock_path: &std::path::Path, ytdl_raw_options: Option<&str>) -> Vec<String> {
+    let mut args = vec![
+        "--no-video".to_string(),
+        "--force-window=no".to_string(),
+        "--idle=yes".to_string(),
+        "--really-quiet".to_string(),
+        "--no-terminal".to_string(),
+        format!("--input-ipc-server={}", sock_path.display()),
+    ];
+    if let Some(raw) = ytdl_raw_options {
+        args.push(format!("--ytdl-raw-options={}", raw));
+    }
+    args
+}
+
 /// Local driver: mpv headless via the IPC server (--input-ipc-server).
 /// Commands are newline-delimited JSON lines.
 pub struct MpvDriver {
@@ -21,6 +37,9 @@ pub struct MpvDriver {
     /// Incremented on every spawn(); the UI reconnects its event reader
     /// when this changes.
     generation: u64,
+    /// Extra yt-dlp raw options passed to mpv (e.g. `cookies=<file>`) —
+    /// only used when the driver plays URLs (YouTube Music).
+    ytdl_raw_options: Option<String>,
 }
 
 impl MpvDriver {
@@ -37,7 +56,15 @@ impl MpvDriver {
             stream: None,
             current_path: None,
             generation: 0,
+            ytdl_raw_options: None,
         }
+    }
+
+    /// Builder: pass yt-dlp raw options to mpv at spawn time (e.g.
+    /// `cookies=/tmp/aurora-cookies.txt`).
+    pub fn with_ytdl_raw_options(mut self, raw: &str) -> MpvDriver {
+        self.ytdl_raw_options = Some(raw.to_string());
+        self
     }
 
     /// Unix-socket path of the mpv IPC server (used by the event reader).
@@ -53,16 +80,9 @@ impl MpvDriver {
         if self.stream.is_some() { return Ok(()); }
         self.generation += 1;
         let _ = std::fs::remove_file(&self.sock_path);
-        let sock_flag = format!("--input-ipc-server={}", self.sock_path.display());
+        let args = argument_list(&self.sock_path, self.ytdl_raw_options.as_deref());
         let child = Command::new("mpv")
-            .args([
-                "--no-video",
-                "--force-window=no",
-                "--idle=yes",
-                "--really-quiet",
-                "--no-terminal",
-                &sock_flag,
-            ])
+            .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -314,5 +334,26 @@ impl Drop for MpvDriver {
         }
         self.stream = None;
         let _ = std::fs::remove_file(&self.sock_path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn argument_list_omits_raw_options_by_default() {
+        let sock = std::path::PathBuf::from("/tmp/test.sock");
+        let args = argument_list(&sock, None);
+        assert!(args.contains(&"--no-video".to_string()));
+        assert!(args.iter().any(|a| a.starts_with("--input-ipc-server=")));
+        assert!(!args.iter().any(|a| a.starts_with("--ytdl-raw-options=")));
+    }
+
+    #[test]
+    fn argument_list_appends_raw_options_when_set() {
+        let sock = std::path::PathBuf::from("/tmp/test.sock");
+        let args = argument_list(&sock, Some("cookies=/tmp/cookies.txt"));
+        assert!(args.iter().any(|a| a == "--ytdl-raw-options=cookies=/tmp/cookies.txt"));
     }
 }

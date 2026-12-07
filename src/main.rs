@@ -318,7 +318,7 @@ fn run_shot(cfg: &Config) -> Result<()> {
     let db = Db::open_read_only(&cfg.db_path)?;
     let stored_theme = db.get_meta("theme");
     let items = db.list("").unwrap_or_default();
-    let mut app = App::new(db, items, cfg.db_path.clone());
+    let mut app = App::new(db, items, cfg.db_path.clone(), None);
     app.no_apple = !cfg.index_apple_music;
     app.art_cache_dir = cfg.art_cache_dir.clone();
     app.picker = ratatui_image::picker::Picker::from_fontsize((8, 16));
@@ -854,7 +854,7 @@ fn main() -> Result<()> {
         startup_init(&cfg)?;
         let db = Db::open_read_only(&cfg.db_path)?;
         let items = db.list("").unwrap_or_default();
-        let mut app = App::new(db, items, cfg.db_path.clone());
+        let mut app = App::new(db, items, cfg.db_path.clone(), None);
         app.no_apple = !cfg.index_apple_music;
         app.art_cache_dir = cfg.art_cache_dir.clone();
         app.picker = picker;
@@ -888,7 +888,7 @@ fn main() -> Result<()> {
     let stored_theme = db.get_meta("theme");
     let items = db.list("").unwrap_or_default();
 
-    let mut app = App::new(db, items, cfg.db_path.clone());
+    let mut app = App::new(db, items, cfg.db_path.clone(), cfg.ytm_auth.clone());
     app.no_apple = !cfg.index_apple_music;
     app.art_cache_dir = cfg.art_cache_dir.clone();
     app.log_path = cfg.log_path.clone();
@@ -907,7 +907,6 @@ fn main() -> Result<()> {
     }
     app.has_apple_token = catalog::apple_token().is_some();
     app.index_youtube_music = cfg.index_youtube_music;
-    app.ytm_auth = cfg.ytm_auth.clone();
     app.ensure_apple_ids_fresh();
     app.record("session", "start");
     // Catalog pass: rows with no catalog id yet get matched in the

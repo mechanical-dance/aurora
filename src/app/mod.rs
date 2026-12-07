@@ -577,6 +577,7 @@ impl App {
         db: Db,
         items: Vec<MediaItem>,
         db_path: std::path::PathBuf,
+        ytm_auth: Option<String>,
     ) -> App {
         let (rung3_last, rung3_history) = crate::app::recovery::load_restart_rate_limit(&db);
         let mut app = App {
@@ -591,7 +592,7 @@ impl App {
             queue_expanded: false,
             playlists_expanded: false,
             index_youtube_music: true,
-            ytm_auth: None,
+            ytm_auth: ytm_auth.clone(),
             apple_unavailable: false,
             child_status: std::collections::HashMap::new(),
             sidebar_cursor: crate::nav::SidebarCursor::Section(crate::nav::Section::Songs),
@@ -611,7 +612,7 @@ impl App {
             selected: 0,
             current: None,
             clock: PredictiveClock::new(),
-            players: crate::player::spawn(),
+            players: crate::player::spawn(ytm_auth),
             pending_load: None,
             pending_load_seq: None,
             current_load_seq: None,

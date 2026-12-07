@@ -95,6 +95,97 @@ pub fn url_encode_header(value: &str) -> String {
     out
 }
 
+/// Inverse of `url_encode_header` — decoding `%XX` back into bytes.
+fn url_decode_header(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = hex_val(bytes[i + 1] as char);
+            let lo = hex_val(bytes[i + 2] as char);
+            if let (Some(hi), Some(lo)) = (hi, lo) {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(c: char) -> Option<u8> {
+    match c {
+        '0'..='9' => Some(c as u8 - b'0'),
+        'a'..='f' => Some(c as u8 - b'a' + 10),
+        'A'..='F' => Some(c as u8 - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Write a Netscape-format cookies.txt (read by yt-dlp via mpv's
+/// `--ytdl-raw-options=cookies=<file>`) from an auth spec — same input
+/// rules as `parse_auth_str` (JSON object string or file path).
+///
+/// Cookies get domain `.youtube.com` (the reference value for
+/// music.youtube.com, which is served from a subdomain of youtube.com),
+/// path `/`, session-lifetime expiry (0), and `secure` set for
+/// cookies whose name starts with `__Secure-`. Returns the number of
+/// cookies written.
+///
+/// Returns Ok(0) when the spec carries no usable cookie (a bearer-token
+/// shape, or a file with no cookie header) — the caller treats that as
+/// "no cookies", not an error. The error return is reserved for the spec
+/// itself being unreadable.
+pub fn write_cookies_file(auth: &str, path: &std::path::Path) -> Result<usize, YtmError> {
+    let (headers, _cpn) = parse_auth_str(auth)?;
+
+    // Raw cookie string: the cookie header (percent-encoded on the wire),
+    // decoded back; or, for the template shape (a bare __Secure-3PAPISID
+    // value), a synthesized full cookie.
+    let explicit_3p = headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("__secure-3papisid"))
+        .map(|(_, v)| url_decode_header(v));
+    let raw_cookie = headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("cookie"))
+        .map(|(_, v)| url_decode_header(v))
+        .filter(|v| !v.trim().is_empty())
+        .map(|v| {
+            let t = v.trim();
+            // A cookie field holding a bare value is a template-shape
+            // file — synthesize the full cookie.
+            if t.contains('=') { t.to_string() } else { format!("__Secure-3PAPISID={}", t) }
+        })
+        .or_else(|| explicit_3p.map(|v| format!("__Secure-3PAPISID={}", v.trim())));
+
+    let Some(raw_cookie) = raw_cookie else {
+        return Ok(0);
+    };
+
+    let parsed = parse_cookie_string(&raw_cookie)?;
+    if parsed.is_empty() {
+        return Ok(0);
+    }
+
+    let mut lines = vec!["# Netscape HTTP Cookie File".to_string()];
+    for (name, value) in &parsed {
+        let secure = name.starts_with("__Secure-");
+        lines.push(format!(
+            ".youtube.com\tTRUE\t/\t{}\t0\t{}\t{}",
+            if secure { "TRUE" } else { "FALSE" },
+            name,
+            value,
+        ));
+    }
+    std::fs::write(path, lines.join("\n") + "\n")
+        .map_err(|e| YtmError::Auth(format!("writing cookies file: {e}")))?;
+    Ok(parsed.len())
+}
+
 /// Authorization types the reference recognizes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthType {
@@ -614,5 +705,70 @@ mod cpn_tests {
         for ch in cpn.chars() {
             assert!("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_".contains(ch));
         }
+    }
+}
+
+#[cfg(test)]
+mod cookies_tests {
+    use super::*;
+
+    fn temp_cookies_path(tag: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("aurora-test-cookies-{}-{}.txt", std::process::id(), tag))
+    }
+
+    #[test]
+    fn write_cookies_file_writes_session_cookies() {
+        let path = temp_cookies_path("full");
+        let auth = r#"{"cookie":"SAPISID=abc123; __Secure-3PAPISID=xyz789; YT=a;"}"#;
+        let n = write_cookies_file(auth, &path).unwrap();
+        assert_eq!(n, 3);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# Netscape HTTP Cookie File"));
+        assert!(text.contains(".youtube.com\tTRUE\t/\tFALSE\t0\tSAPISID\tabc123"));
+        assert!(text.contains(".youtube.com\tTRUE\t/\tTRUE\t0\t__Secure-3PAPISID\txyz789"));
+        assert!(text.contains(".youtube.com\tTRUE\t/\tFALSE\t0\tYT\ta"));
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn write_cookies_file_synthesizes_from_bare_explicit_value() {
+        let path = temp_cookies_path("bare");
+        let auth = r#"{"__Secure-3PAPISID":"xyz789"}"#;
+        let n = write_cookies_file(auth, &path).unwrap();
+        assert_eq!(n, 1);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("__Secure-3PAPISID"));
+        assert!(text.contains("xyz789"));
+        // The synthetic cookie is a __Secure- cookie — secure flag set.
+        assert!(text.contains("\tTRUE\t0\t__Secure-3PAPISID"));
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn write_cookies_file_bearer_shape_writes_nothing() {
+        let path = temp_cookies_path("bearer");
+        let _ = std::fs::remove_file(&path);
+        let auth = r#"{"authorization":"Bearer token123"}"#;
+        let n = write_cookies_file(auth, &path).unwrap();
+        assert_eq!(n, 0);
+        assert!(!path.exists(), "no file should be created for cookie-less auth");
+    }
+
+    #[test]
+    fn write_cookies_file_rejects_unreadable_spec() {
+        let path = temp_cookies_path("bad");
+        assert!(write_cookies_file("/nonexistent/auth.json", &path).is_err());
+    }
+
+    #[test]
+    fn write_cookies_file_decodes_percent_encoded_values() {
+        let path = temp_cookies_path("encoded");
+        // "sp a c e=v a l" encodes to "sp%20a%20c%20e=v%20a%20l"
+        let auth = r#"{"cookie":"sp%20a%20c%20e=v%20a%20l"}"#;
+        let n = write_cookies_file(auth, &path).unwrap();
+        assert_eq!(n, 1);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("sp a c e"), "raw bytes must be restored: {text}");
+        std::fs::remove_file(&path).ok();
     }
 }
