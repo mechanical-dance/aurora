@@ -1,4 +1,5 @@
 aurora     3 tracks, 2 artists, 2 albums, 0 art       ❚❚ paused
+ ‹songs›   artists   albums   playlists   queue
 ▀          ▀                                       ▄       ▀
                           ▄▄▄▄▀▄▄
      ▀       ▄▀▀▀▀▄▄▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄ ▄        ▄▄▀▀▀▄▄  ▄
@@ -15,6 +16,5 @@ First Album 󰆼
 │▶ Alpha Song          Ada Artist   First Album         3:05  │
 │  Bravo Tune          Bo Band      Second Album        4:02  │
 │  Charlie Track       Ada Artist   First Album         1:01  │
-│                                                             │
 └─────────────────────────────────────────────────────────────┘
      enter play · / search · space pause · n next · ? help

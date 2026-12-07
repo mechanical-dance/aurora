@@ -1,5 +1,21 @@
 # aurora — release notes
 
+## 0.9.6 — compact mode wiring
+
+Compact narrow/short layouts now honor the sidebar toggle (`1`) and the
+library toggle (`2`) — the tab strip is the compact-mode sidebar, and the
+list hides when the library is collapsed. There is always a one-row tab
+strip with all five sections (songs/artists/albums/playlists/queue) over
+the list, so the queue is reachable without blind arrows — it wraps to keep
+the active section visible. The footer is pinned to the bottom row
+everywhere in compact mode; fullscreen Now Playing fills the space where
+the list would be instead of leaving dead rows; idle and no-cover compact
+windows give the whole region to the list instead of a phantom media strip.
+
+## 0.9.5 — footer stays at bottom in fullscreen NP
+
+Compact narrow/short layouts now pin the hints row as the last layout row (no more mid-panel footer with dead space below). Narrow fullscreen Now Playing renders the queue below the NP block; the cover is capped with a 4-row list minimum. Short layouts hand the remainder to the media strip when a meaningful list can't fit.
+
 ## 0.9.4 — layout, data and tooling fixes
 
 The F3/F4/F5/F7 fix round — the ledger in `docs/FIX-PLAN.md`, all items DONE.

@@ -88,28 +88,53 @@ impl App {
                 self.draw_short_compact(f, area);
                 return;
             }
-            // Narrow/short pane: top bar, single column list, hints. No art, no gauge.
+            // Narrow/short pane: top bar, tab strip, single column list, hints.
+            // No art, no gauge. The footer always lands at the last row.
             let mini_h = if self.mini_rows(area.height) > 0 { 1 } else { 0 };
+            let tabs_h: u16 = if self.collapsed.sidebar { 0 } else { 1 };
+            let top_h: u16 = 1;
+            let hints_h: u16 = 1;
+            let free = area.height.saturating_sub(top_h + tabs_h + mini_h + hints_h);
+            let lyrics_full = self.lyrics_view() == crate::app::LyricsMode::Full;
+            let show_list = lyrics_full || !self.collapsed.library;
+            let list_h = if show_list && free >= 3 { free } else { 0 };
             let layout = Layout::default()
                 .direction(Direction::Vertical)
                 .constraints([
-                    Constraint::Length(1),
-                    Constraint::Min(1),
+                    Constraint::Length(top_h),
+                    Constraint::Length(tabs_h),
+                    Constraint::Length(list_h),
                     Constraint::Length(mini_h),
-                    Constraint::Length(1),
+                    Constraint::Length(hints_h),
                 ])
                 .split(area);
             self.draw_top(f, layout[0]);
-            self.draw_main(f, layout[1]);
+            if tabs_h > 0 {
+                self.draw_tab_strip(f, layout[1]);
+            } else {
+                self.panes.sidebar = Rect::default();
+            }
+            if list_h > 0 {
+                if lyrics_full {
+                    self.draw_lyrics_full(f, layout[2]);
+                } else {
+                    self.draw_list(f, layout[2]);
+                }
+                self.panes.list = layout[2];
+            } else {
+                self.panes.list = Rect::default();
+            }
             if mini_h > 0 {
-                self.draw_mini_lyrics(f, layout[2]);
+                self.draw_mini_lyrics(f, layout[3]);
             }
             if matches!(self.overlay, Overlay::Prompt { .. }) {
-                overlay::draw_prompt(f, layout[3], self);
+                overlay::draw_prompt(f, layout[4], self);
             } else {
-                self.draw_hints(f, layout[3]);
+                self.draw_hints(f, layout[4]);
             }
-            self.panes.hints = layout[3];
+            self.panes.hints = layout[4];
+            self.panes.sidebar = if tabs_h > 0 { layout[1] } else { Rect::default() };
+            self.panes.right = Rect::default();
             self.kitty_want = None;
             self.aurora_want = None;
             match self.overlay {
@@ -1039,51 +1064,115 @@ impl App {
     /// top bar, Now Playing above the list (cover + three info lines +
     /// progress), list, hints. The cover is capped near 40% of the terminal
     /// height and is the first thing dropped when space is tight.
+    /// Compact mode: the section tab strip. One row showing every section
+    /// with the active one highlighted — the compact-mode sidebar. The queue
+    /// is always visible and reachable; `1` toggles the strip.
+    pub(super) fn draw_tab_strip(&mut self, f: &mut Frame, area: Rect) {
+        let mut sections = crate::nav::Section::ALL.to_vec();
+        // If the tabs cannot fit, order them starting at the active section
+        // so the active tab is always visible.
+        let total_w: usize = sections.iter().map(|s| s.label().chars().count() + 2).sum::<usize>()
+            + sections.len().saturating_sub(1);
+        let active_idx = sections.iter().position(|s| *s == self.nav.section).unwrap_or(0);
+        if total_w > area.width as usize {
+            sections.rotate_left(active_idx);
+        }
+        let dim = Style::default().fg(crate::theme::color(self.theme.label_dim));
+        let mut spans: Vec<Span> = Vec::new();
+        for (i, section) in sections.iter().enumerate() {
+            let active = *section == self.nav.section;
+            let label = section.label();
+            if active {
+                let accent = crate::theme::color(self.theme.accent);
+                spans.push(Span::styled(
+                    format!(" ‹{}› ", label),
+                    Style::default()
+                        .fg(crate::theme::color(crate::theme::highlight_fg(self.theme.accent)))
+                        .bg(accent)
+                        .add_modifier(Modifier::BOLD),
+                ));
+            } else {
+                spans.push(Span::styled(format!(" {} ", label), dim));
+            }
+            if i + 1 < sections.len() {
+                spans.push(Span::styled(" ", dim));
+            }
+        }
+        let widget = Paragraph::new(Line::from(spans))
+            .style(Style::default().bg(crate::theme::bg(self.theme.background)));
+        f.render_widget(widget, area);
+        self.panes.sidebar = area;
+    }
+
     pub(super) fn draw_narrow_compact(&mut self, f: &mut Frame, area: Rect) {
         // Fullscreen Now Playing: the library row is collapsed, so the NP
-        // block takes the full width. The queue/list still renders under
-        // it (below the NP block, above the footer).
+        // block takes the remaining space. The footer always lands at the
+        // bottom row and the queue is reached by the tab strip.
         let fullscreen_np = self.collapsed.library;
         let top_h: u16 = 1;
+        let tabs_h: u16 = if self.collapsed.sidebar { 0 } else { 1 };
         let hints_h: u16 = 1;
         let info_h: u16 = 4; // title, artist, album/source, progress
-        let mini_h = if self.mini_rows(area.height) > 0 { 1 } else { 0 };
-        let remaining = area.height.saturating_sub(top_h + hints_h + info_h + mini_h);
-        let cover_max = (area.height as f32 * 0.4).floor() as u16;
-        // Fullscreen NP has no list reserve beyond the minimum — the
-        // queue/list gets whatever is left, so the footer always lands at
-        // the bottom row. Three rows minimum: the list can't render borders
-        // and one content row in less.
-        let list_min: u16 = if fullscreen_np { 3 } else { 4 };
-        let cover_h = cover_max.min(remaining.saturating_sub(list_min));
-        let list_h = remaining.saturating_sub(cover_h).max(1);
+        let mini_h = if fullscreen_np { 0 } else if self.mini_rows(area.height) > 0 { 1 } else { 0 };
+        // The list needs at least borders + one content row, so the cover
+        // is capped three rows below the free space.
+        let free = area.height.saturating_sub(top_h + tabs_h + hints_h + info_h + mini_h);
+        let cover_h = if fullscreen_np {
+            let np_region = area.height.saturating_sub(top_h + tabs_h + hints_h);
+            let cap = (np_region as f32 * 0.55).floor() as u16;
+            cap.min(np_region.saturating_sub(info_h))
+        } else {
+            let cap = (area.height as f32 * 0.4).floor() as u16;
+            // The list keeps at least borders + two content rows.
+            cap.min(free.saturating_sub(4))
+        };
+        let list_h = if fullscreen_np {
+            0
+        } else {
+            free.saturating_sub(cover_h)
+        };
         let layout = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
                 Constraint::Length(top_h),
-                Constraint::Length(cover_h + info_h),
+                Constraint::Length(tabs_h),
+                Constraint::Length(if fullscreen_np { area.height.saturating_sub(top_h + tabs_h + hints_h) } else { cover_h + info_h }),
                 Constraint::Length(list_h),
                 Constraint::Length(mini_h),
                 Constraint::Length(hints_h),
             ])
             .split(area);
         self.draw_top(f, layout[0]);
-        self.draw_narrow_np(f, layout[1], cover_h);
-        // Queue stays visible in fullscreen NP: the dead space below the NP
-        // block holds the list, so the hints row is always the last row.
-        self.draw_main(f, layout[2]);
-        self.panes.list = layout[2];
+        if tabs_h > 0 {
+            self.draw_tab_strip(f, layout[1]);
+        } else {
+            self.panes.sidebar = Rect::default();
+        }
+        if fullscreen_np {
+            // Center the NP block inside the region it owns.
+            let region = layout[2];
+            let block_h = cover_h + info_h;
+            let block_y = region.y + region.height.saturating_sub(block_h) / 2;
+            let block = Rect { x: region.x, y: block_y, width: region.width, height: block_h.min(region.height) };
+            self.draw_narrow_np(f, block, cover_h);
+        } else {
+            self.draw_narrow_np(f, layout[2], cover_h);
+            self.draw_main(f, layout[3]);
+            self.panes.list = layout[3];
+        }
         self.panes.right = Rect::default();
         if mini_h > 0 {
-            self.draw_mini_lyrics(f, layout[3]);
+            self.draw_mini_lyrics(f, layout[4]);
         }
         if matches!(self.overlay, Overlay::Prompt { .. }) {
-            overlay::draw_prompt(f, layout[4], self);
+            overlay::draw_prompt(f, layout[5], self);
         } else {
-            self.draw_hints(f, layout[4]);
+            self.draw_hints(f, layout[5]);
         }
-        self.panes.hints = layout[4];
-        self.panes.sidebar = Rect::default();
+        self.panes.hints = layout[5];
+        if fullscreen_np {
+            self.panes.list = Rect::default();
+        }
         match self.overlay {
             Overlay::None => {}
             Overlay::Help { .. } => { let p = overlay::draw_help(f, area, self); self.help_page = p; }
@@ -1139,37 +1228,58 @@ impl App {
         let fullscreen_np = self.collapsed.library && has_current;
         let now_playing_hidden = self.collapsed.now_playing;
         let top_h: u16 = 1;
+        let tabs_h: u16 = if self.collapsed.sidebar || area.height < 4 { 0 } else { 1 };
         let mut status_h: u16 = if has_current && !now_playing_hidden { 1 } else { 0 };
-        // At the minimum height the top bar is all that fits.
+        // At one row the top bar is all that fits.
         if area.height <= top_h {
             status_h = 0;
         }
-        let hints_h: u16 = 1;
-        // Media strip: visualizer full width + small 1:1 cover over it.
-        // Fullscreen Now Playing takes what's left; the list mode keeps
-        // at most 3 rows and keeps room for the list under it.
-        let mut media_h: u16 = 0;
-        if has_current && !now_playing_hidden {
-            let slack = area.height.saturating_sub(top_h + status_h + hints_h);
-            let cap: u16 = if fullscreen_np { 8 } else { 3 };
-            let need_list: u16 = 3;
-            let room = slack.saturating_sub(need_list);
-            media_h = room.min(cap);
-            if media_h < 2 { media_h = 0; }
-        }
-        // The list gets whatever is left between the media strip and the
-        // footer. If the window is too small to show the list meaningfully
-        // (borders + a content row) the remainder goes to the media strip —
-        // the hints row is never dropped.
-        let mut list_h = area.height.saturating_sub(top_h + status_h + media_h + hints_h);
-        if list_h < 3 {
-            media_h = media_h.saturating_add(list_h);
+        let hints_h: u16 = if area.height >= 3 { 1 } else { 0 };
+        // The media strip takes what's left above the footer; the list gets
+        // its share below it. Fullscreen Now Playing hides the list and the
+        // media strip grows to fill what's left.
+        let free = area.height.saturating_sub(top_h + tabs_h + status_h + hints_h);
+        let cover_available = match self.art_backend {
+            ArtBackend::KittyClassic => self.art_image.as_ref()
+                .map(|img| img.width() > 0 && img.height() > 0)
+                .unwrap_or(false),
+            _ => self.art.is_some(),
+        };
+        let (mut media_h, list_h);
+        if !has_current || now_playing_hidden {
+            // No media strip: the list gets everything left.
+            media_h = 0;
+            list_h = free;
+        } else if fullscreen_np {
+            // Fullscreen Now Playing: the media strip owns the whole region.
+            media_h = free;
             list_h = 0;
+        } else if self.show_visualizer || cover_available {
+            let need_list: u16 = 3;
+            let cap: u16 = 3;
+            let room = free.saturating_sub(need_list);
+            let mut media = room.min(cap);
+            if media < 2 { media = 0; }
+            media_h = media;
+            let remaining = free.saturating_sub(media_h);
+            if remaining < 3 {
+                // The list cannot render borders + content: the remainder
+                // goes to the media strip instead.
+                media_h = media_h.saturating_add(remaining);
+                list_h = 0;
+            } else {
+                list_h = remaining;
+            }
+        } else {
+            // Nothing to draw: the list gets everything.
+            media_h = 0;
+            list_h = free;
         }
         let layout = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
                 Constraint::Length(top_h),
+                Constraint::Length(tabs_h),
                 Constraint::Length(status_h),
                 Constraint::Length(media_h),
                 Constraint::Length(list_h),
@@ -1177,25 +1287,30 @@ impl App {
             ])
             .split(area);
         self.draw_top(f, layout[0]);
+        if tabs_h > 0 {
+            self.draw_tab_strip(f, layout[1]);
+        } else {
+            self.panes.sidebar = Rect::default();
+        }
         if status_h > 0 {
-            self.draw_status_line(f, layout[1]);
+            self.draw_status_line(f, layout[2]);
         }
         if media_h > 0 {
-            self.draw_short_media(f, layout[2]);
+            self.draw_short_media(f, layout[3]);
         }
         if list_h > 0 {
-            self.draw_list(f, layout[3]);
+            self.draw_list(f, layout[4]);
         }
         if hints_h > 0 {
             if matches!(self.overlay, Overlay::Prompt { .. }) {
-                overlay::draw_prompt(f, layout[4], self);
+                overlay::draw_prompt(f, layout[5], self);
             } else {
-                self.draw_hints(f, layout[4]);
+                self.draw_hints(f, layout[5]);
             }
         }
-        self.panes.list = if list_h > 0 { layout[3] } else { Rect::default() };
-        self.panes.hints = if hints_h > 0 { layout[4] } else { Rect::default() };
-        self.panes.sidebar = Rect::default();
+        self.panes.list = if list_h > 0 { layout[4] } else { Rect::default() };
+        self.panes.hints = if hints_h > 0 { layout[5] } else { Rect::default() };
+        self.panes.sidebar = if tabs_h > 0 { layout[1] } else { Rect::default() };
         self.panes.right = Rect::default();
         if media_h == 0 {
             self.kitty_want = None;

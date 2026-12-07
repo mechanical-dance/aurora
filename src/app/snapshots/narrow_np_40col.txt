@@ -1,4 +1,5 @@
 aurora                         ❚❚ paused
+ ‹songs›   artists   albums   playlists
 ▀          ▀
               ▄▄▄▄▄▄▄▄▄▄  ▄ ▄ ▀
      ▀ ▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄   ▄▄▀▄▄▄▄▄▄
@@ -15,7 +16,6 @@ First Album 󰆼
 │▶ Alpha Song            Ada Artist    │
 │  Bravo Tune            Bo Band       │
 │  Charlie Track         Ada Artist    │
-│                                      │
 │                                      │
 │                                      │
 └──────────────────────────────────────┘

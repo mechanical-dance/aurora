@@ -1,8 +1,8 @@
 aurora                         ❚❚ paused
+ ‹songs›   artists   albums   playlists
 ❚❚ Alpha Song █████░░░░░░░░░ 1:01 / 3:05
-
-
 ┌ ² library — 3 tracks ────────────────┐
 │▶ Alpha Song            Ada Artist    │
+│  Bravo Tune            Bo Band       │
 └──────────────────────────────────────┘
      enter play · / search · ? help
