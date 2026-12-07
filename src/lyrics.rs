@@ -56,6 +56,37 @@ impl Lyrics {
         }
     }
 }
+/// Quality rung for ranking duplicate lyric candidates (cross-library
+/// siblings, .lrc vs embedded tag, endpoint fallbacks):
+/// `0` untimed < `1` line timed < `2` syllable timed. Higher wins.
+pub fn quality(lyrics: &Lyrics) -> u8 {
+    match lyrics {
+        Lyrics::Plain(_) => 0,
+        Lyrics::Synced(_) => 1,
+        Lyrics::Words(lines) => {
+            if lines.iter().any(|l| !l.line_only) { 2 } else { 1 }
+        }
+    }
+}
+
+/// Best-of-candidates: returns the higher-quality one; ties keep the
+/// first candidate (callers must order their candidates so the file
+/// / endpoint / occurrence they prefer wins ties).
+pub fn better_of<I>(candidates: I) -> Option<Lyrics>
+where
+    I: IntoIterator<Item = Option<Lyrics>>,
+{
+    let mut best: Option<(u8, Lyrics)> = None;
+    for c in candidates.into_iter().flatten() {
+        let q = quality(&c);
+        let replace = match &best {
+            None => true,
+            Some((bq, _)) => q > *bq,
+        };
+        if replace { best = Some((q, c)); }
+    }
+    best.map(|(_, l)| l)
+}
 
 /// Index of the last line that has started (None before the first).
 pub fn current_line(lines: &[(f64, String)], pos: f64) -> Option<usize> {
@@ -248,31 +279,33 @@ fn load_local(item: &MediaItem) -> (Option<Lyrics>, Option<String>) {
         Some(p) => p,
         None => return (None, Some("no lyrics for this song".to_string())),
     };
-    // Same stem as the audio file, .lrc extension.
-    let mut lrc_path = path.clone();
-    lrc_path.set_extension("lrc");
-    if let Ok(text) = std::fs::read_to_string(&lrc_path) {
+    let lrc_path = {
+        let mut p = path.clone();
+        p.set_extension("lrc");
+        p
+    };
+    // Both candidates are ranked by quality (untimed < line timed <
+    // syllable timed); ties keep the .lrc file over the embedded tag.
+    let lrc_candidate = std::fs::read_to_string(&lrc_path).ok().and_then(|text| {
         let parsed = parse_lrc(&text);
         if !parsed.is_empty() {
-            return (Some(Lyrics::Synced(parsed)), None);
+            return Some(Lyrics::Synced(parsed));
         }
-        // .lrc with no timestamps at all: keep the text as plain lyrics.
         let trimmed = text.trim().to_string();
-        if !trimmed.is_empty() {
-            return (Some(Lyrics::Plain(trimmed)), None);
-        }
-    }
-    if let Some(t) = embedded_lyrics(path) {
+        if trimmed.is_empty() { None } else { Some(Lyrics::Plain(trimmed)) }
+    });
+    let embedded_candidate = embedded_lyrics(path).and_then(|t| {
         let parsed = parse_lrc(&t);
         if !parsed.is_empty() {
-            return (Some(Lyrics::Synced(parsed)), None);
+            return Some(Lyrics::Synced(parsed));
         }
         let trimmed = t.trim().to_string();
-        if !trimmed.is_empty() {
-            return (Some(Lyrics::Plain(trimmed)), None);
-        }
+        if trimmed.is_empty() { None } else { Some(Lyrics::Plain(trimmed)) }
+    });
+    match better_of(vec![lrc_candidate, embedded_candidate]) {
+        Some(l) => (Some(l), None),
+        None => (None, Some("no lyrics for this song".to_string())),
     }
-    (None, Some("no lyrics for this song".to_string()))
 }
 
 /// Apple lyrics via the signed-in web-player API.
@@ -344,10 +377,16 @@ fn load_apple(item: &MediaItem, db_path: &std::path::Path) -> (Option<Lyrics>, O
             match result {
                 Ok(result) => match result.status {
                     200 => {
-                        source = src;
-                        ttml = extract_ttml(&result.body);
-                        got = true;
-                        break;
+                        let candidate = extract_ttml(&result.body);
+                        if plain_or_none(parse_ttml(&candidate)).is_some() {
+                            source = src;
+                            ttml = candidate;
+                            got = true;
+                            break;
+                        }
+                        // Unusable body (empty or unparsable): don't latch
+                        // onto a dead 200; try the other endpoint.
+                        continue;
                     }
                     404 => {
                         continue; // fall back to the other endpoint
@@ -634,6 +673,40 @@ pub fn parse_timestamp(tag: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn quality_orders_untimed_line_syllable() {
+        let syllable = parse_ttml(r#"<tt><p begin="0.0" end="1.5"><span begin="0.0" end="0.5">we</span><span begin="0.5" end="1.5">are</span></p></tt>"#);
+        let line = parse_ttml(r#"<tt><p begin="0.0" end="1.5">hello world</p></tt>"#);
+        let untimed = Lyrics::Plain("hello".to_string());
+        assert_eq!(quality(&untimed), 0);
+        assert_eq!(quality(&line), 1);
+        assert_eq!(quality(&syllable), 2);
+        assert!(quality(&untimed) < quality(&line));
+        assert!(quality(&line) < quality(&syllable));
+    }
+
+    #[test]
+    fn better_of_prefers_higher_quality_not_first_seen() {
+        let synced_line = Some(Lyrics::Synced(vec![(0.0, "a line".to_string())]));
+        let plain = Some(Lyrics::Plain("some plain text".to_string()));
+        let syllable = Some(parse_ttml(r#"<tt><p begin="0.0" end="1.5"><span begin="0.0" end="0.5">we</span><span begin="0.5" end="1.5">are</span></p></tt>"#));
+        // untimed text first, better candidates later — quality wins.
+        let picked = better_of(vec![plain.clone(), synced_line.clone()]);
+        assert!(matches!(picked, Some(Lyrics::Synced(_))));
+        let picked = better_of(vec![plain.clone(), syllable.clone()]);
+        assert!(matches!(picked, Some(Lyrics::Words(_))));
+        let picked = better_of(vec![syllable.clone(), synced_line.clone()]);
+        assert!(matches!(picked, Some(Lyrics::Words(_))), "syllable beats line timed");
+        // ties keep the first candidate.
+        let picked = better_of(vec![synced_line.clone(), plain]);
+        assert!(matches!(picked, Some(Lyrics::Synced(_))));
+    }
+
+    #[test]
+    fn better_of_empty_candidates_is_none() {
+        assert!(better_of(vec![None::<Lyrics>]).is_none());
+    }
     use super::*;
 
     #[test]

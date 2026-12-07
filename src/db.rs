@@ -1666,6 +1666,40 @@ mod tests {
         assert_eq!(db.get_lyrics_ttml("local:solo"), Some("<ttml>solo</ttml>".to_string()));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn lyrics_resolve_prefers_higher_quality_over_source_priority() {
+        let (mut db, dir) = tmp_db();
+        let (lid, aid, _yid) = put_3_occurrences(&mut db);
+        db.relink().unwrap();
+        db.set_lyrics_ttml(&lid, "local",
+            r#"<ttml><p begin="0.0" end="1.5">hello world</p></ttml>"#, 123).unwrap();
+        let apple_ttml = r#"<ttml><p begin="0.0" end="1.5"><span begin="0.0" end="0.5">we</span><span begin="0.5" end="1.5">are</span></p></ttml>"#;
+        db.set_lyrics_ttml(&aid, "apple_music", apple_ttml, 124).unwrap();
+        // Apple carries syllable-timed TTML; local carries line-timed.
+        // Quality wins regardless of source priority.
+        assert_eq!(db.get_lyrics_ttml(&lid), Some(apple_ttml.to_string()));
+        assert_eq!(db.get_lyrics_ttml(&aid), Some(apple_ttml.to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_lyrics_ttml_never_downgrades() {
+        let (mut db, dir) = tmp_db();
+        let (lid, _aid, _yid) = put_3_occurrences(&mut db);
+        db.relink().unwrap();
+        let syllable = r#"<ttml><p begin="0.0" end="1.5"><span begin="0.0" end="0.5">we</span><span begin="0.5" end="1.5">are</span></p></ttml>"#;
+        db.set_lyrics_ttml(&lid, "local", syllable, 100).unwrap();
+        // A worse (line-timed) write is rejected; the syllable row stays.
+        db.set_lyrics_ttml(&lid, "local",
+            r#"<ttml><p begin="0.0" end="1.5">hello world</p></ttml>"#, 200).unwrap();
+        assert_eq!(db.get_lyrics_ttml(&lid), Some(syllable.to_string()));
+        // A same-or-better write replaces.
+        let fresh = r#"<ttml><p begin="0.0" end="1.5"><span begin="0.0" end="1.5">fresh</span></p></ttml>"#;
+        db.set_lyrics_ttml(&lid, "local", fresh, 300).unwrap();
+        assert_eq!(db.get_lyrics_ttml(&lid), Some(fresh.to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     #[test]
     fn remove_stale_local_keeps_rows_under_missing_dirs() {
         let (mut db, dir) = tmp_db();
@@ -1981,50 +2015,74 @@ impl Db {
     }
 
     /// Fetch the raw TTML for an item, if ever stored (fetched once ever).
-    /// Resolve lyrics for an item through its song group (cross-library):
-    /// reads the group's canonical display occurrence's lyrics first, then
-    /// sibling occurrences by source priority, then the item's own row.
+    /// Resolve lyrics through the song group (cross-library): every sibling
+    /// occurrence carries one row; the best-quality row wins (untimed <
+    /// line timed < syllable timed), with source priority then first-seen
+    /// breaking ties.
     pub fn get_lyrics_ttml(&self, item_id: &str) -> Option<String> {
         let sid: Option<i64> = self
             .conn
             .query_row("SELECT link_id FROM media_items WHERE id=?1", params![item_id], |r| r.get::<_, Option<i64>>(0))
             .ok()
             .flatten();
+
+        let mut candidates: Vec<(String, String, i64)> = Vec::new();
         if let Some(sid) = sid {
-            // sibling order: display occurrence (priority, first-seen) first,
-            // then the rest in priority order, then the item's own row last.
-            let mut stmt = self.conn.prepare(
-                "SELECT id, source_type, first_seen FROM media_items WHERE link_id=?1",
-            ).ok()?;
-            let rows: Vec<(String, String, i64)> = stmt.query_map(params![sid], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
-            }).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
-            let mut ordered = rows.clone();
-            ordered.sort_by(|a, b| {
-                crate::linking::source_priority(&a.1)
-                    .cmp(&crate::linking::source_priority(&b.1))
-                    .then_with(|| a.2.cmp(&b.2))
-            });
-            for (id, _, _) in &ordered {
-                if let Some(ttml) = self
-                    .conn
-                    .query_row("SELECT ttml FROM lyrics WHERE item_id=?1", params![id], |r| r.get::<_, String>(0))
-                    .ok()
-                    .filter(|s: &String| !s.is_empty())
-                {
-                    return Some(ttml);
-                }
-            }
-            // no sibling had lyrics — fall back to the item's own row
+            let mut stmt = self
+                .conn
+                .prepare("SELECT id, source_type, first_seen FROM media_items WHERE link_id=?1")
+                .ok()?;
+            let rows = stmt
+                .query_map(params![sid], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+                })
+                .ok()?
+                .collect::<Result<Vec<_>, _>>()
+                .ok()?;
+            candidates.extend(rows);
+        } else {
+            // Unlinked item: its own row only.
+            candidates.push((item_id.to_string(), "local".to_string(), 0));
         }
-        self.conn
-            .query_row("SELECT ttml FROM lyrics WHERE item_id=?1", params![item_id], |r| r.get(0))
-            .ok()
-            .filter(|s: &String| !s.is_empty())
+
+        // quality desc, source priority asc, first-seen asc
+        let mut best: Option<((i32, i32, i64), String)> = None;
+        for (id, source_type, first_seen) in &candidates {
+            let Some(ttml) = self
+                .conn
+                .query_row("SELECT ttml FROM lyrics WHERE item_id=?1", params![id], |r| r.get::<_, String>(0))
+                .ok()
+                .filter(|s: &String| !s.is_empty())
+            else {
+                continue;
+            };
+            let q = crate::lyrics::quality(&crate::lyrics::parse_ttml(&ttml));
+            let prio = crate::linking::source_priority(source_type);
+            let key = (i32::from(q), -i32::from(prio), -first_seen);
+            match &best {
+                Some((bk, _)) if *bk >= key => {}
+                _ => best = Some((key, ttml)),
+            }
+        }
+        best.map(|(_, ttml)| ttml)
     }
 
-    /// Store the raw TTML permanently, replacing any previous row.
+    /// Store the raw TTML permanently. Never downgrades an existing row:
+    /// when the stored TTML is of higher quality than the new one, the new
+    /// one is rejected (the better raw row is kept).
     pub fn set_lyrics_ttml(&mut self, item_id: &str, source: &str, ttml: &str, fetched_at: i64) -> Result<()> {
+        let existing: Option<String> = self
+            .conn
+            .query_row("SELECT ttml FROM lyrics WHERE item_id=?1", params![item_id], |r| r.get::<_, String>(0))
+            .ok()
+            .filter(|s: &String| !s.is_empty());
+        if let Some(existing) = existing {
+            let existing_q = crate::lyrics::quality(&crate::lyrics::parse_ttml(&existing));
+            let new_q = crate::lyrics::quality(&crate::lyrics::parse_ttml(ttml));
+            if new_q < existing_q {
+                return Ok(()); // keep the better raw TTML
+            }
+        }
         self.count_write_op();
         self.conn.execute(
             "INSERT OR REPLACE INTO lyrics (item_id, source, ttml, fetched_at) VALUES (?1, ?2, ?3, ?4)",

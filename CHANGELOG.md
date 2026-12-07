@@ -1,5 +1,16 @@
 # aurora — release notes
 
+## 0.9.11 — Better lyrics selection
+
+Duplicate lyric candidates now rank by quality instead of first-seen:
+untimed < line timed < syllable timed. Applies everywhere candidates exist —
+local `.lrc` vs. embedded tag, Apple endpoint fallback, and cross-library
+sibling lyrics (a syllable-timed Apple TTML now beats a local line-timed one).
+A stored lyrics row is never downgraded by a worse write, and an Apple endpoint
+that returns a 200 with an unusable body no longer latches it — the other
+endpoint is tried instead.
+
+
 ## 0.9.10 — YouTube Music playlist import
 
 YouTube Music playlists now import on index — the sidebar shows every YouTube
