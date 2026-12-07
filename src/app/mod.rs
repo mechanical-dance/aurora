@@ -315,6 +315,15 @@ pub struct App {
     /// track has no lyrics. The ~5 s "lyrics unavailable" message is a
     /// transient overlay, not a pane status.
     pub lyrics_status: std::collections::HashMap<String, String>,
+    /// Set on track change until the new track's lyrics are known (fetched
+    /// or cached). Detached means the lyrics view collapses back to the list
+    /// (or whatever was selected) instead of flashing a "fetching lyrics…"
+    /// pane. Cleared when a lyrics result lands.
+    pub lyrics_detached: bool,
+    /// True once the user scrolls the lyrics pane (mouse wheel or j/k), so
+    /// the pane stays on that position instead of auto-centering on the
+    /// current line.
+    pub lyrics_manual_scroll: bool,
     /// Progress from the catalog pass (albums done / albums total), parsed
     /// from the pass's status lines. None when the pass hasn't started.
     pub catalog_progress: Option<(usize, usize)>,
@@ -642,6 +651,8 @@ impl App {
             lyrics_rx: None,
             lyrics_request_id: None,
             lyrics_status: std::collections::HashMap::new(),
+            lyrics_detached: false,
+            lyrics_manual_scroll: false,
             catalog_progress: None,
             prefetch_rx: None,
             prefetch_cancel: None,
@@ -1083,6 +1094,8 @@ impl App {
         self.lyrics_scroll = 0;
         self.lyrics_scroll_max = 0;
         self.lyrics_last_id = None;
+        self.lyrics_detached = false;
+        self.lyrics_manual_scroll = false;
         self.last_watcher_state = None;
         self.apple_end_since = None;
         self.pending_eof = None;

@@ -342,7 +342,7 @@ impl App {
                     // allow space-to-resume (same mode as A6 notrunning).
                     if context == "mpv reader" && self.current.is_some() {
                         if let Some(c) = self.current.as_ref() {
-                            if c.item.source_type == SourceType::Local {
+                            if matches!(c.item.source_type, SourceType::Local | SourceType::YouTubeMusic) {
                                 let pos = self.clock.estimated_position();
                                 self.clock.set_running(false);
                                 self.pending_seek = None;

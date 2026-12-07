@@ -1,5 +1,32 @@
 # aurora — release notes
 
+## 0.9.9 — YouTube Music playback, sidebar loaded tag, fullscreen lyrics
+
+YouTube Music plays through its own mpv instance with its own IPC socket (it
+used to share the local mpv's socket, so loading a YouTube Music track knocked
+the socket away from the local driver and playback/state never updated). The
+YouTube Music load now spawns the same event reader as the local load — position,
+pause, duration and end-of-track events flow, the clock advances, the queue
+advances on track end, and a failed track surfaces as an error instead of a
+permanent "playing" status (a reader-died pause now freezes the clock the same
+way the local path does).
+
+The sidebar library row shows how many source libraries are loaded (e.g. `library  3/3`,
+or `1/3` while an index is running) and keeps its ▾/▸ disclosure marker.
+
+Fullscreen Now Playing shows lyrics in place of the queue (narrow layout: the
+mini-lyrics row takes the queue slot; wide layout: the Up Next section yields).
+The full lyrics pane is now a scrollable list — the current line is emphasized
+and auto-centers until the user scrolls (j/k or the mouse wheel), and a
+scrollbar on the right edge marks the viewport position. Between songs the
+lyrics pane detaches: the pane shows the library/selection instead of a
+"fetching lyrics" message, and reattaches as soon as lyrics land — or stays
+detached (library shown) for tracks without lyrics. Pressing `y` for a track
+with lyrics reattaches the pane explicitly. The sidebar (tab 1) is renamed to
+"browse". The fullscreen Now Playing fade overlay is anchored to the bottom
+of the info area, so the album art stays visible for the whole fade instead of
+being covered mid-fade.
+
 ## 0.9.8 — sidebar tidy-up, session cursor restore, art under menu
 
 The sidebar library row no longer shows the track count (the songs row already

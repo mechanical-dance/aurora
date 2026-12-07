@@ -252,9 +252,11 @@ impl App {
         let pane = self.panes.contains(m.column, m.row);
         match (m.kind, pane) {
             (crossterm::event::MouseEventKind::ScrollUp, Some(Pane::List)) if self.lyrics_view() == crate::app::LyricsMode::Full => {
+                self.lyrics_manual_scroll = true;
                 self.lyrics_scroll = self.lyrics_scroll.saturating_sub(3);
             }
             (crossterm::event::MouseEventKind::ScrollDown, Some(Pane::List)) if self.lyrics_view() == crate::app::LyricsMode::Full => {
+                self.lyrics_manual_scroll = true;
                 self.lyrics_scroll = self.lyrics_scroll.saturating_add(3).min(self.lyrics_scroll_max);
             }
             (crossterm::event::MouseEventKind::ScrollUp, Some(Pane::List)) => {
@@ -466,8 +468,12 @@ impl App {
         match a {
             Action::Quit => { self.overlay = Overlay::Quit; }
             Action::Tab => self.sidebar_toggle(),
-            Action::MoveDown => self.move_selection(1),
-            Action::MoveUp => self.move_selection(-1),
+            Action::MoveDown => {
+                if self.lyrics_view() == crate::app::LyricsMode::Full { self.lyrics_scroll_by(3); } else { self.move_selection(1); }
+            }
+            Action::MoveUp => {
+                if self.lyrics_view() == crate::app::LyricsMode::Full { self.lyrics_scroll_by(-3); } else { self.move_selection(-1); }
+            }
             Action::PageDown => self.move_selection_pages(1),
             Action::PageUp => self.move_selection_pages(-1),
             Action::Top => self.move_selection_extreme(true),
@@ -528,8 +534,12 @@ impl App {
                 let has_lyrics = self.lyrics.is_some()
                     || self.lyrics_cache.get(&id).map(|l| l.is_some()).unwrap_or(false);
                 if has_lyrics {
-                    // Tracks with lyrics: existing controls.
+                    // Tracks with lyrics: existing controls. An explicit
+                    // toggle re-attaches the pane even when it was detached.
                     self.lyrics_mode = self.lyrics_mode.next();
+                    if self.lyrics_mode != crate::app::LyricsMode::Off {
+                        self.lyrics_detached = false;
+                    }
                     return;
                 }
                 // Tracks without lyrics: an explicit request — show the
@@ -735,6 +745,18 @@ impl App {
         self.selected = sel.min(self.view.len().saturating_sub(1));
         self.list_start = start.min(self.view.len().saturating_sub(1));
         self.ensure_selection_visible();
+    }
+
+    /// Scroll the full-lyrics pane (j/k). Marks the user as having taken
+    /// over the view so it no longer auto-centers on the current line.
+    pub(super) fn lyrics_scroll_by(&mut self, delta: i32) {
+        self.lyrics_manual_scroll = true;
+        if delta < 0 {
+            self.lyrics_scroll = self.lyrics_scroll.saturating_sub((-delta) as u16);
+        } else {
+            self.lyrics_scroll = self.lyrics_scroll.saturating_add(delta as u16).min(self.lyrics_scroll_max);
+        }
+        self.needs_draw = true;
     }
 
     pub(super) fn move_selection(&mut self, delta: i32) {

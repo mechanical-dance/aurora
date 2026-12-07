@@ -229,12 +229,21 @@ impl App {
             (c.2 as f32 * SCALES[step]) as u8,
         );
         let w = (unicode_width::UnicodeWidthStr::width(text.as_str()) as u16) + 4;
-        let box_area = Rect::new(
-            area.x + area.width.saturating_sub(w) / 2,
-            area.y + area.height.saturating_sub(3) / 2,
-            w,
-            3,
-        );
+        let fullscreen_np = self.collapsed.library && !self.collapsed.now_playing;
+        // In fullscreen Now Playing the box is anchored in the details/info
+        // area below the art so the album art stays visible for the whole
+        // fade instead of disappearing behind the box.
+        let box_area = if fullscreen_np {
+            let y = area.y + area.height.saturating_sub(4);
+            Rect::new(area.x + area.width.saturating_sub(w) / 2, y, w, 3)
+        } else {
+            Rect::new(
+                area.x + area.width.saturating_sub(w) / 2,
+                area.y + area.height.saturating_sub(3) / 2,
+                w,
+                3,
+            )
+        };
         self.fade_overlay_rect = Some(box_area);
         crate::overlay::clear_themed(f, box_area, &self.theme);
         let block = Block::default()
@@ -406,7 +415,8 @@ impl App {
                 SidebarCursor::Library => {
                     let active = self.sidebar_cursor == *row;
                     let marker = if active { "▶" } else { "·" };
-                    let text = "library".to_string();
+                    let tag = self.library_loaded_tag();
+                    let text = if tag.is_empty() { "library".to_string() } else { format!("library  {}", tag) };
                     let style = if active {
                         Style::default().fg(crate::theme::color(self.theme.panel_fg)).add_modifier(Modifier::BOLD)
                     } else {
@@ -568,7 +578,7 @@ impl App {
         }
         let (border, focused) = self.pane_chrome(Pane::Sidebar);
         let widget = Paragraph::new(lines)
-            .block(Block::default().borders(Borders::ALL).title(self.hot_title(Some('1'), "sidebar", "", focused)).border_style(border))
+            .block(Block::default().borders(Borders::ALL).title(self.hot_title(Some('1'), "browse", "", focused)).border_style(border))
             .style(Style::default().bg(crate::theme::bg(self.theme.background)));
         f.render_widget(widget, area);
     }
@@ -606,6 +616,21 @@ impl App {
     /// filter). Local playlists always count.
     pub(super) fn visible_playlists_count(&self) -> usize {
         self.playlists.iter().filter(|p| self.library_sources.playlist_visible(&p.source_type)).count()
+    }
+
+    /// "n/N" tag for the library row — how many source libraries have
+    /// finished loading vs. how many are expected. During indexing this
+    /// tracks `sources_done`/`expected_sources`; on a warm start (no index
+    /// running) it counts loaded sources with items in the list.
+    pub(super) fn library_loaded_tag(&self) -> String {
+        if self.expected_sources > 0 {
+            return format!("{}/{}", self.sources_done, self.expected_sources);
+        }
+        let loaded = crate::source_set::SourceId::ALL.iter()
+            .filter(|id| self.items.iter().any(|it| crate::source_set::SourceId::from_source_type(&it.source_type.to_string()) == Some(**id)))
+            .count();
+        if loaded == 0 { return String::new(); }
+        format!("{}/{}", loaded, crate::source_set::SourceId::ALL.len())
     }
 
     /// Tracks in the library per source, for the library-row children.
@@ -863,8 +888,10 @@ impl App {
             && self.collapsed.sidebar
             && !self.collapsed.now_playing
             && self.lyrics_view() != crate::app::LyricsMode::Full;
+        let lyrics_shown = self.lyrics_view() != crate::app::LyricsMode::Off;
         let (is_replay, upcoming) = self.up_next_section();
-        let has_upcoming = is_replay || !upcoming.is_empty();
+        // In fullscreen Now Playing the queue is replaced by the lyrics.
+        let has_upcoming = !(fullscreen && lyrics_shown) && (is_replay || !upcoming.is_empty());
         // Wide fullscreen with upcoming tracks: two columns — cover and
         // visualizer with centered details on the left, Up Next on the
         // right, a subtle vertical line between them. Otherwise stack
@@ -1124,7 +1151,16 @@ impl App {
         let tabs_h: u16 = if self.collapsed.sidebar { 0 } else { 1 };
         let hints_h: u16 = 1;
         let info_h: u16 = 4; // title, artist, album/source, progress
-        let mini_h = if fullscreen_np { 0 } else if self.mini_rows(area.height) > 0 { 1 } else { 0 };
+        // In fullscreen NP the queue is replaced by the lyrics, so the
+        // mini rows are shown only while lyrics are active.
+        let lyrics_shown = self.lyrics_view() != crate::app::LyricsMode::Off;
+        let mini_h = if fullscreen_np {
+            if lyrics_shown && self.mini_rows(area.height) > 0 { 1 } else { 0 }
+        } else if self.mini_rows(area.height) > 0 {
+            1
+        } else {
+            0
+        };
         // The list needs at least borders + one content row, so the cover
         // is capped three rows below the free space.
         let free = area.height.saturating_sub(top_h + tabs_h + hints_h + info_h + mini_h);
@@ -1586,9 +1622,11 @@ impl App {
         "no lyrics for this song".to_string()
     }
 
-    /// Full lyrics mode in the list column. Only two lines are drawn — the
-    /// current line on the middle row, the next line directly below it —
-    /// with sung lines nowhere in sight. Plain lyrics scroll.
+    /// Full lyrics mode in the list column: a scrollable view of the lyrics.
+    /// The current line is emphasized; the pane auto-centers on it until the
+    /// user scrolls (j/k or wheel), then stays where they put it. A scrollbar
+    /// on the right edge marks the viewport position (plain lyrics start at
+    /// the top and don't auto-center).
     fn draw_lyrics_full(&mut self, f: &mut Frame, area: Rect) {
         let (border, focused) = self.pane_chrome(Pane::List);
         let block = Block::default()
@@ -1618,43 +1656,77 @@ impl App {
             return;
         }
         let Some(lyrics) = self.lyrics.as_ref() else { return; };
+        let win = inner.height as usize;
+        // Reserve one column for the scrollbar when the content overflows.
+        let worst_w = inner.width.saturating_sub(1).max(1);
+        let total_worst = match lyrics {
+            Lyrics::Plain(text) => wrapped_line_count(text, worst_w),
+            Lyrics::Synced(_) | Lyrics::Words(_) => {
+                lyrics.timed_lines().iter().map(|(_, t)| wrapped_line_count(t, worst_w)).sum()
+            }
+        };
+        let bar_needed = total_worst > win;
+        let text_w = if bar_needed { inner.width.saturating_sub(1) } else { inner.width };
+        let text_area = Rect { x: inner.x, y: inner.y, width: text_w, height: inner.height };
+        let total = match lyrics {
+            Lyrics::Plain(text) => wrapped_line_count(text, text_w),
+            Lyrics::Synced(_) | Lyrics::Words(_) => {
+                lyrics.timed_lines().iter().map(|(_, t)| wrapped_line_count(t, text_w)).sum()
+            }
+        };
+        let max_scroll = total.saturating_sub(win);
+        self.lyrics_scroll_max = max_scroll as u16;
+
+        let mut scroll = self.lyrics_scroll as usize;
+        let mut out_lines: Vec<Line<'static>> = Vec::new();
         match lyrics {
             Lyrics::Synced(_) | Lyrics::Words(_) => {
                 let lines = lyrics.timed_lines();
                 let lyrics_owned = lyrics.clone();
                 if lines.is_empty() { return; }
                 let pos = self.clock.estimated_position();
-                // Only two lines: the current line on top, the next below it.
-                // Sung lines are never drawn.
                 let idx = crate::lyrics::current_line(&lines, pos).unwrap_or(0);
-                let mid = inner.y + inner.height / 2;
-                let rect = Rect { x: inner.x, y: mid, width: inner.width, height: 1 };
-                let line = self.letter_spaced_line(self.lyric_spans(&lyrics_owned, idx, pos));
-                let para = Paragraph::new(self.truncate_line(line, inner.width as usize))
-                    .alignment(ratatui::layout::Alignment::Center);
-                f.render_widget(para, rect);
-                if let Some((_, text)) = lines.get(idx + 1) {
-                    let y = mid + 1;
-                    if y < inner.y + inner.height {
+                if !self.lyrics_manual_scroll {
+                    scroll = idx.saturating_sub(win / 2);
+                }
+                scroll = scroll.min(max_scroll);
+                for (i, (_, text)) in lines.iter().enumerate() {
+                    if i == idx {
+                        let line = self.letter_spaced_line(self.lyric_spans(&lyrics_owned, idx, pos));
+                        out_lines.push(self.truncate_line(line, text_w as usize));
+                    } else {
                         let style = Style::default().fg(crate::theme::color(self.theme.dim));
-                        let para = Paragraph::new(vec![Line::from(Span::styled(self.truncate_line_text(text, inner.width as usize), style))])
-                            .alignment(ratatui::layout::Alignment::Center);
-                        f.render_widget(para, Rect { x: inner.x, y, width: inner.width, height: 1 });
+                        out_lines.push(Line::from(Span::styled(text.clone(), style)));
                     }
                 }
             }
             Lyrics::Plain(text) => {
-                // Wrap + scroll, same as before.
-                let text = text.clone();
-                let lines: Vec<Line> = text.lines().map(|l| Line::from(Span::styled(l.to_string(), Style::default().fg(crate::theme::color(self.theme.dim))))).collect();
-                let total = inner.height as usize;
-                let wrapped = wrapped_line_count(&text, inner.width);
-                self.lyrics_scroll_max = wrapped.saturating_sub(total) as u16;
-                let para = Paragraph::new(lines)
-                    .scroll((self.lyrics_scroll.min(self.lyrics_scroll_max), 0))
-                    .wrap(ratatui::widgets::Wrap { trim: false });
-                f.render_widget(para, inner);
+                scroll = scroll.min(max_scroll);
+                out_lines = text.lines()
+                    .map(|l| Line::from(Span::styled(l.to_string(), Style::default().fg(crate::theme::color(self.theme.dim)))))
+                    .collect();
             }
+        }
+        self.lyrics_scroll = scroll as u16;
+        let para = Paragraph::new(out_lines)
+            .wrap(ratatui::widgets::Wrap { trim: false })
+            .scroll((scroll as u16, 0));
+        f.render_widget(para, text_area);
+
+        // Scrollbar: shows the viewport position within the lyrics.
+        if bar_needed {
+            let bar_area = Rect { x: inner.x + inner.width - 1, y: inner.y, width: 1, height: inner.height };
+            let bar = ratatui::widgets::Scrollbar::new(ratatui::widgets::ScrollbarOrientation::VerticalRight)
+                .begin_symbol(None)
+                .end_symbol(None)
+                .track_symbol(Some("│"))
+                .thumb_symbol("█")
+                .track_style(Style::default().fg(crate::theme::color(self.theme.dim)))
+                .thumb_style(Style::default().fg(crate::theme::color(self.theme.accent)));
+            let mut state = ratatui::widgets::ScrollbarState::new(total)
+                .position(scroll)
+                .viewport_content_length(win.min(total));
+            f.render_stateful_widget(bar, bar_area, &mut state);
         }
     }
 
@@ -1680,14 +1752,14 @@ impl App {
         Line::from(spans)
     }
 
-    /// Truncate plain text to the width (centered rendering happens later).
-    fn truncate_line_text(&self, s: &str, max_w: usize) -> String {
-        truncate_to_width(s, max_w as u16)
-    }
-
     /// The lyrics mode to draw: the user's mode while the playing song has
     /// lyrics (or they are still loading), else Off.
     pub fn lyrics_view(&self) -> crate::app::LyricsMode {
+        // Detached between songs: no lyrics known yet, so the pane falls
+        // back to the library/whatever was selected instead of showing a
+        // fetching placeholder. The user's mode (Mini/Full) is remembered
+        // and re-attaches as soon as a lyrics result lands.
+        if self.lyrics_detached { return crate::app::LyricsMode::Off; }
         if self.lyrics.is_none() && self.lyrics_rx.is_none() { crate::app::LyricsMode::Off } else { self.lyrics_mode }
     }
 

@@ -20,7 +20,11 @@ pub struct YtmDriver {
 impl YtmDriver {
     pub fn new() -> YtmDriver {
         YtmDriver {
-            mpv: MpvDriver::new(),
+            // Distinct socket: the local driver owns `aurora-<pid>.sock`,
+            // so the two mpv instances never clobber each other.
+            mpv: MpvDriver::with_socket_path(
+                std::env::temp_dir().join(format!("aurora-{}-ytm.sock", std::process::id())),
+            ),
         }
     }
 
@@ -68,11 +72,46 @@ impl Driver for YtmDriver {
 
     fn current_path(&self) -> Option<&std::path::PathBuf> { None }
 
+    fn socket_path(&self) -> Option<std::path::PathBuf> { Some(self.mpv.socket_path()) }
+
+    fn generation(&self) -> u64 { self.mpv.generation() }
+
     fn set_volume(&mut self, v: u8) -> Result<()> { self.mpv.set_volume(v) }
 
     fn set_mute(&mut self, m: bool) -> Result<()> { self.mpv.set_mute(m) }
 
     fn respawn(&mut self) {
         // No persistent helper — mpv respawns on the next command instead.
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ytm_driver_uses_its_own_socket_path() {
+        let ytm = YtmDriver::new();
+        let local = super::super::local::MpvDriver::new();
+        let ytm_sock = ytm.socket_path().unwrap();
+        let local_sock = local.socket_path();
+        assert_ne!(ytm_sock, local_sock, "ytm must not share the local mpv socket");
+        assert!(ytm_sock.to_string_lossy().ends_with("-ytm.sock"));
+    }
+
+    #[test]
+    fn ytm_url_for_uses_the_video_id() {
+        let mut item = MediaItem::new("T".into(), "A".into(), "AL".into(), 60,
+            crate::models::SourceType::YouTubeMusic, None);
+        item.yt_video_id = Some("abc123".into());
+        let url = YtmDriver::url_for(&item).unwrap();
+        assert!(url.ends_with("v=abc123"), "url must carry the video id: {url}");
+    }
+
+    #[test]
+    fn ytm_url_for_requires_a_video_id() {
+        let item = MediaItem::new("T".into(), "A".into(), "AL".into(), 60,
+            crate::models::SourceType::YouTubeMusic, None);
+        assert!(YtmDriver::url_for(&item).is_err());
     }
 }

@@ -638,6 +638,13 @@ impl App {
                 }
                 if is_current {
                     self.lyrics = lyrics;
+                    // The result landed — detach only holds until then.
+                    // Lyrics reattach (mode restored); without lyrics the
+                    // pane stays detached and the library shows instead.
+                    if self.lyrics.is_some() {
+                        self.lyrics_detached = false;
+                        self.lyrics_manual_scroll = false;
+                    }
                     self.needs_draw = true;
                 }
             }

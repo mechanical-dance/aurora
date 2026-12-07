@@ -379,8 +379,10 @@ struct PlayerCtx<'a, A: Driver> {
     watcher_child: Option<std::process::Child>,
     watcher_handle: Option<JoinHandle<()>>,
     // mpv generation at the start of the loop; when it increases, the
-    // driver respawned mpv and the event reader must reconnect.
+    // driver respawned mpv and the event reader must reconnect. Same
+    // pattern for the YouTube Music mpv instance.
     last_gen: u64,
+    last_ytm_gen: u64,
     /// Seq of the load in flight (most recent LoadAndPlay/LoadInQueue).
     current_seq: u64,
     watcher_spawn: SpawnWatcher,
@@ -400,15 +402,19 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
     }
 
     fn respawn_reader_if_needed(&mut self, source: &SourceType) {
-        if *source != SourceType::Local { return; }
-        let gen = self.mpv.generation();
-        if gen != self.last_gen {
-            self.last_gen = gen;
-            self.kill_reader();
-            let (stop, handle) = spawn_reader(self.mpv.socket_path(), self.tx.clone(), self.current_seq);
-            self.reader_stop = Some(stop);
-            self.reader_handle = Some(handle);
-        }
+        let (sock, changed) = match source {
+            SourceType::Local => (Some(self.mpv.socket_path()), self.last_gen != self.mpv.generation()),
+            SourceType::YouTubeMusic => (self.ytm.socket_path(), self.last_ytm_gen != self.ytm.generation()),
+            _ => return,
+        };
+        if !changed { return; }
+        let Some(sock) = sock else { return };
+        if *source == SourceType::Local { self.last_gen = self.mpv.generation(); }
+        else { self.last_ytm_gen = self.ytm.generation(); }
+        self.kill_reader();
+        let (stop, handle) = spawn_reader(sock, self.tx.clone(), self.current_seq);
+        self.reader_stop = Some(stop);
+        self.reader_handle = Some(handle);
     }
 
     // Returns false on Shutdown (caller breaks the loop).
@@ -436,11 +442,25 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
                 match result {
                     Ok(()) => {
                         self.current_seq = seq;
-                        if item.source_type == SourceType::Local {
-                            let (stop, handle) = spawn_reader(self.mpv.socket_path(), self.tx.clone(), seq);
-                            self.reader_stop = Some(stop);
-                            self.reader_handle = Some(handle);
-                            self.last_gen = self.mpv.generation();
+                        if matches!(item.source_type, SourceType::Local | SourceType::YouTubeMusic) {
+                            // Both mpv-backed sources flow the same time-pos /
+                            // pause / duration / end-file events; the reader
+                            // keeps the clock honest and lets the queue advance.
+                            let sock = match item.source_type {
+                                SourceType::Local => Some(self.mpv.socket_path()),
+                                SourceType::YouTubeMusic => self.ytm.socket_path(),
+                                _ => None,
+                            };
+                            if let Some(sock) = sock {
+                                let (stop, handle) = spawn_reader(sock, self.tx.clone(), seq);
+                                self.reader_stop = Some(stop);
+                                self.reader_handle = Some(handle);
+                                if item.source_type == SourceType::Local {
+                                    self.last_gen = self.mpv.generation();
+                                } else {
+                                    self.last_ytm_gen = self.ytm.generation();
+                                }
+                            }
                         } else if item.source_type == SourceType::AppleMusic {
                             let (stop, child, handle) = match (self.watcher_spawn)(self.tx.clone()) {
                                 Ok(out) => out,
@@ -631,6 +651,7 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
 fn run_player_with<A: Driver>(rx: Receiver<Command>, tx: Sender<Event>, mpv: MpvDriver, apple: A, ytm: Box<dyn Driver>, watcher_spawn: SpawnWatcher) {
     let mut ctx = PlayerCtx {
         last_gen: mpv.generation(),
+        last_ytm_gen: 0,
         mpv,
         apple,
         ytm,
@@ -839,6 +860,7 @@ mod apple_command_tests {
 
     struct FakeYtmDriver {
         loads: Arc<AtomicUsize>,
+        sock: Option<std::path::PathBuf>,
     }
 
     impl Driver for FakeYtmDriver {
@@ -857,6 +879,8 @@ mod apple_command_tests {
         fn position(&mut self) -> anyhow::Result<f64> { Ok(0.0) }
         fn is_paused(&mut self) -> anyhow::Result<bool> { Ok(true) }
         fn current_path(&self) -> Option<&std::path::PathBuf> { None }
+        fn socket_path(&self) -> Option<std::path::PathBuf> { self.sock.clone() }
+        fn generation(&self) -> u64 { 7 }
         fn set_volume(&mut self, _v: u8) -> anyhow::Result<()> { Ok(()) }
         fn set_mute(&mut self, _m: bool) -> anyhow::Result<()> { Ok(()) }
     }
@@ -1100,9 +1124,55 @@ mod apple_command_tests {
     }
 
     #[test]
+    fn ytm_load_spawns_the_event_reader_for_the_ytm_socket() {
+        let sock = std::env::temp_dir().join(format!("aurora-test-ytm-reader-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&sock);
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let fake = FakeYtmDriver { loads: Arc::new(AtomicUsize::new(0)), sock: Some(sock.clone()) };
+        let apple = FakeAppleDriver { pauses: Arc::new(AtomicUsize::new(0)) };
+        let (cmd_tx, cmd_rx) = mpsc::channel();
+        let (evt_tx, evt_rx) = mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            run_player_with(cmd_rx, evt_tx, MpvDriver::new(), apple, Box::new(fake), stub_watcher)
+        });
+
+        let item = MediaItem::new("T".into(), "A".into(), "AL".into(), 60, SourceType::YouTubeMusic, None);
+        cmd_tx.send(Command::LoadAndPlay(item, 1)).unwrap();
+
+        let mut loaded = false;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            match evt_rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(Event::Loaded { .. }) => { loaded = true; break; }
+                Ok(_) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        assert!(loaded, "no Loaded event within 3s");
+        // The reader must have connected to the reported socket.
+        // Poll (the reader thread connects asynchronously).
+        listener.set_nonblocking(true).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut accepted = false;
+        while Instant::now() < deadline {
+            match listener.accept() {
+                Ok(_) => { accepted = true; break; }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(20)),
+                Err(_) => break,
+            }
+        }
+        assert!(accepted, "no reader connection within 2s");
+
+        cmd_tx.send(Command::Shutdown).unwrap();
+        let _ = handle.join();
+        let _ = std::fs::remove_file(&sock);
+    }
+
+    #[test]
     fn you_tube_music_load_and_plays_through_ytm_driver() {
         let loads = Arc::new(AtomicUsize::new(0));
-        let fake = FakeYtmDriver { loads: loads.clone() };
+        let fake = FakeYtmDriver { loads: loads.clone(), sock: None };
         let apple = FakeAppleDriver { pauses: Arc::new(AtomicUsize::new(0)) };
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (evt_tx, evt_rx) = mpsc::channel();

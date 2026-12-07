@@ -48,6 +48,12 @@ pub trait Driver {
         Ok(if self.is_paused()? { "paused".to_string() } else { "playing".to_string() })
     }
     fn current_path(&self) -> Option<&std::path::PathBuf>;
+    /// Socket path the mpv driver listens on for IPC — spawns the event
+    /// reader. None for non-mpv drivers.
+    fn socket_path(&self) -> Option<std::path::PathBuf> { None }
+    /// Bumped on every mpv spawn — used to detect the mpv driver's
+    /// self-restart and respawn the event reader. 0 for non-mpv drivers.
+    fn generation(&self) -> u64 { 0 }
     /// Set the output volume (0–100).
     fn set_volume(&mut self, _v: u8) -> Result<()>;
     /// Mute/unmute output.

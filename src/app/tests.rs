@@ -1337,6 +1337,44 @@ fn album_done_lands_in_items_and_db() {
     }
 
     #[test]
+    /// The library row shows a loaded-library tag (n/N) and the disclosure marker.
+    fn library_row_shows_loaded_tag_and_collapse_marker() {
+        use ratatui::{backend::TestBackend, Terminal};
+        let mut app = multi_app(alpha_items());
+        app.sidebar_cursor = crate::nav::SidebarCursor::Library;
+        app.expected_sources = 3;
+        app.sources_done = 2;
+        let mut term = Terminal::new(TestBackend::new(120, 24)).unwrap();
+        term.draw(|f| app.draw(f, "")).unwrap();
+        let buf = term.backend().buffer().clone();
+        let mut library_line = String::new();
+        for row in buf.content().chunks(120) {
+            let line: String = row.iter().map(|c| c.symbol()).collect();
+            if line.contains("/3") { library_line = line; break; }
+        }
+        assert!(!library_line.is_empty() && library_line.contains("2/3"),
+            "library row must show loaded/total:\n{library_line}");
+        assert!(library_line.contains("▸") || library_line.contains("▾"),
+            "library row must show the disclosure marker:\n{library_line}");
+        // Idle (warm start, no index running) — the tag falls back to the
+        // number of sources with items present.
+        let mut app2 = multi_app(alpha_items());
+        app2.expected_sources = 0;
+        app2.sources_done = 0;
+        app2.sidebar_cursor = crate::nav::SidebarCursor::Library;
+        let mut term2 = Terminal::new(TestBackend::new(120, 24)).unwrap();
+        term2.draw(|f| app2.draw(f, "")).unwrap();
+        let buf2 = term2.backend().buffer().clone();
+        let mut line2 = String::new();
+        for row in buf2.content().chunks(120) {
+            let line: String = row.iter().map(|c| c.symbol()).collect();
+            if line.contains("/3") { line2 = line; break; }
+        }
+        assert!(!line2.is_empty() && line2.contains("1/3"),
+            "idle library row must show sources-with-items over total:\n{line2}");
+    }
+
+    #[test]
     fn tab_toggles_child_and_expands_library() {
         let mut app = multi_app(alpha_items());
         app.sidebar_cursor = crate::nav::SidebarCursor::Library;
@@ -3751,3 +3789,110 @@ mod song_art_fallback_tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 }
+
+    // ── fullscreen lyrics: detach / manual scroll / scrollbar ──────────────
+    use ratatui::{backend::TestBackend, Terminal};
+
+    #[test]
+    fn track_change_detaches_lyrics_pane() {
+        let (db, path) = test_db();
+        let a = local_item("alpha", 100);
+        let b = local_item("beta", 100);
+        let items = vec![a.clone(), b.clone()];
+        let mut app = App::new(db, items, path);
+        app.current = Some(CurrentPlay { item: a.clone(), paused: true, resume_from: None });
+        app.lyrics = Some(crate::lyrics::Lyrics::Synced(vec![(0.0, "line a".to_string())]));
+        app.lyrics_last_id = Some(a.id.clone());
+        app.lyrics_mode = crate::app::LyricsMode::Full;
+        // Move to the next track: lyrics must drop and the pane must detach.
+        app.current = Some(CurrentPlay { item: b.clone(), paused: true, resume_from: None });
+        app.ensure_lyrics();
+        assert!(app.lyrics.is_none(), "track change drops stale lyrics");
+        assert!(app.lyrics_detached, "pane must detach on track change");
+        assert_eq!(app.lyrics_view(), crate::app::LyricsMode::Off);
+    }
+
+    #[test]
+    fn track_change_reattaches_from_cache() {
+        let (db, path) = test_db();
+        let a = local_item("alpha", 100);
+        let b = local_item("beta", 100);
+        let items = vec![a.clone(), b.clone()];
+        let mut app = App::new(db, items, path);
+        app.lyrics_cache.insert(b.id.clone(), Some(crate::lyrics::Lyrics::Synced(vec![(0.0, "line b".to_string())])));
+        app.current = Some(CurrentPlay { item: a.clone(), paused: true, resume_from: None });
+        app.lyrics_last_id = Some(a.id.clone());
+        app.lyrics = Some(crate::lyrics::Lyrics::Synced(vec![(0.0, "line a".to_string())]));
+        app.lyrics_mode = crate::app::LyricsMode::Full;
+        app.current = Some(CurrentPlay { item: b.clone(), paused: true, resume_from: None });
+        app.ensure_lyrics();
+        assert!(app.lyrics.is_some(), "cached lyrics must be restored");
+        assert!(!app.lyrics_detached, "cached lyrics reattach the pane");
+        assert_eq!(app.lyrics_view(), crate::app::LyricsMode::Full);
+    }
+
+    #[test]
+    fn manual_scroll_marks_manual_and_disables_auto_center() {
+        let (db, path) = test_db();
+        let item = local_item("song", 100);
+        let mut app = App::new(db, vec![item.clone()], path);
+        let lines: Vec<(f64, String)> = (0..80).map(|i| (i as f64, format!("line {i}"))).collect();
+        app.lyrics = Some(crate::lyrics::Lyrics::Synced(lines));
+        app.lyrics_last_id = Some(item.id.clone());
+        app.lyrics_mode = crate::app::LyricsMode::Full;
+        app.current = Some(CurrentPlay { item: item.clone(), paused: true, resume_from: None });
+        app.clock.on_load(40.0, 100.0);
+        app.clock.set_running(false);
+        app.lyrics_scroll = 0;
+        app.lyrics_scroll_max = 0;
+        let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        let _ = term.draw(|f| app.draw(f, ""));
+        let auto_scroll = app.lyrics_scroll;
+        assert!(auto_scroll > 0, "pane should auto-center the current line");
+        // Manual scroll: mark manual, then scroll down by 3.
+        app.lyrics_manual_scroll = true;
+        app.lyrics_scroll_by(3);
+        assert!(app.lyrics_manual_scroll);
+        assert_eq!(app.lyrics_scroll as i32, auto_scroll as i32 + 3);
+    }
+
+    #[test]
+    fn full_lyrics_pane_draws_scrollbar_when_content_overflows() {
+        let (db, path) = test_db();
+        let item = local_item("song", 100);
+        let mut app = App::new(db, vec![item.clone()], path);
+        let lines: Vec<(f64, String)> = (0..200).map(|i| (i as f64, format!("line {i}"))).collect();
+        app.lyrics = Some(crate::lyrics::Lyrics::Synced(lines));
+        app.lyrics_last_id = Some(item.id.clone());
+        app.lyrics_mode = crate::app::LyricsMode::Full;
+        app.current = Some(CurrentPlay { item: item.clone(), paused: true, resume_from: None });
+        app.clock.on_load(100.0, 200.0);
+        app.clock.set_running(false);
+        let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        let _ = term.draw(|f| app.draw(f, ""));
+        let buf = term.backend().buffer().clone();
+        let mut text = String::new();
+        for row in buf.content().chunks(100) {
+            let line: String = row.iter().map(|c| c.symbol()).collect();
+            text.push_str(&line);
+            text.push('\n');
+        }
+        assert!(text.contains('█'), "scrollbar thumb should appear:\n{text}");
+    }
+
+    #[test]
+    fn no_lyrics_result_keeps_detached() {
+        let (db, path) = test_db();
+        let item = local_item("song", 100);
+        let id = item.id.clone();
+        let mut app = App::new(db, vec![item.clone()], path);
+        app.current = Some(CurrentPlay { item: item.clone(), paused: true, resume_from: None });
+        app.lyrics_mode = crate::app::LyricsMode::Full;
+        app.lyrics_detached = true;
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.lyrics_rx = Some(rx);
+        let _ = tx.send((id.clone(), None, None));
+        app.poll_messages();
+        assert!(app.lyrics.is_none(), "no lyrics result");
+        assert!(app.lyrics_detached, "pane must stay detached when no lyrics arrive");
+    }

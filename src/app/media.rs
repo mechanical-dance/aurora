@@ -205,13 +205,22 @@ impl App {
         };
         let id = current.item.id.clone();
         if self.lyrics_last_id.as_deref() != Some(id.as_str()) {
+            // Track change: drop the stale lyrics/rx and the manual view —
+            // the pane detaches and falls back to the list until we know
+            // this track's lyrics.
+            self.lyrics = None;
+            self.lyrics_rx = None;
             self.lyrics_scroll = 0;
+            self.lyrics_scroll_max = 0;
+            self.lyrics_manual_scroll = false;
             self.lyrics_last_id = Some(id.clone());
+            self.lyrics_detached = true;
             // A pending explicit request was for the previous track — stale.
             self.lyrics_request_id = None;
         }
         if self.lyrics_cache.contains_key(&id) {
             self.lyrics = self.lyrics_cache.get(&id).cloned().unwrap_or(None);
+            self.lyrics_detached = self.lyrics.is_none();
             return;
         }
         if self.lyrics_rx.is_some() {

@@ -25,9 +25,15 @@ pub struct MpvDriver {
 
 impl MpvDriver {
     pub fn new() -> MpvDriver {
+        Self::with_socket_path(std::env::temp_dir().join(format!("aurora-{}.sock", std::process::id())))
+    }
+
+    /// A driver with a distinct IPC socket path — keeps the local and
+    /// YouTube Music mpv instances from clobbering each other's socket.
+    pub fn with_socket_path(sock_path: PathBuf) -> MpvDriver {
         MpvDriver {
             child: None,
-            sock_path: std::env::temp_dir().join(format!("aurora-{}.sock", std::process::id())),
+            sock_path,
             stream: None,
             current_path: None,
             generation: 0,
@@ -276,6 +282,10 @@ impl Driver for MpvDriver {
     fn is_paused(&mut self) -> Result<bool> { self.get_bool("pause") }
 
     fn current_path(&self) -> Option<&std::path::PathBuf> { self.current_path.as_ref() }
+
+    fn socket_path(&self) -> Option<std::path::PathBuf> { Some(self.sock_path.clone()) }
+
+    fn generation(&self) -> u64 { self.generation }
 
     fn set_volume(&mut self, v: u8) -> Result<()> {
         self.call(vec![

@@ -1347,22 +1347,15 @@ fn lyrics_scene(lines: Vec<(f64, String)>, mode: crate::app::LyricsMode) -> App 
 }
 
 #[test]
-fn lyrics_full_shows_only_current_and_next_line() {
+fn lyrics_full_shows_current_and_neighbors() {
     let mut app = lyrics_scene((0..10).map(|i| (i as f64 * 10.0, format!("line {}", i))).collect(), crate::app::LyricsMode::Full);
     app.clock.on_load(45.0, 200.0);
     app.clock.set_running(false);
     let s = render(&mut app, 100, 30);
-    // The current line (letter-spaced) and the next line (plain) are drawn.
+    // The current line (letter-spaced) and the lines around it are drawn.
     assert!(s.contains("l i n e   4"), "current line should be drawn letter-spaced:\n{s}");
+    assert!(s.contains("line 3"), "previous line should be drawn:\n{s}");
     assert!(s.contains("line 5"), "next line should be drawn:\n{s}");
-    // Sung lines are never drawn.
-    for i in 0..4 {
-        assert!(!s.contains(&format!("line {}", i)), "sung line {i} must not be drawn:\n{s}");
-    }
-    // Lines beyond the next are not drawn either.
-    for i in 6..10 {
-        assert!(!s.contains(&format!("line {}", i)), "line {i} beyond the next must not be drawn:\n{s}");
-    }
 }
 
 #[test]
@@ -1402,19 +1395,21 @@ fn snap_lyrics_mini() {
 }
 
 #[test]
-fn lyrics_full_places_line_on_middle_row() {
-    let mut app = lyrics_scene((0..10).map(|i| (i as f64 * 10.0, format!("line {}", i))).collect(), crate::app::LyricsMode::Full);
-    app.clock.on_load(45.0, 200.0);
+fn lyrics_full_centers_current_line_in_pane() {
+    let mut app = lyrics_scene((0..400).map(|i| (i as f64 * 2.0, format!("line {}", i))).collect(), crate::app::LyricsMode::Full);
+    app.clock.on_load(399.0, 900.0);
     app.clock.set_running(false);
     let s = render(&mut app, 100, 30);
     assert!(s.contains(" lyrics "), "full mode should draw the lyrics box:\n{s}");
-    assert!(s.contains("songs"), "the sidebar should still be drawn:\n{s}");
+    assert!(s.contains("browse"), "the sidebar should still be drawn:\n{s}");
     let rows: Vec<&str> = s.lines().collect();
-    let line4_row = rows.iter().position(|l| l.contains("l i n e   4")).unwrap();
-    // main area occupies rows 1..=28 (top bar row 0, gauge 3 rows from row 27)
-    // list box starts at row 1; inner row for the current line is the middle.
-    // 25-row main area: list box y=1..=25, inner y=2..=24, mid = 2 + 11 = 13.
-    assert_eq!(line4_row, 13, "line 4 should sit on the middle row of the list box:\n{s}");
+    // 400 lines, position 399 → current line 199; the pane (list box y=2..=24)
+    // should center it, so "line 199" sits on the middle row of the box.
+    let line_row = rows.iter().position(|l| l.contains("l i n e   1 9 9")).unwrap();
+    assert!(
+        (10..=17).contains(&line_row),
+        "current line should be near the middle of the lyrics pane:\n{s}"
+    );
 }
 
 #[test]
