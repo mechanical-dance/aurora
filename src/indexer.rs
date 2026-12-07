@@ -667,6 +667,134 @@ fn fetch_ytm_list(
     }
 }
 
+/// One page of the Liked Playlists grid has a continuation token in its
+/// last `continuations` item (legacy `nextContinuationData` shape). The
+/// continuation response is `continuationContents` holding a grid object
+/// (`gridContinuation`) with the next page's `items` and a trailing
+/// continuation token of the same shape.
+fn fetch_grid_continuation(
+    client: &crate::ytm::client::YtmClient,
+    body: &serde_json::Value,
+    token: &str,
+) -> std::result::Result<(Vec<Value>, Option<String>), anyhow::Error> {
+    let params = format!("&ctoken={token}&continuation={token}");
+    let resp = client.post("browse", body, Some(&params))
+        .map_err(|e| anyhow::anyhow!("ytm grid continuation failed: {e}"))?;
+    let Some(cont) = resp.get("continuationContents").and_then(|c| c.as_object()) else {
+        return Ok((Vec::new(), None));
+    };
+    // Continuation grid is held under whatever key the API uses (probe: "gridContinuation").
+    for (_k, grid) in cont {
+        let Some(items_arr) = grid.get("items").and_then(|i| i.as_array()) else { continue };
+        let next = grid
+            .get("continuations")
+            .and_then(|c| c.as_array())
+            .and_then(|c| c.last())
+            .and_then(|last| {
+                last.get("nextContinuationData")
+                    .and_then(|n| n.get("continuation"))
+                    .and_then(|t| t.as_str())
+                    .map(|s| s.to_string())
+                    .or_else(|| last.get("continuationCommand")
+                        .and_then(|c| c.get("token"))
+                        .and_then(|t| t.as_str())
+                        .map(|s| s.to_string()))
+            });
+        return Ok((items_arr.clone(), next));
+    }
+    Ok((Vec::new(), None))
+}
+
+/// Fetch the user's YouTube Music playlists: one first page from
+/// `FEmusic_liked_playlists` (a grid of musicTwoRowItemRenderer cards),
+/// then the grid continuation chain, then the track list for each playlist
+/// (same shelf shape as the Liked Songs playlist). Returns one
+/// `YtmPlaylistImport` per playlist; the whole import fails loudly if the
+/// grid or any per-playlist fetch fails — partial playlists would not be
+/// honest and must not be persisted.
+pub fn fetch_ytm_playlists(
+    client: &crate::ytm::client::YtmClient,
+) -> std::result::Result<Vec<crate::db::YtmPlaylistImport>, anyhow::Error> {
+    let body = serde_json::json!({ "browseId": "FEmusic_liked_playlists" });
+    let response = client
+        .post("browse", &body, None)
+        .context("ytm liked playlists request failed")?;
+
+    // Find the tab containing the grid (the page may render other content).
+    let mut grid = None;
+    if let Some(tabs) = response.pointer("/contents/singleColumnBrowseResultsRenderer/tabs").and_then(|c| c.as_array()) {
+        for tab in tabs {
+            if let Some(g) = tab.pointer("/tabRenderer/content/sectionListRenderer/contents/0/gridRenderer") {
+                if !g.is_null() {
+                    grid = Some(g.clone());
+                    break;
+                }
+            }
+        }
+    }
+    let grid = grid.ok_or_else(|| anyhow::anyhow!("ytm liked playlists: no gridRenderer in page ({})", library_response_shape(&response)))
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    let mut items = grid.get("items").and_then(|i| i.as_array()).cloned().unwrap_or_default();
+    if items.is_empty() {
+        anyhow::bail!("ytm liked playlists returned 0 items");
+    }
+
+    // Follow the grid continuation chain (bounded; a stuck loop must not hang).
+    let mut token = grid
+        .get("continuations")
+        .and_then(|c| c.as_array())
+        .and_then(|c| c.last())
+        .and_then(|last| {
+            last.get("nextContinuationData")
+                .and_then(|n| n.get("continuation"))
+                .and_then(|t| t.as_str())
+                .map(|s| s.to_string())
+                .or_else(|| last.get("continuationCommand")
+                    .and_then(|c| c.get("token"))
+                    .and_then(|t| t.as_str())
+                    .map(|s| s.to_string()))
+        });
+    for _ in 0..50 {
+        let Some(tok) = token.take() else { break };
+        let (page, next) = fetch_grid_continuation(client, &body, &tok)?;
+        if page.is_empty() {
+            break;
+        }
+        items.extend(page);
+        token = next;
+    }
+
+    let rows = crate::ytm::parse::library::parse_playlist_grid(&items);
+    if rows.is_empty() {
+        anyhow::bail!("ytm liked playlists: grid had entries but none parsed");
+    }
+
+    let mut out = Vec::new();
+    for row in &rows {
+        let browse_id = row["playlist_id"].as_str().unwrap_or("").to_string();
+        if browse_id.is_empty() {
+            continue;
+        }
+        let name = row["name"].as_str().unwrap_or("").to_string();
+        // Reuse the shared per-playlist track fetch (same shelf shape and
+        // 2025-continuation chain as the Liked Songs playlist list).
+        let track_rows = fetch_ytm_list(client, &browse_id, &name, ListKind::PlaylistShelf)?;
+        let mut track_video_ids = Vec::new();
+        for tr in &track_rows {
+            if let Some(vid) = tr.get("videoId").and_then(|v| v.as_str()) {
+                track_video_ids.push(vid.to_string());
+            }
+        }
+        out.push(crate::db::YtmPlaylistImport {
+            browse_id,
+            name,
+            track_video_ids,
+        });
+    }
+    Ok(out)
+}
+
 /// YouTube Music job: fetch the three library lists — Library > Songs
 /// (`FEmusic_liked_videos`), Uploaded tracks
 /// (`FEmusic_library_privately_owned_tracks`), and the Liked Songs playlist

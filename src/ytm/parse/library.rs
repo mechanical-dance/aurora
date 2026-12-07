@@ -261,3 +261,156 @@ mod tests {
         assert_eq!(single.len(), 1);
     }
 }
+
+/// Parse one page of playlist-grid items from the Liked Playlists browse
+/// (`FEmusic_liked_playlists`) — a grid of `musicTwoRowItemRenderer` cards.
+/// Returns one map per playlist: `playlist_id` (the VL+ID browse id),
+/// `name` (title run text), `owner_name` and `track_count_hint` (the
+/// trailing "N tracks"/"N songs" part of the subtitle, when present). The
+/// "New playlist" card (no browse id) is skipped; malformed items are skipped.
+pub fn parse_playlist_grid(items: &[Value]) -> Vec<serde_json::Map<String, Value>> {
+    let mut out = Vec::new();
+    for item in items {
+        let Some(renderer) = item.get("musicTwoRowItemRenderer") else { continue };
+        let Some(name) = nav::nav(renderer, &[P::K("title"), P::K("runs"), P::I(0), P::K("text")], true)
+            .and_then(|t| t.as_str())
+            .map(|s| s.trim().to_string())
+        else { continue };
+        if name.is_empty() { continue }
+        let playlist_id = nav::nav(
+            renderer,
+            &[P::K("navigationEndpoint"), P::K("browseEndpoint"), P::K("browseId")],
+            true,
+        )
+        .and_then(|id| id.as_str())
+        .map(|s| s.to_string());
+        let Some(playlist_id) = playlist_id else { continue };
+        if playlist_id.is_empty() { continue }
+        // The subtitle carries runs like "jenghis • 42 tracks"; split the
+        // trailing track count and the owner for the status line.
+        let subtitle_runs: Vec<&str> = nav::nav(renderer, &[P::K("subtitle"), P::K("runs")], true)
+            .and_then(|r| r.as_array())
+            .map(|arr| arr.iter().filter_map(|run| run.get("text").and_then(|t| t.as_str())).collect())
+            .unwrap_or_default();
+        let subtitle: String = subtitle_runs.join(" ").trim().to_string();
+        let (owner, count_hint) = split_subtitle_count(&subtitle);
+        let mut row = serde_json::Map::new();
+        row.insert("playlist_id".into(), Value::String(playlist_id));
+        row.insert("name".into(), Value::String(name));
+        row.insert("owner".into(), Value::String(owner));
+        if let Some(hint) = count_hint {
+            row.insert("track_count_hint".into(), Value::String(hint));
+        }
+        out.push(row);
+    }
+    out
+}
+
+/// Split "<owner> • N tracks" into (owner, count) — the count is the run of
+/// digits followed by "track"/"song". Anything else yields (full, None).
+fn split_subtitle_count(subtitle: &str) -> (String, Option<String>) {
+    let trimmed = subtitle.trim();
+    if trimmed.is_empty() {
+        return (String::new(), None);
+    }
+    let words: Vec<&str> = trimmed.split_whitespace().collect();
+    let mut count: Option<u64> = None;
+    let mut owner_end: usize = words.len();
+    for (i, w) in words.iter().enumerate() {
+        let low = w.to_lowercase();
+        if !matches!(low.as_str(), "track" | "tracks" | "song" | "songs") {
+            continue;
+        }
+        // Scan backwards from the unit word (skipping bullets) for the count.
+        let mut j = i;
+        loop {
+            if j == 0 {
+                break;
+            }
+            j -= 1;
+            let tok = words[j].to_lowercase();
+            if tok == "•" || tok == "·" || tok == "|" {
+                continue;
+            }
+            if let Ok(n) = tok.parse::<u64>() {
+                count = Some(n);
+                owner_end = j;
+                break;
+            }
+            break;
+        }
+        if count.is_some() {
+            break;
+        }
+    }
+    let Some(n) = count else {
+        return (trimmed.to_string(), None);
+    };
+    let owner = words[..owner_end]
+        .join(" ")
+        .trim_end_matches(['•', '·', '|', ' '])
+        .trim()
+        .to_string();
+    (owner, Some(n.to_string()))
+}
+
+#[cfg(test)]
+mod grid_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn playlist_item(name: &str, browse_id: &str, subtitle_runs: &[&str]) -> Value {
+        json!({
+            "musicTwoRowItemRenderer": {
+                "aspectRatio": "MUSIC_TWO_ROW_ITEM_THUMBNAIL_ASPECT_RATIO_SQUARE",
+                "navigationEndpoint": {
+                    "browseEndpoint": {
+                        "browseId": browse_id,
+                        "browseEndpointContextSupportedConfigs": {
+                            "browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_PLAYLIST"}
+                        }
+                    }
+                },
+                "subtitle": {"runs": subtitle_runs.iter().map(|t| json!({"text": t})).collect::<Vec<_>>()},
+                "title": {"runs": [{"text": name}]}
+            }
+        })
+    }
+
+    #[test]
+    fn parses_real_playlist_cards() {
+        let items = vec![
+            playlist_item("Liked Music", "VLLM", &["Auto playlist"]),
+            playlist_item("Instrumental", "VLPLfVjBAwFU345jaEAB_lvoM5zaIFq9uhs-", &["jenghis", "•", "319 tracks"]),
+            playlist_item("i like music", "VLPLW0mVJR-a6jA", &["S Kelly", "•", "14 tracks"]),
+        ];
+        let rows = parse_playlist_grid(&items);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["name"], "Liked Music");
+        assert_eq!(rows[0]["playlist_id"], "VLLM");
+        assert!(rows[0].get("track_count_hint").is_none());
+        assert_eq!(rows[1]["name"], "Instrumental");
+        assert_eq!(rows[1]["track_count_hint"], "319");
+        assert_eq!(rows[1]["owner"], "jenghis");
+        assert_eq!(rows[2]["track_count_hint"], "14");
+        assert_eq!(rows[2]["owner"], "S Kelly");
+    }
+
+    #[test]
+    fn skips_new_playlist_card_and_malformed_rows() {
+        let items = vec![
+            // "New playlist" card — no browseId.
+            json!({"musicTwoRowItemRenderer": {
+                "title": {"runs": [{"text": "New playlist"}]}
+            }}),
+            // Missing title.
+            json!({"musicTwoRowItemRenderer": {
+                "navigationEndpoint": {"browseEndpoint": {"browseId": "VLX"}}
+            }}),
+            playlist_item("Core", "VLPLfVjBAwFU3451HrIGEKoVA1kymZqZX9SL", &["jenghis", "•", "12 tracks"]),
+        ];
+        let rows = parse_playlist_grid(&items);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["name"], "Core");
+    }
+}

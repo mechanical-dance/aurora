@@ -1000,6 +1000,17 @@ pub struct ApplePlaylistImport {
     pub track_pids: Vec<String>,
 }
 
+/// One YouTube Music playlist discovered by the indexer: a grid playlist card
+/// plus the video ids of its tracks in order. Tracks are matched to
+/// media_items by yt_video_id during import.
+#[derive(Debug, Clone)]
+pub struct YtmPlaylistImport {
+    /// The playlist's browse id (e.g. "VLLM" or "VLPz...").
+    pub browse_id: String,
+    pub name: String,
+    pub track_video_ids: Vec<String>,
+}
+
 impl Db {
     pub fn list_playlists(&self) -> Result<Vec<PlaylistSummary>> {
         let mut stmt = self.conn.prepare(
@@ -1128,6 +1139,47 @@ impl Db {
                 let mut matched = 0usize;
                 for (pos, pid) in p.track_pids.iter().enumerate() {
                     if let Some(media_id) = by_music.get(pid) {
+                        db.conn.execute(
+                            "INSERT OR IGNORE INTO playlist_items (playlist_id, media_id, position) VALUES (?1, ?2, ?3)",
+                            params![id, media_id, pos as i64],
+                        )?;
+                        matched += 1;
+                    }
+                }
+                total_matched += matched;
+            }
+            Ok(total_matched)
+        })
+    }
+
+    /// Replace all youtube_music playlists with the given set. Returns the
+    /// number of media rows matched to the YouTube Music playlists (for the
+    /// status line).
+    pub fn replace_ytm_playlists(&mut self, playlists: &[YtmPlaylistImport]) -> Result<usize> {
+        self.count_write_op();
+        self.in_tx(|db| {
+            db.conn.execute("DELETE FROM playlist_items WHERE playlist_id IN (SELECT id FROM playlists WHERE source_type='youtube_music')", [])?;
+            db.conn.execute("DELETE FROM playlists WHERE source_type='youtube_music'", [])?;
+            // map yt_video_id -> media_id
+            let mut by_video_id: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+            {
+                let mut stmt = db.conn.prepare("SELECT id, yt_video_id FROM media_items WHERE source_type='youtube_music' AND yt_video_id IS NOT NULL")?;
+                let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                for (id, vid) in rows {
+                    by_video_id.insert(vid, id);
+                }
+            }
+            let mut total_matched = 0usize;
+            for p in playlists {
+                let id = format!("ytm:{}", p.browse_id);
+                db.conn.execute(
+                    "INSERT INTO playlists (id, name, source_type, music_id) VALUES (?1, ?2, 'youtube_music', ?3)",
+                    params![id, p.name, p.browse_id],
+                )?;
+                let mut matched = 0usize;
+                for (pos, vid) in p.track_video_ids.iter().enumerate() {
+                    if let Some(media_id) = by_video_id.get(vid) {
                         db.conn.execute(
                             "INSERT OR IGNORE INTO playlist_items (playlist_id, media_id, position) VALUES (?1, ?2, ?3)",
                             params![id, media_id, pos as i64],
@@ -1768,6 +1820,51 @@ mod playlist_tests {
         assert_eq!(playlists[0].count, 1);
         let items = db.playlist_items(&playlists[0].id).unwrap();
         assert_eq!(items, vec!["apple:sid".to_string()]);
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn replace_ytm_playlists_roundtrip() {
+        let tmp = std::env::temp_dir().join(format!("aurora-test-ytmpl-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        let mut db = Db::open(&tmp).unwrap();
+        // one YouTube Music track known by yt_video_id
+        db.upsert_media(&MediaItem {
+            id: "ytm:vid1".to_string(),
+            title: "t".to_string(), artist: "a".to_string(), album: "al".to_string(),
+            duration_secs: 60, source_type: SourceType::YouTubeMusic,
+            file_path: None, art_path: None, music_id: None,
+            catalog_id: None, disc_no: None, track_no: None, album_artist: None,
+            yt_video_id: Some("vid1".to_string()),
+            thumbnail_url: None,
+            ytm_playback_url: None,
+            link_id: None,
+            group_sources: Vec::new(),
+        }).unwrap();
+        let import = YtmPlaylistImport {
+            browse_id: "VLpl1".to_string(),
+            name: "YTM favorites".to_string(),
+            track_video_ids: vec!["vid1".to_string(), "unknown".to_string()],
+        };
+        let matched = db.replace_ytm_playlists(&[import]).unwrap();
+        assert_eq!(matched, 1);
+        let playlists = db.list_playlists().unwrap();
+        assert_eq!(playlists.len(), 1);
+        assert_eq!(playlists[0].source_type, "youtube_music");
+        assert_eq!(playlists[0].count, 1);
+        let items = db.playlist_items(&playlists[0].id).unwrap();
+        assert_eq!(items, vec!["ytm:vid1".to_string()]);
+        // second replace is idempotent and keeps unknown state away from others
+        let import2 = YtmPlaylistImport {
+            browse_id: "VLpl2".to_string(),
+            name: "New set".to_string(),
+            track_video_ids: vec!["vid1".to_string()],
+        };
+        let matched = db.replace_ytm_playlists(&[import2]).unwrap();
+        assert_eq!(matched, 1);
+        let playlists = db.list_playlists().unwrap();
+        assert_eq!(playlists.len(), 1);
+        assert_eq!(playlists[0].name, "New set");
         let _ = std::fs::remove_file(&tmp);
     }
 

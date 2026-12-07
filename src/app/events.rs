@@ -74,6 +74,17 @@ impl App {
                     Err(e) => self.record("apple-playlists-failed", &e),
                 }
             }
+            crate::app::index::WriterReply::YtmPlaylistsReplaced { n, result } => {
+                match result {
+                    Ok(matched) => {
+                        self.record("ytm-playlists-indexed", &format!("{} playlists, {} tracks", n, matched));
+                        self.reload_playlists();
+                        self.rebuild_view();
+                        self.needs_draw = true;
+                    }
+                    Err(e) => self.record("ytm-playlists-failed", &e),
+                }
+            }
         }
     }
 
@@ -447,6 +458,21 @@ impl App {
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
                 Err(_) => { self.apple_import_rx = None; }
+            }
+        }
+        // YouTube Music playlist import in flight (spawned at index Done)
+        if let Some(rx) = self.ytm_import_rx.as_ref() {
+            match rx.try_recv() {
+                Ok(Ok(plist)) => {
+                    self.ytm_import_rx = None;
+                    self.queue_reply(|tx| crate::app::index::WriterCmd::ReplaceYtmPlaylists { playlists: plist, reply: tx });
+                }
+                Ok(Err(e)) => {
+                    self.ytm_import_rx = None;
+                    self.record("ytm-playlists-failed", &e.to_string());
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(_) => { self.ytm_import_rx = None; }
             }
         }
         // art renderer

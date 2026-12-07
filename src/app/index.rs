@@ -32,6 +32,8 @@ pub enum WriterCmd {
     AppendToPlaylist { id: String, name: String, ids: Vec<String>, reply: std::sync::mpsc::Sender<WriterReply> },
     /// Replace the Apple Music playlists and add their tracks.
     ReplaceApplePlaylists { playlists: Vec<crate::db::ApplePlaylistImport>, reply: std::sync::mpsc::Sender<WriterReply> },
+    /// Replace the YouTube Music playlists and add their tracks.
+    ReplaceYtmPlaylists { playlists: Vec<crate::db::YtmPlaylistImport>, reply: std::sync::mpsc::Sender<WriterReply> },
     /// A2: persist YouTube Music artist credits (one entry per indexed song:
     /// (video_id, [(artist_id, artist_name)])). Artists are upserted first,
     /// then set as the track's credits; credits without a channel id are
@@ -66,6 +68,7 @@ pub enum WriterReply {
     PlaylistDeleted { name: String, result: Result<usize, String> },
     PlaylistAppended { name: String, n: usize, result: Result<(), String> },
     ApplePlaylistsReplaced { n: usize, result: Result<usize, String> },
+    YtmPlaylistsReplaced { n: usize, result: Result<usize, String> },
 }
 
 impl WriterCmd {
@@ -84,6 +87,7 @@ impl WriterCmd {
             WriterCmd::DeletePlaylist { .. } => "delete-playlist",
             WriterCmd::AppendToPlaylist { .. } => "append-to-playlist",
             WriterCmd::ReplaceApplePlaylists { .. } => "replace-apple-playlists",
+            WriterCmd::ReplaceYtmPlaylists { .. } => "replace-ytm-playlists",
             WriterCmd::RecordYtmCredits(_) => "record-ytm-credits",
             WriterCmd::SetArtistAliases { .. } => "set-artist-aliases",
             WriterCmd::SaveSession { .. } => "save-session",
@@ -101,6 +105,7 @@ fn describe_reply_ack(cmd: &WriterCmd) -> bool {
             | WriterCmd::DeletePlaylist { .. }
             | WriterCmd::AppendToPlaylist { .. }
             | WriterCmd::ReplaceApplePlaylists { .. }
+            | WriterCmd::ReplaceYtmPlaylists { .. }
             | WriterCmd::SaveSession { .. }
     )
 }
@@ -176,6 +181,8 @@ impl App {
         self.sources_done = 0;
         self.sources_finished.clear();
         self.apple_ok_pending = false;
+        self.ytm_ok_pending = false;
+        self.ytm_import_rx = None;
         self.final_metas_queued = false;
         self.failure_note = None;
 
@@ -417,6 +424,14 @@ impl App {
                         });
                         result.map(|_| ())
                     }
+                    WriterCmd::ReplaceYtmPlaylists { playlists, reply } => {
+                        let result = db.replace_ytm_playlists(playlists).map_err(|e| e.to_string());
+                        let _ = reply.send(WriterReply::YtmPlaylistsReplaced {
+                            n: playlists.len(),
+                            result: result.clone(),
+                        });
+                        result.map(|_| ())
+                    }
                 };
                 let r = if relink_after {
                     r_raw.and_then(|()| db.relink().map_err(|e| e.to_string()))
@@ -526,6 +541,15 @@ impl App {
             self.spawn_art_prefetch();
             self.spawn_catalog_pass();
         }
+        if self.ytm_ok_pending && self.index_youtube_music {
+            let auth = self.ytm_auth.clone();
+            let (tx, rx) = channel();
+            self.ytm_import_rx = Some(rx);
+            std::thread::spawn(move || {
+                let client = build_ytm_client(auth.as_deref());
+                let _ = tx.send(indexer::fetch_ytm_playlists(&client));
+            });
+        }
 
         self.refresh_list();
         self.index_status = match self.failure_note.take() {
@@ -584,6 +608,7 @@ impl App {
                     }
                     indexer::IndexSource::YouTubeMusic => {
                         if let Some(ids) = ytm_ids {
+                            self.ytm_ok_pending = true;
                             self.queue_writer(WriterCmd::RemoveStaleYouTubeMusic(ids));
                         }
                     }

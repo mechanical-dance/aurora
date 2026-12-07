@@ -353,6 +353,8 @@ pub struct App {
     pub sources_finished: std::collections::HashSet<crate::source_set::SourceId>,
     /// Whether the Apple job completed; gates the final follow-ups.
     pub apple_ok_pending: bool,
+    /// Whether the YouTube Music job completed; gates the playlist import.
+    pub ytm_ok_pending: bool,
     /// True once the final meta writes were queued this run.
     pub final_metas_queued: bool,
     /// A failing source's note (surfaced in the final status).
@@ -392,6 +394,8 @@ pub struct App {
     pub playlist_items: std::collections::HashMap<String, Vec<String>>,
     /// Channel for the in-flight Apple playlist import (spawned at index Done).
     pub apple_import_rx: Option<Receiver<anyhow::Result<Vec<crate::db::ApplePlaylistImport>>>>,
+    /// Channel for the in-flight YouTube Music playlist import (spawned at index Done).
+    pub ytm_import_rx: Option<Receiver<anyhow::Result<Vec<crate::db::YtmPlaylistImport>>>>,
     /// Visualizer toggle: false = show artwork; true = aurora waves.
     /// Defaults to on while playing.
     pub show_visualizer: bool,
@@ -671,6 +675,7 @@ impl App {
             sources_done: 0,
             sources_finished: std::collections::HashSet::new(),
             apple_ok_pending: false,
+            ytm_ok_pending: false,
             final_metas_queued: false,
             failure_note: None,
             status: String::new(),
@@ -683,6 +688,7 @@ impl App {
             playlists: Vec::new(),
             playlist_items: std::collections::HashMap::new(),
             apple_import_rx: None,
+            ytm_import_rx: None,
             show_visualizer: false,
             visualizer_style: "highres".to_string(),
             aurora_image: None,

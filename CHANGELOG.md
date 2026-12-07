@@ -1,5 +1,21 @@
 # aurora — release notes
 
+## 0.9.10 — YouTube Music playlist import
+
+YouTube Music playlists now import on index — the sidebar shows every YouTube
+Music playlist (with track counts) instead of only the one local playlist.
+The playlists are fetched from the `FEmusic_liked_playlists` browse page
+(legacy continuation tokens), de-duplicated by browseId, and re-imported
+on every successful index; a failed import is recorded and leaves the
+previous playlists untouched.
+
+- YouTube Music playback passes the session cookies to yt-dlp, fixing tracks
+  that failed fast instead of playing.
+- The sidebar library fraction always uses the total number of libraries as
+  the denominator (e.g. `2/3` with one library unselected), instead of the
+  expected/scanned sources.
+
+
 ## 0.9.9 — YouTube Music playback, sidebar loaded tag, fullscreen lyrics
 
 YouTube Music plays through its own mpv instance with its own IPC socket (it
