@@ -619,12 +619,12 @@ impl App {
     }
 
     /// "n/N" tag for the library row — how many source libraries have
-    /// finished loading vs. how many are expected. During indexing this
-    /// tracks `sources_done`/`expected_sources`; on a warm start (no index
-    /// running) it counts loaded sources with items in the list.
+    /// finished loading vs. the total number of libraries. During indexing
+    /// this tracks `sources_done` against every known library; on a warm
+    /// start (no index running) it counts loaded sources with items in the list.
     pub(super) fn library_loaded_tag(&self) -> String {
         if self.expected_sources > 0 {
-            return format!("{}/{}", self.sources_done, self.expected_sources);
+            return format!("{}/{}", self.sources_done, crate::source_set::SourceId::ALL.len());
         }
         let loaded = crate::source_set::SourceId::ALL.iter()
             .filter(|id| self.items.iter().any(|it| crate::source_set::SourceId::from_source_type(&it.source_type.to_string()) == Some(**id)))
