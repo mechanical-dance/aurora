@@ -577,7 +577,7 @@ impl App {
             items,
             nav: Nav::default(),
             library_sources: crate::source_set::SourceSet::ALL,
-            library_expanded: true,
+            library_expanded: false,
             queue_sources: crate::source_set::SourceSet::ALL,
             queue_expanded: false,
             playlists_expanded: false,

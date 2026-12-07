@@ -1,14 +1,14 @@
 aurora                     3 tracks, 2 artists, 2 albums, 0 art   vol 100                       idle
 ┌ ┌ help ────────────────────────────────────────────────────────────────────────────────────────┐─┐
 │·│  app                                            S             toggle shuffle                 │ │
-│·│  :              command palette (all actions)   v             toggle visualizer              │ │
+│▶│  :              command palette (all actions)   v             toggle visualizer              │ │
 │·│  ctrl+l         lock / unlock the UI            navigation                                   │ │
 │·│  ?              open help screen                h left   back / clear search / previous sect…│ │
-│▶│  : theme        open the theme picker (btop* …  g home   jump to first row                   │ │
+│·│  : theme        open the theme picker (btop* …  g home   jump to first row                   │ │
 │·│  q              quit aurora                     G end    jump to last row                    │ │
-│·│  : set-apple-token set apple lyrics token       j down   move selection down                 │ │
-│·│  playback                                       pagedown move selection down a page          │ │
-│·│  a             add selected song to queue       k up     move selection up                   │ │
+│ │  : set-apple-token set apple lyrics token       j down   move selection down                 │ │
+│ │  playback                                       pagedown move selection down a page          │ │
+│ │  a             add selected song to queue       k up     move selection up                   │ │
 │ │  R             cycle repeat mode                pageup   move selection up a page            │ │
 │ │  -             decrease volume                  l right  next section / drill in             │ │
 │ │  + =           increase volume                  library                                      │ │

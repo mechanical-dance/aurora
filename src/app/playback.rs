@@ -569,6 +569,9 @@ impl App {
         // Keep the selected row pointed at the restored track.
         self.selected = 0;
         self.rebuild_view();
+        let saved_cursor_row = state.selected_item_id.as_deref().and_then(|id| {
+            self.view.iter().position(|r| self.row_item_id(r) == Some(id))
+        });
 
         let is_apple = is_apple_session;
 
@@ -605,7 +608,7 @@ impl App {
             self.status = "reattached to Music.app".to_string();
             self.locked = state.locked;
             self.last_input = std::time::Instant::now();
-            self.sync_selection_to_current();
+            self.apply_saved_cursor(saved_cursor_row);
             return;
         }
 
@@ -636,7 +639,7 @@ impl App {
             self.play_item(&cursor_item, Some(saved_cursor_live));
             self.locked = state.locked;
             self.last_input = std::time::Instant::now();
-            self.sync_selection_to_current();
+            self.apply_saved_cursor(saved_cursor_row);
             return;
         }
 
@@ -657,11 +660,23 @@ impl App {
         };
         self.locked = state.locked;
         self.last_input = std::time::Instant::now();
-        self.sync_selection_to_current();
+        self.apply_saved_cursor(saved_cursor_row);
     }
 }
 
 impl App {
+    /// Restore the cursor: when the saved session recorded a selected row,
+    /// put the list back on that row; otherwise fall back to the playing
+    /// track (the pre-existing behavior).
+    pub(super) fn apply_saved_cursor(&mut self, saved_row: Option<usize>) {
+        if let Some(i) = saved_row {
+            self.selected = i;
+            self.ensure_selection_visible();
+            return;
+        }
+        self.sync_selection_to_current();
+    }
+
     /// Persist (or, for `None`, delete) the session through a short-lived
     /// write connection — the App's own handle is read-only.
     /// Session saves are routed through the shared writer thread and wait
@@ -716,6 +731,8 @@ impl App {
         } else {
             self.current.as_ref().map(|c| c.paused).unwrap_or(true)
         };
+        let selected_item_id = self.view.get(self.selected)
+            .and_then(|r| self.row_item_id(r).map(|id| id.to_string()));
         let state = crate::session::SessionState {
             item_id: item.id.clone(),
             position: self.clock.estimated_position(),
@@ -731,6 +748,7 @@ impl App {
             paused,
             library_sources: self.library_sources,
             queue_sources: self.queue_sources,
+            selected_item_id,
         };
         self.session_save_pending = false;
         if self.save_session_write(Some(&state)).is_ok() {

@@ -1,18 +1,18 @@
 aurora                   3 tracks, 2 artists, 2 albums, 0 art   vol 100                    ❚❚ paused
 ┌ ¹ sidebar ─────────────┐┌ ² library — 3 tracks ──────────────────────────┐┌ ³ now playing ───────┐
-│· library   3 ▾         ││▶ Alpha Song     Ada Art…  First Album    3:05  ││▀          ▀          │
-│·   ▪ apple music 0     ││  Bravo Tune     Bo Band   Second Album   4:02  ││        ▄▄            │
-│·   ▪ local 3           ││  Charlie Track  Ada Art…  First Album    1:01  ││     ▀▀▀▀▀▀▀▀▀▄▄▀     │
-│·   ▪ youtube music 0   ││                                                ││    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄▄│
-│▶ songs   3             ││                                                ││  ▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
-│· artists   2           ││                                                ││ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
-│· albums   2            ││                                                ││▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
-│· playlists   0 ▸       ││                                                ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
-│· queue   3 ▸           ││                                                ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
-│                        ││                                                ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│· library ▸             ││▶ Alpha Song     Ada Art…  First Album    3:05  ││▀          ▀          │
+│▶ songs   3             ││  Bravo Tune     Bo Band   Second Album   4:02  ││        ▄▄            │
+│· artists   2           ││  Charlie Track  Ada Art…  First Album    1:01  ││     ▀▀▀▀▀▀▀▀▀▄▄▀     │
+│· albums   2            ││                                                ││    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄▄│
+│· playlists   0 ▸       ││                                                ││  ▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│· queue   3 ▸           ││                                                ││ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│                        ││                                                ││▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
 │ sort: title            ││                                                ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│                        ││                                                ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│ queue: 1/3             ││                                                ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│                        ││                                                ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
 │                        ││                                                ││      Alpha Song      │
-│ queue: 1/3             ││                                                ││      Ada Artist      │
+│                        ││                                                ││      Ada Artist      │
 │                        ││                                                ││     First Album 󰆼    │
 │                        ││                                                ││    ❚❚ 1:01 / 3:05    │
 │                        ││                                                ││                      │

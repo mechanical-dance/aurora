@@ -910,20 +910,32 @@ fn menu_submenu_arrows_sit_at_the_right_edge() {
     app.handle_key(shift_enter());
     let s = render(&mut app, 100, 30);
     // The menu's submenu rows must not carry the sidebar's expansion mark.
+    // The sidebar and the menu render on shared rows, so the menu's portion
+    // of the line is the part that must stay mark-free.
+    let list_x = app.panes.list.x as usize;
+    let right_border = app.panes.list.x as usize + app.panes.list.width as usize;
     for line in s.lines() {
-        if line.contains("go to") || line.contains("Add to playlist") || line.contains("track info") {
-            assert!(!line.contains("▸"), "no ▸ left in the submenu labels:\n{line}");
+        let menu = line.chars().skip(list_x).take(right_border.saturating_sub(list_x)).collect::<String>();
+        if menu.contains("go to") || menu.contains("Add to playlist") || menu.contains("track info") {
+            assert!(!menu.contains("▸"), "no ▸ left in the submenu labels:\n{line}");
         }
     }
-    let go_to = s.lines().find(|l| l.contains("go to")).expect("go to row visible");
+    let menu_line = |text: &str| -> String {
+        for line in s.lines() {
+            let menu = line.chars().skip(list_x).take(right_border.saturating_sub(list_x)).collect::<String>();
+            if menu.contains(text) { return menu; }
+        }
+        panic!("menu row visible: {text}");
+    };
+    let go_to = menu_line("go to");
     let label_at = go_to.find("go to").unwrap();
     let arrow_at = go_to.rfind("›").expect("submenu arrow present");
     assert!(arrow_at > label_at, "submenu arrow should sit after the label at the right edge:\n{s}");
-    let add_to = s.lines().find(|l| l.contains("Add to playlist")).expect("Add to playlist row visible");
+    let add_to = menu_line("Add to playlist");
     let label_at = add_to.find("Add to playlist").unwrap();
     let arrow_at = add_to.rfind("›").expect("submenu arrow present");
     assert!(arrow_at > label_at, "submenu arrow should sit after the label at the right edge:\n{s}");
-    let track_info = s.lines().find(|l| l.contains("track info")).expect("track info row visible");
+    let track_info = menu_line("track info");
     assert!(!track_info.contains("›"), "non-submenu rows must not get an arrow:\n{s}");
 }
 

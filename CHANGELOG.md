@@ -1,5 +1,16 @@
 # aurora — release notes
 
+## 0.9.8 — sidebar tidy-up, session cursor restore, art under menu
+
+The sidebar library row no longer shows the track count (the songs row already
+does), the library starts collapsed, and the per-source library rows show
+condensed track counts (20k, 13k). The session saved at quit now records the
+row selected at save time, so the list cursor returns to the same place on the
+next launch instead of the playing track. The context menu is a non-modal
+list-pane overlay now: the cover and the visualizer stay visible under it (previously
+any open overlay hid the art), while the modal overlays (help, palette, quit,
+clear-queue confirm, track info) still take the media space over.
+
 ## 0.9.7 — dead watcher detection
 
 The Apple watcher is silent or gone while aurora keeps believing a track is

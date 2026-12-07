@@ -649,6 +649,34 @@ fn fade_overlay_disappears_after_its_window() {
 }
 
 #[test]
+fn context_menu_keeps_the_cover_visible_while_modals_hide_it() {
+    // The context menu must not hide the cover art; the modal overlays do.
+    let (db, path) = test_db();
+    let item = local_item("song", 100);
+    let mut app = test_app(db, path, item);
+    app.overlay = crate::overlay::Overlay::Menu {
+        item_id: "k".to_string(),
+        level: crate::overlay::MenuLevel::Root,
+        selected: 0,
+        parent_selected: 0,
+        batch: None,
+    };
+    assert!(!app.overlay_hides_art(), "the context menu must not hide the cover: {:?}", app.overlay);
+    for overlay in [
+        crate::overlay::Overlay::Help { scroll: 0 },
+        crate::overlay::Overlay::Palette { query: String::new(), selected: 0 },
+        crate::overlay::Overlay::Quit,
+        crate::overlay::Overlay::ClearQueueConfirm,
+        crate::overlay::Overlay::TrackInfo { scroll: 0 },
+    ] {
+        app.overlay = overlay.clone();
+        assert!(app.overlay_hides_art(), "modal {:?} must hide the cover", overlay);
+    }
+    app.overlay = crate::overlay::Overlay::None;
+    assert!(!app.overlay_hides_art(), "no overlay must not hide the cover");
+}
+
+#[test]
 fn art_hidden_while_fade_overlay_is_up() {
     use crate::app::ArtBackend;
     let (db, path) = test_db();
@@ -1048,6 +1076,7 @@ fn album_done_lands_in_items_and_db() {
             paused: true,
             library_sources: crate::source_set::SourceSet { apple: true, local: false, youtube_music: true },
             queue_sources: crate::source_set::SourceSet::ALL,
+            selected_item_id: None,
         };
         crate::session::save(&mut app.db, &state).unwrap();
         app.restore_session();
@@ -1526,6 +1555,7 @@ fn album_done_lands_in_items_and_db() {
             paused: true,
             library_sources: crate::source_set::SourceSet::ALL,
             queue_sources: crate::source_set::SourceSet::ALL,
+            selected_item_id: None,
         };
         crate::session::save(&mut app.db, &state).unwrap();
         app.restore_session();
@@ -1560,6 +1590,7 @@ fn album_done_lands_in_items_and_db() {
             paused: true,
             library_sources: crate::source_set::SourceSet::ALL,
             queue_sources: crate::source_set::SourceSet::ALL,
+            selected_item_id: None,
         };
         crate::session::save(&mut app.db, &state).unwrap();
         app.items.retain(|i| i.id != items[1].id);
@@ -1602,6 +1633,7 @@ fn album_done_lands_in_items_and_db() {
             paused: true,
             library_sources: crate::source_set::SourceSet::ALL,
             queue_sources: crate::source_set::SourceSet::ALL,
+            selected_item_id: None,
         };
         crate::session::save(&mut app.db, &state).unwrap();
         app.restore_session();
@@ -2691,6 +2723,39 @@ fn album_done_lands_in_items_and_db() {
         it
     }
 
+    #[test]
+    fn session_save_persists_selected_row_id() {
+        let items = alpha_items();
+        let mut app = multi_app(items.clone());
+        app.queue = Some(crate::queue::Queue::new(items.clone(), 0));
+        app.current = Some(CurrentPlay { item: items[0].clone(), paused: true, resume_from: None });
+        app.nav.section = Section::Queue;
+        app.rebuild_view();
+        // Move the cursor off the current row (it is at position 0 in the queue).
+        app.selected = 2;
+        app.save_session("test");
+        let state = crate::session::load(&app.db).expect("session must be saved");
+        assert_eq!(state.selected_item_id.as_deref(), Some(items[2].id.as_str()),
+            "the saved session must record the row selected at save time");
+    }
+
+    #[test]
+    fn restore_session_puts_cursor_back_on_saved_row() {
+        let items = alpha_items();
+        let (db, dbf) = test_db();
+        let mut app = App::new(db, items.clone(), dbf);
+        let (cmd_tx, _cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        let mut state = session_for(&items, 0, 10.0, true);
+        state.selected_item_id = Some(items[2].id.clone());
+        crate::session::save(&mut app.db, &state).unwrap();
+        app.restore_session();
+        let row = app.view.get(app.selected).expect("selected row must exist");
+        assert_eq!(app.row_item_id(row), Some(items[2].id.as_str()),
+            "cursor must return to the saved row (queue pos 0 would land on the first row): {:?}", row);
+    }
+
     fn session_for(items: &[MediaItem], cursor: usize, position: f64, paused: bool) -> crate::session::SessionState {
         crate::session::SessionState {
             item_id: items[cursor].id.clone(),
@@ -2707,6 +2772,7 @@ fn album_done_lands_in_items_and_db() {
             paused,
             library_sources: crate::source_set::SourceSet::ALL,
             queue_sources: crate::source_set::SourceSet::ALL,
+            selected_item_id: None,
         }
     }
 

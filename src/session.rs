@@ -36,6 +36,11 @@ pub struct SessionState {
     /// gain "all sources" defaults for every missing field.
     #[serde(default)]
     pub queue_sources: SourceSet,
+    /// Id of the row selected at save time (the cursor the user was on).
+    /// Sessions saved before this field existed restore the current behavior
+    /// (cursor on the current track).
+    #[serde(default)]
+    pub selected_item_id: Option<String>,
 }
 
 fn default_paused() -> bool { true }

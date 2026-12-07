@@ -28,6 +28,18 @@ impl App {
         Line::from(spans)
     }
 
+    /// Whether the open overlay hides the cover/visualizer (modals only).
+    /// The context menu is a non-modal list-pane overlay, so the cover stays
+    /// visible; the visualizer keeps its own rule for the same reason.
+    pub(super) fn overlay_hides_art(&self) -> bool {
+        matches!(self.overlay,
+            crate::overlay::Overlay::Help { .. }
+            | crate::overlay::Overlay::Palette { .. }
+            | crate::overlay::Overlay::Quit
+            | crate::overlay::Overlay::ClearQueueConfirm
+            | crate::overlay::Overlay::TrackInfo { .. })
+    }
+
     /// Which non-hints pane has focus. Aurora keeps all selection in the list
     /// column, so it is the focused section; the lyrics pane is the list
     /// column too.
@@ -394,8 +406,7 @@ impl App {
                 SidebarCursor::Library => {
                     let active = self.sidebar_cursor == *row;
                     let marker = if active { "▶" } else { "·" };
-                    let count = self.filtered_items().len();
-                    let text = format!("library   {}", count);
+                    let text = "library".to_string();
                     let style = if active {
                         Style::default().fg(crate::theme::color(self.theme.panel_fg)).add_modifier(Modifier::BOLD)
                     } else {
@@ -423,7 +434,7 @@ impl App {
                     let stored = self.library_sources.contains(*id);
                     let box_mark = if stored { "▪" } else { "▫" };
                     let enabled = stored && !unavailable;
-                    let text = format!("  {} {} {}{}", box_mark, id.label(), self.source_count(*id), self.child_status_suffix(*id));
+                    let text = format!("  {} {} {}{}", box_mark, id.label(), compact(self.source_count(*id)), self.child_status_suffix(*id));
                     let style = if active {
                         Style::default().fg(crate::theme::color(self.theme.panel_fg)).add_modifier(Modifier::BOLD)
                     } else if enabled {
@@ -907,9 +918,9 @@ impl App {
         };
         // Cover when available; otherwise the visualizer in the media space.
         let show_visualizer = show_vis || !cover_available;
-        // Cover art is hidden under an open overlay; the visualizer reads the
-        // same rule so Help stays readable either way.
-        let overlay_open = self.overlay != Overlay::None;
+        // Cover art is hidden under an open modal overlay; the context menu is
+        // a non-modal list-pane overlay, so it does not hide the cover.
+        let overlay_open = self.overlay_hides_art();
 
         if show_visualizer && is_highres {
             if overlay_open {
@@ -934,7 +945,7 @@ impl App {
                 self.kitty_want = self.art_image.as_ref()
                     .filter(|img| img.width() > 0 && img.height() > 0)
                     .and_then(|img| {
-                        if self.overlay == Overlay::None {
+                        if !self.overlay_hides_art() {
                             let (cw, ch) = self.picker.font_size();
                             let iw = img.width() as f64;
                             let ih = img.height() as f64;
@@ -1193,7 +1204,7 @@ impl App {
     pub(super) fn draw_short_media(&mut self, f: &mut Frame, area: Rect) {
         let is_playing = self.current.as_ref().map(|c| !c.paused).unwrap_or(false);
         self.ensure_art();
-        let overlay_open = self.overlay != Overlay::None;
+        let overlay_open = self.overlay_hides_art();
         let cover_available = match self.art_backend {
             ArtBackend::KittyClassic => self.art_image.as_ref()
                 .map(|img| img.width() > 0 && img.height() > 0)
@@ -1390,7 +1401,7 @@ impl App {
     /// Kitty placement for the cover, scaled (letterboxed) to fit `area`.
     /// None when the overlay is open or art is missing/empty.
     fn cover_placement(&self, area: Rect) -> Option<ratatui::layout::Rect> {
-        if self.overlay != Overlay::None { return None; }
+        if self.overlay_hides_art() { return None; }
         let img = self.art_image.as_ref().filter(|img| img.width() > 0 && img.height() > 0)?;
         let (cw, ch) = self.picker.font_size();
         let iw = img.width() as f64;
@@ -1438,7 +1449,7 @@ impl App {
         let is_playing = self.current.as_ref().map(|c| !c.paused).unwrap_or(false);
         if cover_h > 0 {
             self.ensure_art();
-            let overlay_open = self.overlay != Overlay::None;
+            let overlay_open = self.overlay_hides_art();
             let is_highres = self.visualizer_style == "highres"
                 && self.art_backend == ArtBackend::KittyClassic;
             let cover_available = match self.art_backend {
