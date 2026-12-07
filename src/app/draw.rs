@@ -618,19 +618,22 @@ impl App {
         self.playlists.iter().filter(|p| self.library_sources.playlist_visible(&p.source_type)).count()
     }
 
-    /// "n/N" tag for the library row — how many source libraries have
+    /// "n/N" tag for the library row — how many ticked libraries have
     /// finished loading vs. the total number of libraries. During indexing
-    /// this tracks `sources_done` against every known library; on a warm
-    /// start (no index running) it counts loaded sources with items in the list.
+    /// this counts ticked sources that completed; on a warm start (no index
+    /// running) it counts ticked sources with items in the list.
     pub(super) fn library_loaded_tag(&self) -> String {
+        let want = crate::source_set::SourceId::ALL.len();
         if self.expected_sources > 0 {
-            return format!("{}/{}", self.sources_done, crate::source_set::SourceId::ALL.len());
+            let done = self.sources_finished.iter().filter(|id| self.library_sources.contains(**id)).count();
+            return format!("{}/{}", done, want);
         }
         let loaded = crate::source_set::SourceId::ALL.iter()
+            .filter(|id| self.library_sources.contains(**id))
             .filter(|id| self.items.iter().any(|it| crate::source_set::SourceId::from_source_type(&it.source_type.to_string()) == Some(**id)))
             .count();
         if loaded == 0 { return String::new(); }
-        format!("{}/{}", loaded, crate::source_set::SourceId::ALL.len())
+        format!("{}/{}", loaded, want)
     }
 
     /// Tracks in the library per source, for the library-row children.

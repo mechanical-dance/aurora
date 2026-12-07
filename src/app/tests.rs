@@ -1344,6 +1344,8 @@ fn album_done_lands_in_items_and_db() {
         app.sidebar_cursor = crate::nav::SidebarCursor::Library;
         app.expected_sources = 3;
         app.sources_done = 2;
+        app.sources_finished.insert(crate::source_set::SourceId::Local);
+        app.sources_finished.insert(crate::source_set::SourceId::YouTubeMusic);
         let mut term = Terminal::new(TestBackend::new(120, 24)).unwrap();
         term.draw(|f| app.draw(f, "")).unwrap();
         let buf = term.backend().buffer().clone();
@@ -1372,6 +1374,33 @@ fn album_done_lands_in_items_and_db() {
         }
         assert!(!line2.is_empty() && line2.contains("1/3"),
             "idle library row must show sources-with-items over total:\n{line2}");
+    }
+
+    #[test]
+    /// A source that is unselected must not count towards the numerator.
+    fn library_tag_counts_only_ticked_sources() {
+        use ratatui::{backend::TestBackend, Terminal};
+        let mut its = alpha_items();
+        its.push(apple_item());
+        let mut ytm = MediaItem::new(
+            "YT Song".to_string(), "YT Artist".to_string(), "YT Album".to_string(),
+            60, SourceType::YouTubeMusic, None,
+        );
+        ytm.id = "yt:vid1".to_string();
+        its.push(ytm);
+        let mut app = multi_app(its);
+        app.library_sources.apple = false;
+        app.sidebar_cursor = crate::nav::SidebarCursor::Library;
+        let mut term = Terminal::new(TestBackend::new(120, 24)).unwrap();
+        term.draw(|f| app.draw(f, "")).unwrap();
+        let buf = term.backend().buffer().clone();
+        let mut library_line = String::new();
+        for row in buf.content().chunks(120) {
+            let line: String = row.iter().map(|c| c.symbol()).collect();
+            if line.contains("/3") { library_line = line; break; }
+        }
+        assert!(!library_line.is_empty() && library_line.contains("2/3"),
+            "unselected sources must not count:\n{library_line}");
     }
 
     #[test]

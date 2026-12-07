@@ -349,6 +349,8 @@ pub struct App {
     pub expected_sources: u8,
     /// Per-source jobs completed (done or failed).
     pub sources_done: u8,
+    /// Per-source jobs completed, as a set (for the ticked-aware numerator).
+    pub sources_finished: std::collections::HashSet<crate::source_set::SourceId>,
     /// Whether the Apple job completed; gates the final follow-ups.
     pub apple_ok_pending: bool,
     /// True once the final meta writes were queued this run.
@@ -667,6 +669,7 @@ impl App {
             pending_replies: Vec::new(),
             expected_sources: 0,
             sources_done: 0,
+            sources_finished: std::collections::HashSet::new(),
             apple_ok_pending: false,
             final_metas_queued: false,
             failure_note: None,
