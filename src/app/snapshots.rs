@@ -3618,8 +3618,9 @@ fn search_in_queue_without_match_shows_hint_header() {
 
 #[test]
 fn narrow_compact_collapsed_library_shows_fullscreen_now_playing() {
-    // The library row is collapsed away in a narrow window: Now Playing must
-    // take the full width instead of the list.
+    // The library row is collapsed in a narrow window: Now Playing stays on
+    // top, the list stays visible below it, and the footer lands at the
+    // bottom row.
     let its = items();
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
@@ -3629,8 +3630,11 @@ fn narrow_compact_collapsed_library_shows_fullscreen_now_playing() {
     app.collapsed.library = true;
     let s = render(&mut app, 60, 20);
     assert!(s.contains("Alpha Song"), "Now Playing stays visible:\n{s}");
-    assert!(!s.contains("library —"), "library list hidden:\n{s}");
-    assert_eq!(app.panes.list, ratatui::layout::Rect::default(), "no list pane");
+    assert!(app.panes.list != ratatui::layout::Rect::default(), "list pane must render:\n{s}");
+    assert!(app.panes.list.height >= 3, "list pane keeps a meaningful height:\n{s}");
+    assert!(s.contains("Bravo Tune"), "list renders below NP:\n{s}");
+    let last_line = s.lines().last().unwrap_or("");
+    assert!(last_line.contains("enter"), "footer is the last row:\n{s}");
 }
 
 #[test]
@@ -3667,9 +3671,9 @@ fn short_compact_reserve_a_media_strip() {
 }
 
 #[test]
-fn short_compact_fullscreen_now_playing_drops_the_list() {
-    // Fullscreen Now Playing in the short layout: the media strip takes
-    // what's left, the list disappears.
+fn short_compact_fullscreen_keeps_footer_at_bottom() {
+    // Fullscreen Now Playing in the short layout: the footer stays at the
+    // bottom row and the list renders when the window has room.
     let its = items();
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
@@ -3680,6 +3684,8 @@ fn short_compact_fullscreen_now_playing_drops_the_list() {
     app.collapsed.library = true;
     let s = render(&mut app, 50, 10);
     assert!(s.contains("Alpha Song"), "status line stays:\n{s}");
-    assert!(!s.contains("library —"), "list hidden:\n{s}");
-    assert_eq!(app.panes.list, ratatui::layout::Rect::default(), "no list pane");
+    let last_line = s.lines().last().unwrap_or("");
+    assert!(last_line.contains("enter"), "footer is the last row:\n{s}");
+    assert!(app.panes.list != ratatui::layout::Rect::default(), "list pane renders:\n{s}");
+    assert!(s.contains("library —"), "list header renders:\n{s}");
 }

@@ -1040,8 +1040,9 @@ impl App {
     /// progress), list, hints. The cover is capped near 40% of the terminal
     /// height and is the first thing dropped when space is tight.
     pub(super) fn draw_narrow_compact(&mut self, f: &mut Frame, area: Rect) {
-        // Fullscreen Now Playing: the library row is collapsed away, so
-        // the NP block takes the full width and the list disappears.
+        // Fullscreen Now Playing: the library row is collapsed, so the NP
+        // block takes the full width. The queue/list still renders under
+        // it (below the NP block, above the footer).
         let fullscreen_np = self.collapsed.library;
         let top_h: u16 = 1;
         let hints_h: u16 = 1;
@@ -1049,9 +1050,13 @@ impl App {
         let mini_h = if self.mini_rows(area.height) > 0 { 1 } else { 0 };
         let remaining = area.height.saturating_sub(top_h + hints_h + info_h + mini_h);
         let cover_max = (area.height as f32 * 0.4).floor() as u16;
-        let list_min: u16 = if fullscreen_np { 0 } else { 4 };
+        // Fullscreen NP has no list reserve beyond the minimum — the
+        // queue/list gets whatever is left, so the footer always lands at
+        // the bottom row. Three rows minimum: the list can't render borders
+        // and one content row in less.
+        let list_min: u16 = if fullscreen_np { 3 } else { 4 };
         let cover_h = cover_max.min(remaining.saturating_sub(list_min));
-        let list_h = if fullscreen_np { 0 } else { remaining.saturating_sub(cover_h).max(1) };
+        let list_h = remaining.saturating_sub(cover_h).max(1);
         let layout = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
@@ -1064,14 +1069,11 @@ impl App {
             .split(area);
         self.draw_top(f, layout[0]);
         self.draw_narrow_np(f, layout[1], cover_h);
-        if fullscreen_np {
-            self.panes.list = Rect::default();
-            self.panes.right = layout[1];
-        } else {
-            self.draw_main(f, layout[2]);
-            self.panes.list = layout[2];
-            self.panes.right = Rect::default();
-        }
+        // Queue stays visible in fullscreen NP: the dead space below the NP
+        // block holds the list, so the hints row is always the last row.
+        self.draw_main(f, layout[2]);
+        self.panes.list = layout[2];
+        self.panes.right = Rect::default();
         if mini_h > 0 {
             self.draw_mini_lyrics(f, layout[3]);
         }
@@ -1131,7 +1133,7 @@ impl App {
     /// Short layout (below 14 rows): top bar, a one-row status line with
     /// inline progress (when a track is loaded), a small media strip with
     /// the visualizer full width and a small 1:1 cover over it, the list,
-    /// hints. Sacrifices, in order: mini-lyrics, hints, list, status.
+    /// hints. Sacrifices, in order: mini-lyrics, list, media strip size.
     pub(super) fn draw_short_compact(&mut self, f: &mut Frame, area: Rect) {
         let has_current = self.current.is_some();
         let fullscreen_np = self.collapsed.library && has_current;
@@ -1142,29 +1144,26 @@ impl App {
         if area.height <= top_h {
             status_h = 0;
         }
-        let mut hints_h: u16 = 1;
+        let hints_h: u16 = 1;
         // Media strip: visualizer full width + small 1:1 cover over it.
         // Fullscreen Now Playing takes what's left; the list mode keeps
-        // at most 3 rows and always keeps a row for the list.
+        // at most 3 rows and keeps room for the list under it.
         let mut media_h: u16 = 0;
         if has_current && !now_playing_hidden {
             let slack = area.height.saturating_sub(top_h + status_h + hints_h);
             let cap: u16 = if fullscreen_np { 8 } else { 3 };
-            let need_list: u16 = if fullscreen_np { 0 } else { 1 };
+            let need_list: u16 = 3;
             let room = slack.saturating_sub(need_list);
             media_h = room.min(cap);
             if media_h < 2 { media_h = 0; }
         }
-        let mut list_h = if fullscreen_np {
-            0
-        } else {
-            area.height.saturating_sub(top_h + status_h + media_h + hints_h)
-        };
-        if list_h < 1 && !fullscreen_np {
-            hints_h = 0;
-            list_h = area.height.saturating_sub(top_h + status_h + media_h);
-        }
-        if list_h < 1 && !fullscreen_np {
+        // The list gets whatever is left between the media strip and the
+        // footer. If the window is too small to show the list meaningfully
+        // (borders + a content row) the remainder goes to the media strip —
+        // the hints row is never dropped.
+        let mut list_h = area.height.saturating_sub(top_h + status_h + media_h + hints_h);
+        if list_h < 3 {
+            media_h = media_h.saturating_add(list_h);
             list_h = 0;
         }
         let layout = Layout::default()

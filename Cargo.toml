@@ -1,6 +1,6 @@
 [package]
 name = "aurora"
-version = "0.9.4"
+version = "0.9.5"
 edition = "2021"
 description = "Aurora — unified macOS TUI music player for Apple Music and Local Files"
 
