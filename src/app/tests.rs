@@ -3003,6 +3003,44 @@ fn rung_1_remirrors_and_plays_on_lost_mirror() {
 }
 
 #[test]
+fn watcher_silent_freezes_the_clock_and_status() {
+    let (mut app, _cmd_rx) = apple_queue_app();
+    app.clock.on_load(10.0, 180.0);
+    app.last_watcher_tick_at = Some(std::time::Instant::now() - std::time::Duration::from_secs(7));
+    app.loss = Some(held_episode(1, 0, None)); // 1 s held — freeze only, no rung
+    let before = app.clock.estimated_position();
+    app.maybe_check_loss();
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert!(app.clock.estimated_position() - before < 0.2, "clock must freeze on silence");
+    assert_eq!(app.status, "watcher silent — re-requesting play…");
+}
+
+#[test]
+fn watcher_silent_engages_rung_1_replay() {
+    let (mut app, cmd_rx) = apple_queue_app();
+    app.last_watcher_tick_at = Some(std::time::Instant::now() - std::time::Duration::from_secs(7));
+    app.loss = Some(held_episode(10, 0, None));
+    app.maybe_check_loss();
+    let cmds: Vec<_> = cmd_rx.try_iter().collect();
+    assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::LoadInQueue(..))),
+        "rung 1 must re-issue the play for the cursor: {:?}", cmds);
+    assert!(app.pending_load.is_some());
+}
+
+#[test]
+fn watcher_silent_during_pending_load_engages_rung_1() {
+    let (mut app, cmd_rx) = apple_queue_app();
+    app.current = None;
+    app.pending_load = Some(app.items[0].clone());
+    app.pending_since = Some(std::time::Instant::now() - std::time::Duration::from_secs(7));
+    app.loss = Some(held_episode(10, 0, None));
+    app.maybe_check_loss();
+    let cmds: Vec<_> = cmd_rx.try_iter().collect();
+    assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::LoadInQueue(..))),
+        "rung 1 must re-issue the play for the cursor: {:?}", cmds);
+}
+
+#[test]
 fn rung_1_respects_the_hold() {
     let (mut app, cmd_rx) = apple_queue_app();
     app.mirror_failure = Some("no answer".to_string());

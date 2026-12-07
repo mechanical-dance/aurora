@@ -95,6 +95,7 @@ impl App {
         }
         self.pending_load = Some(item.clone());
         self.pending_load_seq = Some(seq);
+        self.pending_since = Some(std::time::Instant::now());
         self.seek_in_flight = None;
         self.last_watcher_state = None;
         self.apple_end_consumed_for = None;
@@ -317,7 +318,7 @@ impl App {
                     } else {
                         self.consecutive_timeouts = 0;
                     }
-                    if context == "load_and_play" || context == "apple watcher" {
+                    if context == "load_and_play" {
                         self.pending_load = None;
                     }
                     self.pending_snapshot = false;
@@ -326,8 +327,16 @@ impl App {
                         if context == "mpv reader" { "mpv" } else { "play" },
                         &message,
                     );
-                    if context == "load_and_play" || context == "apple watcher" {
+                    if context == "load_and_play" {
                         self.clear_current_belief();
+                    }
+                    if context == "apple watcher" {
+                        // The watcher is dead — freeze the clock and keep the
+                        // belief armed so the loss ladder engages (it
+                        // re-issues the play request for the cursor track).
+                        // Dropping the belief here would leave nothing for
+                        // the ladder to react to and nothing would retry.
+                        self.clock.set_running(false);
                     }
                     // C1: local track whose mpv reader died — freeze clock,
                     // allow space-to-resume (same mode as A6 notrunning).

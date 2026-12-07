@@ -103,6 +103,7 @@ impl App {
             }
         }
         self.last_watcher_state = Some(state.clone());
+        self.last_watcher_tick_at = Some(std::time::Instant::now());
         // A6: Music.app is not running — freeze the clock, send Detach.
         if state == "notrunning" {
             if let Some(c) = self.current.as_ref() {

@@ -1,5 +1,17 @@
 # aurora — release notes
 
+## 0.9.7 — dead watcher detection
+
+The Apple watcher is silent or gone while aurora keeps believing a track is
+playing: previously the clock ticked forever and the recovery ladder never
+engaged, so nothing stopped the track or re-requested the play. The watcher
+now reports clean process exits (not just read failures) as an error; the app
+tracks the last tick and treats 6+ s of silence as a loss condition — the
+clock freezes immediately and the recovery ladder engages on its normal rules
+(rung 1 re-mirrors and re-dispatches the cursor track), so a broken play is
+stopped and re-requested to Apple Music. The pending-load case is covered too:
+a load whose watcher never confirms no longer sticks forever.
+
 ## 0.9.6 — compact mode wiring
 
 Compact narrow/short layouts now honor the sidebar toggle (`1`) and the

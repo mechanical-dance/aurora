@@ -278,7 +278,15 @@ end repeat
             if flag.load(Ordering::Acquire) { return; }
             line.clear();
             match reader.read_line(&mut line) {
-                Ok(0) => return,
+                Ok(0) => {
+                    // A clean exit means the watcher process is gone — surface
+                    // it as an error, same as a read failure, so the UI clears
+                    // its belief instead of ticking a dead track.
+                    if !flag.load(Ordering::Acquire) {
+                        let _ = tx.send(Event::Error { message: "apple watcher exited".to_string(), context: "apple watcher" });
+                    }
+                    return;
+                }
                 Ok(_) => {
                     if let Some((pos, dur, state, pid)) = parse_apple_tick(line.trim()) {
                         let paused = state == "paused" || state == "stopped" || state == "unknown";

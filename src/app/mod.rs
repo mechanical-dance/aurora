@@ -450,6 +450,12 @@ pub struct App {
     pending_confirm_attempts: u8,
     /// Last state reported by the Apple watcher (e.g. "playing", "stopped").
     last_watcher_state: Option<String>,
+    /// Last time the Apple watcher delivered a tick — a stale timestamp
+    /// makes the watcher look dead even mid-load; ticks arrive every ~1 s.
+    last_watcher_tick_at: Option<std::time::Instant>,
+    /// When the current pending load was dispatched (watcher has not
+    /// ticked yet) — used for the silent-watcher loss reason.
+    pending_since: Option<std::time::Instant>,
     /// When the current Apple track first reached `pos >= dur - 0.4`; used to
     /// distinguish "stuck at the end" from "at the end" (estimated_position
     /// is capped at the duration).
@@ -696,6 +702,8 @@ impl App {
             player_dead: false,
             pending_confirm_attempts: 0,
             last_watcher_state: None,
+            last_watcher_tick_at: None,
+            pending_since: None,
             apple_end_since: None,
             pause_intent: None,
             mirror_sync_key: None,
@@ -1081,6 +1089,7 @@ impl App {
         self.current_load_seq = None;
         self.apple_end_consumed_for = None;
         self.superseded_ids.clear();
+        self.pending_since = None;
     }
 
     /// Surface an error: write it to the log file and keep it visible in

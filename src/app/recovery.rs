@@ -101,6 +101,10 @@ pub struct RestartOutcome {
 /// Hold before rung 1 is allowed. Exceeds the measured load latency
 /// (5-9 s) so an in-flight load is never mistaken for a loss.
 const HOLD: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long the watcher may go silent (no tick) before the loss ladder
+/// engages with the "watcher silent" reason. Ticks arrive every ~1 s
+/// while a track is intended to play, so this is unambiguous.
+const WATCHER_SILENT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6);
 /// Backoff after rung 1 fires before rung 2 is allowed.
 const RUNG2_BACKOFF: std::time::Duration = std::time::Duration::from_secs(20);
 /// Backoff after rung 2 fires before rung 3 is allowed.
@@ -198,6 +202,17 @@ impl App {
         self.queue.as_ref().map(|q| !q.items.is_empty()).unwrap_or(false)
     }
 
+    /// True when no watcher tick has arrived since the silent threshold.
+    /// `None` last-tick (no tick yet for the pending load) falls back to
+    /// the dispatch time of the load. Ticks arrive every ~1 s, so this is
+    /// unambiguous.
+    pub(super) fn watcher_silent(&self) -> bool {
+        let since = self.last_watcher_tick_at
+            .or(self.pending_since)
+            .unwrap_or_else(std::time::Instant::now);
+        since.elapsed() >= WATCHER_SILENT_TIMEOUT
+    }
+
     /// The current loss condition, if any. `None` = policy is healthy.
     /// An unverified mirror is only a loss while something is intended to
     /// be playing; an explicit queue edit (sync in flight) is not one.
@@ -207,6 +222,7 @@ impl App {
         if self.queue_sync_in_flight { return None; }
         if self.consecutive_timeouts >= 2 { return Some("2+ JXA timeouts"); }
         if self.mirror_failure.is_some() { return Some("mirror failed"); }
+        if self.watcher_silent() { return Some("watcher silent"); }
         if self.mirror_sync_key.is_none() { return Some("mirror unverified"); }
         // Music.app playing a track outside the verified mirror.
         let verified = self.mirror_sync_key.clone().unwrap_or_default();
@@ -257,7 +273,17 @@ impl App {
     /// episode, fires rungs when the condition holds long enough.
     pub(super) fn maybe_check_loss(&mut self) {
         if self.quit || self.locked || self.restart_in_flight { return; }
-        if self.pending_load.is_some() { return; } // never mid-load
+        // Never mid-load — EXCEPT when the watcher is silent: a load that
+        // never confirms would otherwise stick forever; the ladder re-
+        // dispatches the play for the cursor track.
+        if self.pending_load.is_some() && !self.watcher_silent() { return; }
+        // Freeze the clock and say so immediately when the watcher is silent:
+        // the belief is untethered from reality. The ladder below engages
+        // per its normal rules.
+        if self.watcher_silent() && self.apple_intent_playing() {
+            self.clock.set_running(false);
+            self.status = "watcher silent — re-requesting play…".to_string();
+        }
         if self.loss.is_some() && !self.apple_intent_playing() { self.end_loss_episode(); return; }
         let primary_reason = self.loss_reason();
         // Fresh episode: no in-flight loss to keep. Probe the playlist once
