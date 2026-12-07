@@ -9,6 +9,7 @@ pub fn fuzzy_score(m: &mut Matcher, p: &Pattern, hay: &str, buf: &mut Vec<char>)
     p.score(Utf32Str::new(hay, buf), m)
 }
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use crate::models::MediaItem;
 use crate::source_set::{SourceId, SourceSet};
@@ -88,13 +89,13 @@ impl SongSort {
     /// Order offered outside an album drill.
     pub const ALL: [SongSort; 4] = [SongSort::Title, SongSort::Artist, SongSort::Album, SongSort::Duration];
     /// Order offered inside an album drill.
-    pub const ALL_ALBUM: [SongSort; 4] = [SongSort::Track, SongSort::Title, SongSort::Artist, SongSort::Duration];
+    pub const ALL_DRILL: [SongSort; 4] = [SongSort::Track, SongSort::Title, SongSort::Artist, SongSort::Duration];
     pub fn next(&self) -> SongSort {
         Self::next_from(Self::ALL, self)
     }
-    /// Cycle inside an album drill: track → title → artist → duration → track.
-    pub fn next_in_album_drill(&self) -> SongSort {
-        Self::next_from(Self::ALL_ALBUM, self)
+    /// Cycle inside a drill (album or artist): track → title → artist → duration → track.
+    pub fn next_in_drill(&self) -> SongSort {
+        Self::next_from(Self::ALL_DRILL, self)
     }
     fn next_from(all: [SongSort; 4], current: &SongSort) -> SongSort {
         let i = all.iter().position(|s| s == current).unwrap_or(0);
@@ -720,60 +721,48 @@ fn search_view(items: &[MediaItem], needle_raw: &str, playlists: &[crate::db::Pl
     rows
 }
 
+/// Order tracks within a group by the effective sort (the drill's chosen
+/// sort, with the album-drill track default). Extracted so the flat song
+/// view and the artist-drill group sort agree exactly.
+pub(crate) fn sort_cmp(effective_sort: SongSort, ia: &MediaItem, ib: &MediaItem) -> Ordering {
+    match effective_sort {
+        SongSort::Title => ia.title.to_lowercase().cmp(&ib.title.to_lowercase()),
+        SongSort::Track => track_order_cmp(ia, ib),
+        SongSort::Artist => ia.artist.to_lowercase().cmp(&ib.artist.to_lowercase())
+            .then(ia.title.to_lowercase().cmp(&ib.title.to_lowercase())),
+        SongSort::Album => ia.album.to_lowercase().cmp(&ib.album.to_lowercase())
+            .then(ia.title.to_lowercase().cmp(&ib.title.to_lowercase())),
+        SongSort::Duration => ia.duration_secs.cmp(&ib.duration_secs),
+    }
+}
+
+/// Numbered tracks sort first by disc then track (missing disc counts as 1);
+/// unnumbered tracks follow, each by title.
+pub(crate) fn track_order_cmp(ia: &MediaItem, ib: &MediaItem) -> Ordering {
+    let rank = |it: &MediaItem| if it.disc_no.is_some() || it.track_no.is_some() { 0u8 } else { 1u8 };
+    rank(ia).cmp(&rank(ib))
+        .then((ia.disc_no.unwrap_or(1), ia.track_no.unwrap_or(1))
+            .cmp(&(ib.disc_no.unwrap_or(1), ib.track_no.unwrap_or(1))))
+        .then(ia.title.to_lowercase().cmp(&ib.title.to_lowercase()))
+}
+
 fn song_view(items: &[MediaItem], nav: &Nav) -> Vec<ViewRow> {
-    let in_album_drill = matches!(nav.drill, Some(Drill::Album(_)));
-    // In an album drill the effective order is the drill's chosen sort;
+    let in_drill = matches!(nav.drill, Some(Drill::Album(_)) | Some(Drill::Artist(_)));
+    // In a drill the effective order is the drill's chosen sort;
     // outside it, Track is never offered and Title is the default.
-    let effective_sort = if !in_album_drill && matches!(nav.song_sort, SongSort::Track) {
+    let effective_sort = if !in_drill && matches!(nav.song_sort, SongSort::Track) {
         SongSort::Title
-    } else if in_album_drill && nav.song_sort == SongSort::Album {
-        // Track is the default in an album drill; Album makes no sense
+    } else if in_drill && nav.song_sort == SongSort::Album {
+        // Track is the default in a drill; Album makes no sense
         // there, so treat it as track.
         SongSort::Track
     } else {
         nav.song_sort
     };
     let mut idxs: Vec<usize> = (0..items.len()).collect();
-    match effective_sort {
-        SongSort::Title => idxs.sort_by(|&a, &b| items[a].title.to_lowercase().cmp(&items[b].title.to_lowercase())),
-        SongSort::Track => idxs.sort_by(|&a, &b| {
-            let (ia, ib) = (&items[a], &items[b]);
-            // Numbered tracks sort first (disc, then track), unnumbered
-            // tracks follow, each by title.
-            let rank = |it: &MediaItem| if it.disc_no.is_some() || it.track_no.is_some() { 0u8 } else { 1u8 };
-            // Numbered items sort first, by disc then track (missing disc
-            // counts as 1); unnumbered items follow, by title.
-            rank(ia).cmp(&rank(ib))
-                .then((ia.disc_no.unwrap_or(1), ia.track_no.unwrap_or(1))
-                    .cmp(&(ib.disc_no.unwrap_or(1), ib.track_no.unwrap_or(1))))
-                .then(ia.title.to_lowercase().cmp(&ib.title.to_lowercase()))
-        }),
-        SongSort::Artist => idxs.sort_by(|&a, &b| {
-            let (ia, ib) = (&items[a], &items[b]);
-            ia.artist.to_lowercase().cmp(&ib.artist.to_lowercase())
-                .then(ia.title.to_lowercase().cmp(&ib.title.to_lowercase()))
-        }),
-        SongSort::Album => idxs.sort_by(|&a, &b| {
-            let (ia, ib) = (&items[a], &items[b]);
-            ia.album.to_lowercase().cmp(&ib.album.to_lowercase())
-                .then(ia.title.to_lowercase().cmp(&ib.title.to_lowercase()))
-        }),
-        SongSort::Duration => idxs.sort_by(|&a, &b| items[a].duration_secs.cmp(&items[b].duration_secs)),
-    }
-    if let Some(Drill::Artist(a)) = &nav.drill {
-        idxs.retain(|&i| artist_grouping_key(&items[i]) == *a);
-    } else if let Some(Drill::Album(al)) = &nav.drill {
-        idxs.retain(|&i| canon_album(&items[i]) == *al);
-    }
-
+    idxs.sort_by(|&a, &b| sort_cmp(effective_sort, &items[a], &items[b]));
     let mut rows = Vec::new();
     if let Some(dr) = &nav.drill {
-        let name = match dr {
-            Drill::Artist(a) => a,
-            Drill::Album(a) => a,
-            Drill::Playlist(id) => id,
-        };
-        let _ = name;
         rows.push(ViewRow {
             kind: RowKind::Header,
             label: "◂ back".to_string(),
@@ -783,6 +772,61 @@ fn song_view(items: &[MediaItem], nav: &Nav) -> Vec<ViewRow> {
             drill: None,
         });
     }
+
+    if let Some(Drill::Artist(a)) = &nav.drill {
+        // The artist view groups by album: albums in the natural
+        // (first-appearance) order across the library, tracks within each
+        // album in the effective sort order.
+        let mut groups: Vec<(String, String, Vec<usize>)> = Vec::new();
+        let mut group_idx: HashMap<String, usize> = HashMap::new();
+        for (i, it) in items.iter().enumerate() {
+            if artist_grouping_key(it) != *a { continue; }
+            let canon = canon_album(it);
+            let empty_album = canon.is_empty();
+            let key = if empty_album { "(unknown album)".to_string() } else { canon };
+            let display = if empty_album { "(unknown album)".to_string() } else { album_display(it) };
+            let g_idx = match group_idx.get(&key) {
+                Some(&j) => j,
+                None => {
+                    let j = groups.len();
+                    groups.push((key.clone(), display, Vec::new()));
+                    group_idx.insert(key, j);
+                    j
+                }
+            };
+            groups[g_idx].2.push(i);
+        }
+        for (_, _, group_idxs) in &mut groups {
+            group_idxs.sort_by(|&x, &y| sort_cmp(effective_sort, &items[x], &items[y]));
+        }
+        for (_, display, group_idxs) in &groups {
+            rows.push(ViewRow {
+                kind: RowKind::Header,
+                label: display.clone(),
+                detail: String::new(),
+                item_idx: None,
+                queue_idx: None,
+                drill: None,
+            });
+            for &i in group_idxs {
+                let it = &items[i];
+                rows.push(ViewRow {
+                    kind: RowKind::Song,
+                    label: it.title.clone(),
+                    detail: format!("{} · {}", artist_display(it), album_display(it)),
+                    item_idx: Some(i),
+                    queue_idx: None,
+                    drill: None,
+                });
+            }
+        }
+        return rows;
+    }
+
+    if let Some(Drill::Album(al)) = &nav.drill {
+        idxs.retain(|&i| canon_album(&items[i]) == *al);
+    }
+
     for &i in &idxs {
         let it = &items[i];
         rows.push(ViewRow {
@@ -962,7 +1006,7 @@ mod tests {
     fn song_sort_cycle_is_track_title_artist_duration_inside_album_drill() {
         let mut s = SongSort::Track;
         let mut seq = vec![s];
-        for _ in 0..4 { s = s.next_in_album_drill(); seq.push(s); }
+        for _ in 0..4 { s = s.next_in_drill(); seq.push(s); }
         assert_eq!(seq, vec![SongSort::Track, SongSort::Title, SongSort::Artist, SongSort::Duration, SongSort::Track]);
     }
 
@@ -1037,9 +1081,13 @@ mod tests {
 
         let drill_nav = Nav { section: Section::Songs, drill: Some(Drill::Artist("alpha".to_string())), ..Nav::default() };
         let drilled = view(&items, &drill_nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &crate::source_set::SourceSet::ALL);
-        assert_eq!(drilled[0].kind, RowKind::Header);
-        assert_eq!(drilled[1].label, "b");
-        assert_eq!(drilled[2].label, "c");
+        assert_eq!(drilled[0].kind, RowKind::Header, "back header first");
+        assert_eq!(drilled[0].label, "◂ back");
+        let songs: Vec<&str> = drilled.iter().filter(|r| r.kind == RowKind::Song).map(|r| r.label.as_str()).collect();
+        assert_eq!(songs, vec!["b", "c"]);
+        // Album headers group the songs: one album per header between back and the songs.
+        assert!(drilled.iter().any(|r| r.kind == RowKind::Header && r.label == "B"));
+        assert!(drilled.iter().any(|r| r.kind == RowKind::Header && r.label == "C"));
     }
 
     #[test]
@@ -1052,8 +1100,9 @@ mod tests {
         let nav = Nav { section: Section::Artists, drill: Some(Drill::Artist("alpha".into())), ..Nav::default() };
         let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &crate::source_set::SourceSet::ALL);
         assert_eq!(rows[0].kind, RowKind::Header);
-        assert_eq!(rows[1].label, "b");
-        assert_eq!(rows[2].label, "c");
+        assert_eq!(rows[0].label, "◂ back");
+        let songs: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Song).map(|r| r.label.as_str()).collect();
+        assert_eq!(songs, vec!["b", "c"]);
 
         let nav = Nav { section: Section::Albums, drill: Some(Drill::Album("b\u{1f}alpha".into())), ..Nav::default() };
         let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &crate::source_set::SourceSet::ALL);

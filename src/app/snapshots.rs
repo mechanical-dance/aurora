@@ -71,6 +71,48 @@ fn snap_idle_songs() {
 }
 
 #[test]
+fn snap_artist_drill_groups_albums() {
+    let its = items();
+    let mut items = its;
+    for it in items.iter_mut() {
+        it.disc_no = Some(1);
+        it.track_no = match it.title.as_str() {
+            "Alpha Song" => Some(1),
+            "Charlie Track" => Some(2),
+            _ => None,
+        };
+    }
+    let mut app = snap_app(items);
+    app.nav.section = Section::Artists;
+    app.nav.drill = Some(crate::nav::Drill::Artist("ada artist".to_string()));
+    app.nav.song_sort = crate::nav::SongSort::Track;
+    app.rebuild_view();
+    let s = render(&mut app, 100, 30);
+    check("artist_drill_groups_albums", &s);
+}
+
+#[test]
+fn snap_album_drill_with_track_numbers() {
+    let its = items();
+    let mut its = its;
+    for it in its.iter_mut() {
+        it.disc_no = Some(1);
+        it.track_no = match it.title.as_str() {
+            "Alpha Song" => Some(1),
+            "Charlie Track" => Some(2),
+            _ => None,
+        };
+    }
+    let mut app = snap_app(its);
+    app.nav.section = Section::Albums;
+    app.nav.drill = Some(crate::nav::Drill::Album("first album\u{1f}ada artist".to_string()));
+    app.nav.song_sort = crate::nav::SongSort::Track;
+    app.rebuild_view();
+    let s = render(&mut app, 100, 30);
+    check("album_drill_track_numbers", &s);
+}
+
+#[test]
 fn snap_paused_local() {
     let its = items();
     let mut app = snap_app(its.clone());
@@ -833,7 +875,8 @@ fn context_menu_go_to_artist_drills_and_selects() {
     assert_eq!(app.nav.drill, Some(Drill::Artist("ada artist".to_string())));
     let labels: Vec<&str> = app.view.iter().map(|r| r.label.as_str()).collect();
     assert_eq!(labels[0], "◂ back", "view should lead with the back header: {labels:?}");
-    assert_eq!(labels.len(), 3, "back header plus two Ada Artist songs: {labels:?}");
+    assert_eq!(labels.len(), 4, "back header, album header, and two Ada Artist songs: {labels:?}");
+    assert_eq!(labels[1], "First Album", "album header groups the Ada Artist songs: {labels:?}");
     assert_eq!(app.view[app.selected].label, "Charlie Track");
 }
 

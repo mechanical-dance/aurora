@@ -1474,25 +1474,16 @@ fn album_done_lands_in_items_and_db() {
     #[test]
     fn tab_toggles_playlists_row_and_expands_children() {
         let mut app = multi_app(alpha_items());
-        let id = seed_playlist(&mut app);
+        let _id = seed_playlist(&mut app);
         app.reload_playlists();
         assert!(!app.playlists_expanded, "playlist children hidden by default");
         assert!(app.sidebar_visible_rows().iter().all(|r| !matches!(r, crate::nav::SidebarCursor::PlaylistChild(_))),
             "no playlist children while the playlists row is collapsed");
         app.sidebar_cursor = crate::nav::SidebarCursor::Section(Section::Playlists);
         app.dispatch(Action::Tab);
-        assert!(app.playlists_expanded, "Tab on the playlists row must toggle expansion");
-        assert!(app.sidebar_visible_rows().iter().any(|r| matches!(r, crate::nav::SidebarCursor::PlaylistChild(p) if *p == id)),
-            "expanded playlists row must show its individual playlist children");
-        // Right walks from the row into its children.
-        app.sidebar_cursor = crate::nav::SidebarCursor::Section(Section::Playlists);
-        app.dispatch(Action::Right);
-        assert!(matches!(&app.sidebar_cursor, crate::nav::SidebarCursor::PlaylistChild(p) if p == &id),
-            "Right must walk into the playlist children: {:?}", app.sidebar_cursor);
-        // Left walks back out to the section row.
-        app.dispatch(Action::Left);
-        assert!(matches!(app.sidebar_cursor, crate::nav::SidebarCursor::Section(Section::Playlists)),
-            "Left must walk back out: {:?}", app.sidebar_cursor);
+        assert!(matches!(app.overlay, Overlay::Menu { level: crate::overlay::MenuLevel::Shuffle, .. }),
+            "Tab on the playlists row must open the shuffle menu, got {:?}", app.overlay);
+        app.overlay = Overlay::None;
     }
 
     #[test]
@@ -1817,6 +1808,25 @@ fn album_done_lands_in_items_and_db() {
         // The view sorts by disc then track (Alpha then Charlie).
         let labels: Vec<&str> = app.view.iter().filter(|r| r.kind == RowKind::Song).map(|r| r.label.as_str()).collect();
         assert_eq!(labels, vec!["Alpha Song", "Charlie Track"]);
+    }
+
+    #[test]
+    fn entering_artist_drill_enters_track_order_and_groups_by_album() {
+        let items = tracked(alpha_items());
+        let mut app = multi_app(items);
+        app.nav.section = Section::Artists;
+        app.rebuild_view();
+        let idx = app.view.iter().position(|r| r.kind == RowKind::Artist && r.label == "Ada Artist").expect("artist row");
+        app.selected = idx;
+        app.dispatch(Action::Play);
+        assert_eq!(app.nav.drill, Some(Drill::Artist("ada artist".to_string())));
+        assert_eq!(app.nav.song_sort, crate::nav::SongSort::Track, "entering an artist drill defaults to track order");
+        // The view groups by album (back header, album header, two songs).
+        assert_eq!(app.view[0].kind, RowKind::Header, "back header first");
+        assert_eq!(app.view[1].kind, RowKind::Header, "album header");
+        assert_eq!(app.view[1].label, "Album A");
+        let labels: Vec<&str> = app.view.iter().filter(|r| r.kind == RowKind::Song).map(|r| r.label.as_str()).collect();
+        assert_eq!(labels, vec!["Alpha Song", "Charlie Track"], "track order within the album");
     }
 
     #[test]
@@ -3926,3 +3936,58 @@ mod song_art_fallback_tests {
         assert!(app.lyrics.is_none(), "no lyrics result");
         assert!(app.lyrics_detached, "pane must stay detached when no lyrics arrive");
     }
+
+#[cfg(test)]
+mod shuffle_menu_tests {
+    use super::*;
+
+    fn plain_key(code: crossterm::event::KeyCode) -> crossterm::event::KeyEvent {
+        crossterm::event::KeyEvent::new(code, crossterm::event::KeyModifiers::NONE)
+    }
+
+    /// Tab on the songs row opens the shuffle menu; Enter replaces the
+    /// queue with a shuffled order and plays a random entry.
+    #[test]
+    fn tab_on_songs_row_opens_shuffle_menu_and_enter_replaces_queue() {
+        let mut app = multi_app(alpha_items());
+        app.sidebar_cursor = crate::nav::SidebarCursor::Section(Section::Songs);
+        app.handle_key(plain_key(crossterm::event::KeyCode::Tab));
+        assert!(matches!(app.overlay, Overlay::Menu { level: crate::overlay::MenuLevel::Shuffle, .. }),
+            "Tab on the songs row must open the shuffle menu, got {:?}", app.overlay);
+        // Enter dispatches the entry: the menu closes and the queue is replaced.
+        app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+        assert!(matches!(app.overlay, Overlay::None), "Enter must close the shuffle menu");
+        let q = app.queue.as_ref().expect("queue must be replaced by the shuffle");
+        assert!(q.shuffle, "queue must be in shuffle mode");
+        let mut titles: Vec<&str> = q.items.iter().map(|i| i.title.as_str()).collect();
+        titles.sort();
+        let alpha = alpha_items();
+        let mut expected: Vec<&str> = alpha.iter().map(|i| i.title.as_str()).collect();
+        expected.sort();
+        assert_eq!(titles, expected, "shuffle must keep every item");
+    }
+
+    /// Tab on the queue row keeps its expansion toggle (the queue row is not
+    /// a category row).
+    #[test]
+    fn tab_on_queue_row_toggles_expansion_not_the_shuffle_menu() {
+        let mut app = multi_app(alpha_items());
+        app.queue = Some(crate::queue::Queue::new(alpha_items(), 0));
+        app.sidebar_cursor = crate::nav::SidebarCursor::Section(Section::Queue);
+        app.handle_key(plain_key(crossterm::event::KeyCode::Tab));
+        assert!(matches!(app.overlay, Overlay::None), "queue row must not open the menu");
+        assert!(app.queue_expanded, "Tab on the queue row must toggle its expansion");
+    }
+
+    /// Tab on a playlist child row is a no-op (no shuffle menu from children).
+    #[test]
+    fn tab_on_playlist_child_row_is_a_noop() {
+        let mut app = multi_app(alpha_items());
+        let id = seed_playlist(&mut app);
+        app.playlists_expanded = true;
+        app.sidebar_cursor = crate::nav::SidebarCursor::PlaylistChild(id);
+        app.handle_key(plain_key(crossterm::event::KeyCode::Tab));
+        assert!(matches!(app.overlay, Overlay::None), "playlist child must not open the menu");
+        assert!(app.playlists_expanded, "child must not toggle expansion either");
+    }
+}

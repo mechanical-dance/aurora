@@ -736,16 +736,31 @@ impl App {
                     let cols = &table_cols;
                     let item = row.item_idx.and_then(|i| self.items.get(i))
                         .or_else(|| row.queue_idx.and_then(|qi| queue_items.and_then(|qs| qs.get(qi))));
+                    // In the album drill the title column gets a track-number
+                    // gutter: right-aligned number, or 4 blanks for
+                    // unnumbered tracks, so the titles stay aligned.
+                    let in_album_drill = matches!(self.nav.drill, Some(crate::nav::Drill::Album(_)));
+                    let (title_gutter, title_w) = match item {
+                        Some(it) if in_album_drill => match it.track_no {
+                            Some(n) => {
+                                let gutter = format!("{n:>3} ");
+                                let gw = gutter.chars().count() as u16;
+                                (gutter, cols.title.saturating_sub(gw))
+                            }
+                            None => ("    ".to_string(), cols.title.saturating_sub(4)),
+                        },
+                        _ => (String::new(), cols.title),
+                    };
                     let (title, artist, album, dur) = match item {
                         Some(it) => {
                             let title = if is_selected && !matches!(self.overlay, Overlay::Menu { .. }) {
-                                let (t, scrolling) = self.marquee_title(&it.title, cols.title);
+                                let (t, scrolling) = self.marquee_title(&it.title, title_w);
                                 if scrolling { self.needs_draw = true; }
                                 t
                             } else {
-                                truncate_to_width(&it.title, cols.title)
+                                truncate_to_width(&it.title, title_w)
                             };
-                            (title,
+                            (format!("{}{}", title_gutter, title), 
                              truncate_to_width(&it.artist, cols.artist),
                              truncate_to_width(&it.album, cols.album),
                              fmt_secs(it.duration_secs as f64))

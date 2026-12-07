@@ -467,7 +467,15 @@ impl App {
         self.needs_draw = true;
         match a {
             Action::Quit => { self.overlay = Overlay::Quit; }
-            Action::Tab => self.sidebar_toggle(),
+            Action::Tab => {
+                // Tab on a content-section row opens the shuffle context
+                // menu; control rows keep the sidebar-toggle behavior.
+                if crate::shuffle::ShuffleCategory::from_app(self).is_some() {
+                    self.open_shuffle_menu();
+                } else {
+                    self.sidebar_toggle();
+                }
+            }
             Action::MoveDown => {
                 if self.lyrics_view() == crate::app::LyricsMode::Full { self.lyrics_scroll_by(3); } else { self.move_selection(1); }
             }
@@ -509,8 +517,8 @@ impl App {
             Action::CycleSort => {
                 // Inside an album drill the view sorts by the songs sort —
                 // s cycles track → title → artist → duration.
-                if matches!(self.nav.drill, Some(crate::nav::Drill::Album(_))) {
-                    self.nav.song_sort = self.nav.song_sort.next_in_album_drill();
+                if matches!(self.nav.drill, Some(crate::nav::Drill::Album(_)) | Some(crate::nav::Drill::Artist(_))) {
+                    self.nav.song_sort = self.nav.song_sort.next_in_drill();
                 } else {
                     match self.nav.section {
                         Section::Songs => self.nav.song_sort = self.nav.song_sort.next(),

@@ -418,7 +418,7 @@ impl App {
                     self.nav.drill = Some(drill);
                     match self.nav.drill {
                         Some(Drill::Album(_)) => self.nav.song_sort = crate::nav::SongSort::Track,
-                        Some(Drill::Artist(_)) => self.nav.song_sort = crate::nav::SongSort::Title,
+                        Some(Drill::Artist(_)) => self.nav.song_sort = crate::nav::SongSort::Track,
                         _ => {}
                     }
                     self.nav.search.clear();

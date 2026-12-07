@@ -35,6 +35,43 @@ impl App {
         };
     }
 
+    /// Tab on a content-section row: open the shuffle context menu for
+    /// that category.
+    pub(super) fn open_shuffle_menu(&mut self) {
+        // The category comes from the sidebar cursor, not the list row.
+        if crate::shuffle::ShuffleCategory::from_app(self).is_none() { return; }
+        self.overlay = Overlay::Menu {
+            item_id: String::new(),
+            level: MenuLevel::Shuffle,
+            selected: 0,
+            parent_selected: 0,
+            batch: None,
+        };
+    }
+
+    /// Replace the queue with the category's shuffled items and play a
+    /// random entry of it.
+    pub(super) fn shuffle_by_category(&mut self, category: crate::shuffle::ShuffleCategory) {
+        use rand::RngExt;
+        let items = self.filtered_items();
+        let visible: Vec<crate::db::PlaylistSummary> = self.playlists.iter()
+            .filter(|p| self.library_sources.playlist_visible(&p.source_type))
+            .cloned()
+            .collect();
+        let shuffled = crate::shuffle::category_items(&items, &visible, &self.playlist_items, category);
+        if shuffled.is_empty() {
+            self.status = "nothing to shuffle".to_string();
+            return;
+        }
+        let start = rand::rng().random_range(0..shuffled.len());
+        let mut q = crate::queue::Queue::new(shuffled.clone(), start);
+        q.shuffle = true;
+        self.queue = Some(q);
+        let item = shuffled[start].clone();
+        self.play_item(&item, Some(start));
+        self.sync_selection_to_current();
+    }
+
     fn set_menu(&mut self, item_id: String, level: MenuLevel, selected: usize, parent_selected: usize, batch: Option<Vec<String>>) {
         self.overlay = Overlay::Menu { item_id, level, selected, parent_selected, batch };
     }
@@ -96,7 +133,8 @@ impl App {
                         self.run_menu_entry(&item_id, entry, selected.min(max), batch.clone());
                     }
                     crossterm::event::KeyCode::Esc => {
-                        if level != MenuLevel::Root {
+                        // Shuffle is a leaf menu with no root parent.
+                        if level != MenuLevel::Root && level != MenuLevel::Shuffle {
                             self.set_menu(item_id, MenuLevel::Root, parent_selected, 0, batch.clone());
                         } else {
                             self.overlay = Overlay::None;
@@ -119,6 +157,11 @@ impl App {
                 // the single menu item.
                 let batch = if self.marks.is_empty() { None } else { Some(self.marks.clone()) };
                 self.set_menu(item_id.to_string(), MenuLevel::AddToPlaylist, 0, selected, batch);
+                return;
+            }
+            MenuEntry::Shuffle { category } => {
+                self.overlay = Overlay::None;
+                self.shuffle_by_category(category);
                 return;
             }
             _ => {}
@@ -176,7 +219,7 @@ impl App {
             MenuEntry::GoArtist => {
                 self.nav.section = Section::Artists;
                 self.nav.drill = Some(Drill::Artist(crate::nav::artist_grouping_key(item)));
-                self.nav.song_sort = crate::nav::SongSort::Title;
+                self.nav.song_sort = crate::nav::SongSort::Track;
             }
             MenuEntry::GoAlbum => {
                 self.nav.section = Section::Albums;

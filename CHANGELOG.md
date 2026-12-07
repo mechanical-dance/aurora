@@ -1,5 +1,27 @@
 # aurora — release notes
 
+## 0.9.12 — Album drill track numbers, artist drill album grouping, Tab shuffle menu
+
+The album view now sorts by track number by default (entering an album drill
+switches the sort back to `Track`, alongside the existing behavior for the
+songs section) and draws a right-aligned track-number gutter in the title
+column, with unnumbered tracks aligned by blanks. The artist drill now groups
+the artist's tracks by album — an album header per album in natural
+(first-appearance) order, tracks within each album in the effective sort —
+with the sort defaulting to track order, matching the album drill.
+
+Tab on a content-section row (songs, artists, albums, playlists) now opens a
+context menu: Enter replaces the queue with a shuffled order for that category
+and plays a random entry. Songs: a flat
+shuffle of the visible library. Albums: albums shuffled, tracks kept in track
+order within each album. Artists: artists grouped (albums within each artist
+kept in natural order, tracks within each album in track order). Playlists:
+visible playlists shuffled, track order kept within each playlist.
+
+The playlists row no longer toggles its children via Tab — the shuffle menu
+overrides it (the queue row keeps its expansion toggle).
+
+
 ## 0.9.11 — Better lyrics selection
 
 Duplicate lyric candidates now rank by quality instead of first-seen:

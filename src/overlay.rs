@@ -44,7 +44,7 @@ pub enum Overlay {
 
 /// Levels of the song context menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MenuLevel { Root, GoTo, AddToPlaylist }
+pub enum MenuLevel { Root, GoTo, AddToPlaylist, Shuffle }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuEntry {
@@ -52,6 +52,7 @@ pub enum MenuEntry {
     PlayNext, AddToQueue, ClearQueue,
     AddToPlaylist, Playlist { id: String, name: String }, NewPlaylist,
     Lyrics, TrackInfo,
+    Shuffle { category: crate::shuffle::ShuffleCategory },
 }
 
 /// Entries (with their lowercase labels) for one menu level.
@@ -79,6 +80,15 @@ pub fn menu_entries(app: &App, item_id: &str, level: MenuLevel) -> Vec<(MenuEntr
             s(MenuEntry::GoArtist, "artist"),
             s(MenuEntry::GoAlbum, "album"),
         ],
+        MenuLevel::Shuffle => {
+            // One entry: the shuffle the user just asked for. The category
+            // comes from the sidebar section row that opened the menu.
+            // Selected rows are songs/artists/albums/playlists; the menu
+            // falls back to songs if the section doesn't map (shouldn't
+            // happen — the menu is only opened from these sections).
+            let category = crate::shuffle::ShuffleCategory::from_app(app).unwrap_or(crate::shuffle::ShuffleCategory::Songs);
+            vec![(MenuEntry::Shuffle { category }, category.label().to_string())]
+        }
         MenuLevel::AddToPlaylist => {
             // As many recent playlists as fit: frame minus box borders,
             // margins and the "new playlist…" row.
@@ -702,6 +712,7 @@ pub fn draw_menu(f: &mut Frame, area: Rect, app: &mut App) {
         MenuLevel::Root => app.menu_item(&item_id).map(|it| it.title).unwrap_or_else(|| "menu".to_string()),
         MenuLevel::GoTo => " go to ".to_string(),
         MenuLevel::AddToPlaylist => add_to_playlist_title(app, batch),
+        MenuLevel::Shuffle => " shuffle ".to_string(),
     };
     let w = entries.iter().map(|(e, l)| {
         // Marker (2) + label + room for a right-edge arrow on submenu rows.
