@@ -1342,10 +1342,6 @@ fn album_done_lands_in_items_and_db() {
         use ratatui::{backend::TestBackend, Terminal};
         let mut app = multi_app(alpha_items());
         app.sidebar_cursor = crate::nav::SidebarCursor::Library;
-        app.expected_sources = 3;
-        app.sources_done = 2;
-        app.sources_finished.insert(crate::source_set::SourceId::Local);
-        app.sources_finished.insert(crate::source_set::SourceId::YouTubeMusic);
         let mut term = Terminal::new(TestBackend::new(120, 24)).unwrap();
         term.draw(|f| app.draw(f, "")).unwrap();
         let buf = term.backend().buffer().clone();
@@ -1354,15 +1350,20 @@ fn album_done_lands_in_items_and_db() {
             let line: String = row.iter().map(|c| c.symbol()).collect();
             if line.contains("/3") { library_line = line; break; }
         }
-        assert!(!library_line.is_empty() && library_line.contains("2/3"),
-            "library row must show loaded/total:\n{library_line}");
+        assert!(!library_line.is_empty() && library_line.contains("1/3"),
+            "library row must show sources-with-items over total:\n{library_line}");
         assert!(library_line.contains("▸") || library_line.contains("▾"),
             "library row must show the disclosure marker:\n{library_line}");
-        // Idle (warm start, no index running) — the tag falls back to the
-        // number of sources with items present.
-        let mut app2 = multi_app(alpha_items());
-        app2.expected_sources = 0;
-        app2.sources_done = 0;
+        // All three sources present and ticked — every one of them counts.
+        let mut its = alpha_items();
+        its.push(apple_item());
+        let mut ytm = MediaItem::new(
+            "YT Song".to_string(), "YT Artist".to_string(), "YT Album".to_string(),
+            60, SourceType::YouTubeMusic, None,
+        );
+        ytm.id = "yt:vid1".to_string();
+        its.push(ytm);
+        let mut app2 = multi_app(its);
         app2.sidebar_cursor = crate::nav::SidebarCursor::Library;
         let mut term2 = Terminal::new(TestBackend::new(120, 24)).unwrap();
         term2.draw(|f| app2.draw(f, "")).unwrap();
@@ -1372,8 +1373,8 @@ fn album_done_lands_in_items_and_db() {
             let line: String = row.iter().map(|c| c.symbol()).collect();
             if line.contains("/3") { line2 = line; break; }
         }
-        assert!(!line2.is_empty() && line2.contains("1/3"),
-            "idle library row must show sources-with-items over total:\n{line2}");
+        assert!(!line2.is_empty() && line2.contains("3/3"),
+            "library row must show all ticked sources with items:\n{line2}");
     }
 
     #[test]

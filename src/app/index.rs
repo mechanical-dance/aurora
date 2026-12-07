@@ -179,7 +179,6 @@ impl App {
         };
         self.expected_sources = expected;
         self.sources_done = 0;
-        self.sources_finished.clear();
         self.apple_ok_pending = false;
         self.ytm_ok_pending = false;
         self.ytm_import_rx = None;
@@ -596,7 +595,6 @@ impl App {
                 }
             }
             IndexMsg::Done { source, live_paths, apple_ok, apple_ids, ytm_ids } => {
-                self.sources_finished.insert(source_id(source));
                 self.sources_done += 1;
                 self.child_status.remove(&source_id(source));
                 match source {
@@ -617,7 +615,6 @@ impl App {
                 self.maybe_finish();
             }
             IndexMsg::Failed { source, error } => {
-                self.sources_finished.insert(source_id(source));
                 self.sources_done += 1;
                 self.child_status.remove(&source_id(source));
                 self.failure_note = Some(format!("{} failed: {}", source_label(source), error));
