@@ -833,8 +833,15 @@ fn song_view(items: &[MediaItem], nav: &Nav) -> Vec<ViewRow> {
     rows
 }
 
-fn playlist_source_label(source_type: &str) -> &'static str {
-    if source_type == "apple_music" { "apple" } else { "local" }
+fn playlist_source_label(source_type: &str) -> String {
+    match source_type {
+        "apple_music" => "apple".to_string(),
+        "youtube_music" => "youtube music".to_string(),
+        "local" => "local".to_string(),
+        // Unknown sources fail open (shown), so show the real name rather
+        // than a misleading local label.
+        other => other.to_string(),
+    }
 }
 
 fn playlist_view(
@@ -1196,6 +1203,21 @@ mod tests {
         // Hello Playlist tops the block, and the remaining playlist does not repeat.
         let playlist_labels: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Playlist).map(|r| r.label.as_str()).collect();
         assert_eq!(playlist_labels, vec!["Hello Playlist"]);
+    }
+
+    #[test]
+    fn playlist_rows_label_the_real_source() {
+        let playlists: Vec<crate::db::PlaylistSummary> = vec![
+            crate::db::PlaylistSummary { id: "pl-apple".to_string(), name: "Apple Playlist".to_string(), source_type: "apple_music".to_string(), count: 2 },
+            crate::db::PlaylistSummary { id: "pl-ytm".to_string(), name: "YTM Playlist".to_string(), source_type: "youtube_music".to_string(), count: 1 },
+            crate::db::PlaylistSummary { id: "pl-local".to_string(), name: "Local Playlist".to_string(), source_type: "local".to_string(), count: 1 },
+        ];
+        let nav = Nav { section: Section::Playlists, ..Nav::default() };
+        let rows = view(&[], &nav, None, &playlists, &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let details: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Playlist).map(|r| r.detail.as_str()).collect();
+        assert!(details.iter().any(|d| d.contains("apple") && !d.contains("youtube")), "apple row: {details:?}");
+        assert!(details.iter().any(|d| d.contains("youtube music")), "ytm row: {details:?}");
+        assert!(details.iter().any(|d| d.contains("local") && !d.contains("apple") && !d.contains("youtube")), "local row: {details:?}");
     }
 
     #[test]

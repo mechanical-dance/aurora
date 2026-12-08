@@ -1,5 +1,14 @@
 # aurora — release notes
 
+## 0.9.14 — YouTube Music playlist rows label the real source
+
+YouTube Music playlists were labeled "local" in the playlist row details —
+`playlist_source_label` only special-cased `apple_music` and fell back to
+"local" for every other source, so every YouTube Music playlist read as a
+local one. Playlist rows now show "youtube music" for YouTube Music playlists
+(and keep "apple" for Apple Music playlists). Unknown future sources are
+shown under their real name rather than being mislabeled "local".
+
 ## 0.9.13 — YouTube Music progress bar, albums shuffle starts at track one, queue library menus removed
 
 YouTube Music playback no longer estimates the progress bar before the stream
