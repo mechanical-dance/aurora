@@ -162,7 +162,15 @@ impl App {
                     // Local playback: trust the player's reported position.
                     let mut dur = item.duration_secs as f64;
                     if duration > 0.0 { dur = duration; }
-                    self.clock.on_load(position, dur);
+                    if item.source_type == SourceType::YouTubeMusic {
+                        // YouTube Music streams only once the URL resolves —
+                        // the Loaded event fires before playback starts.
+                        // Hold the clock (no wall-clock estimate) until the
+                        // first real time-pos event starts the bar.
+                        self.clock.hold(position, dur);
+                    } else {
+                        self.clock.on_load(position, dur);
+                    }
                     self.current = Some(CurrentPlay { item: item.clone(), paused: false, resume_from: None });
                     self.status = format!("playing: {}", item.title);
                     self.apply_volume_on_load();
@@ -217,6 +225,15 @@ impl App {
                     }
                     let dur = self.clock.duration();
                     self.clock.hard_sync(position, dur);
+                    // YouTube Music: the first real position means the
+                    // stream actually started — start the estimate clock
+                    // from here. Until then the bar holds at the load.
+                    let ytm_started = self.current.as_ref()
+                        .map(|c| c.item.source_type == SourceType::YouTubeMusic && !c.paused)
+                        .unwrap_or(false);
+                    if ytm_started && !self.clock.is_running() {
+                        self.clock.set_running(true);
+                    }
                     // Redraw only when the whole second shown changes.
                     let sec = self.clock.estimated_position() as u64;
                     if self.last_drawn_second != Some(sec) {
@@ -502,7 +519,6 @@ impl App {
 
         // Restore the source filters from the saved session.
         self.library_sources = state.library_sources;
-        self.queue_sources = state.queue_sources;
         self.counts_dirty = true;
 
         // Surviving entries, keeping their saved position alongside them.
@@ -747,7 +763,6 @@ impl App {
             locked: self.locked,
             paused,
             library_sources: self.library_sources,
-            queue_sources: self.queue_sources,
             selected_item_id,
         };
         self.session_save_pending = false;
@@ -849,7 +864,7 @@ impl App {
 
     /// Advance because the track ended (not a key press).
     pub(super) fn auto_next(&mut self) {
-        let next = self.queue.as_mut().and_then(|q| q.next_skipping(|it| !self.queue_sources.contains_item(it)).cloned());
+        let next = self.queue.as_mut().and_then(|q| q.next_skipping(|it| !self.library_sources.contains_item(it)).cloned());
         let pos = self.queue.as_ref().map(|q| q.pos);
         match next {
             Some(item) => {
@@ -865,7 +880,7 @@ impl App {
                 // for sessions without YouTube Music auth — the queue then
                 // simply ends.
                 self.extend_radio_queue();
-                let next = self.queue.as_mut().and_then(|q| q.next_skipping(|it| !self.queue_sources.contains_item(it)).cloned());
+                let next = self.queue.as_mut().and_then(|q| q.next_skipping(|it| !self.library_sources.contains_item(it)).cloned());
                 if let Some(item) = next {
                     let pos = self.queue.as_ref().map(|q| q.pos);
                     self.play_item(&item, pos);
@@ -881,7 +896,7 @@ impl App {
 
     pub fn next_item(&mut self) {
         if let Some(q) = self.queue.as_mut() {
-            if let Some(item) = q.next_skipping(|it| !self.queue_sources.contains_item(it)) {
+            if let Some(item) = q.next_skipping(|it| !self.library_sources.contains_item(it)) {
                 let item = item.clone();
                 let pos = self.queue.as_ref().map(|q| q.pos);
                 self.play_item(&item, pos);
@@ -918,7 +933,7 @@ impl App {
             return;
         }
         if let Some(q) = self.queue.as_mut() {
-            if let Some(item) = q.prev_skipping(|it| !self.queue_sources.contains_item(it)) {
+            if let Some(item) = q.prev_skipping(|it| !self.library_sources.contains_item(it)) {
                 let item = item.clone();
                 let pos = self.queue.as_ref().map(|q| q.pos);
                 self.play_item(&item, pos);

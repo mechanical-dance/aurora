@@ -462,31 +462,6 @@ impl App {
                     spans.push(Span::styled(text_w, style));
                     lines.push(Line::from(spans));
                 }
-                SidebarCursor::QueueChild(id) => {
-                    let active = self.sidebar_cursor == *row;
-                    let unavailable = self.apple_unavailable && *id == crate::source_set::SourceId::Apple;
-                    let marker = if active { "▶" } else { "·" };
-                    let stored = self.queue_sources.contains(*id);
-                    let box_mark = if stored { "▪" } else { "▫" };
-                    let enabled = stored && !unavailable;
-                    let text = format!("  {} {} {}{}", box_mark, id.label(), self.queue_source_count(*id), self.child_status_suffix(*id));
-                    let style = if active {
-                        Style::default().fg(crate::theme::color(self.theme.panel_fg)).add_modifier(Modifier::BOLD)
-                    } else if enabled {
-                        Style::default().fg(crate::theme::color(self.theme.panel_fg))
-                    } else {
-                        Style::default().fg(crate::theme::color(self.theme.dim))
-                    };
-                    let text_w = truncate_to_width(&text, inner_w4);
-                    let marker_style = if active {
-                        Style::default().fg(crate::theme::color(self.theme.hover)).add_modifier(Modifier::BOLD)
-                    } else {
-                        Style::default().fg(crate::theme::color(self.theme.outline_dim))
-                    };
-                    let mut spans = vec![Span::styled(format!("{} ", marker), marker_style)];
-                    spans.push(Span::styled(text_w, style));
-                    lines.push(Line::from(spans));
-                }
                 SidebarCursor::PlaylistChild(id) => {
                     let active = self.sidebar_cursor == *row;
                     let (name, count) = self.playlists.iter()
@@ -535,10 +510,6 @@ impl App {
                     };
                     let mut spans = vec![Span::styled(format!("{} ", marker), marker_style)];
                     spans.push(Span::styled(text_w, style));
-                    if *section == Section::Queue {
-                        let mark = if self.queue_expanded { " ▾" } else { " ▸" };
-                        spans.push(Span::styled(mark.to_string(), Style::default().fg(crate::theme::color(self.theme.outline_dim))));
-                    }
                     if *section == Section::Playlists {
                         let mark = if self.playlists_expanded { " ▾" } else { " ▸" };
                         spans.push(Span::styled(mark.to_string(), Style::default().fg(crate::theme::color(self.theme.outline_dim))));
@@ -880,7 +851,7 @@ impl App {
         // The section shows at most a handful of rows (≤6 for the reserve,
         // and as many as fit the pane), so cap the build instead of
         // cloning the whole remaining queue every frame.
-        (false, q.upcoming_items_skipping_capped(|it| !self.queue_sources.contains_item(it), 64))
+        (false, q.upcoming_items_skipping_capped(|it| !self.library_sources.contains_item(it), 64))
     }
 
     pub(super) fn draw_right(&mut self, f: &mut Frame, area: Rect) {

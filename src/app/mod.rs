@@ -175,9 +175,7 @@ pub struct App {
     /// Queue source filter (which queue entries are included). Independent
     /// of the library filter — excluded entries stay in the queue, hidden
     /// and skipped on advance. Persisted in the session.
-    pub queue_sources: crate::source_set::SourceSet,
     /// Whether the queue row's children are shown in the sidebar.
-    pub queue_expanded: bool,
     /// Whether the playlists row's children (the individual playlists) are
     /// shown in the sidebar.
     pub playlists_expanded: bool,
@@ -592,8 +590,6 @@ impl App {
             nav: Nav::default(),
             library_sources: crate::source_set::SourceSet::ALL,
             library_expanded: false,
-            queue_sources: crate::source_set::SourceSet::ALL,
-            queue_expanded: false,
             playlists_expanded: false,
             index_youtube_music: true,
             ytm_auth: ytm_auth.clone(),
@@ -823,7 +819,7 @@ impl App {
     pub fn sidebar_visible_rows(&self) -> Vec<crate::nav::SidebarCursor> {
         let sidebar_hidden = self.compact_mode_active || self.collapsed.sidebar;
         let ids = self.visible_playlist_ids();
-        crate::nav::SidebarCursor::visible_rows(self.library_expanded, self.queue_expanded, self.playlists_expanded, &ids, !sidebar_hidden)
+        crate::nav::SidebarCursor::visible_rows(self.library_expanded, self.playlists_expanded, &ids, !sidebar_hidden)
     }
 
 
@@ -879,14 +875,6 @@ impl App {
                 self.library_sources = self.library_sources.toggle(id);
                 self.apply_library_filter_change();
             }
-            SidebarCursor::Section(crate::nav::Section::Queue) => {
-                self.queue_expanded = !self.queue_expanded;
-                self.needs_draw = true;
-            }
-            SidebarCursor::QueueChild(id) => {
-                self.queue_sources = self.queue_sources.toggle(id);
-                self.apply_queue_filter_change();
-            }
             SidebarCursor::Section(crate::nav::Section::Playlists) => {
                 self.playlists_expanded = !self.playlists_expanded;
                 self.needs_draw = true;
@@ -896,30 +884,12 @@ impl App {
         }
     }
 
-    /// After the queue filter changed: rebuild the view (the queue rows are
-    /// re-filtered), refresh counts, save the session (throttled), and keep
-    /// the selection in range. The queue itself is never modified —
-    /// excluded entries stay in the queue, hidden and skipped on advance.
-    fn apply_queue_filter_change(&mut self) {
-        self.rebuild_view();
-        self.maybe_save_session_throttled("queue-filter");
-    }
-
-    /// Queue entries that are currently included (queue source filter).
+    /// Queue entries that are currently included (the library filter —
+    /// the library collapse menu is the single source-inclusion toggle).
     pub fn filtered_queue_items(&self) -> Vec<crate::models::MediaItem> {
         self.queue.as_ref().map(|q| {
-            q.items.iter().filter(|it| self.queue_sources.contains_item(it)).cloned().collect()
+            q.items.iter().filter(|it| self.library_sources.contains_item(it)).cloned().collect()
         }).unwrap_or_default()
-    }
-
-    /// Included queue entries per source, for the queue children rows.
-    pub fn queue_source_count(&self, id: crate::source_set::SourceId) -> usize {
-        self.queue.as_ref().map(|q| {
-            q.items.iter().filter(|it| {
-                crate::source_set::SourceId::from_source_type(&it.source_type.to_string()) == Some(id)
-                    && self.queue_sources.contains_item(it)
-            }).count()
-        }).unwrap_or(0)
     }
 
     /// After the filter changed: rebuild the view, refresh counts, save
@@ -946,7 +916,7 @@ impl App {
     /// Recompute the section view from the items + nav state.
     pub fn rebuild_view(&mut self) {
         self.view_rebuilt = true;
-        self.view = nav::view(&self.items, &self.nav, self.queue.as_ref(), &self.playlists, &self.playlist_items, &self.library_sources, &self.queue_sources);
+        self.view = nav::view(&self.items, &self.nav, self.queue.as_ref(), &self.playlists, &self.playlist_items, &self.library_sources);
         if self.selected >= self.view.len() {
             self.selected = self.view.len().saturating_sub(1);
         }

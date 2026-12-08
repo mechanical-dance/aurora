@@ -27,6 +27,20 @@ impl PredictiveClock {
         self.running = true;
     }
 
+    /// Hold the clock at a position with the estimate stopped — used when
+    /// a stream has not begun yet (e.g. YouTube Music, where the load
+    /// event fires before mpv resolves the URL). The bar must not fill
+    /// against a wall-clock estimate from here; the clock starts at the
+    /// first real time-pos event.
+    pub fn hold(&mut self, true_pos: f64, duration: f64) {
+        self.base_true = true_pos;
+        self.base_instant = Instant::now();
+        self.duration = duration;
+        self.running = false;
+    }
+
+    pub fn is_running(&self) -> bool { self.running }
+
     pub fn set_running(&mut self, running: bool) {
         if running == self.running { return; }
         self.base_true = self.estimated_position();

@@ -1075,7 +1075,6 @@ fn album_done_lands_in_items_and_db() {
             locked: false,
             paused: true,
             library_sources: crate::source_set::SourceSet { apple: true, local: false, youtube_music: true },
-            queue_sources: crate::source_set::SourceSet::ALL,
             selected_item_id: None,
         };
         crate::session::save(&mut app.db, &state).unwrap();
@@ -1091,7 +1090,7 @@ fn album_done_lands_in_items_and_db() {
         let mut app = multi_app(its);
         app.queue = Some(crate::queue::Queue::new(app.items.clone(), 0));
         app.nav.section = Section::Queue;
-        app.queue_sources.local = false;
+        app.library_sources.local = false;
         app.rebuild_view();
         let rows: Vec<&RowKind> = app.view.iter().filter(|r| r.kind == RowKind::Song).map(|_| &RowKind::Song).collect();
         assert_eq!(rows.len(), 1, "only the apple track must remain, got: {:?}",
@@ -1104,7 +1103,7 @@ fn album_done_lands_in_items_and_db() {
         let mut app = multi_app(alpha_items());
         app.queue = Some(crate::queue::Queue::new(app.items.clone(), 0));
         app.nav.section = Section::Queue;
-        app.queue_sources = crate::source_set::SourceSet::EMPTY;
+        app.library_sources = crate::source_set::SourceSet::EMPTY;
         app.rebuild_view();
         assert_eq!(app.view.len(), 1, "all-excluded must show exactly the hint row");
         assert!(app.view[0].label.contains("no queued sources selected"),
@@ -1119,7 +1118,7 @@ fn album_done_lands_in_items_and_db() {
         app.queue = Some(crate::queue::Queue::from_parts(
             app.items.clone(), None, 0, false, crate::queue::RepeatMode::Off));
         app.current = Some(CurrentPlay { item: app.items[0].clone(), paused: false, resume_from: None });
-        app.queue_sources.local = false;
+        app.library_sources.local = false;
         app.auto_next();
         let pending = app.pending_load.as_ref().expect("advance must dispatch a load");
         assert_eq!(pending.id, app.items[3].id, "advance must skip excluded local tracks");
@@ -1283,57 +1282,6 @@ fn album_done_lands_in_items_and_db() {
         let before = app.queue.as_ref().unwrap().items.len();
         assert_eq!(app.extend_queue(Vec::new()), 0);
         assert_eq!(app.queue.as_ref().unwrap().items.len(), before);
-    }
-
-    #[test]
-    fn queue_filter_session_persists() {
-        let items = alpha_items();
-        let mut app = multi_app(items.clone());
-        app.queue_sources.local = false;
-        app.queue = Some(crate::queue::Queue::from_parts(
-            items.clone(), None, 0, false, crate::queue::RepeatMode::Off));
-        app.current = Some(CurrentPlay { item: items[0].clone(), paused: true, resume_from: None });
-        app.save_session("test");
-        let state = crate::session::load(&app.db).expect("session must be saved");
-        assert!(!state.queue_sources.local, "local must be excluded in the saved session");
-        assert!(state.queue_sources.apple && state.queue_sources.youtube_music);
-        // And it is restored.
-        let mut app2 = multi_app(items.clone());
-        crate::session::save(&mut app2.db, &state).unwrap();
-        app2.restore_session();
-        assert!(!app2.queue_sources.local, "restore must apply the saved queue filter");
-    }
-
-    #[test]
-    fn tab_toggles_queue_row_and_children_filter() {
-        let mut app = multi_app(alpha_items());
-        app.queue = Some(crate::queue::Queue::new(app.items.clone(), 0));
-        app.sidebar_cursor = crate::nav::SidebarCursor::Section(Section::Queue);
-        let expanded_before = app.queue_expanded;
-        app.dispatch(Action::Tab);
-        assert_eq!(app.queue_expanded, !expanded_before, "Tab on the queue row must toggle expansion");
-        app.queue_expanded = true;
-        app.sidebar_cursor = crate::nav::SidebarCursor::QueueChild(crate::source_set::SourceId::Local);
-        let local_before = app.queue_sources.local;
-        app.dispatch(Action::Tab);
-        assert_eq!(app.queue_sources.local, !local_before, "Tab on a queue child must toggle its include");
-        assert!(app.queue_sources.apple, "apple must be untouched");
-        assert!(app.queue_sources.youtube_music, "youtube music must be untouched");
-    }
-
-    #[test]
-    fn queue_source_count_matches_included_rows() {
-        let mut its = alpha_items();
-        its.push(apple_item());
-        let mut app = multi_app(its);
-        assert_eq!(app.queue_source_count(crate::source_set::SourceId::Apple), 0,
-            "no queue loaded yet");
-        assert_eq!(app.queue_source_count(crate::source_set::SourceId::Local), 0);
-        app.queue = Some(crate::queue::Queue::new(app.items.clone(), 0));
-        assert_eq!(app.queue_source_count(crate::source_set::SourceId::Apple), 1,
-            "apple child must count the apple track");
-        assert_eq!(app.queue_source_count(crate::source_set::SourceId::Local), 3,
-            "local child must count the local tracks");
     }
 
     #[test]
@@ -1613,7 +1561,6 @@ fn album_done_lands_in_items_and_db() {
             locked: false,
             paused: true,
             library_sources: crate::source_set::SourceSet::ALL,
-            queue_sources: crate::source_set::SourceSet::ALL,
             selected_item_id: None,
         };
         crate::session::save(&mut app.db, &state).unwrap();
@@ -1648,7 +1595,6 @@ fn album_done_lands_in_items_and_db() {
             locked: false,
             paused: true,
             library_sources: crate::source_set::SourceSet::ALL,
-            queue_sources: crate::source_set::SourceSet::ALL,
             selected_item_id: None,
         };
         crate::session::save(&mut app.db, &state).unwrap();
@@ -1691,7 +1637,6 @@ fn album_done_lands_in_items_and_db() {
             locked: false,
             paused: true,
             library_sources: crate::source_set::SourceSet::ALL,
-            queue_sources: crate::source_set::SourceSet::ALL,
             selected_item_id: None,
         };
         crate::session::save(&mut app.db, &state).unwrap();
@@ -2849,7 +2794,6 @@ fn album_done_lands_in_items_and_db() {
             locked: false,
             paused,
             library_sources: crate::source_set::SourceSet::ALL,
-            queue_sources: crate::source_set::SourceSet::ALL,
             selected_item_id: None,
         }
     }
@@ -3967,16 +3911,14 @@ mod shuffle_menu_tests {
         assert_eq!(titles, expected, "shuffle must keep every item");
     }
 
-    /// Tab on the queue row keeps its expansion toggle (the queue row is not
-    /// a category row).
+    /// Tab on the queue row is a no-op (no expansion toggle, no shuffle menu).
     #[test]
-    fn tab_on_queue_row_toggles_expansion_not_the_shuffle_menu() {
+    fn tab_on_queue_row_is_a_noop() {
         let mut app = multi_app(alpha_items());
         app.queue = Some(crate::queue::Queue::new(alpha_items(), 0));
         app.sidebar_cursor = crate::nav::SidebarCursor::Section(Section::Queue);
         app.handle_key(plain_key(crossterm::event::KeyCode::Tab));
         assert!(matches!(app.overlay, Overlay::None), "queue row must not open the menu");
-        assert!(app.queue_expanded, "Tab on the queue row must toggle its expansion");
     }
 
     /// Tab on a playlist child row is a no-op (no shuffle menu from children).

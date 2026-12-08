@@ -1,5 +1,30 @@
 # aurora — release notes
 
+## 0.9.13 — YouTube Music progress bar, albums shuffle starts at track one, queue library menus removed
+
+YouTube Music playback no longer estimates the progress bar before the stream
+starts: the clock is held at the load position until the first real time-pos
+event — the moment audio actually begins — then starts filling. Previously the
+bar filled against a wall-clock estimate from the Loaded event, which fires
+before the URL resolves and playback begins, so the bar ran ahead of the audio.
+
+Albums shuffle now begins with track one of the first chosen album instead of
+a random track. The queue still plays the remaining tracks of each album in
+track order after the first track of the first album.
+
+The queue row no longer carries per-library source menus: the sidebar's queue
+children (one per source, with inclusion boxes) are gone, and the queue section
+is filtered by the same library collapse menu that gates the library and the
+rest of the app. Excluded sources remain in the queue, hidden, and skipped on
+advance.
+
+Apple Music track numbers are fetched again. The bulk index script used the
+per-track loop with a `try/catch` that swallowed the JXA error (`trackNumber`
+is not a method on the track collection) and returned zeroes for every track,
+so the album drill showed no track numbers. The script now uses the collection
+getter (`T.trackNumber()`), which returns the numbers for the whole library in
+one call — verified live: 20,272 tracks, 19,903 with a valid track number.
+
 ## 0.9.12 — Album drill track numbers, artist drill album grouping, Tab shuffle menu
 
 The album view now sorts by track number by default (entering an album drill

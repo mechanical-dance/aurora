@@ -724,7 +724,7 @@ impl App {
             if self.apple_end_since.is_none() {
                 self.apple_end_since = Some(std::time::Instant::now());
             }
-            let next = self.queue.as_ref().and_then(|q| q.peek_next_skipping(|it| !self.queue_sources.contains_item(it)).cloned());
+            let next = self.queue.as_ref().and_then(|q| q.peek_next_skipping(|it| !self.library_sources.contains_item(it)).cloned());
             if let Some(item) = next {
                 if item.source_type == SourceType::AppleMusic {
                     let pid = item.music_id.clone().unwrap_or_default();

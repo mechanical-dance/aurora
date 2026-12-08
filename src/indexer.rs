@@ -225,10 +225,9 @@ pub fn index_apple_music_item_with_id(title: &str, artist: &str, album: &str, du
 pub fn apple_bulk() -> Result<Vec<MediaItem>> {
     let script = r#"const Music = Application('Music');
 const T = Music.libraryPlaylists[0].tracks;
-const track = []; const disc = []; const albumArtist = [];
-try { for (const t of T) { track.push(t.trackNumber || 0); disc.push(t.discNumber || 0); albumArtist.push(t.albumArtist() || null); } } catch (e) {}
 JSON.stringify({ name: T.name(), artist: T.artist(), album: T.album(),
-  duration: T.duration(), pid: T.persistentID(), track: track, disc: disc, albumArtist: albumArtist });"#;
+  duration: T.duration(), pid: T.persistentID(), track: T.trackNumber(),
+  disc: T.discNumber(), albumArtist: T.albumArtist() });"#;
     let out = std::process::Command::new("osascript")
         .args(["-l", "JavaScript", "-e", script])
         .output()?;

@@ -63,7 +63,12 @@ impl App {
             self.status = "nothing to shuffle".to_string();
             return;
         }
-        let start = rand::rng().random_range(0..shuffled.len());
+        // Albums always begin with track one of the first chosen album:
+        // the queue starts at the first track, not a random one.
+        let start = match category {
+            crate::shuffle::ShuffleCategory::Albums => 0,
+            _ => rand::rng().random_range(0..shuffled.len()),
+        };
         let mut q = crate::queue::Queue::new(shuffled.clone(), start);
         q.shuffle = true;
         self.queue = Some(q);
