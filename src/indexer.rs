@@ -341,19 +341,16 @@ pub fn index_apple_music(
         }
     }
     let mut indexed = 0usize;
-    for chunk in items.chunks(500) {
+    for chunk in items.chunks(100) {
         if let Some(tx) = &events {
             let _ = tx.send(IndexEvent::Batch {
                 source: IndexSource::Apple,
                 items: chunk.to_vec(),
             });
-            let _ = tx.send(IndexEvent::Status {
+            let _ = tx.send(IndexEvent::Progress {
                 source: IndexSource::Apple,
-                line: format!(
-                    "apple music: {}/{} tracks",
-                    indexed + chunk.len(),
-                    total
-                ),
+                done: indexed + chunk.len(),
+                total,
             });
         }
         indexed += chunk.len();
@@ -363,11 +360,22 @@ pub fn index_apple_music(
 
 /// Which source produced an index event or job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)] // YouTubeMusic is constructed by the ytm source (wave 1).
 pub enum IndexSource {
     Local,
     Apple,
     YouTubeMusic,
+}
+
+impl IndexSource {
+    /// Short label for this source (headless paths print it with status
+    /// lines; the app uses `source_set::SourceId::label` instead).
+    pub fn label(&self) -> &'static str {
+        match self {
+            IndexSource::Local => "local",
+            IndexSource::Apple => "apple music",
+            IndexSource::YouTubeMusic => "yt music",
+        }
+    }
 }
 
 /// Indexer events streamed to the app so the list fills up progressively
@@ -376,7 +384,12 @@ pub enum IndexSource {
 pub enum IndexEvent {
     /// A chunk of newly indexed items (apply immediately).
     Batch { source: IndexSource, items: Vec<MediaItem> },
-    /// Human-readable progress line.
+    /// Structured progress: `done` indexed so far, out of `total` items
+    /// being indexed this run (`total` is 0 until the source knows it).
+    /// The app renders this; headless paths ignore it.
+    Progress { source: IndexSource, done: usize, total: usize },
+    /// Human-readable informational line (headless paths print it; the app
+    /// ignores it).
     Status { source: IndexSource, line: String },
     /// Index finished for this source; carries the full live local-path set
     /// (for stale removal) / Apple persistent-id set / YouTube Music video-id
@@ -407,8 +420,6 @@ pub fn run_local_job(
     let mut live: HashSet<PathBuf> = HashSet::new();
     let files = find_local_files(&dirs, &exclude_dirs);
     let mut batch: Vec<MediaItem> = Vec::new();
-    let mut skipped = 0usize;
-    let mut already = 0usize;
     let files: Vec<PathBuf> = files.into_iter().filter(|f| {
         let canon = std::fs::canonicalize(f).unwrap_or(f.clone());
         live.insert(canon.clone());
@@ -422,15 +433,19 @@ pub fn run_local_job(
                             .unwrap_or(0);
                         mt == *mtime && m.len() as i64 == *size
                     }).unwrap_or(false);
-                    if ok { already += 1; false } else { true }
+                    if ok { false } else { true }
                 }
                 None => true,
             }
             None => true,
         }
     }).collect();
-    let skipped_files = files.len();
-    let total = skipped_files;
+    let total = files.len();
+    let _ = events.send(IndexEvent::Progress {
+        source: IndexSource::Local,
+        done: 0,
+        total,
+    });
     let scanned: Vec<(PathBuf, anyhow::Result<MediaItem>)> = files
         .par_iter()
         .map(|f| (f.clone(), index_local_file(f, &cache_dir)))
@@ -439,7 +454,6 @@ pub fn run_local_job(
         match res {
             Ok(item) => batch.push(item),
             Err(e) => {
-                skipped += 1;
                 let _ = events.send(IndexEvent::Status {
                     source: IndexSource::Local,
                     line: format!(
@@ -454,25 +468,16 @@ pub fn run_local_job(
             if !batch.is_empty() {
                 let _ = events.send(IndexEvent::Batch { source: IndexSource::Local, items: std::mem::take(&mut batch) });
             }
-            let _ = events.send(IndexEvent::Status {
+            let _ = events.send(IndexEvent::Progress {
                 source: IndexSource::Local,
-                line: format!(
-                    "indexing: {}/{} files ({} skipped)", i + 1, total, skipped
-                ),
+                done: i + 1,
+                total,
             });
         }
     }
     if !batch.is_empty() {
         let _ = events.send(IndexEvent::Batch { source: IndexSource::Local, items: batch });
     }
-    let _ = events.send(IndexEvent::Status {
-        source: IndexSource::Local,
-        line: format!(
-            "indexing finished ({} files — {} skipped{})",
-            skipped_files, skipped,
-            if already > 0 { format!(", {} already cached", already) } else { String::new() },
-        ),
-    });
     Ok(live)
 }
 
@@ -487,6 +492,11 @@ pub fn run_apple_job(
     let _ = events.send(IndexEvent::Status {
         source: IndexSource::Apple,
         line: "scanning Apple Music…".to_string(),
+    });
+    let _ = events.send(IndexEvent::Progress {
+        source: IndexSource::Apple,
+        done: 0,
+        total: 0,
     });
     match index_apple_music(Some(events.clone())) {
         Ok((_, ids)) => Ok(Some(ids)),
@@ -813,6 +823,11 @@ pub fn run_ytm_job(
         source: IndexSource::YouTubeMusic,
         line: "loading YouTube Music library…".to_string(),
     });
+    let _ = events.send(IndexEvent::Progress {
+        source: IndexSource::YouTubeMusic,
+        done: 0,
+        total: 0,
+    });
 
     let mut songs: Vec<Value> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -921,9 +936,10 @@ pub fn run_ytm_job(
             break;
         }
         indexed += chunk.len();
-        let _ = events.send(IndexEvent::Status {
+        let _ = events.send(IndexEvent::Progress {
             source: IndexSource::YouTubeMusic,
-            line: format!("yt music: {}/{} songs", indexed, total),
+            done: indexed,
+            total,
         });
     }
     if !credits.is_empty() {
@@ -1024,15 +1040,16 @@ mod tests {
         while let Ok(ev) = rx.try_recv() {
             match ev {
                 IndexEvent::Batch { items: v, .. } => { batches += 1; items += v.len(); }
-                IndexEvent::Status { .. } => statuses += 1,
+                IndexEvent::Progress { .. } => statuses += 1,
                 IndexEvent::Done { .. } => done = true,
+                IndexEvent::Status { .. } => {}
                 IndexEvent::YtmCredits { .. } => {}
             }
         }
         assert!(done, "indexer must emit Done");
         assert!(batches >= 1, "indexer must emit at least one Batch");
         assert!(items >= 1, "indexer must emit at least one item");
-        assert!(statuses >= 1, "indexer must emit status lines");
+        assert!(statuses >= 1, "indexer must emit progress lines");
 
         std::fs::remove_dir_all(&dir).ok();
     }

@@ -1506,17 +1506,6 @@ fn album_done_lands_in_items_and_db() {
     }
 
     #[test]
-    fn child_status_suffix_strips_redundant_prefix() {
-        let mut app = multi_app(alpha_items());
-        app.child_status.insert(crate::source_set::SourceId::Apple, "apple music: 12/40 tracks".to_string());
-        assert_eq!(app.child_status_suffix(crate::source_set::SourceId::Apple), " · 12/40 tracks");
-        assert_eq!(app.child_status_suffix(crate::source_set::SourceId::Local), "");
-        // a line without the prefix is kept as-is
-        app.child_status.insert(crate::source_set::SourceId::Local, "indexing: 3/42 files".to_string());
-        assert_eq!(app.child_status_suffix(crate::source_set::SourceId::Local), " · indexing: 3/42 files");
-    }
-
-    #[test]
     fn sidebar_cursor_walks_all_rows_and_wraps() {
         let mut app = multi_app(alpha_items());
         app.library_expanded = true;
@@ -3978,5 +3967,75 @@ mod shuffle_menu_tests {
         app.handle_key(plain_key(crossterm::event::KeyCode::Tab));
         assert!(matches!(app.overlay, Overlay::None), "playlist child must not open the menu");
         assert!(app.playlists_expanded, "child must not toggle expansion either");
+    }
+}
+
+#[cfg(test)]
+mod index_top_line_tests {
+    use super::*;
+
+    fn indexing_app() -> App {
+        let mut app = multi_app(Vec::new());
+        let (_tx, rx) = std::sync::mpsc::channel::<crate::app::IndexMsg>();
+        app.index_rx = Some(rx);
+        app
+    }
+
+    #[test]
+    fn no_index_running_returns_none() {
+        let mut app = multi_app(Vec::new());
+        assert!(app.index_top_line().is_none(), "no index in flight must return None");
+    }
+
+    #[test]
+    fn summarizes_total_done_and_cycles_active_sources() {
+        let mut app = indexing_app();
+        app.index_active = vec![
+            crate::source_set::SourceId::Local,
+            crate::source_set::SourceId::YouTubeMusic,
+        ];
+        app.index_progress.insert(crate::source_set::SourceId::Local, (1500, 8100));
+        app.index_progress.insert(crate::source_set::SourceId::YouTubeMusic, (0, 0));
+        app.index_cycle_at = Some(std::time::Instant::now());
+        let line = app.index_top_line().unwrap();
+        assert_eq!(line, "indexing songs · 1,500/8,100 · local", "line: {line}");
+        assert_eq!(app.index_cycle_index, 0, "cycle stays put before 3 seconds elapse");
+    }
+
+    #[test]
+    fn cycle_advances_every_three_seconds() {
+        let mut app = indexing_app();
+        app.index_active = vec![
+            crate::source_set::SourceId::Local,
+            crate::source_set::SourceId::YouTubeMusic,
+        ];
+        app.index_progress.insert(crate::source_set::SourceId::Local, (1500, 8100));
+        app.index_cycle_at = Some(std::time::Instant::now() - std::time::Duration::from_secs(4));
+        let line = app.index_top_line().unwrap();
+        assert!(line.contains("youtube music"), "cycle must rotate to the next source: {line}");
+        assert_eq!(app.index_cycle_index, 1);
+        let line2 = app.index_top_line().unwrap();
+        assert!(line2.contains("youtube music"), "cycle must hold for 3 seconds: {line2}");
+        assert_eq!(app.index_cycle_index, 1, "cycle must not advance without 3 seconds elapsing");
+    }
+
+    #[test]
+    fn unknown_total_shows_loading_without_number() {
+        let mut app = indexing_app();
+        app.index_active = vec![crate::source_set::SourceId::Apple];
+        app.index_progress.insert(crate::source_set::SourceId::Apple, (0, 0));
+        app.index_cycle_at = Some(std::time::Instant::now());
+        let line = app.index_top_line().unwrap();
+        assert_eq!(line, "indexing · apple music", "line: {line}");
+    }
+
+    #[test]
+    fn no_active_sources_shows_generic_indexing() {
+        let mut app = indexing_app();
+        app.index_active = vec![];
+        app.index_progress.insert(crate::source_set::SourceId::Local, (0, 0));
+        app.index_cycle_at = Some(std::time::Instant::now());
+        let line = app.index_top_line().unwrap();
+        assert_eq!(line, "indexing · indexing", "line: {line}");
     }
 }

@@ -1,5 +1,28 @@
 # aurora — release notes
 
+## 0.9.18 — indexing progress is one consolidated line in the top bar
+
+The title bar shows a single live line for the current index run —
+"indexing songs · 1,500/8,100 · local" — instead of the per-source
+status chatter and the transient lines ("catalog ids…", "apple
+music: 12/40 tracks") that popped up briefly and vanished before the run
+finished.
+
+- The number is live: local sends it every 100 files, Apple every 100
+  tracks (chunk size lowered from 500 so the number moves more often), YTM
+  per batch. Total = sum of running sources' totals.
+- The source field cycles every 3 seconds through the sources still
+  indexing; the number never cycles.
+- When a source's total is unknown (Apple's scan in flight, YouTube Music's
+  fetch in flight), the line shows "indexing · <source>" with no number.
+- Sidebar source rows are back to box-mark + label + count, no per-source
+  suffix (the suffix was too small to read and cropped the label).
+- The empty pane shows the same line instead of the old "indexing:" text.
+- Headless paths print "progress: done/total" (when known) and status
+  lines with source labels; the app ignores free-form status lines.
+- Apple progress chunks are now 100 tracks (was 500) so the number moves
+  more often.
+
 ## 0.9.17 — artists and albums consolidate under one album-artist
 
 Artist rows, album rows and the sidebar counts now collapse the tracks of a

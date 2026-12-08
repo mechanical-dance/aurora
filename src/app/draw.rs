@@ -257,6 +257,48 @@ impl App {
         f.render_widget(para, inner);
     }
 
+    /// Thousands-separated number, e.g. 8100 -> "8,100".
+    fn grouped(n: usize) -> String {
+        let s = n.to_string();
+        let mut out = String::new();
+        for (i, ch) in s.chars().enumerate() {
+            if i > 0 && (s.len() - i) % 3 == 0 { out.push(','); }
+            out.push(ch);
+        }
+        out
+    }
+
+    /// The consolidated top-bar progress line for the current index run,
+    /// e.g. "indexing songs · 3,000/8,100 · local". Returns None when no
+    /// index is running. The number part is live; the source field cycles
+    /// every 3 seconds through the still-indexing sources.
+    pub(super) fn index_top_line(&mut self) -> Option<String> {
+        if self.index_rx.is_none() { return None; }
+        let now = std::time::Instant::now();
+        match self.index_cycle_at {
+            Some(t) if now.duration_since(t) >= std::time::Duration::from_secs(3) => {
+                self.index_cycle_at = Some(now);
+                if !self.index_active.is_empty() {
+                    self.index_cycle_index = (self.index_cycle_index + 1) % self.index_active.len();
+                }
+            }
+            Some(_) => {}
+            None => self.index_cycle_at = Some(now),
+        }
+        let total: usize = self.index_progress.values().map(|(_, t)| *t).sum();
+        let done: usize = self.index_progress.values().map(|(d, _)| *d).sum();
+        let source_label = if self.index_active.is_empty() {
+            "indexing".to_string()
+        } else {
+            let idx = self.index_cycle_index % self.index_active.len();
+            self.index_active[idx].label().to_string()
+        };
+        if total == 0 {
+            return Some(format!("indexing · {}", source_label));
+        }
+        Some(format!("indexing songs · {}/{} · {}", Self::grouped(done), Self::grouped(total), source_label))
+    }
+
     pub(super) fn draw_top(&mut self, f: &mut Frame, area: Rect) {
         let (status, status_style) = match self.current.as_ref() {
             Some(c) if c.paused => (" ❚❚ paused",
@@ -281,12 +323,13 @@ impl App {
         } else {
             format!("selected {}", self.marks.len())
         };
+        let indexing_line = self.index_top_line();
+        let counts_seg = indexing_line.unwrap_or_else(|| {
+            format!("{} tracks, {} artists, {} albums, {} art", compact(track_count), compact(artist_count), compact(album_count), compact(art_count))
+        });
         let secondary: Vec<(String, u8, ratatui::style::Style)> = vec![
             (marks_seg, 1, Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)),
-            (format!("{} tracks, {} artists, {} albums, {} art", compact(track_count), compact(artist_count), compact(album_count), compact(art_count)), 3,
-                Style::default().fg(crate::theme::color(self.theme.label_dim))),
-            (self.index_status.to_string(), 1,
-                Style::default().fg(crate::theme::color(self.theme.panel_fg))),
+            (counts_seg, 3, Style::default().fg(crate::theme::color(self.theme.label_dim))),
             (vol_bit, 2, Style::default().fg(crate::theme::color(self.theme.label_dim))),
         ];
         let left_label = "aurora";
@@ -444,7 +487,7 @@ impl App {
                     let stored = self.library_sources.contains(*id);
                     let box_mark = if stored { "▪" } else { "▫" };
                     let enabled = stored && !unavailable;
-                    let text = format!("  {} {} {}{}", box_mark, id.label(), compact(self.source_count(*id)), self.child_status_suffix(*id));
+                    let text = format!("  {} {} {}", box_mark, id.label(), compact(self.source_count(*id)));
                     let style = if active {
                         Style::default().fg(crate::theme::color(self.theme.panel_fg)).add_modifier(Modifier::BOLD)
                     } else if enabled {
@@ -574,15 +617,6 @@ impl App {
             if !canon.is_empty() { s.insert(canon); }
         }
         s.len()
-    }
-
-    /// A short live-indexing suffix for a child row: the last status line
-    /// from the source, with a redundant "<label>: " prefix stripped.
-    pub(super) fn child_status_suffix(&self, id: crate::source_set::SourceId) -> String {
-        let Some(line) = self.child_status.get(&id) else { return String::new() };
-        let prefix = format!("{}: ", id.label());
-        let stripped = line.strip_prefix(prefix.as_str()).unwrap_or(line);
-        format!(" · {}", stripped)
     }
 
     /// Number of playlists that are visible (not hidden by the source
@@ -1033,8 +1067,8 @@ impl App {
             }
         } else {
             lines.push(Line::from(Span::styled(truncate_to_width("nothing playing", details_w), Style::default().fg(crate::theme::color(self.theme.dim)).add_modifier(Modifier::BOLD))));
-            if !self.index_status.is_empty() {
-                lines.push(Line::from(Span::styled(truncate_to_width(&format!("indexing: {}", self.index_status), details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
+            if let Some(line) = self.index_top_line() {
+                lines.push(Line::from(Span::styled(truncate_to_width(&line, details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
             } else if let Some(err) = &self.error {
                 lines.push(Line::from(Span::styled(truncate_to_width(err, details_w), Style::default().fg(crate::theme::color(self.theme.error)).add_modifier(Modifier::BOLD))));
             } else if !self.status.is_empty() {

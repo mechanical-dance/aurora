@@ -80,7 +80,9 @@ impl LyricsMode {
 
 /// Source-tagged index event (per-source job).
 pub enum IndexMsg {
-    Status { source: indexer::IndexSource, line: String },
+    /// Structured progress for a running source: `done` items out of
+    /// `total` (total 0 = total not known yet).
+    Progress { source: indexer::IndexSource, done: usize, total: usize },
     Batch { source: indexer::IndexSource, items: Vec<MediaItem> },
     Done { source: indexer::IndexSource, live_paths: std::collections::HashSet<PathBuf>, apple_ok: bool, apple_ids: Option<std::collections::HashSet<String>>, ytm_ids: Option<std::collections::HashSet<String>> },
     /// A2: per-song artist credits from the YouTube Music library. Forwarded
@@ -194,7 +196,15 @@ pub struct App {
     pub apple_unavailable: bool,
     /// Live indexing status per source (e.g. "indexing: 3/42 files"). Cleared
     /// when the source's job finishes.
-    pub child_status: std::collections::HashMap<crate::source_set::SourceId, String>,
+    /// Per-source progress for the current run, keyed by source.
+    pub index_progress: std::collections::HashMap<crate::source_set::SourceId, (usize, usize)>,
+    /// Sources still running this run, in stable order. Drives which
+    /// fields the top-bar line cycles through.
+    pub index_active: Vec<crate::source_set::SourceId>,
+    /// Index into `index_active` for the 3-second top-bar cycle.
+    pub index_cycle_index: usize,
+    /// When the 3-second cycle last advanced.
+    pub index_cycle_at: Option<std::time::Instant>,
     /// Where the sidebar cursor is: the library row, one of its source
     /// children, or one of the content sections. Control rows (library +
     /// children) are not list views — the pane keeps the last content
@@ -336,6 +346,7 @@ pub struct App {
     /// Deferred play-confirmation channel: after load_and_play we wait
     /// ~1.5s and only then trust the state Music.app reports.
     pub index_rx: Option<Receiver<IndexMsg>>,
+    /// Post-index completion/failure message (empty during a run).
     pub index_status: String,
     /// Command channel to the DB writer thread. The writer applies all
     /// writes for the index run; the UI never writes during a run.
@@ -599,7 +610,10 @@ impl App {
             radio_autoplay: false,
             ytm_auth: ytm_auth.clone(),
             apple_unavailable: false,
-            child_status: std::collections::HashMap::new(),
+            index_progress: std::collections::HashMap::new(),
+            index_active: Vec::new(),
+            index_cycle_index: 0,
+            index_cycle_at: None,
             sidebar_cursor: crate::nav::SidebarCursor::Section(crate::nav::Section::Songs),
             collapsed: Collapsed::default(),
             help_page: 0,

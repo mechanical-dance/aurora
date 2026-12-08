@@ -447,7 +447,10 @@ fn run_headless_index(cfg: &Config, no_local: bool) -> Result<()> {
                     }
                     apple_items += items.iter().filter(|i| matches!(i.source_type, models::SourceType::AppleMusic)).count();
                 }
-                indexer::IndexEvent::Status { line, .. } => println!("  {}", line),
+                indexer::IndexEvent::Status { source, line } => println!("  {}: {}", source.label(), line),
+                indexer::IndexEvent::Progress { done, total, .. } => {
+                    if total > 0 { println!("  progress: {}/{}", done, total); }
+                }
                 indexer::IndexEvent::Done { live_paths: lp, .. } => {
                     live_paths = lp;
                     break;
@@ -803,7 +806,10 @@ fn run_ytm_library(cfg: &Config) -> Result<()> {
     let mut items = 0usize;
     for event in rx {
         match event {
-            crate::indexer::IndexEvent::Status { line, .. } => println!("  {line}"),
+            crate::indexer::IndexEvent::Status { source, line } => println!("  {}: {}", source.label(), line),
+            crate::indexer::IndexEvent::Progress { done, total, .. } => {
+                if total > 0 { println!("  progress: {}/{}", done, total); }
+            }
             crate::indexer::IndexEvent::Batch { items: batch, .. } => { items += batch.len(); }
             crate::indexer::IndexEvent::YtmCredits { .. } => {}
             crate::indexer::IndexEvent::Done { .. } => {}

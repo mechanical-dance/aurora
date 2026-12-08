@@ -187,7 +187,18 @@ impl App {
 
         let (tx, rx) = channel::<IndexMsg>();
         self.index_rx = Some(rx);
-        self.index_status = "indexing…".to_string();
+        self.index_status = String::new();
+        let mut active = vec![crate::source_set::SourceId::Local];
+        if apple {
+            active.push(crate::source_set::SourceId::Apple);
+        }
+        if self.index_youtube_music {
+            active.push(crate::source_set::SourceId::YouTubeMusic);
+        }
+        self.index_active = active;
+        self.index_progress.clear();
+        self.index_cycle_index = 0;
+        self.index_cycle_at = Some(std::time::Instant::now());
         self.record("index-start", &format!("force={} incremental={} apple={} ytm={}", force, !force, apple, self.index_youtube_music));
 
         if force {
@@ -205,8 +216,9 @@ impl App {
             let fwd = std::thread::spawn(move || {
                 while let Ok(ev) = events_rx.recv() {
                     let msg = match ev {
+                        indexer::IndexEvent::Progress { source, done, total } => IndexMsg::Progress { source, done, total },
                         indexer::IndexEvent::Batch { source, items } => IndexMsg::Batch { source, items },
-                        indexer::IndexEvent::Status { source, line } => IndexMsg::Status { source, line },
+                        indexer::IndexEvent::Status { .. } => continue,
                         indexer::IndexEvent::Done { source, live_paths, apple_ok, apple_ids, ytm_ids } => {
                             IndexMsg::Done { source, live_paths, apple_ok, apple_ids, ytm_ids }
                         }
@@ -242,8 +254,9 @@ impl App {
                 let fwd = std::thread::spawn(move || {
                     while let Ok(ev) = events_rx.recv() {
                         let msg = match ev {
+                            indexer::IndexEvent::Progress { source, done, total } => IndexMsg::Progress { source, done, total },
                             indexer::IndexEvent::Batch { source, items } => IndexMsg::Batch { source, items },
-                            indexer::IndexEvent::Status { source, line } => IndexMsg::Status { source, line },
+                            indexer::IndexEvent::Status { .. } => continue,
                             indexer::IndexEvent::Done { source, live_paths, apple_ok, apple_ids, ytm_ids } => {
                                 IndexMsg::Done { source, live_paths, apple_ok, apple_ids, ytm_ids }
                             }
@@ -281,8 +294,9 @@ impl App {
                 let fwd = std::thread::spawn(move || {
                     while let Ok(ev) = events_rx.recv() {
                         let msg = match ev {
+                            indexer::IndexEvent::Progress { source, done, total } => IndexMsg::Progress { source, done, total },
                             indexer::IndexEvent::Batch { source, items } => IndexMsg::Batch { source, items },
-                            indexer::IndexEvent::Status { source, line } => IndexMsg::Status { source, line },
+                            indexer::IndexEvent::Status { .. } => continue,
                             indexer::IndexEvent::Done { source, live_paths, apple_ok, apple_ids, ytm_ids } => {
                                 IndexMsg::Done { source, live_paths, apple_ok, apple_ids, ytm_ids }
                             }
@@ -551,6 +565,10 @@ impl App {
         }
 
         self.refresh_list();
+        self.index_progress.clear();
+        self.index_active.clear();
+        self.index_cycle_at = None;
+        self.index_cycle_index = 0;
         self.index_status = match self.failure_note.take() {
             Some(note) => format!("{} ({} items)", note, self.items.len()),
             None => format!("indexed {} items (just now)", self.items.len()),
@@ -580,9 +598,8 @@ impl App {
     pub(super) fn handle_index_msg(&mut self, msg: IndexMsg) {
         self.needs_draw = true;
         match msg {
-            IndexMsg::Status { source, line } => {
-                self.index_status = line.clone();
-                self.child_status.insert(source_id(source), line);
+            IndexMsg::Progress { source, done, total } => {
+                self.index_progress.insert(source_id(source), (done, total));
             }
             IndexMsg::Batch { source: _src, items } => {
                 if !items.is_empty() {
@@ -596,7 +613,8 @@ impl App {
             }
             IndexMsg::Done { source, live_paths, apple_ok, apple_ids, ytm_ids } => {
                 self.sources_done += 1;
-                self.child_status.remove(&source_id(source));
+                let sid = source_id(source);
+                self.index_active.retain(|s| *s != sid);
                 match source {
                     indexer::IndexSource::Local => {
                         self.queue_writer(WriterCmd::RemoveStaleLocal(live_paths));
@@ -616,7 +634,8 @@ impl App {
             }
             IndexMsg::Failed { source, error } => {
                 self.sources_done += 1;
-                self.child_status.remove(&source_id(source));
+                let sid = source_id(source);
+                self.index_active.retain(|s| *s != sid);
                 self.failure_note = Some(format!("{} failed: {}", source_label(source), error));
                 self.record("index-failed", &format!("{}: {}", source_label(source), error));
                 self.index_status = format!("{} failed: {}", source_label(source), error);
