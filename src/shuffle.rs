@@ -13,7 +13,8 @@
 //!   shuffled; tracks within each playlist keep the playlist's own order.
 
 use crate::models::MediaItem;
-use crate::nav::{artist_grouping_key, canon_album, track_order_cmp};
+use crate::nav::track_order_cmp;
+use crate::nav::Grouping;
 use rand::seq::SliceRandom;
 use std::collections::HashMap;
 
@@ -71,10 +72,11 @@ pub fn category_items(
         }
         ShuffleCategory::Artists => {
             // Group by artist, preserving first-appearance order.
+            let grouping = Grouping::new(items);
             let mut groups: Vec<(String, Vec<MediaItem>)> = Vec::new();
             let mut group_idx: HashMap<String, usize> = HashMap::new();
             for it in items {
-                let canon = artist_grouping_key(it);
+                let canon = grouping.artist_key(it);
                 if canon.is_empty() { continue; }
                 let g = match group_idx.get(&canon) {
                     Some(&j) => j,
@@ -98,7 +100,7 @@ pub fn category_items(
                 let mut album_groups: Vec<(String, Vec<MediaItem>)> = Vec::new();
                 let mut album_idx: HashMap<String, usize> = HashMap::new();
                 for it in &groups[g].1 {
-                    let canon = canon_album(it);
+                    let canon = grouping.album_key(it);
                     let key = if canon.is_empty() { "(unknown album)".to_string() } else { canon };
                     let a = match album_idx.get(&key) {
                         Some(&j) => j,
@@ -121,10 +123,11 @@ pub fn category_items(
             out
         }
         ShuffleCategory::Albums => {
+            let grouping = Grouping::new(items);
             let mut groups: Vec<(String, Vec<MediaItem>)> = Vec::new();
             let mut group_idx: HashMap<String, usize> = HashMap::new();
             for it in items {
-                let canon = canon_album(it);
+                let canon = grouping.album_key(it);
                 let key = if canon.is_empty() { "(unknown album)".to_string() } else { canon };
                 let g = match group_idx.get(&key) {
                     Some(&j) => j,

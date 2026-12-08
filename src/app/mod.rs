@@ -784,11 +784,12 @@ impl App {
     pub fn recompute_counts(&mut self) {
         let mut artists = std::collections::HashSet::new();
         let mut albums = std::collections::HashSet::new();
+        let g = crate::nav::Grouping::new(&self.items);
         for it in &self.items {
             if !self.library_sources.contains_item(it) { continue; }
-            let key = crate::nav::artist_grouping_key(it);
+            let key = g.artist_key(it);
             if !key.is_empty() { artists.insert(key); }
-            let canon = crate::nav::canon_album(it);
+            let canon = g.album_key(it);
             if !canon.is_empty() { albums.insert(canon); }
         }
         self.cached_artist_count = artists.len();

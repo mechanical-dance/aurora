@@ -220,15 +220,16 @@ impl App {
     fn go_to(&mut self, item: &MediaItem, target: MenuEntry) {
         self.nav.search.clear();
         self.search_mode = false;
+        let g = crate::nav::Grouping::new(&self.items);
         match target {
             MenuEntry::GoArtist => {
                 self.nav.section = Section::Artists;
-                self.nav.drill = Some(Drill::Artist(crate::nav::artist_grouping_key(item)));
+                self.nav.drill = Some(Drill::Artist(g.artist_key(item)));
                 self.nav.song_sort = crate::nav::SongSort::Track;
             }
             MenuEntry::GoAlbum => {
                 self.nav.section = Section::Albums;
-                self.nav.drill = Some(Drill::Album(crate::nav::canon_album(item)));
+                self.nav.drill = Some(Drill::Album(g.album_key(item)));
                 self.nav.song_sort = crate::nav::SongSort::Track;
             }
             _ => { self.nav.section = Section::Songs; self.nav.drill = None; self.reset_drill_sort(); }

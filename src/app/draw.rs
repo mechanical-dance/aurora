@@ -555,20 +555,22 @@ impl App {
     }
 
     pub(super) fn distinct_artists(&self) -> usize {
+        let g = crate::nav::Grouping::new(&self.items);
         let mut s = std::collections::HashSet::new();
         for it in &self.items {
             if !self.library_sources.contains_item(it) { continue; }
-            let key = crate::nav::artist_grouping_key(it);
+            let key = g.artist_key(it);
             if !key.is_empty() { s.insert(key); }
         }
         s.len()
     }
 
     pub(super) fn distinct_albums(&self) -> usize {
+        let g = crate::nav::Grouping::new(&self.items);
         let mut s = std::collections::HashSet::new();
         for it in &self.items {
             if !self.library_sources.contains_item(it) { continue; }
-            let canon = crate::nav::canon_album(it);
+            let canon = g.album_key(it);
             if !canon.is_empty() { s.insert(canon); }
         }
         s.len()

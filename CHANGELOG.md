@@ -1,5 +1,31 @@
 # aurora — release notes
 
+## 0.9.17 — artists and albums consolidate under one album-artist
+
+Artist rows, album rows and the sidebar counts now collapse the tracks of a
+single album into one artist grouping and one album row whenever the tracks
+carry one album-level artist. The rule, in order:
+
+- the album artist tag wins when present and is not a Various Artists marker;
+- a Various Artists tag is an explicit compositional fact — tracks keep their
+  own identity, no album-level fallback;
+- with no tag, the album's modal track artist stands in for the album when
+  the album's track artists are one lineage — every track artist is a
+  substring of the modal or vice versa (punctuation-insensitive). "2 Chainz &
+  Lil Wayne" vs "2 Chainz, Lil Wayne & 21 Savage" collapses to one artist;
+  "Ada Artist" vs "Bo Band" does not.
+
+The modal artist is also what the album row displays as its artist. Grouping
+is computed once per view (a `Grouping` pass) and shared by the songs/artists/
+albums views, the search block, the drills, the shuffle (artist and album
+categories) and the cached counts, so every surface agrees.
+
+Album rows also merge disc/CD/part variants of the same album name
+("(Disc 1)", " - Disc 2", " CD 2") into one row, keeping the raw name with the
+disc marker stripped for display — "-Devil and Freud-" is one row, not
+two. Disc-suffix splitting stays grouping-time only: per-song rows keep the
+raw album name verbatim.
+
 ## 0.9.16 — YouTube Music playlists actually import on index
 
 The YouTube Music playlist import never landed: the index channel disconnects
