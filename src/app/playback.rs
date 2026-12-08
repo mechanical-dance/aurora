@@ -876,9 +876,10 @@ impl App {
             None => {
                 // N3 — the queue ran out. Let the radio trigger top it up
                 // from the current track's `next` before declaring the end.
-                // The trigger is a no-op for local/Apple Music sessions and
-                // for sessions without YouTube Music auth — the queue then
-                // simply ends.
+                // The trigger is a no-op when disabled in config
+                // (`radio_autoplay = false`, the default), and for
+                // local/Apple Music sessions and for sessions without
+                // YouTube Music auth — the queue then simply ends.
                 self.extend_radio_queue();
                 let next = self.queue.as_mut().and_then(|q| q.next_skipping(|it| !self.library_sources.contains_item(it)).cloned());
                 if let Some(item) = next {

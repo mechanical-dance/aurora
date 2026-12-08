@@ -1,5 +1,16 @@
 # aurora — release notes
 
+## 0.9.15 — radio autoplay is now off by default
+
+The radio auto-advance (the N3 trigger) has been disabled by default. It
+used to fetch YouTube Music's `next` endpoint when the queue ran out and
+append the related songs — songs outside your library, never indexed,
+never persisted — to the queue. The queue now ends at the end and no songs
+are fetched. Set `radio_autoplay = true` in the config to opt back in. The
+trigger is gated in one place (`extend_radio_queue`), so all call sites
+(auto-advance and tests) observe the same behavior; the production seam and
+the `--print-config` output both reflect the new default.
+
 ## 0.9.14 — YouTube Music playlist rows label the real source
 
 YouTube Music playlists were labeled "local" in the playlist row details —

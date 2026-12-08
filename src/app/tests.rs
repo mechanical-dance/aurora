@@ -1157,6 +1157,7 @@ fn album_done_lands_in_items_and_db() {
         // trigger fires the radio seam once, the fetched songs extend the
         // queue, and the advance plays the first of them.
         let mut app = multi_app(alpha_items());
+        app.radio_autoplay = true;
         let mut q = crate::queue::Queue::new(app.items.clone(), 2);
         q.pos = 2; // current is the last entry — 0 remaining
         app.queue = Some(q);
@@ -1182,6 +1183,7 @@ fn album_done_lands_in_items_and_db() {
         let mut items = alpha_items();
         items.extend(["D", "E", "F"].iter().map(|t| mk(&format!("Song {}", t))));
         let mut app = multi_app(items);
+        app.radio_autoplay = true;
         let mut q = crate::queue::Queue::new(app.items.clone(), 0);
         q.pos = 0; // 6 entries remain ahead of index 0
         app.queue = Some(q);
@@ -1201,6 +1203,7 @@ fn album_done_lands_in_items_and_db() {
         // N3: the production seam — no stub set, the trigger does nothing,
         // and the queue still ends at the end.
         let mut app = multi_app(alpha_items());
+        app.radio_autoplay = true;
         let mut q = crate::queue::Queue::new(app.items.clone(), 0);
         q.pos = 2;
         app.queue = Some(q);
@@ -1208,6 +1211,25 @@ fn album_done_lands_in_items_and_db() {
         assert!(app.radio_stub.is_none(), "production path has no seam");
         app.auto_next();
         assert_eq!(app.status, "end of queue", "a seamless trigger falls back to the end");
+    }
+
+    #[test]
+    fn radio_trigger_is_inert_when_disabled() {
+        // N3: with `radio_autoplay` off (the default), the trigger must
+        // stay silent — the seam is not consumed and the queue ends.
+        let mut app = multi_app(alpha_items());
+        assert!(!app.radio_autoplay, "the default must be off");
+        app.radio_stub = Some(vec![MediaItem::new(
+            "radio one".to_string(), "a".to_string(), "al".to_string(), 10, SourceType::Local, None)]);
+        let mut q = crate::queue::Queue::new(app.items.clone(), 0);
+        q.pos = 2;
+        app.queue = Some(q);
+        app.current = Some(CurrentPlay { item: app.items[2].clone(), paused: false, resume_from: None });
+        let fired = app.extend_radio_queue();
+        assert_eq!(fired, 0, "a disabled trigger must not append songs");
+        assert!(app.radio_stub.is_some(), "the seam must not be consumed when disabled");
+        app.auto_next();
+        assert_eq!(app.status, "end of queue", "a disabled radio must end the queue");
     }
 
     #[test]

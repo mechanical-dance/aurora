@@ -231,8 +231,10 @@ impl App {
 
     /// N3 — radio trigger. When the queue runs low, fire the radio fetch
     /// (seam) and append whatever it returns. Returns the number appended.
-    /// No-op when the queue is not low.
+    /// No-op when the queue is not low, and whenever the radio autoplay
+    /// feature is disabled (`radio_autoplay` in config, default off).
     pub(super) fn extend_radio_queue(&mut self) -> usize {
+        if !self.radio_autoplay { return 0; }
         if !self.queue_low() { return 0; }
         let songs = self.radio_fetch_songs();
         self.extend_queue(songs)

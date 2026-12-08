@@ -128,6 +128,7 @@ read when the TOML file is absent):
 local_dirs = ["~/Music"]        # local scan dirs
 exclude_dirs = ["~/Music/Samples"]  # excluded sub-dirs (any "Samples" segment is skipped too)
 index_apple_music = true        # scan Apple Music too
+radio_autoplay = false          # top the queue up with YouTube Music `next` songs when it runs low (default false — the queue ends at the end)
 
 visualizer = "highres"         # "highres" (kitty graphics) | "aurora" (half-blocks) | "waves" (original ribbons)
 art_protocol = "auto"          # "auto" | "kitty-classic" | "halfblocks" | "ratatui"

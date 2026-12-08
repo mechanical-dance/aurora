@@ -127,6 +127,7 @@ fn config_print_lines(cfg: &Config) -> Vec<String> {
         format!("local_dirs = [{}]", cfg.local_dirs.iter().map(|p| format!("\"{}\"", p.display())).collect::<Vec<_>>().join(", ")),
         format!("index_apple_music = {}", cfg.index_apple_music),
         format!("index_youtube_music = {}", cfg.index_youtube_music),
+        format!("radio_autoplay = {}", cfg.radio_autoplay),
         format!("db_path = \"{}\"", cfg.db_path.display()),
         format!("art_cache_dir = \"{}\"", cfg.art_cache_dir.display()),
         format!("log_path = \"{}\"", cfg.log_path.display()),
@@ -908,6 +909,7 @@ fn main() -> Result<()> {
     }
     app.has_apple_token = catalog::apple_token().is_some();
     app.index_youtube_music = cfg.index_youtube_music;
+    app.radio_autoplay = cfg.radio_autoplay;
     app.ensure_apple_ids_fresh();
     app.record("session", "start");
     // Catalog pass: rows with no catalog id yet get matched in the

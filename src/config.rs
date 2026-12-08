@@ -47,6 +47,11 @@ pub struct Config {
     /// control ladder). `[apple] reclaim = "auto" | "manual"` (default
     /// auto). Unknown values warn and fall back to "auto".
     pub reclaim_auto: bool,
+    /// Whether the radio auto-advance tops the queue up with songs from
+    /// YouTube Music's `next` endpoint when the queue runs out (default
+    /// false — the queue ends at the end and no songs are fetched). Set
+    /// `radio_autoplay = true` to opt in.
+    pub radio_autoplay: bool,
 }
 
 fn home() -> PathBuf {
@@ -71,6 +76,7 @@ impl Default for Config {
             visualizer: "highres".to_string(),
             jump_modifier: Some(crate::action::JumpModifier::default()),
             reclaim_auto: true,
+            radio_autoplay: false,
             keymap: action::default_keymap(),
             theme: crate::theme::Theme::default(),
             theme_overrides: PartialTheme::default(),
@@ -150,6 +156,7 @@ struct Partial {
     #[serde(default)] art_protocol: Option<String>,
     #[serde(default)] auto_lock_secs: Option<u64>,
     #[serde(default)] visualizer: Option<String>,
+    #[serde(default)] radio_autoplay: Option<bool>,
 }
 
 impl Partial {
@@ -178,6 +185,7 @@ impl Partial {
                 cfg.warnings.push(format!("unknown visualizer '{}' — using 'highres'", v));
             }
         }
+        if let Some(v) = self.radio_autoplay { cfg.radio_autoplay = v; }
     }
 }
 
@@ -196,6 +204,7 @@ struct PartialToml {
     #[serde(default)] art_protocol: Option<String>,
     #[serde(default)] auto_lock_secs: Option<u64>,
     #[serde(default)] visualizer: Option<String>,
+    #[serde(default)] radio_autoplay: Option<bool>,
     #[serde(default)] keys: Option<HashMap<String, Vec<String>>>,
     #[serde(default)] theme: Option<PartialTheme>,
     #[serde(default)] apple: Option<PartialApple>,
@@ -278,6 +287,7 @@ impl PartialToml {
                 cfg.warnings.push(format!("unknown visualizer '{}' — using 'highres'", v));
             }
         }
+        if let Some(v) = self.radio_autoplay { cfg.radio_autoplay = v; }
 
         if let Some(apple) = self.apple {
             if let Some(v) = apple.reclaim {

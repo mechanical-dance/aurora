@@ -182,6 +182,10 @@ pub struct App {
     /// Whether the YouTube Music index job is enabled (mirrors the
     /// `index_youtube_music` config). Set by main at startup.
     pub index_youtube_music: bool,
+    /// Whether the radio auto-advance fetches YouTube Music's `next`
+    /// endpoint and appends the songs when the queue runs low (mirrors
+    /// the `radio_autoplay` config, default false). Set by main at startup.
+    pub radio_autoplay: bool,
     /// YouTube Music auth specification (JSON string or file path) or
     /// `None` to skip the YouTube Music index job. Set by main at startup.
     pub ytm_auth: Option<String>,
@@ -592,6 +596,7 @@ impl App {
             library_expanded: false,
             playlists_expanded: false,
             index_youtube_music: true,
+            radio_autoplay: false,
             ytm_auth: ytm_auth.clone(),
             apple_unavailable: false,
             child_status: std::collections::HashMap::new(),
