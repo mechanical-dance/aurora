@@ -43,7 +43,7 @@ fn print_usage() {
         "aurora v{} — unified macOS TUI music player\n\
          \n\
          USAGE:\n  aurora [OPTIONS]\n\n\
-         OPTIONS:\n  --selftest    Run headless sanity checks (db, index, artifacts) and exit\n  --ytm-selftest  Live YouTube Music check: search/watch/playlist parsers, exit fails on empty\n  --ytm-library   Live, authenticated library check: runs the YTM job (all three library lists), prints counts, exit fails on empty\n  --no-apple    Skip Apple Music indexing\n  --no-local    Skip local file indexing\n  --no-ytm      Skip YouTube Music indexing\n  --dirs DIR[,DIR]  Override local directories to scan\n  --apple-cmd-bench  Bench persistent JXA vs one-shot osascript\n  --print-config  Print the effective config as TOML and exit\n  --help         Show this help",
+         OPTIONS:\n  --selftest    Run headless sanity checks (db, index, artifacts) and exit\n  --ytm-selftest  Live YouTube Music check: search/watch/playlist parsers, exit fails on empty\n  --ytm-library   Live, authenticated library check: runs the YTM job (all three library lists), prints counts, exit fails on empty\n  --ytm-playlists  Live, authenticated playlist-import check: fetches the playlists grid + per-playlist tracks, prints counts, exit fails on empty\n  --no-apple    Skip Apple Music indexing\n  --no-local    Skip local file indexing\n  --no-ytm      Skip YouTube Music indexing\n  --dirs DIR[,DIR]  Override local directories to scan\n  --apple-cmd-bench  Bench persistent JXA vs one-shot osascript\n  --print-config  Print the effective config as TOML and exit\n  --help         Show this help",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -51,7 +51,7 @@ fn print_usage() {
 struct CliArgs {
     cfg: Config, selftest: bool, no_local: bool, draw_once: bool, shot: bool,
     mpv_smoke: bool, mpv_events: bool, mpv_respawn: bool, apple_cmd_bench: bool,
-    headless_index: bool, print_config: bool, ytm_selftest: bool, ytm_library: bool,
+    headless_index: bool, print_config: bool, ytm_selftest: bool, ytm_library: bool, ytm_playlists: bool,
 }
 
 fn parse_args() -> Result<CliArgs> {
@@ -69,6 +69,7 @@ fn parse_args() -> Result<CliArgs> {
     let mut print_config = false;
     let mut ytm_selftest = false;
     let mut ytm_library = false;
+    let mut ytm_playlists = false;
     let mut dirs: Option<Vec<std::path::PathBuf>> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -80,6 +81,7 @@ fn parse_args() -> Result<CliArgs> {
             "--print-config" => print_config = true,
             "--ytm-selftest" => ytm_selftest = true,
             "--ytm-library" => ytm_library = true,
+            "--ytm-playlists" => ytm_playlists = true,
             "--mpv-smoke" => mpv_smoke = true,
             "--mpv-events" => mpv_events = true,
             "--mpv-respawn" => mpv_respawn = true,
@@ -111,7 +113,7 @@ fn parse_args() -> Result<CliArgs> {
     if let Some(d) = dirs { cfg.local_dirs = d; }
     Ok(CliArgs {
         cfg, selftest, no_local, draw_once, shot, mpv_smoke, mpv_events,
-        mpv_respawn, apple_cmd_bench, headless_index, print_config, ytm_selftest, ytm_library,
+        mpv_respawn, apple_cmd_bench, headless_index, print_config, ytm_selftest, ytm_library, ytm_playlists,
     })
 }
 
@@ -764,6 +766,30 @@ fn run_ytm_selftest(cfg: &Config) -> Result<()> {
 /// Bounded live library probe: runs the real YTM job (same code path as
 /// indexing) in memory and prints structural output only — service status,
 /// list counts — never the credential, never item data. Exits 1 on failure.
+fn run_ytm_playlists(cfg: &Config) -> Result<()> {
+    let auth = cfg.ytm_auth.as_deref().unwrap_or("").trim().to_string();
+    if auth.is_empty() {
+        eprintln!("--ytm-playlists: no ytm_auth configured in config.toml — cannot probe the playlists");
+        std::process::exit(2);
+    }
+    println!("ytm playlists probe (live, authenticated)");
+    let client = crate::ytm::client::YtmClient::client_for_auth(Some(&auth));
+    match crate::indexer::fetch_ytm_playlists(&client) {
+        Ok(playlists) => {
+            let tracks: usize = playlists.iter().map(|p| p.track_video_ids.len()).sum();
+            println!("  playlists: {} | tracks: {}", playlists.len(), tracks);
+            for p in &playlists {
+                println!("  - {} ({} tracks)", p.name, p.track_video_ids.len());
+            }
+            Ok(())
+        }
+        Err(e) => {
+            eprintln!("FAIL: {e:#}");
+            std::process::exit(1);
+        }
+    }
+}
+
 fn run_ytm_library(cfg: &Config) -> Result<()> {
     let auth = cfg.ytm_auth.as_deref().unwrap_or("").trim().to_string();
     if auth.is_empty() {
@@ -829,6 +855,9 @@ fn main() -> Result<()> {
     }
     if args.ytm_library {
         return run_ytm_library(&cfg);
+    }
+    if args.ytm_playlists {
+        return run_ytm_playlists(&cfg);
     }
     if args.headless_index {
         return run_headless_index(&cfg, args.no_local);

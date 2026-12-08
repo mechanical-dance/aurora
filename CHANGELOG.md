@@ -1,5 +1,23 @@
 # aurora — release notes
 
+## 0.9.16 — YouTube Music playlists actually import on index
+
+The YouTube Music playlist import never landed: the index channel disconnects
+when the per-source jobs exit — while the writer is still applying earlier
+writes — and the drain loop treated that disconnect as "run over" (setting
+index_rx to None). From then on `maybe_finish` was a no-op, so the index-done
+record never fired, the YouTube Music playlist import was never spawned, and the
+sidebar kept showing the previously-imported playlists (one, at best).
+
+The disconnect now just breaks: index_rx survives until the writer drains, then
+the run completes normally — index-done is recorded, the YouTube Music playlist
+import is spawned, and the sidebar reloads with the fresh playlists. A regression
+test drives the post-disconnect path directly.
+
+Also adds `--ytm-playlists`, a headless authenticated probe of the playlist import
+(fetches the playlists grid + per-playlist tracks, prints counts, exits non-zero
+on empty) for hands-on checking of the fetch path.
+
 ## 0.9.15 — radio autoplay is now off by default
 
 The radio auto-advance (the N3 trigger) has been disabled by default. It

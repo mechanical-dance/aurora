@@ -407,7 +407,11 @@ impl App {
             match self.index_rx.as_ref().unwrap().try_recv() {
                 Ok(msg) => self.handle_index_msg(msg),
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                Err(_) => { self.index_rx = None; break; }
+                // disconnected: the jobs exited, but writes may still be
+                // in flight. Keep index_rx for maybe_finish to clear once
+                // the writer drains — clearing it here would silently skip
+                // the index-done record and the playlists import.
+                Err(_) => break,
             }
         }
         // writer acks: decrement pending; a lost writer thread means

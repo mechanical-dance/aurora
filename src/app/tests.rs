@@ -1923,6 +1923,31 @@ fn album_done_lands_in_items_and_db() {
     }
 
     #[test]
+    fn index_run_completes_after_jobs_disconnect_with_writes_in_flight() {
+        // Regression: the per-source index jobs can exit (and the channel
+        // disconnect) while the writer is still applying earlier writes.
+        // The drain loop must not treat that disconnect as "run over" —
+        // clearing index_rx early silently skips the index-done record and
+        // the YouTube Music playlists import. The run must complete once
+        // the writer drains.
+        let mut app = multi_app(Vec::new());
+        app.expected_sources = 1;
+        app.sources_done = 1;
+        let (tx, rx) = std::sync::mpsc::channel::<IndexMsg>();
+        app.index_rx = Some(rx);
+        drop(tx);
+        app.pending_writer = 3;
+        app.poll_messages();
+        assert!(app.index_rx.is_some(), "channel disconnect must not clear index_rx while writes are in flight");
+        assert!(!app.index_status.contains("indexed"), "run must not complete while writes are in flight, got: {}", app.index_status);
+        app.handle_writer_ack("upsert", Ok(()));
+        app.handle_writer_ack("upsert", Ok(()));
+        app.handle_writer_ack("upsert", Ok(()));
+        assert!(app.index_rx.is_none(), "run must complete once the writer drains");
+        assert!(app.index_status.contains("indexed"), "run must report completion, got: {}", app.index_status);
+    }
+
+    #[test]
     fn play_selected_from_drilled_album_replaces_queue() {
         let items = alpha_items();
         let mut app = multi_app(items);
