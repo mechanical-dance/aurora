@@ -178,7 +178,7 @@ fn strip_disc_suffix(name: &str) -> String {
                 if open < close {
                     let cand = s[open + 1..close].to_lowercase();
                     let is_marker = cand.starts_with("disc") || cand.starts_with("cd") || cand.starts_with("part");
-                    if is_marker && cand.chars().any(|c| c.is_ascii_digit()) {
+                    if is_marker && cand.chars().any(|c| c.is_numeric()) {
                         cut = Some(open);
                     }
                 }
@@ -189,7 +189,7 @@ fn strip_disc_suffix(name: &str) -> String {
             if let Some(idx) = rfind_ci(&s, " - ") {
                 let suffix = s[idx + 3..].trim().to_lowercase();
                 let is_marker = suffix.starts_with("disc") || suffix.starts_with("cd") || suffix.starts_with("part");
-                if is_marker && suffix.chars().any(|c| c.is_ascii_digit()) {
+                if is_marker && suffix.chars().any(|c| c.is_numeric()) {
                     cut = Some(idx);
                 }
             }
@@ -200,7 +200,7 @@ fn strip_disc_suffix(name: &str) -> String {
                 if let Some(idx) = rfind_ci(&s, marker) {
                     let rest = s[idx + marker.len()..].trim().to_lowercase();
                     let first = rest.split_whitespace().next().unwrap_or("");
-                    if !first.is_empty() && first.chars().all(|c| c.is_ascii_digit()) {
+                    if !first.is_empty() && first.chars().all(|c| c.is_numeric()) {
                         cut = Some(idx);
                         break;
                     }
@@ -244,7 +244,7 @@ fn artist_fold(s: &str) -> String {
     let mut out = String::new();
     let mut in_space = false;
     for c in s.trim().to_lowercase().chars() {
-        if c.is_ascii_alphanumeric() {
+        if c.is_alphanumeric() {
             out.push(c); in_space = false;
         } else if !in_space && !out.is_empty() {
             out.push(' '); in_space = true;
@@ -1322,6 +1322,46 @@ mod tests {
         let rows = view(&[a, b], &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
         let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
         assert_eq!(labels, vec!["Artist One", "Artist Two"]);
+    }
+
+    #[test]
+    fn albums_collapse_disc_suffix_with_fullwidth_digits() {
+        let items = vec![
+            item("a", "buck-tick", "-Devil and Freud- Climax Together 2004 (Disc １)", 10),
+            item("b", "buck-tick", "-Devil and Freud- Climax Together 2004 (Disc ２)", 10),
+        ];
+        let nav = Nav { section: Section::Albums, ..Nav::default() };
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let albums: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Album).map(|r| r.label.as_str()).collect();
+        assert_eq!(albums, vec!["-Devil and Freud- Climax Together 2004"]);
+    }
+
+    #[test]
+    fn artist_fold_keeps_non_ascii_scripts_distinct() {
+        // Two CJK-titled artists with the same latin-folded key used to
+        // collapse into one row; they must stay distinct.
+        let items = vec![
+            item("a", "アルカディア", "A", 10),
+            item("b", "ウスノー", "B", 20),
+        ];
+        let nav = Nav { section: Section::Artists, ..Nav::default() };
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(labels.len(), 2);
+        assert!(labels.contains(&"アルカディア"));
+        assert!(labels.contains(&"ウスノー"));
+    }
+
+    #[test]
+    fn artists_collapse_non_ascii_album_artist_lineage() {
+        let mut a = item("a", "Artist One", "A", 10);
+        a.album_artist = Some("アルカディア".into());
+        let mut b = item("b", "Artist Two", "B", 20);
+        b.album_artist = Some("アルカディア".into());
+        let nav = Nav { section: Section::Artists, ..Nav::default() };
+        let rows = view(&[a, b], &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(labels, vec!["アルカディア"], "expected one CJK album artist, got {labels:?}");
     }
 
     #[test]

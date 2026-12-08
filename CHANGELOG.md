@@ -1,5 +1,26 @@
 # aurora — release notes
 
+## 0.9.19 — dedup works on non-Latin names, playlist names no longer unique
+
+The cross-source song grouping and the artist/album consolidation used to
+fold every title, artist and album through an ASCII-only key — non-Latin
+characters were dropped entirely, so CJK and Cyrillic tracks folded to ""
+and grouped together with unrelated tracks. The folds are now Unicode-
+aware: Japanese titles/artists keep their own characters, "Знаешь ли ты"
+stays distinct from "アルカディア", and Latin diacritics still collapse
+("Beyoncé" → "beyonce"). Disc-suffix splitting now also recognizes
+fullwidth digits ("Disc １").
+
+The playlists table no longer has a UNIQUE index on name. The original
+constraint was what made the YouTube Music playlist import die with
+"UNIQUE constraint failed: playlists.name" on any same-name collision —
+inside the same source ("Jazz" x2) or across sources (a local playlist
+named "Jazz" with a YouTube Music playlist of the same name). The table
+is rebuilt without the constraint on first open; ids are the dedup key.
+
+Local playlist creation still refuses a duplicate name within the local
+source (same-source UX preserved); imported playlists may share names.
+
 ## 0.9.18 — indexing progress is one consolidated line in the top bar
 
 The title bar shows a single live line for the current index run —

@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS media_items (
 );
 CREATE TABLE IF NOT EXISTS playlists (
     id TEXT PRIMARY KEY,
-    name TEXT UNIQUE NOT NULL
+    name TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS playlist_items (
     playlist_id TEXT NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
@@ -84,16 +84,19 @@ CREATE INDEX IF NOT EXISTS idx_media_title ON media_items(title);
 
 /// Normalized alias key (A2): NFKD casefold, drop diacritics and punctuation,
 /// collapse whitespace, drop a leading "the ". Applied to aliases, never shown.
+/// Unicode-aware: non-Latin scripts (Japanese, Cyrillic, Chinese, …) keep
+/// their own characters, so CJK-titled albums/artists group with themselves
+/// instead of collapsing to "".
 pub fn alias_key(name: &str) -> String {
     let folded = unicode_normalization::UnicodeNormalization::nfkd(name)
         .collect::<String>()
         .to_lowercase();
     let mut s = String::new();
     for c in folded.chars() {
-        // ASCII alnum only: after NFKD the combining diacritic marks land
-        // outside the ASCII alphanumeric range and are skipped (not turned
-        // into a space), punctuation collapses to a space.
-        if c.is_ascii_alphanumeric() {
+        // Any Unicode alphanumeric is kept; after NFKD the combining
+        // diacritic marks land outside the alphanumeric range and are
+        // skipped (not turned into a space), punctuation collapses to a space.
+        if c.is_alphanumeric() {
             s.push(c);
         } else if ('\u{0300}'..='\u{036F}').contains(&c) {
             // skip combining mark
@@ -280,6 +283,46 @@ impl Db {
         }
         if !playlist_cols.contains(&"touched_seq".to_string()) {
             conn.execute("ALTER TABLE playlists ADD COLUMN touched_seq INTEGER NOT NULL DEFAULT 0", [])?;
+        }
+        // One-time reset: playlists used to be unique by name, which made the
+        // per-playlist import fail on any name collision within or across
+        // sources. Ids are the dedup key now — drop the name UNIQUE index.
+        let playlists_name_unique_v2 = {
+            let mut stmt = conn.prepare("SELECT value FROM meta WHERE key='playlists_name_unique_v2'")?;
+            let v = stmt.query_row([], |r| r.get::<_, String>(0)).ok();
+            v.as_deref() == Some("1")
+        };
+        if !playlists_name_unique_v2 {
+            conn.execute_batch("PRAGMA foreign_keys=OFF;")?;
+            let r = (|| -> Result<()> {
+                conn.execute_batch("BEGIN;")?;
+                // Rebuild without UNIQUE(name); ids stay the dedup key, and
+                // playlist_items keep pointing at the same playlist ids.
+                conn.execute_batch(
+                    "CREATE TABLE playlists_new (
+                        id TEXT PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        source_type TEXT NOT NULL DEFAULT 'local',
+                        music_id TEXT,
+                        touched_seq INTEGER NOT NULL DEFAULT 0
+                    );
+                    INSERT INTO playlists_new (id, name, source_type, music_id, touched_seq)
+                        SELECT id, name, source_type, music_id, touched_seq FROM playlists;
+                    DROP TABLE playlists;
+                    ALTER TABLE playlists_new RENAME TO playlists;",
+                )?;
+                conn.execute(
+                    "INSERT INTO meta(key, value) VALUES('playlists_name_unique_v2', '1') ON CONFLICT(key) DO UPDATE SET value='1'",
+                    [],
+                )?;
+                conn.execute_batch("COMMIT;")?;
+                Ok(())
+            })();
+            if r.is_err() {
+                let _ = conn.execute_batch("ROLLBACK;");
+            }
+            conn.execute_batch("PRAGMA foreign_keys=ON;")?;
+            r?;
         }
         let mut db = Db { conn, write_ops: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)) };
         if dedup {
@@ -1041,7 +1084,12 @@ impl Db {
     pub fn create_playlist(&mut self, name: &str, ids: &[String]) -> Result<String> {
         let name = name.trim();
         anyhow::ensure!(!name.is_empty(), "playlist name can't be empty");
-        if self.playlist_id_by_name(name)?.is_some() {
+        // Names are only unique within a source: a local playlist may share
+        // its name with an imported (YTM/Apple) playlist.
+        let local_exists: Option<String> = self.conn.query_row(
+            "SELECT id FROM playlists WHERE name = ?1 AND source_type = 'local'",
+            params![name], |r| r.get(0)).ok();
+        if local_exists.is_some() {
             anyhow::bail!("playlist exists: {}", name);
         }
         let id = format!("local:{}", uuid::Uuid::new_v4());
@@ -1093,15 +1141,6 @@ impl Db {
         let rows = stmt.query_map(params![limit as i64], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
-    }
-
-    pub fn playlist_id_by_name(&self, name: &str) -> Result<Option<String>> {
-        let mut stmt = self.conn.prepare("SELECT id FROM playlists WHERE name = ?1")?;
-        let mut rows = stmt.query(params![name])?;
-        match rows.next()? {
-            Some(r) => Ok(Some(r.get(0)?)),
-            None => Ok(None),
-        }
     }
 
     pub fn delete_playlist(&mut self, id: &str) -> Result<usize> {
@@ -1288,6 +1327,18 @@ mod tests {
     }
 
     #[test]
+    fn alias_key_keeps_non_ascii_scripts() {
+        // Non-Latin scripts must keep their own characters instead of
+        // collapsing to "" — otherwise CJK/Cyrillic tracks group together.
+        assert_eq!(alias_key("タイトルテスト"), "タイトルテスト");
+        assert_eq!(alias_key("Знаешь ли ты"), "знаешь ли ты");
+        assert_eq!(alias_key("Beyoncé"), "beyonce", "Latin diacritics still drop");
+        assert_ne!(alias_key("タイトル"), "");
+        assert_ne!(alias_key("Знаешь ли ты"), "");
+        assert_ne!(alias_key("アルカディア"), alias_key("ウスノー"));
+    }
+
+    #[test]
     fn track_artists_round_trip_and_upsert_refresh_name() {
         let (mut db, dir) = tmp_db();
         let mut item = MediaItem::new("Song".into(), "A".into(), "al".into(), 10, SourceType::YouTubeMusic, None);
@@ -1395,6 +1446,47 @@ mod tests {
         let rows = db.list("").unwrap();
         let fresh = rows.iter().find(|i| i.title == "Fresh Track").unwrap();
         assert_eq!(fresh.album_artist.as_deref(), Some("Fresh Album Artist"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn migration_drops_playlists_name_unique_and_keeps_rows() {
+        let dir = std::env::temp_dir().join(format!(
+            "aurora-migration-playlist-{}-{:x}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.db");
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE media_items (
+                    id TEXT PRIMARY KEY, title TEXT NOT NULL, artist TEXT NOT NULL,
+                    album TEXT NOT NULL, duration_secs INTEGER NOT NULL DEFAULT 0,
+                    source_type TEXT NOT NULL, file_path TEXT, art_path TEXT, music_id TEXT,
+                    mtime INTEGER, size INTEGER, catalog_id TEXT, disc_no INTEGER, track_no INTEGER
+                );
+                CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+                CREATE TABLE playlists (id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL);
+                CREATE TABLE playlist_items (playlist_id TEXT NOT NULL, media_id TEXT NOT NULL, position INTEGER NOT NULL, PRIMARY KEY (playlist_id, position));
+                CREATE TABLE lyrics (item_id TEXT PRIMARY KEY, source TEXT NOT NULL, ttml TEXT NOT NULL, fetched_at INTEGER NOT NULL DEFAULT 0);
+                INSERT INTO playlists (id, name) VALUES ('p1', 'Jazz');
+                INSERT INTO playlists (id, name) VALUES ('p2', 'Other');",
+            ).unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let names: Vec<String> = db.list_playlists().unwrap()
+            .into_iter().map(|p| p.name).collect();
+        assert!(names.contains(&"Jazz".to_string()));
+        assert!(names.contains(&"Other".to_string()));
+        // The UNIQUE index on name is gone: a same-name playlist inserts fine.
+        db.conn.execute(
+            "INSERT INTO playlists (id, name, source_type) VALUES ('p3', 'Jazz', 'local')",
+            [],
+        ).unwrap();
+        let names: Vec<String> = db.list_playlists().unwrap()
+            .into_iter().map(|p| p.name).collect();
+        assert_eq!(names.iter().filter(|n| *n == "Jazz").count(), 2);
         std::fs::remove_dir_all(&dir).ok();
     }
 
