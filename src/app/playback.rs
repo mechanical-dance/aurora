@@ -394,6 +394,36 @@ impl App {
             self.status = "nothing to play".to_string();
             return;
         };
+        // Catalog (artist explore) view: a song row adds the track to the
+        // library (it is not a library row), and the back header closes the
+        // view. Nothing else is playable here.
+        if self.catalog_artist.is_some() {
+            match row.kind {
+                RowKind::Song => {
+                    if let Some(idx) = row.item_idx {
+                        self.add_catalog_row_to_library(idx);
+                    }
+                    self.needs_draw = true;
+                    return;
+                }
+                RowKind::Header => {
+                    if row.label.starts_with("◂") {
+                        self.close_catalog_artist();
+                        return;
+                    }
+                    // Collapsible album header: toggle the collapse.
+                    if self.nav.collapsed_albums.contains(&row.label) {
+                        self.nav.collapsed_albums.remove(&row.label);
+                    } else {
+                        self.nav.collapsed_albums.insert(row.label.clone());
+                    }
+                    self.rebuild_view();
+                    self.needs_draw = true;
+                    return;
+                }
+                _ => {}
+            }
+        }
         match row.kind {
             RowKind::Song => {
                 if let Some(qi) = row.queue_idx {
@@ -408,7 +438,7 @@ impl App {
                         }
                     }
                 } else if let Some(idx) = row.item_idx {
-                    if let Some(item) = self.items.get(idx).cloned() {
+                    if let Some(item) = self.view_items().get(idx).cloned() {
                         // Views other than the queue: replace the queue with
                         // the visible (filtered) rows, starting at the chosen
                         // song.
@@ -453,6 +483,10 @@ impl App {
                     return;
                 }
                 if self.nav.drill.is_some() {
+                    if self.catalog_artist.is_some() {
+                        self.close_catalog_artist();
+                        return;
+                    }
                     self.nav.drill = None;
                     self.reset_drill_sort();
                     self.selected = 0;
@@ -824,7 +858,7 @@ impl App {
         if let Some(i) = self.view.iter().position(|r| {
             r.queue_idx
                 .map(|_| false) // queue rows resolved positionally above
-                .unwrap_or_else(|| r.item_idx.map(|idx| self.items.get(idx).map(|it| it.id == cur.item.id).unwrap_or(false)).unwrap_or(false))
+                .unwrap_or_else(|| r.item_idx.map(|idx| self.view_items().get(idx).map(|it| it.id == cur.item.id).unwrap_or(false)).unwrap_or(false))
         }) {
             self.selected = i;
             self.ensure_selection_visible();

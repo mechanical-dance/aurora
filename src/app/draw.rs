@@ -397,7 +397,12 @@ impl App {
     /// name). Mirrors the sidebar's drill label.
     pub(super) fn drill_label(&self) -> Option<String> {
         let drill = self.nav.drill.as_ref()?;
-        let first = self.view.iter().find_map(|r| r.item_idx).and_then(|i| self.items.get(i));
+        // Catalog view: show the entered artist name rather than the
+        // (unfetched) items' artists.
+        if let Some(v) = &self.catalog_artist {
+            return Some(v.artist.clone());
+        }
+        let first = self.view.iter().find_map(|r| r.item_idx).and_then(|i| self.view_items().get(i));
         let label = match drill {
             Drill::Artist(a) => first.map(|it| it.artist.trim().to_string()).unwrap_or_else(|| a.clone()),
             Drill::Album(a) => first.map(|it| it.album.trim().to_string()).unwrap_or_else(|| a.clone()),
@@ -602,9 +607,9 @@ impl App {
     }
 
     pub(super) fn distinct_artists(&self) -> usize {
-        let g = crate::nav::Grouping::new(&self.items);
+        let g = crate::nav::Grouping::new(self.view_items());
         let mut s = std::collections::HashSet::new();
-        for it in &self.items {
+        for it in self.view_items() {
             if !self.library_sources.contains_item(it) { continue; }
             let key = g.artist_key(it);
             if !key.is_empty() { s.insert(key); }
@@ -613,9 +618,9 @@ impl App {
     }
 
     pub(super) fn distinct_albums(&self) -> usize {
-        let g = crate::nav::Grouping::new(&self.items);
+        let g = crate::nav::Grouping::new(self.view_items());
         let mut s = std::collections::HashSet::new();
-        for it in &self.items {
+        for it in self.view_items() {
             if !self.library_sources.contains_item(it) { continue; }
             let canon = g.album_key(it);
             if !canon.is_empty() { s.insert(canon); }
@@ -725,7 +730,7 @@ impl App {
             let playing = match row.queue_idx {
                 Some(qi) => self.queue.as_ref().map(|q| qi == q.pos).unwrap_or(false),
                 None => row.item_idx.map(|i| {
-                    playing_id.as_ref().map(|pid| self.items.get(i).map(|it| &it.id == pid).unwrap_or(false)).unwrap_or(false)
+                    playing_id.as_ref().map(|pid| self.view_items().get(i).map(|it| &it.id == pid).unwrap_or(false)).unwrap_or(false)
                 }).unwrap_or(false),
             };
             // Items before pos in the queue are dimmed (history).
@@ -757,13 +762,13 @@ impl App {
                 RowKind::Song => {
                     let marker = if playing { "▶" } else { " " };
                     let cols = &table_cols;
-                    let item = row.item_idx.and_then(|i| self.items.get(i))
-                        .or_else(|| row.queue_idx.and_then(|qi| queue_items.and_then(|qs| qs.get(qi))));
+                    let item = row.item_idx.and_then(|i| self.view_items().get(i).cloned())
+                        .or_else(|| row.queue_idx.and_then(|qi| queue_items.and_then(|qs| qs.get(qi)).cloned()));
                     // In the album drill the title column gets a track-number
                     // gutter: right-aligned number, or 4 blanks for
                     // unnumbered tracks, so the titles stay aligned.
                     let in_album_drill = matches!(self.nav.drill, Some(crate::nav::Drill::Album(_)));
-                    let (title_gutter, title_w) = match item {
+                    let (title_gutter, title_w) = match item.as_ref() {
                         Some(it) if in_album_drill => match it.track_no {
                             Some(n) => {
                                 let gutter = format!("{n:>3} ");
@@ -774,7 +779,7 @@ impl App {
                         },
                         _ => (String::new(), cols.title),
                     };
-                    let (title, artist, album, dur) = match item {
+                    let (title, artist, album, dur) = match item.as_ref() {
                         Some(it) => {
                             let title = if is_selected && !matches!(self.overlay, Overlay::Menu { .. }) {
                                 let (t, scrolling) = self.marquee_title(&it.title, title_w);

@@ -4099,6 +4099,7 @@ mod catalog_search_tests {
             artwork_url: None,
             track_count: None,
             year: None,
+            album_id: None,
             in_library: false,
         }
     }
@@ -4153,7 +4154,7 @@ mod catalog_search_tests {
     }
 
     #[test]
-    fn catalog_add_artist_hit_is_rejected_with_a_note() {
+    fn catalog_add_artist_hit_opens_the_explore_view() {
         let artist_hit = CatalogHit {
             source: SourceType::YouTubeMusic,
             kind: HitKind::Artist,
@@ -4165,16 +4166,105 @@ mod catalog_search_tests {
             artwork_url: None,
             track_count: None,
             year: None,
+            album_id: None,
             in_library: false,
         };
         let mut app = catalog_search_app(local_item("existing", 10), vec![artist_hit]);
         let before = app.items.len();
         app.add_catalog_hit();
-        assert_eq!(app.items.len(), before);
-        if let Overlay::CatalogSearch { notes, .. } = &app.overlay {
-            assert!(notes.iter().any(|n| n.contains("artist hits can't be added")), "notes: {:?}", notes);
-        } else {
-            panic!("expected catalog search overlay");
+        assert_eq!(app.items.len(), before, "artist hit must not add items");
+        assert!(matches!(app.overlay, Overlay::None), "search overlay must close, got {:?}", app.overlay);
+        assert_eq!(app.nav.section, crate::nav::Section::Artists);
+        assert_eq!(
+            app.nav.drill,
+            Some(crate::nav::Drill::Artist("artist one".to_string())),
+            "drill must land on the artist's normalized key"
+        );
+        let view = app.catalog_artist.as_ref().expect("explore view must be set");
+        assert_eq!(view.artist, "Artist One");
+        assert!(view.loading, "view must start loading");
+        assert!(view.rx.is_none(), "tests never spawn the worker");
+    }
+
+    #[test]
+    fn catalog_artist_poll_applies_items_and_recanonicalizes_drill() {
+        let mut app = catalog_search_app(local_item("existing", 10), vec![]);
+        app.set_catalog_artist_view("Artist One".to_string());
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.catalog_artist.as_mut().unwrap().rx = Some(rx);
+        let mut fetched = ytm_item("vid-9");
+        fetched.artist = "Artist One".to_string();
+        fetched.album = "Alumba".to_string();
+        tx.send(crate::catalog_search::ArtistExploreMsg::Ready {
+            items: vec![fetched],
+            notes: vec!["1 track · 1 album".to_string()],
+        }).unwrap();
+        app.poll_catalog_artist();
+        let view = app.catalog_artist.as_ref().unwrap();
+        assert!(!view.loading);
+        assert_eq!(view.items.len(), 1);
+        assert!(view.rx.is_none(), "rx must be drained after the worker completes");
+        // The drill key is re-canonicalized from the fetched items.
+        assert_eq!(
+            app.nav.drill,
+            Some(crate::nav::Drill::Artist("artist one".to_string()))
+        );
+        assert!(app.status.contains("1 track"), "status: {}", app.status);
+    }
+
+    #[test]
+    fn view_hit_artist_falls_back_to_the_hit_title_for_artist_hits() {
+        // Artist hits carry no artist field; the title is the artist.
+        let mut it = ytm_item("vid-keep");
+        it.artist = "Artist One".to_string();
+        it.id = "yt:keep-1".to_string();
+        let mut app = catalog_search_app(it, vec![]);
+        let artist_hit = CatalogHit {
+            source: SourceType::YouTubeMusic,
+            kind: HitKind::Artist,
+            id: "UC-1".to_string(),
+            title: "Artist One".to_string(),
+            artist: None,
+            album: None,
+            duration_secs: 0,
+            artwork_url: None,
+            track_count: None,
+            year: None,
+            album_id: None,
+            in_library: false,
+        };
+        app.view_hit_artist(&artist_hit);
+        assert!(matches!(app.overlay, Overlay::None), "overlay must close, got {:?}", app.overlay);
+        assert_eq!(app.nav.section, crate::nav::Section::Artists);
+        assert_eq!(app.nav.drill, Some(crate::nav::Drill::Artist("artist one".to_string())));
+    }
+
+    #[test]
+    fn album_already_in_library_opens_it_in_the_library() {
+        // When every album track is already in the library, the add lands
+        // as a no-op and the album is opened in the library instead.
+        let mut existing = ytm_item("vid-a");
+        existing.album = "Diamond Life".to_string();
+        existing.artist = "Artist A".to_string();
+        let mut app = catalog_search_app(existing, vec![]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.catalog_add_rx = Some(rx);
+        let mut fetched = ytm_item("vid-a");
+        fetched.album = "Diamond Life".to_string();
+        fetched.artist = "Artist A".to_string();
+        tx.send(crate::catalog_search::CatalogAddMsg::Items {
+            label: "Diamond Life".to_string(),
+            items: vec![fetched],
+            notes: vec![],
+        }).unwrap();
+        app.poll_catalog_add();
+        assert_eq!(app.items.len(), 1, "album already in the library must not gain items");
+        assert_eq!(app.nav.section, crate::nav::Section::Albums);
+        match &app.nav.drill {
+            Some(crate::nav::Drill::Album(key)) => {
+                assert!(key.contains("diamond life"), "drill key: {key}");
+            }
+            other => panic!("expected album drill, got {other:?}"),
         }
     }
 
@@ -4286,6 +4376,7 @@ mod catalog_search_tests {
             artwork_url: None,
             track_count: Some(3),
             year: None,
+            album_id: None,
             in_library: false,
         }
     }
@@ -4377,6 +4468,22 @@ mod catalog_search_tests {
         assert!(matches!(app.overlay, Overlay::CatalogSearch { .. }));
     }
 
+    /// Move the hit menu's selection to the entry matching `want` and press Enter.
+    fn enter_hit_menu_entry(app: &mut App, want: crate::overlay::HitMenuEntry) {
+        let Overlay::HitMenu { search, .. } = &app.overlay else {
+            panic!("expected hit menu, got {:?}", app.overlay);
+        };
+        let hits = search.hits.clone();
+        let hit = hits[search.selected].clone();
+        let entries = crate::overlay::hit_menu_entries(&hit);
+        let idx = entries.iter().position(|(e, _)| *e == want)
+            .unwrap_or_else(|| panic!("entry {want:?} not in menu entries"));
+        let down = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Down, crossterm::event::KeyModifiers::NONE);
+        for _ in 0..idx { app.handle_hit_menu_key(down); }
+        let plain_enter = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::NONE);
+        app.handle_hit_menu_key(plain_enter);
+    }
+
     #[test]
     fn hit_menu_view_artist_navigates_to_that_artist() {
         let mut item = MediaItem::new(
@@ -4388,11 +4495,7 @@ mod catalog_search_tests {
         let mut app = catalog_search_app(item, vec![ytm_song_hit("vid-new", "Nite Song")]);
         let shift_enter = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::SHIFT);
         app.handle_catalog_search_key(shift_enter);
-        // Move to the second entry ("view artist in library").
-        let down = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Down, crossterm::event::KeyModifiers::NONE);
-        app.handle_hit_menu_key(down);
-        let plain_enter = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::NONE);
-        app.handle_hit_menu_key(plain_enter);
+        enter_hit_menu_entry(&mut app, crate::overlay::HitMenuEntry::ViewArtist);
         assert!(matches!(app.overlay, Overlay::None), "search must close on navigation");
         assert_eq!(app.nav.section, crate::nav::Section::Artists);
         assert_eq!(app.nav.drill, Some(crate::nav::Drill::Artist("artist a".to_string())));
@@ -4403,11 +4506,7 @@ mod catalog_search_tests {
         let mut app = catalog_search_app(local_item("existing", 10), vec![ytm_song_hit("vid-1", "T")]);
         let shift_enter = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::SHIFT);
         app.handle_catalog_search_key(shift_enter);
-        // Move to "view artist in library" (second entry).
-        let down = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Down, crossterm::event::KeyModifiers::NONE);
-        app.handle_hit_menu_key(down);
-        let plain_enter = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::NONE);
-        app.handle_hit_menu_key(plain_enter);
+        enter_hit_menu_entry(&mut app, crate::overlay::HitMenuEntry::ViewArtist);
         match &app.overlay {
             Overlay::CatalogSearch { notes, .. } => {
                 assert!(notes.iter().any(|n| n.contains("not in library")), "notes: {:?}", notes);

@@ -177,6 +177,13 @@ impl App {
                 self.open_catalog_search(query.clone(), None);
                 return;
             }
+            MenuEntry::ExploreArtist { artist } => {
+                // Close the menu and open the artist-explore catalog view
+                // directly.
+                self.overlay = Overlay::None;
+                self.open_catalog_artist(artist);
+                return;
+            }
             _ => {}
         }
         self.overlay = Overlay::None;
@@ -245,7 +252,7 @@ impl App {
         self.sidebar_cursor = crate::nav::SidebarCursor::Section(self.nav.section);
         self.rebuild_view();
         self.selected = self.view.iter()
-            .position(|r| r.item_idx.and_then(|i| self.items.get(i)).is_some_and(|it| it.id == item.id))
+            .position(|r| r.item_idx.and_then(|i| self.view_items().get(i)).is_some_and(|it| it.id == item.id))
             .unwrap_or(0);
         self.ensure_selection_visible();
     }

@@ -161,7 +161,16 @@ impl App {
         match rx.try_recv() {
             Ok(crate::catalog_search::CatalogAddMsg::Items { label, items, notes }) => {
                 self.catalog_add_rx = None;
+                // Snapshot before the add: if every track was already
+                // in the library, the album is already here — open it in
+                // the library instead of just skipping it.
+                let existing: std::collections::HashSet<String> =
+                    self.items.iter().map(|i| i.id.clone()).collect();
+                let had_new = items.iter().any(|i| !existing.contains(&i.id));
                 self.apply_added_items(items, &label, notes);
+                if !had_new {
+                    self.open_album_in_library(&label);
+                }
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {
                 self.catalog_add_rx = Some(rx);
@@ -274,25 +283,35 @@ impl App {
             (SourceType::AppleMusic, HitKind::Album) => {
                 self.spawn_album_add(hit);
             }
+            (SourceType::YouTubeMusic, HitKind::Artist) | (SourceType::AppleMusic, HitKind::Artist) => {
+                self.close_catalog_search();
+                self.open_catalog_artist(hit.title.clone());
+            }
             _ => {
-                self.set_catalog_search_notes(vec!["artist hits can't be added — use song or album hits".to_string()]);
+                self.set_catalog_search_notes(vec!["unsupported hit type".to_string()]);
             }
         }
     }
 
-    /// Spawn a background album-add fetch.
+    /// Spawn a background album-add fetch. Skipped in unit tests (tests
+    /// inject the receiver directly).
     pub(super) fn spawn_album_add(&mut self, hit: CatalogHit) {
-        if self.catalog_add_rx.is_some() {
-            self.set_catalog_search_notes(vec!["another album add is already in flight".to_string()]);
-            return;
+        #[cfg(not(test))]
+        {
+            if self.catalog_add_rx.is_some() {
+                self.set_catalog_search_notes(vec!["another album add is already in flight".to_string()]);
+                return;
+            }
+            let label = hit.title.clone();
+            self.catalog_add_rx = Some(crate::catalog_search::spawn_album_add(
+                hit,
+                self.ytm_auth.clone(),
+                self.db.get_meta("amp_token"),
+            ));
+            self.set_catalog_search_notes(vec![format!("fetching album tracks: {label}")]);
         }
-        let label = hit.title.clone();
-        self.catalog_add_rx = Some(crate::catalog_search::spawn_album_add(
-            hit,
-            self.ytm_auth.clone(),
-            self.db.get_meta("amp_token"),
-        ));
-        self.set_catalog_search_notes(vec![format!("fetching album tracks: {label}")]);
+        #[cfg(test)]
+        let _ = hit;
     }
 
     /// Key handling for the catalog search overlay.
@@ -403,13 +422,10 @@ impl App {
             Some(h) => h.clone(),
             None => { self.close_hit_menu(); return; }
         };
-        let mut entries: Vec<crate::overlay::HitMenuEntry> = vec![
-            crate::overlay::HitMenuEntry::AddToLibrary,
-        ];
-        let artist = hit.artist.as_deref().unwrap_or("");
-        if !artist.trim().is_empty() {
-            entries.push(crate::overlay::HitMenuEntry::ViewArtist);
-        }
+        // Single source of truth for the menu: the draw and this handler
+        // must agree on the entries.
+        let entries: Vec<crate::overlay::HitMenuEntry> =
+            crate::overlay::hit_menu_entries(&hit).into_iter().map(|(e, _)| e).collect();
         let max = entries.len().saturating_sub(1);
         let combo = crate::action::combo_from_event(key.code, key.modifiers);
         let action = self.keymap.get(&combo).copied();
@@ -435,6 +451,11 @@ impl App {
                 self.close_hit_menu();
                 match entry {
                     Some(crate::overlay::HitMenuEntry::AddToLibrary) => self.add_catalog_hit(),
+                    Some(crate::overlay::HitMenuEntry::AddAlbum) => self.add_album_from_hit(&hit),
+                    Some(crate::overlay::HitMenuEntry::ExploreArtist) => {
+                        self.close_catalog_search();
+                        self.open_catalog_artist(hit.artist.clone().unwrap_or(hit.title.clone()));
+                    }
                     Some(crate::overlay::HitMenuEntry::ViewArtist) => self.view_hit_artist(&hit),
                     None => {}
                 }
@@ -444,10 +465,255 @@ impl App {
         }
     }
 
+    /// Open the artist-explore catalog view: the library navigates to the
+    /// Artists section in a drill, and the catalog view (backed by the
+    /// background worker) populates the track list. Enter/Shift+Enter
+    /// entry points in the search overlay both land here.
+    pub(super) fn open_catalog_artist(&mut self, artist: String) {
+        self.set_catalog_artist_view(artist);
+        self.spawn_catalog_artist_fetch();
+    }
+
+    /// Set the artist-explore navigation state and view without spawning
+    /// the worker (tests exercise this; the worker is injected separately).
+    pub(super) fn set_catalog_artist_view(&mut self, artist: String) {
+        let artist_trim = artist.trim().to_string();
+        if artist_trim.is_empty() {
+            self.status = "no artist name".to_string();
+            return;
+        }
+        self.exit_selection();
+        self.search_mode = false;
+        self.nav.search.clear();
+        self.nav.section = nav::Section::Artists;
+        self.nav.drill = Some(nav::Drill::Artist(crate::catalog_search::normalized_artist_key(&artist_trim)));
+        self.nav.song_sort = crate::nav::SongSort::Track;
+        self.sidebar_cursor = crate::nav::SidebarCursor::Section(nav::Section::Artists);
+        self.selected = 0;
+        self.catalog_artist = Some(crate::app::CatalogArtistView {
+            artist: artist_trim.clone(),
+            items: Vec::new(),
+            notes: vec![format!("searching Apple Music + YouTube Music for {artist_trim}…")],
+            loading: true,
+            rx: None,
+        });
+        self.counts_dirty = true;
+        if let Some(v) = self.catalog_artist.as_ref() {
+            if let Some(first) = v.notes.first() {
+                self.status = first.clone();
+            }
+        }
+        self.rebuild_view();
+        self.needs_draw = true;
+    }
+
+    /// Spawn the artist-explore worker and attach the receiver.
+    /// Skipped in unit tests (tests inject the receiver directly).
+    pub(super) fn spawn_catalog_artist_fetch(&mut self) {
+        #[cfg(not(test))]
+        {
+            let Some(view) = self.catalog_artist.as_ref() else { return };
+            if view.rx.is_some() { return; }
+            let artist_trim = view.artist.clone();
+            if artist_trim.is_empty() { return; }
+            let rx = crate::catalog_search::spawn_artist_explore(
+                artist_trim,
+                self.ytm_auth.clone(),
+                self.db.get_meta("amp_token"),
+                6,
+            );
+            if let Some(v) = self.catalog_artist.as_mut() {
+                v.rx = Some(rx);
+            }
+        }
+    }
+
+    /// Close the artist-explore catalog view, restoring the library
+    /// navigation state (Artists section, no drill).
+    pub(super) fn close_catalog_artist(&mut self) {
+        self.catalog_artist = None;
+        self.nav.drill = None;
+        self.nav.search.clear();
+        self.nav.section = nav::Section::Artists;
+        self.reset_drill_sort();
+        self.selected = 0;
+        self.sidebar_cursor = crate::nav::SidebarCursor::Section(nav::Section::Artists);
+        self.rebuild_view();
+        self.needs_draw = true;
+    }
+
+    /// Drain the artist-explore worker; on completion the view re-renders
+    /// with the artist's tracks.
+    pub(super) fn poll_catalog_artist(&mut self) {
+        let Some(view) = self.catalog_artist.as_ref() else { return };
+        let Some(rx) = view.rx.as_ref() else { return };
+        match rx.try_recv() {
+            Ok(crate::catalog_search::ArtistExploreMsg::Ready { items, notes }) => {
+                if let Some(v) = self.catalog_artist.as_mut() {
+                    v.loading = false;
+                    v.items = items;
+                    v.notes = notes;
+                    v.rx = None;
+                    // Re-canonicalize the drill key against the fetched
+                    // items so the grouping filter matches the catalog rows
+                    // (the raw artist string can differ from the stored
+                    // artist key).
+                    if !v.items.is_empty() {
+                        let grouping = crate::nav::Grouping::new(&v.items);
+                        let canonical = grouping.artist_key(&v.items[0]);
+                        if !canonical.is_empty() {
+                            self.nav.drill = Some(nav::Drill::Artist(canonical));
+                        }
+                    }
+                }
+                if let Some(v) = self.catalog_artist.as_ref() {
+                    if let Some(first) = v.notes.first() {
+                        self.status = first.clone();
+                    }
+                }
+                self.counts_dirty = true;
+                self.rebuild_view();
+                self.needs_draw = true;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                if let Some(v) = self.catalog_artist.as_mut() {
+                    v.loading = false;
+                    v.rx = None;
+                    v.notes.push("artist explore failed (worker ended)".to_string());
+                }
+                self.rebuild_view();
+                self.needs_draw = true;
+            }
+        }
+    }
+
+    /// Build a single-song CatalogHit from a resolved catalog MediaItem
+    /// (used to add one of the artist-explore rows to the library).
+    pub(super) fn catalog_song_hit_from_item(&self, item: &crate::models::MediaItem) -> Option<crate::catalog_search::CatalogHit> {
+        match item.source_type {
+            crate::models::SourceType::YouTubeMusic => {
+                let id = item.yt_video_id.clone().or_else(|| item.id.split(':').nth(1).map(String::from))?;
+                Some(crate::catalog_search::CatalogHit {
+                    source: crate::models::SourceType::YouTubeMusic,
+                    kind: crate::catalog_search::HitKind::Song,
+                    id,
+                    title: item.title.clone(),
+                    artist: Some(item.artist.clone()).filter(|s| !s.is_empty()),
+                    album: Some(item.album.clone()).filter(|s| !s.is_empty()),
+                    duration_secs: item.duration_secs,
+                    artwork_url: item.thumbnail_url.clone(),
+                    track_count: None,
+                    year: item.year,
+                    album_id: None,
+                    in_library: false,
+                })
+            }
+            crate::models::SourceType::AppleMusic => {
+                let id = item.catalog_id.clone()
+                    .or_else(|| item.id.rsplit('|').next().map(String::from))?;
+                Some(crate::catalog_search::CatalogHit {
+                    source: crate::models::SourceType::AppleMusic,
+                    kind: crate::catalog_search::HitKind::Song,
+                    id,
+                    title: item.title.clone(),
+                    artist: Some(item.artist.clone()).filter(|s| !s.is_empty()),
+                    album: Some(item.album.clone()).filter(|s| !s.is_empty()),
+                    duration_secs: item.duration_secs,
+                    artwork_url: None,
+                    track_count: None,
+                    year: item.year,
+                    album_id: None,
+                    in_library: false,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Add the selected catalog view song to the library (same path as the
+    /// search overlay's add-to-library).
+    pub(super) fn add_catalog_row_to_library(&mut self, item_idx: usize) {
+        let Some(item) = self.view_items().get(item_idx).cloned() else { return };
+        let Some(hit) = self.catalog_song_hit_from_item(&item) else {
+            self.status = "cannot identify this track for the catalog".to_string();
+            return;
+        };
+        let (yt_ids, apple_ids) = self.library_marker_sets();
+        match (hit.source.clone(), hit.kind) {
+            (SourceType::YouTubeMusic, crate::catalog_search::HitKind::Song) => {
+                if yt_ids.contains(&hit.id) {
+                    self.status = format!("already in library: {}", hit.title);
+                    return;
+                }
+                let item = crate::catalog_search::ytm_song_hit_item(&hit);
+                self.apply_added_items(vec![item], &hit.title, vec![]);
+            }
+            (SourceType::AppleMusic, crate::catalog_search::HitKind::Song) => {
+                if apple_ids.contains(&hit.id) {
+                    self.status = format!("already in library: {}", hit.title);
+                    return;
+                }
+                let item = crate::catalog_search::apple_song_item(&hit, &hit.id, &hit.title);
+                let notes = vec!["added (catalog only — not in Music.app)".to_string()];
+                self.apply_added_items(vec![item], &hit.title, notes);
+            }
+            _ => {
+                self.status = "cannot add this track from the catalog view".to_string();
+            }
+        }
+    }
+
+    /// Add an album to the library from a single-song hit (via the hit
+    /// context menu). The album is resolved (song → album) and fetched in
+    /// the background.
+    pub(super) fn add_album_from_hit(&mut self, hit: &CatalogHit) {
+        if hit.kind != HitKind::Song {
+            self.add_catalog_hit();
+            return;
+        }
+        if hit.album.as_deref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+            self.set_catalog_search_notes(vec!["hit has no album — cannot add the album".to_string()]);
+            return;
+        }
+        self.spawn_album_add(hit.clone());
+    }
+
+    /// Navigate the library to the album of the given label. Used when an
+    /// album add lands and every track was already in the library: the
+    /// library opens the album instead of just skipping.
+    fn open_album_in_library(&mut self, label: &str) {
+        let key = {
+            let g = crate::nav::Grouping::new(&self.items);
+            self.items
+                .iter()
+                .find(|it| g.album_display(it).trim().eq_ignore_ascii_case(label.trim()))
+                .map(|it| g.album_key(it))
+        };
+        let Some(key) = key else { return };
+        self.close_catalog_search();
+        self.nav.section = nav::Section::Albums;
+        self.nav.drill = Some(nav::Drill::Album(key));
+        self.nav.song_sort = crate::nav::SongSort::Track;
+        self.nav.search.clear();
+        self.search_mode = false;
+        self.selected = 0;
+        self.sidebar_cursor = crate::nav::SidebarCursor::Section(nav::Section::Albums);
+        self.rebuild_view();
+        self.ensure_selection_visible();
+        self.status = format!("album: {label}");
+    }
+
     /// Navigate the library to the hit's artist (renders in the library view;
     /// the hit context menu is closed and the search state is discarded).
     pub(super) fn view_hit_artist(&mut self, hit: &CatalogHit) {
         let artist_name = hit.artist.as_deref().unwrap_or("").trim().to_string();
+        // Artist hits carry no separate artist field — the title is the artist.
+        let artist_name = if artist_name.is_empty() {
+            hit.title.trim().to_string()
+        } else {
+            artist_name
+        };
         if artist_name.is_empty() {
             self.status = "hit has no artist".to_string();
             return;

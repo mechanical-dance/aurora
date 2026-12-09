@@ -908,22 +908,25 @@ fn context_menu_lists_catalog_entries_for_song_with_artist_and_album() {
     assert!(matches!(app.overlay, Overlay::Menu { .. }));
     let entries = crate::overlay::menu_entries(&app, &items()[0].id, crate::overlay::MenuLevel::Root);
     let labels: Vec<&str> = entries.iter().map(|(_, l)| l.as_str()).collect();
-    assert!(labels.contains(&"search artist (catalogs)"), "labels: {labels:?}");
+    assert!(labels.contains(&"explore artist (catalogs)"), "labels: {labels:?}");
     assert!(labels.contains(&"add album (catalogs)"), "labels: {labels:?}");
 }
 
 #[test]
-fn context_menu_search_artist_entry_opens_overlay_prefilled_with_artist() {
+fn context_menu_explore_artist_entry_opens_the_catalog_view() {
     let mut app = snap_app(items());
     app.selected = 0;
     app.handle_key(shift_enter());
-    // j x4 → "search artist (catalogs)" (row 4)
+    // j x4 → "explore artist (catalogs)" (row 4)
     for _ in 0..4 { app.handle_key(plain_key(crossterm::event::KeyCode::Char('j'))); }
     app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
-    match &app.overlay {
-        Overlay::CatalogSearch { query, .. } => assert_eq!(query, "Ada Artist", "artist should be pre-filled"),
-        other => panic!("expected catalog search overlay, got {other:?}"),
-    }
+    assert!(matches!(app.overlay, Overlay::None), "menu must close, got {:?}", app.overlay);
+    let Some(view) = app.catalog_artist.as_ref() else {
+        panic!("expected artist explore view");
+    };
+    assert_eq!(view.artist, "Ada Artist", "artist should be pre-filled");
+    assert_eq!(app.nav.section, crate::nav::Section::Artists);
+    assert_eq!(app.nav.drill, Some(crate::nav::Drill::Artist("ada artist".to_string())));
 }
 
 #[test]
@@ -964,7 +967,7 @@ fn context_menu_catalog_entries_dedup_when_artist_equals_album() {
     app.handle_key(shift_enter());
     let entries = crate::overlay::menu_entries(&app, &it.id, crate::overlay::MenuLevel::Root);
     let labels: Vec<&str> = entries.iter().map(|(_, l)| l.as_str()).collect();
-    assert!(labels.contains(&"search artist (catalogs)"), "labels: {labels:?}");
+    assert!(labels.contains(&"explore artist (catalogs)"), "labels: {labels:?}");
     assert!(!labels.contains(&"add album (catalogs)"), "album entry must be dropped when album == artist: {labels:?}");
 }
 

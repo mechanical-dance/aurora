@@ -1,5 +1,34 @@
 # aurora — release notes
 
+## 0.9.25 — catalog search: explore view + album adds from songs
+
+Catalog search is now a real feature, not a half-wired overlay:
+
+- Catalog hits carry their source: `[apple]` / `[ytm]` tags, and hits are
+  ranked with the top hits of each source interleaved (Apple first), so
+  YouTube Music's top hits still surface while its deeper junk sorts below
+  Apple's and other sources.
+- Hits now carry an album id when resolvable (YouTube `browseId`).
+- `shift+enter` in the search overlay opens a per-hit context menu with:
+  **add to library**, **add album to library** (song hits only — resolves
+  the song → album, fetches the album's tracks in the background),
+  **explore artist (catalogs)**, and **view artist in library**.
+- Pressing Enter on a song/album hit adds it; a full-album add that lands
+  while every track is already in the library opens the album in the
+  library (instead of a silent skip).
+- Pressing Enter on an artist hit (or the context-menu artist entry) opens
+  the artist-explore view: the library navigates to the Artists section in
+  a drill backed by the catalog. The worker fetches the artist's albums and
+  top songs from Apple Music + YouTube Music, renders them in the library
+  view (albums sorted chronologically, collapsible, year labels) — the same
+  rendering as the regular artist drill. The artist is also explorable from
+  the library context menu (`explore artist (catalogs)`).
+- Album adds are now cfg-gated so unit tests never fire a network fetch;
+  tests inject the receiver directly.
+- View-vs-library resolution is consistent: rows always resolve through
+  `view_items()`, so the catalog view renders through the same code paths as
+  the library (album headers, collapse, chronological sort, year labels).
+
 ## 0.9.24 — search overlay + artist-drill finish
 
 Search overlay is now usable past 12 hits and ships a per-hit context menu:

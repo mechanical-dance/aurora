@@ -45,6 +45,8 @@ pub struct CatalogHit {
     pub title: String,
     pub artist: Option<String>,
     pub album: Option<String>,
+    /// Album identifier, when resolvable (YouTube `browseId`, Apple catalog id).
+    pub album_id: Option<String>,
     pub duration_secs: i64,
     pub artwork_url: Option<String>,
     /// Track count (Apple album hits only; unknown from YouTube Music search).
@@ -70,16 +72,16 @@ pub enum CatalogSearchMsg {
 
 /// Source priority for the merged hit list: first-party catalogs rank
 /// above YouTube Music (which tends to return a lot of non-music junk).
-fn source_priority(source: &SourceType) -> u8 {
-    match source {
-        SourceType::AppleMusic | SourceType::Local => 0,
-        SourceType::YouTubeMusic => 1,
-    }
-}
+/// The top N hits per source are interleaved (Apple first) so both
+/// sources' top hits show at the top of the list; the rest follow in
+/// native Apple-first order. YouTube Music returns a lot of unrelated
+/// junk, so its deeper hits get lower priority — but the top ones are
+/// not pushed off the screen behind every Apple hit.
+const TOP_PER_SOURCE: usize = 6;
 
 /// Dedup by (source, kind, id, title) - the same song can appear in two
-/// shelves - and apply the source ranking (stable within each source:
-/// top hits keep their native order).
+/// shelves - then order hits: the top hits of each source interleaved
+/// (Apple first), then the remaining hits in native Apple-first order.
 fn dedup_and_rank(hits: Vec<CatalogHit>) -> Vec<CatalogHit> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
@@ -94,8 +96,23 @@ fn dedup_and_rank(hits: Vec<CatalogHit>) -> Vec<CatalogHit> {
             out.push(hit);
         }
     }
-    out.sort_by_key(|h| source_priority(&h.source));
-    out
+    let mut apple: Vec<CatalogHit> = Vec::new();
+    let mut rest: Vec<CatalogHit> = Vec::new();
+    for h in out {
+        match h.source {
+            SourceType::AppleMusic | SourceType::Local => apple.push(h),
+            _ => rest.push(h),
+        }
+    }
+    let top = apple.len().min(TOP_PER_SOURCE).max(rest.len().min(TOP_PER_SOURCE));
+    let mut ranked: Vec<CatalogHit> = Vec::new();
+    for i in 0..top {
+        if i < apple.len() && i < TOP_PER_SOURCE { ranked.push(apple[i].clone()); }
+        if i < rest.len() && i < TOP_PER_SOURCE { ranked.push(rest[i].clone()); }
+    }
+    ranked.extend(apple.into_iter().skip(TOP_PER_SOURCE));
+    ranked.extend(rest.into_iter().skip(TOP_PER_SOURCE));
+    ranked
 }
 
 /// Short display tag for the row's source column.
@@ -148,6 +165,12 @@ pub fn hit_from_ytm_item(item: &serde_json::Map<String, Value>) -> Option<Catalo
         .and_then(|y| y.as_str())
         .and_then(|y| y.trim().parse::<i32>().ok())
         .filter(|&y| y >= 1900 && y <= 2100);
+    let album_id = item
+        .get("album")
+        .and_then(|a| a.get("id"))
+        .and_then(|i| i.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
     match result_type {
         "song" | "video" => {
             let video_id = item.get("videoId").and_then(|v| v.as_str())?.to_string();
@@ -158,6 +181,7 @@ pub fn hit_from_ytm_item(item: &serde_json::Map<String, Value>) -> Option<Catalo
                 title,
                 artist,
                 album,
+                album_id,
                 duration_secs,
                 artwork_url,
                 track_count: None,
@@ -178,6 +202,7 @@ pub fn hit_from_ytm_item(item: &serde_json::Map<String, Value>) -> Option<Catalo
                 artwork_url,
                 track_count: None,
                 year,
+                album_id: None,
                 in_library: false,
             })
         }
@@ -194,6 +219,7 @@ pub fn hit_from_ytm_item(item: &serde_json::Map<String, Value>) -> Option<Catalo
                 artwork_url,
                 track_count: None,
                 year: None,
+                album_id: None,
                 in_library: false,
             })
         }
@@ -223,6 +249,7 @@ pub fn hit_from_apple_hit(h: &AppleSearchHit) -> Option<CatalogHit> {
         artwork_url: h.artwork_url.clone(),
         track_count: h.track_count,
         year: None,
+        album_id: None,
         in_library: false,
     })
 }
@@ -498,8 +525,157 @@ pub fn apple_song_item(hit: &CatalogHit, track_id: &str, track_name: &str) -> cr
     item
 }
 
-/// Spawn a background album-add fetch. `hit` must be a song-like Album hit.
-/// Errors are reported inside the message (never panics).
+/// Fetch the tracks of one album and normalize them into MediaItems.
+/// `hit` carries the album's identity (source/id/title/artist) used for the
+/// synthesized per-track items. Never fails hard — errors land in `notes`.
+pub fn fetch_album_items(
+    hit: &CatalogHit,
+    ytm_auth: Option<&str>,
+    apple_token: Option<&str>,
+) -> (Vec<crate::models::MediaItem>, Vec<String>) {
+    let mut notes: Vec<String> = Vec::new();
+    let mut items: Vec<crate::models::MediaItem> = Vec::new();
+    match hit.source {
+        crate::models::SourceType::YouTubeMusic => {
+            let client = ytm::client::YtmClient::client_for_auth(ytm_auth);
+            match ytm::endpoints::get_album(&client, &hit.id) {
+                Ok(resp) => {
+                    let tracks = ytm::parse::album::parse_album_tracks(&resp);
+                    for song in &tracks {
+                        if let Some(item) = ytm_song_item(song) {
+                            items.push(item);
+                        }
+                    }
+                    if items.is_empty() {
+                        notes.push("album returned 0 playable songs".to_string());
+                    }
+                }
+                Err(e) => notes.push(format!("YouTube Music album fetch failed: {e}")),
+            }
+        }
+        crate::models::SourceType::AppleMusic => {
+            let mut token = apple_token.map(|t| t.to_string());
+            if token.as_deref().map(|t| t.is_empty()).unwrap_or(true) {
+                match catalog::fetch_amp_token() {
+                    Ok(t) => token = Some(t),
+                    Err(e) => notes.push(format!("Apple Music album fetch skipped: {e}")),
+                }
+            }
+            if let Some(token) = token {
+                match catalog::fetch_album_tracks(&hit.id, &token) {
+                    Ok(tracks) => {
+                        if tracks.is_empty() {
+                            notes.push("album returned 0 tracks".to_string());
+                        }
+                        for (track_id, track_name) in tracks {
+                            items.push(apple_song_item(hit, &track_id, &track_name));
+                        }
+                    }
+                    Err(e) => notes.push(format!("Apple Music album fetch failed: {e}")),
+                }
+            }
+        }
+        _ => notes.push("album adds are only supported for Apple Music and YouTube Music".to_string()),
+    }
+    (items, notes)
+}
+
+/// Resolve a song hit (or a synthetic "album from this song" hit) into an
+/// album hit the fetch worker can serve. Returns `None` when the album
+/// cannot be identified (no album name, or no usable album id).
+pub fn resolve_album_hit(
+    hit: &CatalogHit,
+    ytm_auth: Option<&str>,
+    apple_token: Option<&str>,
+    notes: &mut Vec<String>,
+) -> Option<CatalogHit> {
+    // Album hits pass through unchanged.
+    if hit.kind == HitKind::Album {
+        return Some(hit.clone());
+    }
+    let album_name = hit.album.as_deref().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())?;
+    match hit.source {
+        SourceType::YouTubeMusic => {
+            if let Some(id) = hit.album_id.clone().filter(|s| !s.is_empty()) {
+                return Some(CatalogHit {
+                    source: hit.source.clone(),
+                    kind: HitKind::Album,
+                    id,
+                    title: album_name,
+                    artist: hit.artist.clone(),
+                    album: None,
+                    album_id: None,
+                    duration_secs: 0,
+                    artwork_url: hit.artwork_url.clone(),
+                    track_count: None,
+                    year: hit.year,
+                    in_library: false,
+                });
+            }
+            // Album id unknown — search the catalog for the album by name.
+            let client = ytm::client::YtmClient::client_for_auth(ytm_auth);
+            match ytm::endpoints::search(&client, &album_name, None, None, false) {
+                Ok(resp) => hits_from_ytm_response(&resp)
+                    .into_iter()
+                    .find(|h| h.kind == HitKind::Album)
+                    .map(|mut a| {
+                        a.artist = Some(hit.artist.clone().unwrap_or_default());
+                        a
+                    }),
+                Err(e) => {
+                    notes.push(format!("YouTube Music album search failed: {e}"));
+                    None
+                }
+            }
+        }
+        SourceType::AppleMusic => {
+            // Apple songs carry no album id: search for the album by name.
+            let mut token = apple_token.map(|t| t.to_string());
+            if token.as_deref().map(|t| t.is_empty()).unwrap_or(true) {
+                match catalog::fetch_amp_token() {
+                    Ok(t) => token = Some(t),
+                    Err(e) => {
+                        notes.push(format!("Apple Music search skipped: {e}"));
+                        token = None;
+                    }
+                }
+            }
+            let Some(token) = token else { return None };
+            let artist_key = normalized_artist_key(hit.artist.as_deref().unwrap_or(""));
+            match catalog::search_catalog(&album_name, "albums", 5, &token) {
+                Ok(hits) => {
+                    let albums: Vec<CatalogHit> = hits
+                        .iter()
+                        .filter_map(|h| hit_from_apple_hit(h))
+                        .filter(|h| h.kind == HitKind::Album)
+                        .collect();
+                    // Prefer the artist match; otherwise keep catalog order.
+                    albums
+                        .iter()
+                        .find(|h| {
+                            h.artist.as_deref().map(|a| normalized_artist_key(a) == artist_key && !artist_key.is_empty()).unwrap_or(false)
+                        })
+                        .or_else(|| albums.first())
+                        .cloned()
+                        .map(|mut a| {
+                            a.artist = Some(hit.artist.clone().unwrap_or_default());
+                            a
+                        })
+                }
+                Err(e) => {
+                    notes.push(format!("Apple Music album search failed: {e}"));
+                    None
+                }
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Spawn a background album-add fetch. `hit` may be an album hit (adds
+/// that album) or a song/album-from-song hit (adds the song's album —
+/// resolved through `resolve_album_hit` first). Errors are reported
+/// inside the message (never panics).
 pub fn spawn_album_add(
     hit: CatalogHit,
     ytm_auth: Option<String>,
@@ -507,55 +683,184 @@ pub fn spawn_album_add(
 ) -> std::sync::mpsc::Receiver<CatalogAddMsg> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let label = hit.title.clone();
         let mut notes: Vec<String> = Vec::new();
-        let mut items: Vec<crate::models::MediaItem> = Vec::new();
-        let src = hit.source.clone();
-        match src {
-            crate::models::SourceType::YouTubeMusic => {
-                let client = ytm::client::YtmClient::client_for_auth(ytm_auth.as_deref());
-                match ytm::endpoints::get_album(&client, &hit.id) {
-                    Ok(resp) => {
-                        let tracks = ytm::parse::album::parse_album_tracks(&resp);
-                        for song in &tracks {
-                            if let Some(item) = ytm_song_item(song) {
-                                items.push(item);
-                            }
-                        }
-                        if items.is_empty() {
-                            notes.push("album returned 0 playable songs".to_string());
-                        }
-                    }
-                    Err(e) => notes.push(format!("YouTube Music album fetch failed: {e}")),
-                }
+        let album = resolve_album_hit(&hit, ytm_auth.as_deref(), apple_token.as_deref(), &mut notes);
+        let (label, items, fetch_notes) = match album {
+            // The label is the resolved album's name, not the raw hit's.
+            Some(album) => {
+                let label = album.title.clone();
+                let (items, fetch_notes) = fetch_album_items(&album, ytm_auth.as_deref(), apple_token.as_deref());
+                (label, items, fetch_notes)
             }
-            crate::models::SourceType::AppleMusic => {
-                let mut token = apple_token;
-                if token.as_deref().map(|t| t.is_empty()).unwrap_or(true) {
-                    match catalog::fetch_amp_token() {
-                        Ok(t) => token = Some(t),
-                        Err(e) => notes.push(format!("Apple Music album fetch skipped: {e}")),
-                    }
-                }
-                if let Some(token) = token {
-                    match catalog::fetch_album_tracks(&hit.id, &token) {
-                        Ok(tracks) => {
-                            if tracks.is_empty() {
-                                notes.push("album returned 0 tracks".to_string());
-                            }
-                            for (track_id, track_name) in tracks {
-                                items.push(apple_song_item(&hit, &track_id, &track_name));
-                            }
-                        }
-                        Err(e) => notes.push(format!("Apple Music album fetch failed: {e}")),
-                    }
-                }
-            }
-            _ => notes.push("album adds are only supported for Apple Music and YouTube Music".to_string()),
-        }
+            None => (hit.album.clone().unwrap_or(hit.title.clone()), Vec::new(), vec!["could not identify the album for this hit".to_string()]),
+        };
+        notes.extend(fetch_notes);
         let _ = tx.send(CatalogAddMsg::Items { label, items, notes });
     });
     rx
+}
+
+
+// ---- artist explore (background thread) ----
+
+/// Messages sent from the background artist-explore pass.
+pub enum ArtistExploreMsg {
+    /// The artist's tracks were fetched and normalized (possibly empty).
+    Ready { items: Vec<crate::models::MediaItem>, notes: Vec<String> },
+}
+
+/// Normalize an artist string for matching: trim + lowercase. Used to
+/// keep catalog hits tied to the requested artist (a plain-trim compare
+/// against the artist name returned by search is enough for the top-hit
+/// pass; the library view groups with the richer Grouping normalization).
+pub fn normalized_artist_key(s: &str) -> String {
+    s.trim().to_lowercase()
+}
+
+/// True when the hit's artist matches the requested artist. Hits without
+/// a known artist never match (we cannot prove the artist).
+fn hit_artist_matches(hit: &CatalogHit, artist_key: &str) -> bool {
+    hit.artist.as_deref().map(|a| normalized_artist_key(a) == artist_key).unwrap_or(false)
+}
+
+/// Flat "window" helper for the search overlay + catalog view: given the
+/// number of visible rows and the cursor, return the (start, end) slice
+/// of the list that fits, scrolling so the cursor stays visible.
+/// `start > 0` when the list overflows and the cursor is past the end.
+pub fn search_window(total: usize, selected: usize, max_visible: usize) -> (usize, usize) {
+    if total == 0 || max_visible == 0 { return (0, 0); }
+    let vis = total.min(max_visible);
+    let start = if selected >= vis { selected + 1 - vis } else { 0 };
+    let end = (start + vis).min(total);
+    (start, end)
+}
+
+/// Spawn a background artist-explore pass: search both catalogs for the
+/// artist, filter hits to that artist, fetch the top albums (capped), then
+/// add top song hits not covered by the albums. One request per catalog,
+/// 0.6s between album fetches. Never panics — failures land in `notes`.
+pub fn spawn_artist_explore(
+    artist: String,
+    ytm_auth: Option<String>,
+    apple_token: Option<String>,
+    max_albums: usize,
+) -> Receiver<ArtistExploreMsg> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let artist_trim = artist.trim().to_string();
+        if artist_trim.is_empty() {
+            let _ = tx.send(ArtistExploreMsg::Ready { items: Vec::new(), notes: vec!["no artist name".to_string()] });
+            return;
+        }
+        let artist_key = normalized_artist_key(&artist_trim);
+        let mut notes: Vec<String> = Vec::new();
+        let mut items: Vec<crate::models::MediaItem> = Vec::new();
+        let mut album_hits: Vec<CatalogHit> = Vec::new();
+        let mut song_hits: Vec<CatalogHit> = Vec::new();
+
+        // 1. YouTube Music (public).
+        let ytm_client = ytm::client::YtmClient::client_for_auth(ytm_auth.as_deref());
+        match ytm::endpoints::search(&ytm_client, &artist_trim, None, None, false) {
+            Ok(resp) => {
+                for h in hits_from_ytm_response(&resp) {
+                    match h.kind {
+                        HitKind::Album => { if hit_artist_matches(&h, &artist_key) { album_hits.push(h) } }
+                        HitKind::Song => { if hit_artist_matches(&h, &artist_key) { song_hits.push(h) } }
+                        _ => {}
+                    }
+                }
+            }
+            Err(e) => notes.push(format!("YouTube Music search failed: {e}")),
+        }
+
+        // 2. Apple Music (bearer token required).
+        let mut token = apple_token.clone();
+        if token.as_deref().map(|t| t.is_empty()).unwrap_or(true) {
+            match catalog::fetch_amp_token() {
+                Ok(t) => token = Some(t),
+                Err(e) => notes.push(format!("Apple Music search skipped: {e}")),
+            }
+        }
+        if let Some(token) = token {
+            match catalog::search_catalog(&artist_trim, "albums,songs,artists", 12, &token) {
+                Ok(apple_hits) => {
+                    for h in &apple_hits {
+                        if let Some(hit) = hit_from_apple_hit(h) {
+                            match hit.kind {
+                                HitKind::Album => { if hit_artist_matches(&hit, &artist_key) { album_hits.push(hit) } }
+                                HitKind::Song => { if hit_artist_matches(&hit, &artist_key) { song_hits.push(hit) } }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                Err(e) => notes.push(format!("Apple Music search failed: {e}")),
+            }
+        }
+
+        // 3. Fetch albums (cap total, Apple first for relevance).
+        let mut seen_albums = std::collections::HashSet::new();
+        let album_cap = max_albums.min(6);
+        let mut fetched_albums = 0usize;
+        let mut last_fetch = std::time::Instant::now();
+        for hit in album_hits.into_iter().take(album_cap) {
+            let key = format!("{:?}:{}", hit.source, hit.id);
+            if !seen_albums.insert(key) { continue; }
+            if fetched_albums > 0 && last_fetch.elapsed() < std::time::Duration::from_millis(600) {
+                std::thread::sleep(std::time::Duration::from_millis(600) - last_fetch.elapsed());
+            }
+            last_fetch = std::time::Instant::now();
+            let (mut album_items, mut album_notes) = fetch_album_items(&hit, ytm_auth.as_deref(), apple_token.as_deref());
+            notes.append(&mut album_notes);
+            fetched_albums += 1;
+            items.append(&mut album_items);
+        }
+
+        // 4. Add top song hits not already covered (dedup by album+title).
+        let mut covered: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for item in &items {
+            covered.insert(format!("{}:{}", item.album.trim().to_lowercase(), item.title.trim().to_lowercase()));
+        }
+        for hit in song_hits {
+            let key = format!("{}:{}", hit.album.as_deref().unwrap_or("").trim().to_lowercase(), hit.title.trim().to_lowercase());
+            if covered.contains(&key) { continue; }
+            if let Some(item) = song_hit_to_item(&hit) {
+                covered.insert(key);
+                items.push(item);
+            }
+        }
+
+        // Dedup by item id - mirrors apply_added_items.
+        let mut deduped: Vec<crate::models::MediaItem> = Vec::new();
+        let mut seen_ids = std::collections::HashSet::new();
+        for item in items {
+            if seen_ids.insert(item.id.clone()) {
+                deduped.push(item);
+            }
+        }
+
+        if deduped.is_empty() {
+            if notes.is_empty() {
+                notes.push("no tracks found for this artist in the catalogs".to_string());
+            }
+        } else {
+            let distinct_albums = deduped.iter().map(|i| i.album.trim().to_lowercase()).collect::<std::collections::HashSet<_>>().len();
+            notes.push(format!("{} track(s) · {} album(s)", deduped.len(), distinct_albums));
+        }
+
+        let _ = tx.send(ArtistExploreMsg::Ready { items: deduped, notes });
+    });
+    rx
+}
+
+/// Build a MediaItem from one song hit (the raw hit itself, no album
+/// fetch). Used for song hits not already covered by an album fetch.
+fn song_hit_to_item(hit: &CatalogHit) -> Option<crate::models::MediaItem> {
+    match hit.source {
+        crate::models::SourceType::YouTubeMusic => Some(ytm_song_hit_item(hit)),
+        crate::models::SourceType::AppleMusic => Some(apple_song_item(hit, &hit.id, &hit.title)),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -744,12 +1049,13 @@ mod tests {
             artwork_url: None,
             track_count: None,
             year: None,
+            album_id: None,
             in_library: false,
         }
     }
 
     #[test]
-    fn dedup_and_rank_puts_apple_first_then_ytm_keeping_native_order() {
+    fn dedup_and_rank_interleaves_top_hits_per_source() {
         let hits = vec![
             hit(SourceType::YouTubeMusic, "yt-1", "Yt top"),
             hit(SourceType::YouTubeMusic, "yt-2", "Yt second"),
@@ -759,7 +1065,9 @@ mod tests {
         ];
         let ranked = dedup_and_rank(hits);
         let ids: Vec<&str> = ranked.iter().map(|h| h.id.as_str()).collect();
-        assert_eq!(ids, vec!["ap-1", "ap-2", "yt-1", "yt-2", "yt-3"]);
+        // Both sources' top hits show at the top (Apple first); the rest
+        // follow in native order.
+        assert_eq!(ids, vec!["ap-1", "yt-1", "ap-2", "yt-2", "yt-3"]);
     }
 
     #[test]

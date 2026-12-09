@@ -309,15 +309,58 @@ impl App {
         }
     }
 
+    /// Keys in the artist-explore catalog view: navigation and play are
+    /// library-like; every library-scoped operation is blocked (play adds the
+    /// track to the library) and Esc/Left close the view.
+    fn handle_catalog_view_key(&mut self, key: crossterm::event::KeyEvent, combo: &crate::action::KeyCombo) {
+        if key.code == crossterm::event::KeyCode::Esc {
+            self.close_catalog_artist();
+            return;
+        }
+        // Plain printable keys are ignored (typing belongs to search mode).
+        if matches!(key.code, crossterm::event::KeyCode::Char(_))
+            && !key.modifiers.intersects(crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::ALT)
+        {
+            return;
+        }
+        let Some(a) = self.keymap.get(combo).copied() else { return };
+        match a {
+            Action::Left => self.close_catalog_artist(),
+            Action::Right | Action::Tab | Action::ToggleSidebar | Action::ToggleLibrary | Action::ToggleNowPlaying => {
+                self.close_catalog_artist();
+                self.dispatch(a);
+            }
+            Action::Play | Action::TogglePause | Action::Next | Action::Prev | Action::CycleRepeat
+            | Action::ToggleShuffle | Action::SeekBack | Action::SeekForward
+            | Action::VolumeUp | Action::VolumeDown | Action::ToggleMute
+            | Action::ToggleVisualizer | Action::ToggleLyrics | Action::ToggleLock
+            | Action::Help | Action::Palette | Action::Theme | Action::JumpToLetter
+            | Action::Index | Action::ForceIndex | Action::Refresh
+            | Action::MoveUp | Action::MoveDown | Action::PageUp | Action::PageDown | Action::Top | Action::Bottom
+            | Action::CycleSort | Action::Quit => self.dispatch(a),
+            _ => {
+                self.status = "not available in the catalog view".to_string();
+                self.needs_draw = true;
+            }
+        }
+    }
+
     pub fn handle_key(&mut self, key: crossterm::event::KeyEvent) {
         self.needs_draw = true;
         self.clear_error();
 
         let combo = crate::action::combo_from_event(key.code, key.modifiers);
         let mark_press = matches!(self.keymap.get(&combo), Some(Action::Mark));
+
+        // Catalog (artist explore) view: library-style navigation and play,
+        // but no library-scoped operations — and no Mark mode, which would
+        // mark tracks that do not exist in the library.
         let ctrl_c = key.code == crossterm::event::KeyCode::Char('c')
             && key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL);
-
+        if self.catalog_artist.is_some() && !ctrl_c {
+            self.handle_catalog_view_key(key, &combo);
+            return;
+        }
         // Lock mode: ignore everything except the lock key and Ctrl+C.
         // Selection mode cannot live through lock mode, so it ends, keeping
         // the selected tracks.

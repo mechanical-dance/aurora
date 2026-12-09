@@ -77,6 +77,8 @@ pub struct CatalogSearchSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HitMenuEntry {
     AddToLibrary,
+    AddAlbum,
+    ExploreArtist,
     ViewArtist,
 }
 
@@ -95,6 +97,8 @@ pub enum MenuEntry {
     /// search doesn't need a configurable key — the menu entry is how it
     /// gets there from a song).
     CatalogSearch { query: String },
+    /// Open the artist-explore catalog view directly.
+    ExploreArtist { artist: String },
 }
 
 /// Entries (with their lowercase labels) for one menu level.
@@ -115,7 +119,7 @@ pub fn menu_entries(app: &App, item_id: &str, level: MenuLevel) -> Vec<(MenuEntr
             if let Some(item) = app.menu_item(item_id) {
                 let artist = item.artist.trim();
                 if !artist.is_empty() {
-                    v.push(s(MenuEntry::CatalogSearch { query: artist.to_string() }, "search artist (catalogs)"));
+                    v.push(s(MenuEntry::ExploreArtist { artist: artist.to_string() }, "explore artist (catalogs)"));
                 }
                 let album = item.album.trim();
                 if !album.is_empty() && album != artist {
@@ -1022,10 +1026,9 @@ pub fn draw_catalog_search(f: &mut Frame, area: Rect, app: &App) {
         _ => return,
     };
     let max_visible = 12usize;
-    let visible = hits.len().min(max_visible);
     // Window: keep the selected row inside [start, end).
-    let start = if selected >= visible { selected + 1 - visible } else { 0 };
-    let end = (start + visible).min(hits.len());
+    let (start, end) = crate::catalog_search::search_window(hits.len(), selected, max_visible);
+    let visible = end - start;
     let notes_shown = notes.iter().take(2).count();
     let indicator = hits.len() > visible;
     let n_lines = 1 + if hits.is_empty() { 1 } else { end - start } + notes_shown + usize::from(indicator) + 1;
@@ -1142,6 +1145,38 @@ pub fn draw_catalog_search(f: &mut Frame, area: Rect, app: &App) {
     f.render_widget(Paragraph::new(hint), Rect::new(inner.x, inner.y + inner.height.saturating_sub(1), inner.width, 1));
 }
 
+/// The entries of the hit context menu, in display order. Single source of
+/// truth for both the draw and the key handling: the two must agree.
+pub fn hit_menu_entries(hit: &crate::catalog_search::CatalogHit) -> Vec<(HitMenuEntry, &'static str)> {
+    use crate::catalog_search::HitKind;
+    let artist = hit.artist.as_deref().unwrap_or("");
+    let has_artist = !artist.trim().is_empty();
+    let mut entries: Vec<(HitMenuEntry, &'static str)> = Vec::new();
+    match hit.kind {
+        HitKind::Artist => {
+            // An artist hit has no addable payload - explore / view.
+            entries.push((HitMenuEntry::ExploreArtist, "explore artist (catalogs)"));
+            entries.push((HitMenuEntry::ViewArtist, "view artist in library"));
+        }
+        HitKind::Song => {
+            entries.push((HitMenuEntry::AddToLibrary, "add to library"));
+            entries.push((HitMenuEntry::AddAlbum, "add album to library"));
+            if has_artist {
+                entries.push((HitMenuEntry::ExploreArtist, "explore artist (catalogs)"));
+                entries.push((HitMenuEntry::ViewArtist, "view artist in library"));
+            }
+        }
+        HitKind::Album => {
+            entries.push((HitMenuEntry::AddToLibrary, "add to library"));
+            if has_artist {
+                entries.push((HitMenuEntry::ExploreArtist, "explore artist (catalogs)"));
+                entries.push((HitMenuEntry::ViewArtist, "view artist in library"));
+            }
+        }
+    }
+    entries
+}
+
 /// Hit context menu (shift+enter in the search overlay). Drawn as its own box
 /// pinned to the bottom of the screen, replacing the search overlay visually.
 /// `app.overlay` must be `Overlay::HitMenu`.
@@ -1155,12 +1190,7 @@ pub fn draw_hit_menu(f: &mut Frame, area: Rect, app: &App) {
     let source_tag = crate::catalog_search::source_tag(&hit.source);
     let artist = hit.artist.as_deref().unwrap_or("");
     let has_artist = !artist.trim().is_empty();
-    let mut entries: Vec<(crate::overlay::HitMenuEntry, String)> = vec![
-        (crate::overlay::HitMenuEntry::AddToLibrary, "add to library".to_string()),
-    ];
-    if has_artist {
-        entries.push((crate::overlay::HitMenuEntry::ViewArtist, "view artist in library".to_string()));
-    }
+    let entries = hit_menu_entries(hit);
     let box_width = area.width.saturating_sub(4).min(74);
     let box_height = (entries.len() as u16 + 6) as u16; // borders + title + meta + entries + footer
     let box_area = Rect::new(

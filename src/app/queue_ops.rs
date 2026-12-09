@@ -15,7 +15,7 @@ impl App {
         for row in self.view.iter() {
             if row.kind != RowKind::Song { continue; }
             if let Some(idx) = row.item_idx {
-                if let Some(it) = self.items.get(idx).cloned() {
+                if let Some(it) = self.view_items().get(idx).cloned() {
                     let matches = match start_item_idx {
                         Some(si) => idx == si,
                         None => it.id == current_item_id,
@@ -40,7 +40,7 @@ impl App {
             return self.queue.as_ref().and_then(|q| q.items.get(qi).cloned());
         }
         if let Some(idx) = row.item_idx {
-            return self.items.get(idx).cloned();
+            return self.view_items().get(idx).cloned();
         }
         None
     }
@@ -52,7 +52,7 @@ impl App {
             return self.queue.as_ref().and_then(|q| q.items.get(qi)).map(|it| it.id.as_str());
         }
         if let Some(idx) = row.item_idx {
-            return self.items.get(idx).map(|it| it.id.as_str());
+            return self.view_items().get(idx).map(|it| it.id.as_str());
         }
         None
     }

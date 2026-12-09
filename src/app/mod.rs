@@ -166,6 +166,34 @@ pub struct SelectionSession {
     pub owned: Vec<String>,
 }
 
+/// In-flight or completed artist-explore state for the catalog view.
+/// While this is `Some`, `App::view_items` returns the catalog's track
+/// list instead of the library.
+pub struct CatalogArtistView {
+    /// The artist name as entered (or returned by search).
+    pub artist: String,
+    /// The artist's tracks (search hits + album fetches, deduped).
+    pub items: Vec<MediaItem>,
+    /// Coverage/failure notes shown in the pane footer.
+    pub notes: Vec<String>,
+    /// True while the background worker is fetching.
+    pub loading: bool,
+    /// Background receiver; cleared once the message lands.
+    pub rx: Option<std::sync::mpsc::Receiver<crate::catalog_search::ArtistExploreMsg>>,
+}
+
+impl App {
+    /// The items backing the current view: the catalog view's track list
+    /// when it is active, otherwise the library. Row indices into
+    /// `self.view` refer to THIS list.
+    pub fn view_items(&self) -> &[MediaItem] {
+        match &self.catalog_artist {
+            Some(v) => &v.items,
+            None => &self.items,
+        }
+    }
+}
+
 pub struct App {
     pub db: Db,
     /// Path to the SQLite database (reopened by the lyrics thread for TTML cache).
@@ -357,6 +385,10 @@ pub struct App {
     pub catalog_search_dirty_at: Option<std::time::Instant>,
     /// Background album-add fetch (one at a time).
     pub catalog_add_rx: Option<std::sync::mpsc::Receiver<crate::catalog_search::CatalogAddMsg>>,
+    /// Active artist-explore view (catalog). While `Some`, the view reads
+    /// `catalog_artist.items` instead of the library, and playback/queues
+    /// never touch it.
+    pub catalog_artist: Option<CatalogArtistView>,
     pub art_backend: ArtBackend,
     /// Deferred play-confirmation channel: after load_and_play we wait
     /// ~1.5s and only then trust the state Music.app reports.
@@ -697,6 +729,7 @@ impl App {
             catalog_search_seq: 0,
             catalog_search_dirty_at: None,
             catalog_add_rx: None,
+            catalog_artist: None,
             art_backend: ArtBackend::Ratatui,
             index_rx: None,
             index_status: String::new(),
@@ -818,8 +851,8 @@ impl App {
     pub fn recompute_counts(&mut self) {
         let mut artists = std::collections::HashSet::new();
         let mut albums = std::collections::HashSet::new();
-        let g = crate::nav::Grouping::new(&self.items);
-        for it in &self.items {
+        let g = crate::nav::Grouping::new(self.view_items());
+        for it in self.view_items() {
             if !self.library_sources.contains_item(it) { continue; }
             let key = g.artist_key(it);
             if !key.is_empty() { artists.insert(key); }
@@ -837,10 +870,10 @@ impl App {
         self.nav.song_sort = crate::nav::SongSort::Title;
     }
 
-    /// Indices/items of the library that pass the source filter.
+    /// Indices/items of the current view that pass the source filter.
     /// The library views read this; the queue never does.
     pub fn filtered_items(&self) -> Vec<MediaItem> {
-        self.items.iter().filter(|it| self.library_sources.contains_group(it)).cloned().collect()
+        self.view_items().iter().filter(|it| self.library_sources.contains_group(it)).cloned().collect()
     }
 
     /// Visible playlists (not hidden by the library filter), in the
@@ -956,7 +989,7 @@ impl App {
     /// Recompute the section view from the items + nav state.
     pub fn rebuild_view(&mut self) {
         self.view_rebuilt = true;
-        self.view = nav::view(&self.items, &self.nav, self.queue.as_ref(), &self.playlists, &self.playlist_items, &self.library_sources);
+        self.view = nav::view(self.view_items(), &self.nav, self.queue.as_ref(), &self.playlists, &self.playlist_items, &self.library_sources);
         if self.selected >= self.view.len() {
             self.selected = self.view.len().saturating_sub(1);
         }
