@@ -156,7 +156,7 @@ impl App {
         };
         if rows.is_empty() { return; }
         let token = self.db.get_meta("amp_token");
-        let rx = catalog::spawn_catalog_pass(rows, token);
+        let rx = catalog::spawn_catalog_pass(rows, token, std::sync::Arc::new(catalog::CurlCatalogTransport));
         self.catalog_rx = Some(rx);
     }
 

@@ -83,7 +83,8 @@ impl App {
         self.catalog_search_rx = Some(crate::catalog_search::spawn_search(
             seq,
             query,
-            self.ytm_auth.clone(),
+            crate::ytm::client::YtmClient::client_for_auth(self.ytm_auth.as_deref()),
+            std::sync::Arc::new(crate::catalog::CurlCatalogTransport),
             self.db.get_meta("amp_token"),
         ));
         if let Overlay::CatalogSearch { searching, notes, .. } = &mut self.overlay {
@@ -305,7 +306,8 @@ impl App {
             let label = hit.title.clone();
             self.catalog_add_rx = Some(crate::catalog_search::spawn_album_add(
                 hit,
-                self.ytm_auth.clone(),
+                crate::ytm::client::YtmClient::client_for_auth(self.ytm_auth.as_deref()),
+                std::sync::Arc::new(crate::catalog::CurlCatalogTransport),
                 self.db.get_meta("amp_token"),
             ));
             self.set_catalog_search_notes(vec![format!("fetching album tracks: {label}")]);
@@ -517,7 +519,8 @@ impl App {
             if artist_trim.is_empty() { return; }
             let rx = crate::catalog_search::spawn_artist_explore(
                 artist_trim,
-                self.ytm_auth.clone(),
+                crate::ytm::client::YtmClient::client_for_auth(self.ytm_auth.as_deref()),
+                std::sync::Arc::new(crate::catalog::CurlCatalogTransport),
                 self.db.get_meta("amp_token"),
                 6,
             );

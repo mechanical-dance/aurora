@@ -5,6 +5,7 @@
 
 use serde_json::Value;
 use std::io::Write;
+use std::sync::Arc;
 
 use crate::ytm::YtmError;
 
@@ -433,9 +434,12 @@ pub fn current_context() -> Value {
     initialize_context(&version)["context"].clone()
 }
 
-/// Rate limiting + backoff in front of a transport.
+/// Rate limiting + backoff in front of a transport. Cheap to clone: the
+/// transport is shared (an `Arc`), so the background workers can move a
+/// client into a thread while the app keeps its own handle.
+#[derive(Clone)]
 pub struct YtmClient {
-    transport: Box<dyn Transport>,
+    transport: Arc<dyn Transport>,
     min_interval_ms: u64,
     max_attempts: u32,
 }
@@ -444,7 +448,7 @@ impl YtmClient {
     /// Production client (real `ureq` transport).
     pub fn new() -> Self {
         Self {
-            transport: Box::new(UreqTransport::new()),
+            transport: Arc::new(UreqTransport::new()),
             min_interval_ms: 250,
             max_attempts: 4,
         }
@@ -453,7 +457,7 @@ impl YtmClient {
     /// Test client — inject a fake transport.
     pub fn with_transport(transport: Box<dyn Transport>) -> Self {
         Self {
-            transport,
+            transport: Arc::from(transport),
             min_interval_ms: 0,
             max_attempts: 4,
         }
@@ -463,7 +467,7 @@ impl YtmClient {
     /// keeps the default rate limiting and backoff settings.
     pub fn with_transport_default_interval(transport: Box<dyn Transport>) -> Self {
         Self {
-            transport,
+            transport: Arc::from(transport),
             min_interval_ms: 250,
             max_attempts: 4,
         }

@@ -8,7 +8,7 @@
 
 use crate::models::{MediaItem, SourceType};
 use unicode_segmentation::UnicodeSegmentation;
-use crate::catalog;
+use crate::catalog::{self, CatalogTransport};
 use std::path::PathBuf;
 use serde_json::Value;
 
@@ -340,7 +340,7 @@ fn load_apple(item: &MediaItem, db_path: &std::path::Path) -> (Option<Lyrics>, O
         .ok()
         .and_then(|db| db.get_meta("amp_token"));
     if amp_token.is_none() {
-        match catalog::fetch_amp_token() {
+        match catalog::fetch_amp_token(&catalog::CurlCatalogTransport) {
             Ok(fresh) => {
                 if let Ok(mut db) = crate::db::Db::open(db_path) {
                     let _ = db.set_meta("amp_token", &fresh);
@@ -373,7 +373,7 @@ fn load_apple(item: &MediaItem, db_path: &std::path::Path) -> (Option<Lyrics>, O
         ];
         let headers_ref: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
         for (url, src) in &urls {
-            let result = catalog::curl_get_full(url, &headers_ref);
+            let result = catalog::CurlCatalogTransport.get_json(url, &headers_ref);
             match result {
                 Ok(result) => match result.status {
                     200 => {
@@ -394,7 +394,7 @@ fn load_apple(item: &MediaItem, db_path: &std::path::Path) -> (Option<Lyrics>, O
                     401 | 403 => {
                         if !retried {
                             retried = true;
-                            match catalog::fetch_amp_token() {
+                            match catalog::fetch_amp_token(&catalog::CurlCatalogTransport) {
                                 Ok(fresh) => {
                                     if let Ok(mut db) = crate::db::Db::open(db_path) {
                                         let _ = db.set_meta("amp_token", &fresh);

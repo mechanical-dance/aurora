@@ -251,12 +251,12 @@ pub fn parse_credits(body: &str) -> Vec<CreditGroup> {
 }
 
 pub fn fetch_credits(catalog_id: &str, db_path: &Path) -> Result<Vec<CreditGroup>, String> {
-    use crate::catalog;
+    use crate::catalog::{self, CatalogTransport};
     let mut amp_token = crate::db::Db::open(db_path)
         .ok()
         .and_then(|db| db.get_meta("amp_token"));
     if amp_token.is_none() {
-        match catalog::fetch_amp_token() {
+        match catalog::fetch_amp_token(&catalog::CurlCatalogTransport) {
             Ok(fresh) => {
                 if let Ok(mut db) = crate::db::Db::open(db_path) {
                     let _ = db.set_meta("amp_token", &fresh);
@@ -278,7 +278,7 @@ pub fn fetch_credits(catalog_id: &str, db_path: &Path) -> Result<Vec<CreditGroup
             ("User-Agent", "Mozilla/5.0".to_string()),
         ];
         let headers_ref: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        let result = match catalog::curl_get_full(&url, &headers_ref) {
+        let result = match catalog::CurlCatalogTransport.get_json(&url, &headers_ref) {
             Ok(r) => r,
             Err(e) => return Err(format!("credits request failed: {e:#}")),
         };
@@ -290,7 +290,7 @@ pub fn fetch_credits(catalog_id: &str, db_path: &Path) -> Result<Vec<CreditGroup
                     return Err("apple token expired".into());
                 }
                 retried = true;
-                match catalog::fetch_amp_token() {
+                match catalog::fetch_amp_token(&catalog::CurlCatalogTransport) {
                     Ok(fresh) => {
                         if let Ok(mut db) = crate::db::Db::open(db_path) {
                             let _ = db.set_meta("amp_token", &fresh);

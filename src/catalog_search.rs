@@ -10,8 +10,9 @@
 use serde_json::Value;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
-use crate::catalog::{self, AppleSearchHit};
+use crate::catalog::{self, AppleSearchHit, CatalogTransport, SharedCatalogTransport};
 use crate::models::SourceType;
+use crate::ytm::client::YtmClient;
 use crate::ytm::{self, nav};
 
 /// What kind of hit to show/add.
@@ -311,7 +312,8 @@ const APPLE_LIMIT: usize = 30;
 fn run(
     seq: u64,
     query: String,
-    ytm_auth: Option<String>,
+    ytm_client: YtmClient,
+    transport: SharedCatalogTransport,
     apple_token: Option<String>,
     tx: Sender<CatalogSearchMsg>,
 ) {
@@ -319,7 +321,6 @@ fn run(
     let mut hits: Vec<CatalogHit> = Vec::new();
 
     // 1. YouTube Music (public, no auth needed).
-    let ytm_client = ytm::client::YtmClient::client_for_auth(ytm_auth.as_deref());
     match ytm::endpoints::search(&ytm_client, &query, None, None, false) {
         Ok(resp) => {
             hits.extend(hits_from_ytm_response(&resp));
@@ -330,7 +331,7 @@ fn run(
     // 2. Apple Music (bearer token required; best-effort if missing).
     let mut token = apple_token;
     if token.as_deref().map(|t| t.is_empty()).unwrap_or(true) {
-        match catalog::fetch_amp_token() {
+        match catalog::fetch_amp_token(transport.as_ref()) {
             Ok(t) => token = Some(t),
             Err(e) => {
                 notes.push(format!("Apple Music search skipped: {e}"));
@@ -339,7 +340,7 @@ fn run(
         }
     }
     if let Some(token) = token {
-        match catalog::search_catalog(&query, APPLE_TYPES, APPLE_LIMIT, &token) {
+        match catalog::search_catalog(transport.as_ref(), &query, APPLE_TYPES, APPLE_LIMIT, &token) {
             Ok(apple_hits) => {
                 for h in &apple_hits {
                     if let Some(hit) = hit_from_apple_hit(h) {
@@ -370,7 +371,8 @@ fn run(
 pub fn spawn_search(
     seq: u64,
     query: String,
-    ytm_auth: Option<String>,
+    ytm_client: YtmClient,
+    transport: SharedCatalogTransport,
     apple_token: Option<String>,
 ) -> Receiver<CatalogSearchMsg> {
     let (tx, rx) = channel();
@@ -385,7 +387,7 @@ pub fn spawn_search(
             });
             return;
         }
-        run(seq, query_trim, ytm_auth, apple_token, worker_tx);
+        run(seq, query_trim, ytm_client, transport, apple_token, worker_tx);
     });
     rx
 }
@@ -511,7 +513,13 @@ pub fn ytm_song_hit_item(hit: &CatalogHit) -> crate::models::MediaItem {
 /// the album fields; the track gets only the catalog id it was found with).
 pub fn apple_song_item(hit: &CatalogHit, track_id: &str, track_name: &str) -> crate::models::MediaItem {
     let artist = hit.artist.clone().unwrap_or_default();
-    let album = hit.album.clone().unwrap_or_default();
+    // Album hits carry no separate album name — the title is the album.
+    let album = hit
+        .album
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| if hit.kind == HitKind::Album { Some(hit.title.clone()) } else { None })
+        .unwrap_or_default();
     let mut item = crate::models::MediaItem::new(
         track_name.to_string(),
         artist,
@@ -528,18 +536,17 @@ pub fn apple_song_item(hit: &CatalogHit, track_id: &str, track_name: &str) -> cr
 /// Fetch the tracks of one album and normalize them into MediaItems.
 /// `hit` carries the album's identity (source/id/title/artist) used for the
 /// synthesized per-track items. Never fails hard — errors land in `notes`.
-#[cfg_attr(test, allow(dead_code))]
 pub fn fetch_album_items(
     hit: &CatalogHit,
-    ytm_auth: Option<&str>,
+    ytm_client: &YtmClient,
+    transport: &dyn CatalogTransport,
     apple_token: Option<&str>,
 ) -> (Vec<crate::models::MediaItem>, Vec<String>) {
     let mut notes: Vec<String> = Vec::new();
     let mut items: Vec<crate::models::MediaItem> = Vec::new();
     match hit.source {
         crate::models::SourceType::YouTubeMusic => {
-            let client = ytm::client::YtmClient::client_for_auth(ytm_auth);
-            match ytm::endpoints::get_album(&client, &hit.id) {
+            match ytm::endpoints::get_album(ytm_client, &hit.id) {
                 Ok(resp) => {
                     let tracks = ytm::parse::album::parse_album_tracks(&resp);
                     for song in &tracks {
@@ -557,13 +564,13 @@ pub fn fetch_album_items(
         crate::models::SourceType::AppleMusic => {
             let mut token = apple_token.map(|t| t.to_string());
             if token.as_deref().map(|t| t.is_empty()).unwrap_or(true) {
-                match catalog::fetch_amp_token() {
+                match catalog::fetch_amp_token(transport) {
                     Ok(t) => token = Some(t),
                     Err(e) => notes.push(format!("Apple Music album fetch skipped: {e}")),
                 }
             }
             if let Some(token) = token {
-                match catalog::fetch_album_tracks(&hit.id, &token) {
+                match catalog::fetch_album_tracks(transport, &hit.id, &token) {
                     Ok(tracks) => {
                         if tracks.is_empty() {
                             notes.push("album returned 0 tracks".to_string());
@@ -584,10 +591,10 @@ pub fn fetch_album_items(
 /// Resolve a song hit (or a synthetic "album from this song" hit) into an
 /// album hit the fetch worker can serve. Returns `None` when the album
 /// cannot be identified (no album name, or no usable album id).
-#[cfg_attr(test, allow(dead_code))]
 pub fn resolve_album_hit(
     hit: &CatalogHit,
-    ytm_auth: Option<&str>,
+    ytm_client: &YtmClient,
+    transport: &dyn CatalogTransport,
     apple_token: Option<&str>,
     notes: &mut Vec<String>,
 ) -> Option<CatalogHit> {
@@ -615,8 +622,7 @@ pub fn resolve_album_hit(
                 });
             }
             // Album id unknown — search the catalog for the album by name.
-            let client = ytm::client::YtmClient::client_for_auth(ytm_auth);
-            match ytm::endpoints::search(&client, &album_name, None, None, false) {
+            match ytm::endpoints::search(ytm_client, &album_name, None, None, false) {
                 Ok(resp) => hits_from_ytm_response(&resp)
                     .into_iter()
                     .find(|h| h.kind == HitKind::Album)
@@ -634,7 +640,7 @@ pub fn resolve_album_hit(
             // Apple songs carry no album id: search for the album by name.
             let mut token = apple_token.map(|t| t.to_string());
             if token.as_deref().map(|t| t.is_empty()).unwrap_or(true) {
-                match catalog::fetch_amp_token() {
+                match catalog::fetch_amp_token(transport) {
                     Ok(t) => token = Some(t),
                     Err(e) => {
                         notes.push(format!("Apple Music search skipped: {e}"));
@@ -644,7 +650,7 @@ pub fn resolve_album_hit(
             }
             let token = token?;
             let artist_key = normalized_artist_key(hit.artist.as_deref().unwrap_or(""));
-            match catalog::search_catalog(&album_name, "albums", 5, &token) {
+            match catalog::search_catalog(transport, &album_name, "albums", 5, &token) {
                 Ok(hits) => {
                     let albums: Vec<CatalogHit> = hits
                         .iter()
@@ -678,21 +684,21 @@ pub fn resolve_album_hit(
 /// that album) or a song/album-from-song hit (adds the song's album —
 /// resolved through `resolve_album_hit` first). Errors are reported
 /// inside the message (never panics).
-#[cfg_attr(test, allow(dead_code))]
 pub fn spawn_album_add(
     hit: CatalogHit,
-    ytm_auth: Option<String>,
+    ytm_client: YtmClient,
+    transport: SharedCatalogTransport,
     apple_token: Option<String>,
 ) -> std::sync::mpsc::Receiver<CatalogAddMsg> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut notes: Vec<String> = Vec::new();
-        let album = resolve_album_hit(&hit, ytm_auth.as_deref(), apple_token.as_deref(), &mut notes);
+        let album = resolve_album_hit(&hit, &ytm_client, transport.as_ref(), apple_token.as_deref(), &mut notes);
         let (label, items, fetch_notes) = match album {
             // The label is the resolved album's name, not the raw hit's.
             Some(album) => {
                 let label = album.title.clone();
-                let (items, fetch_notes) = fetch_album_items(&album, ytm_auth.as_deref(), apple_token.as_deref());
+                let (items, fetch_notes) = fetch_album_items(&album, &ytm_client, transport.as_ref(), apple_token.as_deref());
                 (label, items, fetch_notes)
             }
             None => (hit.album.clone().unwrap_or(hit.title.clone()), Vec::new(), vec!["could not identify the album for this hit".to_string()]),
@@ -722,7 +728,6 @@ pub fn normalized_artist_key(s: &str) -> String {
 
 /// True when the hit's artist matches the requested artist. Hits without
 /// a known artist never match (we cannot prove the artist).
-#[cfg_attr(test, allow(dead_code))]
 fn hit_artist_matches(hit: &CatalogHit, artist_key: &str) -> bool {
     hit.artist.as_deref().map(|a| normalized_artist_key(a) == artist_key).unwrap_or(false)
 }
@@ -743,10 +748,10 @@ pub fn search_window(total: usize, selected: usize, max_visible: usize) -> (usiz
 /// artist, filter hits to that artist, fetch the top albums (capped), then
 /// add top song hits not covered by the albums. One request per catalog,
 /// 0.6s between album fetches. Never panics — failures land in `notes`.
-#[cfg_attr(test, allow(dead_code))]
 pub fn spawn_artist_explore(
     artist: String,
-    ytm_auth: Option<String>,
+    ytm_client: YtmClient,
+    transport: SharedCatalogTransport,
     apple_token: Option<String>,
     max_albums: usize,
 ) -> Receiver<ArtistExploreMsg> {
@@ -764,7 +769,6 @@ pub fn spawn_artist_explore(
         let mut song_hits: Vec<CatalogHit> = Vec::new();
 
         // 1. YouTube Music (public).
-        let ytm_client = ytm::client::YtmClient::client_for_auth(ytm_auth.as_deref());
         match ytm::endpoints::search(&ytm_client, &artist_trim, None, None, false) {
             Ok(resp) => {
                 for h in hits_from_ytm_response(&resp) {
@@ -781,13 +785,13 @@ pub fn spawn_artist_explore(
         // 2. Apple Music (bearer token required).
         let mut token = apple_token.clone();
         if token.as_deref().map(|t| t.is_empty()).unwrap_or(true) {
-            match catalog::fetch_amp_token() {
+            match catalog::fetch_amp_token(transport.as_ref()) {
                 Ok(t) => token = Some(t),
                 Err(e) => notes.push(format!("Apple Music search skipped: {e}")),
             }
         }
         if let Some(token) = token {
-            match catalog::search_catalog(&artist_trim, "albums,songs,artists", 12, &token) {
+            match catalog::search_catalog(transport.as_ref(), &artist_trim, "albums,songs,artists", 12, &token) {
                 Ok(apple_hits) => {
                     for h in &apple_hits {
                         if let Some(hit) = hit_from_apple_hit(h) {
@@ -815,7 +819,7 @@ pub fn spawn_artist_explore(
                 std::thread::sleep(std::time::Duration::from_millis(600) - last_fetch.elapsed());
             }
             last_fetch = std::time::Instant::now();
-            let (mut album_items, mut album_notes) = fetch_album_items(&hit, ytm_auth.as_deref(), apple_token.as_deref());
+            let (mut album_items, mut album_notes) = fetch_album_items(&hit, &ytm_client, transport.as_ref(), apple_token.as_deref());
             notes.append(&mut album_notes);
             fetched_albums += 1;
             items.append(&mut album_items);
@@ -860,7 +864,6 @@ pub fn spawn_artist_explore(
 
 /// Build a MediaItem from one song hit (the raw hit itself, no album
 /// fetch). Used for song hits not already covered by an album fetch.
-#[cfg_attr(test, allow(dead_code))]
 fn song_hit_to_item(hit: &CatalogHit) -> Option<crate::models::MediaItem> {
     match hit.source {
         crate::models::SourceType::YouTubeMusic => Some(ytm_song_hit_item(hit)),
@@ -1107,5 +1110,239 @@ mod tests {
         let item = apple_song_item(&hit, "cat-9", "Track B");
         assert_eq!(item.artist, "Artist A");
         assert_eq!(item.album, "Album B");
+    }
+
+    // ---- fake transports for spawn/resolve/fetch signal flow ----
+
+    struct FakeCatalogTransport {
+        responses: Vec<(String, u16, String)>, // (url-substring, status, body)
+    }
+
+    impl crate::catalog::CatalogTransport for FakeCatalogTransport {
+        fn get_json(&self, url: &str, _headers: &[(&str, &str)]) -> anyhow::Result<crate::catalog::HttpResult> {
+            for (needle, status, body) in &self.responses {
+                if url.contains(needle.as_str()) {
+                    return Ok(crate::catalog::HttpResult { status: *status, body: body.clone() });
+                }
+            }
+            anyhow::bail!("no fake response for url: {}", url)
+        }
+    }
+
+    struct FakeYtmTransport {
+        search: serde_json::Value,
+        browse: serde_json::Value,
+    }
+
+    impl crate::ytm::client::Transport for FakeYtmTransport {
+        fn post(
+            &self,
+            endpoint: &str,
+            _body: &serde_json::Value,
+            _params: Option<&str>,
+        ) -> Result<serde_json::Value, crate::ytm::YtmError> {
+            match endpoint {
+                "search" => Ok(self.search.clone()),
+                "browse" => Ok(self.browse.clone()),
+                _ => Err(crate::ytm::YtmError::Transport(format!("unexpected endpoint: {endpoint}"))),
+            }
+        }
+    }
+
+    fn fake_ytm_client(search: serde_json::Value, browse: serde_json::Value) -> YtmClient {
+        YtmClient::with_transport(Box::new(FakeYtmTransport { search, browse }))
+    }
+
+    fn apple_search_body() -> serde_json::Value {
+        serde_json::json!({
+            "results": {
+                "songs": {"data": [
+                    {"id": "song-1", "attributes": {"name": "Song One", "artistName": "Artist One", "albumName": "Album A", "durationInMillis": 180000}}
+                ]},
+                "albums": {"data": [
+                    {"id": "album-1", "attributes": {"name": "Album A", "artistName": "Other Artist", "trackCount": 2}},
+                    {"id": "album-2", "attributes": {"name": "Album A", "artistName": "Artist One", "trackCount": 2}}
+                ]},
+                "artists": {"data": [
+                    {"id": "artist-1", "attributes": {"name": "Artist One"}}
+                ]}
+            }
+        })
+    }
+
+    fn apple_album_tracks_body() -> serde_json::Value {
+        serde_json::json!({
+            "data": [{
+                "attributes": {"name": "Album A"},
+                "relationships": {"tracks": {"data": [
+                    {"id": "song-1", "attributes": {"name": "One"}},
+                    {"id": "song-2", "attributes": {"name": "Two"}}
+                ]}}
+            }]
+        })
+    }
+
+    fn apple_transport() -> FakeCatalogTransport {
+        FakeCatalogTransport {
+            responses: vec![
+                ("/v1/catalog/us/search".to_string(), 200, apple_search_body().to_string()),
+                ("albums/album-1?".to_string(), 200, apple_album_tracks_body().to_string()),
+                ("albums/album-2?".to_string(), 200, apple_album_tracks_body().to_string()),
+            ],
+        }
+    }
+
+    fn apple_transport_no_songs() -> FakeCatalogTransport {
+        let mut body = apple_search_body();
+        body["results"]["songs"]["data"] = serde_json::json!([]);
+        FakeCatalogTransport {
+            responses: vec![
+                ("/v1/catalog/us/search".to_string(), 200, body.to_string()),
+                ("albums/album-1?".to_string(), 200, apple_album_tracks_body().to_string()),
+                ("albums/album-2?".to_string(), 200, apple_album_tracks_body().to_string()),
+            ],
+        }
+    }
+
+    fn empty_ytm() -> serde_json::Value {
+        serde_json::json!({"contents": []})
+    }
+
+    fn apple_hit(kind: HitKind, id: &str, title: &str, artist: &str) -> CatalogHit {
+        CatalogHit {
+            source: SourceType::AppleMusic,
+            kind,
+            id: id.to_string(),
+            title: title.to_string(),
+            artist: Some(artist.to_string()),
+            album: Some("Album A".to_string()),
+            album_id: None,
+            duration_secs: 180,
+            artwork_url: None,
+            track_count: None,
+            year: None,
+            in_library: false,
+        }
+    }
+
+    fn recv_with_timeout(rx: &std::sync::mpsc::Receiver<CatalogSearchMsg>) -> CatalogSearchMsg {
+        rx.recv_timeout(std::time::Duration::from_secs(10)).expect("search message must arrive")
+    }
+
+    #[test]
+    fn spawn_search_sends_apple_hits_with_fake_transports() {
+        let client = fake_ytm_client(empty_ytm(), empty_ytm());
+        let transport = std::sync::Arc::new(apple_transport());
+        let rx = spawn_search(7, "needle".to_string(), client, transport, Some("tok".to_string()));
+        let msg = recv_with_timeout(&rx);
+        let CatalogSearchMsg::Hits { seq, hits, notes } = msg;
+        assert_eq!(seq, 7);
+        // YouTube Music returns empty shelves -> 0 hits; Apple returns 1 song + 2 albums + 1 artist.
+        assert!(hits.iter().any(|h| h.kind == HitKind::Song && h.id == "song-1"));
+        assert!(hits.iter().any(|h| h.kind == HitKind::Album && h.id == "album-1"));
+        assert!(hits.iter().any(|h| h.kind == HitKind::Artist && h.id == "artist-1"));
+        assert!(notes.is_empty());
+    }
+
+    #[test]
+    fn spawn_search_short_query_aborts_with_note() {
+        let client = fake_ytm_client(empty_ytm(), empty_ytm());
+        let transport = std::sync::Arc::new(apple_transport());
+        let rx = spawn_search(1, "x".to_string(), client, transport, Some("tok".to_string()));
+        let msg = recv_with_timeout(&rx);
+        let CatalogSearchMsg::Hits { hits, notes, .. } = msg;
+        assert!(hits.is_empty());
+        assert!(notes.iter().any(|n| n.contains("at least 2 characters")));
+    }
+
+    #[test]
+    fn resolve_album_hit_passes_album_hits_through() {
+        let mut notes = Vec::new();
+        let album = apple_hit(HitKind::Album, "album-2", "Album A", "Artist One");
+        let client = fake_ytm_client(empty_ytm(), empty_ytm());
+        let transport = apple_transport();
+        let resolved = resolve_album_hit(&album, &client, &transport, Some("tok"), &mut notes);
+        assert_eq!(resolved.unwrap().id, "album-2");
+        assert!(notes.is_empty());
+    }
+
+    #[test]
+    fn resolve_album_hit_apple_song_resolves_artist_match() {
+        let mut notes = Vec::new();
+        let song = apple_hit(HitKind::Song, "song-1", "Song One", "Artist One");
+        let client = fake_ytm_client(empty_ytm(), empty_ytm());
+        let transport = apple_transport();
+        let resolved = resolve_album_hit(&song, &client, &transport, Some("tok"), &mut notes);
+        // album-1 (Other Artist) must not win over album-2 (Artist One).
+        assert_eq!(resolved.unwrap().id, "album-2");
+        assert!(notes.is_empty());
+    }
+
+    #[test]
+    fn resolve_album_hit_ytm_song_uses_album_id() {
+        let mut notes = Vec::new();
+        let mut hit = CatalogHit {
+            source: SourceType::YouTubeMusic,
+            kind: HitKind::Song,
+            id: "vid-1".to_string(),
+            title: "Song".to_string(),
+            artist: Some("Artist One".to_string()),
+            album: Some("Album A".to_string()),
+            album_id: Some("MPRE-9".to_string()),
+            duration_secs: 180,
+            artwork_url: None,
+            track_count: None,
+            year: Some(2020),
+            in_library: false,
+        };
+        let client = fake_ytm_client(empty_ytm(), empty_ytm());
+        let transport = apple_transport();
+        let resolved = resolve_album_hit(&hit, &client, &transport, None, &mut notes);
+        let resolved = resolved.unwrap();
+        assert_eq!(resolved.kind, HitKind::Album);
+        assert_eq!(resolved.id, "MPRE-9");
+        assert_eq!(resolved.title, "Album A");
+        assert_eq!(resolved.artist.as_deref(), Some("Artist One"));
+        hit.artist = None; // no further use
+    }
+
+    #[test]
+    fn fetch_album_items_apple_fetches_tracks_and_synthesizes() {
+        let album = apple_hit(HitKind::Album, "album-2", "Album A", "Artist One");
+        let client = fake_ytm_client(empty_ytm(), empty_ytm());
+        let transport = apple_transport();
+        let (items, notes) = fetch_album_items(&album, &client, &transport, Some("tok"));
+        assert!(notes.is_empty());
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].title, "One");
+        assert_eq!(items[0].catalog_id.as_deref(), Some("song-1"));
+        assert_eq!(items[1].title, "Two");
+        assert_eq!(items[1].source_type, SourceType::AppleMusic);
+    }
+
+    #[test]
+    fn spawn_album_add_end_to_end_apple_song() {
+        let song = apple_hit(HitKind::Song, "song-1", "Song One", "Artist One");
+        let client = fake_ytm_client(empty_ytm(), empty_ytm());
+        let transport = std::sync::Arc::new(apple_transport());
+        let rx = spawn_album_add(song, client, transport, Some("tok".to_string()));
+        let msg = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("album add message must arrive");
+        let CatalogAddMsg::Items { label, items, notes } = msg;
+        assert_eq!(label, "Album A");
+        assert_eq!(items.len(), 2);
+        assert!(notes.is_empty());
+    }
+
+    #[test]
+    fn spawn_artist_explore_end_to_end_apple() {
+        let client = fake_ytm_client(empty_ytm(), empty_ytm());
+        let transport = std::sync::Arc::new(apple_transport_no_songs());
+        let rx = spawn_artist_explore("Artist One".to_string(), client, transport, Some("tok".to_string()), 1);
+        let msg = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("artist explore message must arrive");
+        let ArtistExploreMsg::Ready { items, notes } = msg;
+        assert!(notes.iter().any(|n| n.contains("track(s)")));
+        assert_eq!(items.len(), 2, "the album's tracks are the items");
+        assert_eq!(items[0].title, "One");
+        assert_eq!(items[0].album, "Album A");
     }
 }

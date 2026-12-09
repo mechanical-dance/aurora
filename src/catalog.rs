@@ -6,7 +6,29 @@ use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::process::Command;
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+/// A transport that performs one GET of `url` with explicit headers and
+/// returns the body + status. Production uses curl; tests inject a fake
+/// so the network-bound paths (token fetch, search, album tracks) are
+/// exercised for real signal flow without touching the wire.
+pub trait CatalogTransport: Send + Sync {
+    fn get_json(&self, url: &str, headers: &[(&str, &str)]) -> Result<HttpResult>;
+}
+
+/// Shared, cheaply-cloneable transport handle for the background workers
+/// (they move a client into a thread, so a `&dyn` is not enough).
+pub type SharedCatalogTransport = Arc<dyn CatalogTransport>;
+
+/// Production transport: shells out to curl (see `curl_get_full`).
+pub struct CurlCatalogTransport;
+
+impl CatalogTransport for CurlCatalogTransport {
+    fn get_json(&self, url: &str, headers: &[(&str, &str)]) -> Result<HttpResult> {
+        curl_get_full(url, headers)
+    }
+}
 
 /// One untried Apple track to match: (item_id, title, artist, album).
 pub type CatalogItem = (String, String, String, String);
@@ -82,8 +104,8 @@ pub fn parse_song_artwork_url(body: &str) -> Option<String> {
 }
 
 /// Fetch a web-player bearer token from music.apple.com (docs/PHASE6.md M3).
-pub fn fetch_amp_token() -> Result<String> {
-    let page = curl_get_full(
+pub fn fetch_amp_token(transport: &dyn CatalogTransport) -> Result<String> {
+    let page = transport.get_json(
         "https://music.apple.com/us/browse",
         &[("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36")],
     )
@@ -102,7 +124,7 @@ pub fn fetch_amp_token() -> Result<String> {
         .unwrap_or(after.len());
     let asset = &after[..asset_end];
     let bundle_url = format!("https://music.apple.com/assets/index~{}", asset);
-    let bundle = curl_get_full(
+    let bundle = transport.get_json(
         &bundle_url,
         &[("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36")],
     )
@@ -127,7 +149,7 @@ fn extract_jwt(body: &str) -> Result<String> {
     Ok(jwt.to_string())
 }
 
-pub(crate) struct HttpResult {
+pub struct HttpResult {
     pub status: u16,
     pub body: String,
 }
@@ -169,6 +191,7 @@ pub(crate) fn curl_get_full(url: &str, headers: &[(&str, &str)]) -> Result<HttpR
 /// Returns `Ok(Some(result))` on 200, `Ok(None)` when the request could not
 /// complete (token unavailable after refetch, rate limiting capped).
 fn request_with_backoff(
+    transport: &dyn CatalogTransport,
     url: &str,
     headers: &[(&str, &str)],
     auth: &mut Option<String>,
@@ -187,7 +210,7 @@ fn request_with_backoff(
             owned.push((k, (*v).to_string()));
         }
         let hdr_refs: Vec<(&str, &str)> = owned.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        let r = match curl_get_full(url, &hdr_refs) {
+        let r = match transport.get_json(url, &hdr_refs) {
             Ok(r) => r,
             Err(e) => {
                 let _ = tx.send(CatalogMsg::Status(format!("catalog ids: request failed: {e:#}")));
@@ -201,7 +224,7 @@ fn request_with_backoff(
                     return Ok(None);
                 }
                 token_refetched = true;
-                match fetch_amp_token() {
+                match fetch_amp_token(transport) {
                     Ok(fresh) => {
                         let _ = tx.send(CatalogMsg::Token(fresh.clone()));
                         *auth = Some(fresh);
@@ -414,7 +437,13 @@ pub fn parse_search_hits(body: &str, types: &str) -> Vec<AppleSearchHit> {
 /// Search the Apple catalog for `term` across the given `types` (comma
 /// separated: "songs", "albums", "artists"). One HTTP request, Authorization
 /// bearer token required. Fails loudly on non-200.
-pub fn search_catalog(term: &str, types: &str, limit: usize, token: &str) -> Result<Vec<AppleSearchHit>> {
+pub fn search_catalog(
+    transport: &dyn CatalogTransport,
+    term: &str,
+    types: &str,
+    limit: usize,
+    token: &str,
+) -> Result<Vec<AppleSearchHit>> {
     let url = format!(
         "https://amp-api.music.apple.com/v1/catalog/us/search?types={}&limit={}&term={}",
         urlencode(types),
@@ -430,7 +459,7 @@ pub fn search_catalog(term: &str, types: &str, limit: usize, token: &str) -> Res
             "Apple Music/19.0 (iPhone11,2; U; CPU iPhone OS 17_0 like Mac OS X)",
         ),
     ];
-    let r = curl_get_full(&url, &hdr_refs)?;
+    let r = transport.get_json(&url, &hdr_refs)?;
     if r.status != 200 {
         anyhow::bail!("Apple catalog search returned HTTP {}", r.status);
     }
@@ -440,8 +469,11 @@ pub fn search_catalog(term: &str, types: &str, limit: usize, token: &str) -> Res
 /// Fetch one album's tracks (`albums/<id>?include=tracks`):
 /// [(song catalog id, track name)] in the album's track order. One HTTP
 /// request, Authorization bearer token required. Fails loudly on non-200.
-#[cfg_attr(test, allow(dead_code))]
-pub fn fetch_album_tracks(album_id: &str, token: &str) -> Result<Vec<(String, String)>> {
+pub fn fetch_album_tracks(
+    transport: &dyn CatalogTransport,
+    album_id: &str,
+    token: &str,
+) -> Result<Vec<(String, String)>> {
     let url = format!(
         "https://amp-api.music.apple.com/v1/catalog/us/albums/{}?include=tracks",
         album_id
@@ -455,7 +487,7 @@ pub fn fetch_album_tracks(album_id: &str, token: &str) -> Result<Vec<(String, St
             "Apple Music/19.0 (iPhone11,2; U; CPU iPhone OS 17_0 like Mac OS X)",
         ),
     ];
-    let r = curl_get_full(&url, &hdr_refs)?;
+    let r = transport.get_json(&url, &hdr_refs)?;
     if r.status != 200 {
         anyhow::bail!("Apple album tracks returned HTTP {}", r.status);
     }
@@ -463,13 +495,17 @@ pub fn fetch_album_tracks(album_id: &str, token: &str) -> Result<Vec<(String, St
 }
 
 /// Spawn the background catalog pass. Returns the receiver of messages.
-pub fn spawn_catalog_pass(items: Vec<CatalogItem>, token: Option<String>) -> Receiver<CatalogMsg> {
+pub fn spawn_catalog_pass(
+    items: Vec<CatalogItem>,
+    token: Option<String>,
+    transport: SharedCatalogTransport,
+) -> Receiver<CatalogMsg> {
     let (tx, rx) = channel();
-    std::thread::spawn(move || run(items, token, tx));
+    std::thread::spawn(move || run(items, token, transport, tx));
     rx
 }
 
-fn run(items: Vec<CatalogItem>, mut token: Option<String>, tx: Sender<CatalogMsg>) {
+fn run(items: Vec<CatalogItem>, mut token: Option<String>, transport: SharedCatalogTransport, tx: Sender<CatalogMsg>) {
     if items.is_empty() {
         return;
     }
@@ -487,7 +523,7 @@ fn run(items: Vec<CatalogItem>, mut token: Option<String>, tx: Sender<CatalogMsg
     }
 
     if token.is_none() {
-        match fetch_amp_token() {
+        match fetch_amp_token(transport.as_ref()) {
             Ok(t) => {
                 let _ = tx.send(CatalogMsg::Token(t.clone()));
                 token = Some(t);
@@ -528,7 +564,7 @@ fn run(items: Vec<CatalogItem>, mut token: Option<String>, tx: Sender<CatalogMsg
             std::thread::sleep(Duration::from_millis(600) - elapsed);
         }
         last_request = Instant::now();
-        let search_result = request_with_backoff(&search_url, &headers, &mut token, &tx);
+        let search_result = request_with_backoff(transport.as_ref(), &search_url, &headers, &mut token, &tx);
 
         if !logged_first_shape {
             logged_first_shape = true;
@@ -565,7 +601,7 @@ fn run(items: Vec<CatalogItem>, mut token: Option<String>, tx: Sender<CatalogMsg
                 "https://amp-api.music.apple.com/v1/catalog/us/albums/{}?include=tracks",
                 album_id
             );
-            match request_with_backoff(&tracks_url, &headers, &mut token, &tx) {
+            match request_with_backoff(transport.as_ref(), &tracks_url, &headers, &mut token, &tx) {
                 Ok(Some(r)) => matched_tracks = parse_album_tracks(&r.body),
                 _ => continue, // failure: leave rows NULL, retry next pass
             }
@@ -733,4 +769,87 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].title, "Song");
     }
-}
+    // ---- fake-transport tests (full HTTP signal flow) ----
+
+    struct FakeTransport {
+        responses: Vec<(String, u16, String)>,
+    }
+
+    impl CatalogTransport for FakeTransport {
+        fn get_json(&self, url: &str, _headers: &[(&str, &str)]) -> Result<HttpResult> {
+            for (needle, status, body) in &self.responses {
+                if url.contains(needle.as_str()) {
+                    return Ok(HttpResult { status: *status, body: body.clone() });
+                }
+            }
+            anyhow::bail!("no fake response for url: {}", url)
+        }
+    }
+
+    #[test]
+    fn fetch_amp_token_extracts_jwt_from_bundle() {
+        let jwt_header = "eyJ".to_string() + &"h".repeat(100);
+        let jwt = format!("{}.{}.{}", jwt_header, "m".repeat(8), "s".repeat(4));
+        let page = "<html><script src=\"/assets/index~abcdef-123\"></script></html>".to_string();
+        let bundle = format!("...bundle...{}", jwt);
+        let transport = FakeTransport {
+            responses: vec![
+                ("music.apple.com/us/browse".to_string(), 200, page),
+                ("music.apple.com/assets/index~".to_string(), 200, bundle),
+            ],
+        };
+        let token = fetch_amp_token(&transport).expect("token must parse");
+        assert_eq!(token, jwt);
+    }
+
+    #[test]
+    fn fetch_amp_token_fails_loudly_on_non_200_page() {
+        let transport = FakeTransport {
+            responses: vec![
+                ("music.apple.com/us/browse".to_string(), 403, "forbidden".to_string()),
+            ],
+        };
+        let err = fetch_amp_token(&transport).unwrap_err();
+        assert!(err.to_string().contains("HTTP 403"), "error was: {err:#}");
+    }
+
+    #[test]
+    fn search_catalog_hits_200_body() {
+        let body = r#"{"results": {"songs": {"data": [{"id": "song1", "attributes": {"name": "Song A", "artistName": "Artist One", "albumName": "Album A", "durationInMillis": 248788, "artwork": {"url": "https://img.example/song"}}}]}}}"#.to_string();
+        let transport = FakeTransport {
+            responses: vec![("/v1/catalog/us/search".to_string(), 200, body)],
+        };
+        let hits = search_catalog(&transport, "needle", "songs", 10, "tok").expect("search must parse");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, "song1");
+        assert_eq!(hits[0].title, "Song A");
+        assert_eq!(hits[0].duration_secs, 248);
+    }
+
+    #[test]
+    fn search_catalog_bails_on_non_200() {
+        let transport = FakeTransport {
+            responses: vec![("/v1/catalog/us/search".to_string(), 500, "boom".to_string())],
+        };
+        let err = search_catalog(&transport, "needle", "songs", 10, "tok").unwrap_err();
+        assert!(err.to_string().contains("HTTP 500"), "error was: {err:#}");
+    }
+
+    #[test]
+    fn fetch_album_tracks_hits_200_body() {
+        let body = r#"{"data":[{"attributes":{"name":"Album A"},"relationships":{"tracks":{"data":[{"id":"song1","attributes":{"name":"One"}},{"id":"song2","attributes":{"name":"Two"}}]}}}]}"#.to_string();
+        let transport = FakeTransport {
+            responses: vec![("albums/album-9?".to_string(), 200, body)],
+        };
+        let tracks = fetch_album_tracks(&transport, "album-9", "tok").expect("tracks must parse");
+        assert_eq!(tracks, vec![("song1".to_string(), "One".to_string()), ("song2".to_string(), "Two".to_string())]);
+    }
+
+    #[test]
+    fn fetch_album_tracks_bails_on_non_200() {
+        let transport = FakeTransport {
+            responses: vec![("albums/album-9?".to_string(), 404, "nope".to_string())],
+        };
+        let err = fetch_album_tracks(&transport, "album-9", "tok").unwrap_err();
+        assert!(err.to_string().contains("HTTP 404"), "error was: {err:#}");
+    }}

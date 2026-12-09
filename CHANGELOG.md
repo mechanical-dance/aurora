@@ -1,5 +1,29 @@
 # aurora — release notes
 
+## 0.9.26 — catalog refactor: fake-transport tests, no dead code
+
+The catalog search paths are now signal-tested end to end with fake transports
+(no network), and the `cfg_attr(test, allow(dead_code))` gates that hid real
+functions in test builds are gone:
+
+- `YtmClient` is now `Clone` (shared `Arc<dyn Transport>`), and the catalog
+  search worker holds a `YtmClient` + a shared `Arc<dyn CatalogTransport>`
+  directly — no per-thread client construction, no cfg-gated network code.
+- `catalog.rs`: a `CatalogTransport` trait is threaded through
+  `fetch_amp_token` / `search_catalog` / `fetch_album_tracks` /
+  `spawn_catalog_pass` (production: `CurlCatalogTransport`). Tests serve fake
+  200/4xx bodies and assert full signal flow.
+- `catalog_search.rs`: `spawn_search` / `resolve_album_hit` /
+  `fetch_album_items` / `spawn_album_add` / `spawn_artist_explore` all take
+  the fake transport; `spawn_search` and `spawn_artist_explore` drive the
+  worker via injected receivers.
+- Album-track items synthesized from an album-hit context now carry the
+  album name (`apple_song_item` falls back to the parent album), so album
+  adds render correctly in the library view.
+- All `cfg_attr(test, allow(dead_code))` gates removed; test builds use the
+  real code paths.
+
+
 ## 0.9.25 — catalog search: explore view + album adds from songs
 
 Catalog search is now a real feature, not a half-wired overlay:

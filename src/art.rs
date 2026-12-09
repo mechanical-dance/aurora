@@ -1,6 +1,7 @@
 //! Art loading + rendering (ratatui-image handles the actual drawing).
 
 use anyhow::{Context, Result};
+use crate::catalog::CatalogTransport;
 use image::DynamicImage;
 
 /// Spawn a background load; the receiver yields the decoded image.
@@ -310,7 +311,7 @@ pub fn spawn_song_art(
             if let Some(a) = auth.as_deref() {
                 headers.push(("Authorization", a));
             }
-            Ok(Some(crate::catalog::curl_get_full(url, &headers)?))
+            Ok(Some(crate::catalog::CurlCatalogTransport.get_json(url, &headers)?))
         };
         let download = |url: &str| download_image_bytes(url);
         let result = fetch_song_artwork(
