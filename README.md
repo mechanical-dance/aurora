@@ -153,14 +153,33 @@ title (`: search (songs)`, `: search (albums)`, `: search (artists)`).
 
 Hits show kind (`song` / `album` / `artist`), a source tag (`[apple]` /
 `[ytm]`), title and artist, with an `[in library]` marker for hits that
-already exist. Apple Music hits sort above YouTube Music hits (top hits
-keep their native order within each source) since YouTube Music returns
-lots of non-music junk — Apple hits stay first in the list.
+already exist. The top hits of each source are interleaved (Apple Music
+first), then the rest follow in Apple-first order — YouTube Music returns
+lots of non-music junk, so its deeper hits rank below Apple Music's hits.
 
-Song hits add immediately
-(`yt:<videoId>` / the Apple catalog id). Album hits fetch their tracks in the
-background and add each one (skips existing ones). Artist hits are listed
-but not addable — the catalogs don't expose an "add artist" action.
+Enter adds the selected hit to the library; Shift+Enter opens a per-hit
+context menu over the overlay. Song hits add immediately
+(`yt:<videoId>` / the Apple catalog id). Album hits fetch their tracks in
+the background and add each one (skips existing ones) — and if every track
+is already in the library, the album opens in the library instead of
+silently skipping. Artist hits open the artist-explore view (see below).
+
+The shift+enter context menu offers: **add to library**, **add album to
+library** (song hits — resolves song → album and fetches the album's
+tracks), **explore artist (catalogs)** and **view artist in library**.
+
+### Artist explore view
+
+Artist hits (Enter), the context-menu **explore artist** entry, and the
+library's `explore artist (catalogs)` context-menu entry all open the
+artist-explore view: the library navigates to the Artists section, drills
+the artist, and is backed by the catalog instead of the library's rows.
+The background worker fetches the artist's albums and top songs from
+Apple Music + YouTube Music (deduped) and renders them exactly like the
+regular artist drill — albums sorted chronologically, collapsible at the
+album name, with the year in parentheses (`Diamond Life (1984)`). Enter on
+a song adds it to the library; Esc or Left closes the view and restores
+the library.
 
 Added tracks are shown in the Songs section and play like any other library
 track: YouTube Music tracks drive through the YouTube Music driver (mpv +
