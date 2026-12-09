@@ -440,6 +440,18 @@ impl App {
                 }
             }
             RowKind::Header => {
+                // An album header in the artist drill toggles the album's
+                // collapse; the back header ("◂ back") backs out of the drill.
+                if self.nav.drill.is_some() && !row.label.starts_with("◂") {
+                    if self.nav.collapsed_albums.contains(&row.label) {
+                        self.nav.collapsed_albums.remove(&row.label);
+                    } else {
+                        self.nav.collapsed_albums.insert(row.label.clone());
+                    }
+                    self.rebuild_view();
+                    // Keep the cursor on the same header row.
+                    return;
+                }
                 if self.nav.drill.is_some() {
                     self.nav.drill = None;
                     self.reset_drill_sort();

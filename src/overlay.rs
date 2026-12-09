@@ -21,7 +21,7 @@ pub fn clear_themed(f: &mut Frame, area: Rect, theme: &crate::theme::Theme) {
     );
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum Overlay {
     None,
     Help { scroll: usize },
@@ -52,6 +52,32 @@ pub enum Overlay {
         /// Kind filter applied after the search lands (e.g. "-album").
         filter: Option<crate::catalog_search::HitKind>,
     },
+    /// Context menu for a catalog hit (shift+enter in the search overlay).
+    /// Holds the search overlay it was opened from so it can be restored on
+    /// close; `selected` is the highlighted entry.
+    HitMenu {
+        search: CatalogSearchSnapshot,
+        selected: usize,
+    },
+}
+
+/// A snapshot of the catalog search overlay, saved when the hit context
+/// menu opens so the search state survives the menu.
+#[derive(Debug, Clone)]
+pub struct CatalogSearchSnapshot {
+    pub query: String,
+    pub hits: Vec<crate::catalog_search::CatalogHit>,
+    pub selected: usize,
+    pub searching: bool,
+    pub notes: Vec<String>,
+    pub filter: Option<crate::catalog_search::HitKind>,
+}
+
+/// The hit context menu's entries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HitMenuEntry {
+    AddToLibrary,
+    ViewArtist,
 }
 
 /// Levels of the song context menu.
@@ -175,6 +201,10 @@ fn mode_keys(app: &App) -> Vec<(&'static str, Vec<(String, String)>)> {
             (format!("enter {}", labels(crate::action::Action::Right)), "open / run".to_string()),
             (format!("{} esc", labels(crate::action::Action::Left)), "back / close".to_string()),
         ]),
+        ("album drill", vec![
+            ("enter".to_string(), "collapse / expand the album header".to_string()),
+            ("esc".to_string(), "back out of the drill".to_string()),
+        ]),
         ("track info", vec![
             (format!("{} {}", first(crate::action::Action::MoveDown), first(crate::action::Action::MoveUp)), "scroll".to_string()),
             (format!("{} esc", labels(crate::action::Action::Left)), "close".to_string()),
@@ -182,6 +212,7 @@ fn mode_keys(app: &App) -> Vec<(&'static str, Vec<(String, String)>)> {
         ("catalog search", vec![
             (format!("{} {}", first(crate::action::Action::MoveUp), first(crate::action::Action::MoveDown)), "move".to_string()),
             ("enter".to_string(), "add hit to library".to_string()),
+            ("shift+enter".to_string(), "context menu (add to library / view artist)".to_string()),
             ("backspace".to_string(), "delete a character".to_string()),
             ("esc".to_string(), "close".to_string()),
             ("-song/-album/-artist".to_string(), "filter hits by kind".to_string()),
@@ -990,10 +1021,16 @@ pub fn draw_catalog_search(f: &mut Frame, area: Rect, app: &App) {
         }
         _ => return,
     };
-    let show_rows = hits.len().min(12);
-    let n_rows = show_rows.max(1) + 1; // hits + at least one line
+    let max_visible = 12usize;
+    let visible = hits.len().min(max_visible);
+    // Window: keep the selected row inside [start, end).
+    let start = if selected >= visible { selected + 1 - visible } else { 0 };
+    let end = (start + visible).min(hits.len());
+    let notes_shown = notes.iter().take(2).count();
+    let indicator = hits.len() > visible;
+    let n_lines = 1 + if hits.is_empty() { 1 } else { end - start } + notes_shown + usize::from(indicator) + 1;
     let box_width = area.width.saturating_sub(4).min(74);
-    let box_height = (n_rows + 3) as u16; // header + prompt line + footer
+    let box_height = (n_lines + 2) as u16; // borders
     let box_area = Rect::new(
         area.x + 2,
         area.y + area.height.saturating_sub(box_height + 1),
@@ -1024,7 +1061,7 @@ pub fn draw_catalog_search(f: &mut Frame, area: Rect, app: &App) {
         Style::default().fg(crate::theme::color(app.theme.overlay_key)).add_modifier(ratatui::style::Modifier::BOLD),
     )));
 
-    if searching && show_rows == 0 {
+    if searching && hits.is_empty() {
         lines.push(Line::from(Span::styled(
             "  searching Apple Music + YouTube Music…".to_string(),
             Style::default().fg(crate::theme::color(app.theme.dim)),
@@ -1035,7 +1072,8 @@ pub fn draw_catalog_search(f: &mut Frame, area: Rect, app: &App) {
             Style::default().fg(crate::theme::color(app.theme.dim)),
         )));
     } else {
-        for (i, hit) in hits.iter().take(12).enumerate() {
+        for i in start..end {
+            let hit = &hits[i];
             let selected_row = i == selected;
             let fg = if selected_row { crate::theme::color(app.theme.overlay_selected) } else { crate::theme::color(app.theme.overlay_unselected) };
             let marker = if selected_row { "▶ " } else { "  " };
@@ -1063,6 +1101,17 @@ pub fn draw_catalog_search(f: &mut Frame, area: Rect, app: &App) {
                 Span::styled(content_trunc, Style::default().fg(fg).add_modifier(bold)),
             ]));
         }
+        // Position indicator so you can see how many hits sit above/below the window.
+        if indicator {
+            let mut parts = Vec::new();
+            if start > 0 { parts.push(format!("▲ {} above", start)); }
+            if hits.len() > end { parts.push(format!("▼ {} below", hits.len() - end)); }
+            let text = format!("  {}", parts.join(" · "));
+            lines.push(Line::from(Span::styled(
+                text,
+                Style::default().fg(crate::theme::color(app.theme.dim)).add_modifier(ratatui::style::Modifier::DIM),
+            )));
+        }
     }
     // Notes (search problems, album-add progress).
     for note in notes.iter().take(2) {
@@ -1072,13 +1121,15 @@ pub fn draw_catalog_search(f: &mut Frame, area: Rect, app: &App) {
         )));
     }
 
-    // Footer hints.
+    // Footer hints: highlighted keys so they stand out from the results.
     let hint = Line::from(vec![
-        Span::styled("enter", Style::default().fg(crate::theme::color(app.theme.overlay_key))),
+        Span::styled("enter", Style::default().fg(crate::theme::color(app.theme.overlay_key)).add_modifier(ratatui::style::Modifier::BOLD)),
         Span::styled(" add   ", Style::default().fg(crate::theme::color(app.theme.dim))),
-        Span::styled("esc", Style::default().fg(crate::theme::color(app.theme.overlay_key))),
+        Span::styled("shift+enter", Style::default().fg(crate::theme::color(app.theme.overlay_key)).add_modifier(ratatui::style::Modifier::BOLD)),
+        Span::styled(" menu   ", Style::default().fg(crate::theme::color(app.theme.dim))),
+        Span::styled("esc", Style::default().fg(crate::theme::color(app.theme.overlay_key)).add_modifier(ratatui::style::Modifier::BOLD)),
         Span::styled(" close   ", Style::default().fg(crate::theme::color(app.theme.dim))),
-        Span::styled("↑/↓", Style::default().fg(crate::theme::color(app.theme.overlay_key))),
+        Span::styled("↑/↓", Style::default().fg(crate::theme::color(app.theme.overlay_key)).add_modifier(ratatui::style::Modifier::BOLD)),
         Span::styled(" move", Style::default().fg(crate::theme::color(app.theme.dim))),
     ]);
 
@@ -1089,4 +1140,77 @@ pub fn draw_catalog_search(f: &mut Frame, area: Rect, app: &App) {
         if y >= inner.y + inner.height.saturating_sub(1) { break; }
     }
     f.render_widget(Paragraph::new(hint), Rect::new(inner.x, inner.y + inner.height.saturating_sub(1), inner.width, 1));
+}
+
+/// Hit context menu (shift+enter in the search overlay). Drawn as its own box
+/// pinned to the bottom of the screen, replacing the search overlay visually.
+/// `app.overlay` must be `Overlay::HitMenu`.
+pub fn draw_hit_menu(f: &mut Frame, area: Rect, app: &App) {
+    let (search, menu_selected) = match &app.overlay {
+        Overlay::HitMenu { search, selected } => (search.clone(), *selected),
+        _ => return,
+    };
+    let Some(hit) = search.hits.get(search.selected) else { return };
+    let kind = hit.kind.label();
+    let source_tag = crate::catalog_search::source_tag(&hit.source);
+    let artist = hit.artist.as_deref().unwrap_or("");
+    let has_artist = !artist.trim().is_empty();
+    let mut entries: Vec<(crate::overlay::HitMenuEntry, String)> = vec![
+        (crate::overlay::HitMenuEntry::AddToLibrary, "add to library".to_string()),
+    ];
+    if has_artist {
+        entries.push((crate::overlay::HitMenuEntry::ViewArtist, "view artist in library".to_string()));
+    }
+    let box_width = area.width.saturating_sub(4).min(74);
+    let box_height = (entries.len() as u16 + 6) as u16; // borders + title + meta + entries + footer
+    let box_area = Rect::new(
+        area.x + 2,
+        area.y + area.height.saturating_sub(box_height + 1),
+        box_width,
+        box_height.min(area.height.saturating_sub(1)),
+    );
+    clear_themed(f, box_area, &app.theme);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(crate::theme::color(app.theme.overlay_border)))
+        .title(Line::styled(
+            truncate_to_width(&format!(" hit menu — {}", hit.title), box_width.saturating_sub(4) as usize),
+            Style::default().fg(crate::theme::color(app.theme.section_header)),
+        ));
+    f.render_widget(block, box_area);
+
+    let inner = Rect::new(box_area.x + 1, box_area.y + 1, box_area.width.saturating_sub(2), box_area.height.saturating_sub(2));
+    let mut y = inner.y;
+
+    // Meta line: kind · source · artist.
+    let meta = format!("  {kind} · {source_tag}{}", if has_artist { format!(" · {artist}") } else { String::new() });
+    let meta_line = Line::from(Span::styled(
+        truncate_to_width(&meta, inner.width as usize),
+        Style::default().fg(crate::theme::color(app.theme.dim)),
+    ));
+    f.render_widget(Paragraph::new(meta_line), Rect::new(inner.x, y, inner.width, 1));
+    y = y.saturating_add(1);
+
+    for (i, (_, label)) in entries.iter().enumerate() {
+        let selected_entry = i == menu_selected;
+        let fg = if selected_entry { crate::theme::color(app.theme.overlay_selected) } else { crate::theme::color(app.theme.overlay_unselected) };
+        let marker = if selected_entry { "▸ " } else { "  " };
+        let bold = if selected_entry { ratatui::style::Modifier::BOLD } else { ratatui::style::Modifier::empty() };
+        let line = Line::from(vec![
+            Span::styled(format!("{marker}"), Style::default().fg(fg).add_modifier(bold)),
+            Span::styled(format!("{label}"), Style::default().fg(fg).add_modifier(bold)),
+        ]);
+        f.render_widget(Paragraph::new(line), Rect::new(inner.x, y, inner.width, 1));
+        y = y.saturating_add(1);
+    }
+
+    let hint = Line::from(vec![
+        Span::styled("enter", Style::default().fg(crate::theme::color(app.theme.overlay_key)).add_modifier(ratatui::style::Modifier::BOLD)),
+        Span::styled(" select   ", Style::default().fg(crate::theme::color(app.theme.dim))),
+        Span::styled("esc", Style::default().fg(crate::theme::color(app.theme.overlay_key)).add_modifier(ratatui::style::Modifier::BOLD)),
+        Span::styled(" back", Style::default().fg(crate::theme::color(app.theme.dim))),
+    ]);
+    let footer_y = inner.y + inner.height.saturating_sub(1);
+    f.render_widget(Paragraph::new(hint), Rect::new(inner.x, footer_y, inner.width, 1));
 }

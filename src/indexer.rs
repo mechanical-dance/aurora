@@ -80,7 +80,7 @@ pub fn find_local_files(dirs: &[PathBuf], exclude_dirs: &[PathBuf]) -> Vec<PathB
 }
 
 /// Metadata extracted from a local file: (title, artist, album, duration_secs, track_no, disc_no).
-type LocalMeta = (String, String, String, i64, Option<u32>, Option<u32>, Option<String>);
+type LocalMeta = (String, String, String, i64, Option<u32>, Option<u32>, Option<String>, Option<i32>);
 
 /// Extract metadata with lofty (in-process, no subprocess).
 fn probe_file(path: &Path) -> Result<LocalMeta> {
@@ -102,6 +102,7 @@ fn probe_file(path: &Path) -> Result<LocalMeta> {
     let album_artist = tag
         .and_then(|t| t.get_string(&lofty::prelude::ItemKey::AlbumArtist).map(|s| s.to_string()))
         .filter(|s| !s.trim().is_empty());
+    let year = tag.and_then(|t| t.year()).map(|y| y as i32).filter(|&y| y >= 1900 && y <= 2100);
     let dur = props.duration().as_secs() as i64;
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     Ok((
@@ -112,6 +113,7 @@ fn probe_file(path: &Path) -> Result<LocalMeta> {
         track_no,
         disc_no,
         album_artist,
+        year,
     ))
 }
 
@@ -179,7 +181,7 @@ fn art_cache_key(path: &Path, meta: &std::fs::Metadata) -> String {
 
 /// Build a MediaItem for a local file (metadata + art).
 pub fn index_local_file(path: &Path, cache_dir: &Path) -> Result<MediaItem> {
-    let (title, artist, album, dur, track_no, disc_no, album_artist) = probe_file(path)?;
+    let (title, artist, album, dur, track_no, disc_no, album_artist, year) = probe_file(path)?;
     let mut item = MediaItem::new(
         title, artist, album, dur,
         SourceType::Local,
@@ -188,6 +190,7 @@ pub fn index_local_file(path: &Path, cache_dir: &Path) -> Result<MediaItem> {
     item.track_no = track_no;
     item.disc_no = disc_no;
     item.album_artist = album_artist;
+    item.year = year;
     if let Some(art) = extract_art(path, cache_dir) {
         item.art_path = Some(art);
     }
@@ -897,6 +900,11 @@ pub fn run_ytm_job(
         )
         .and_then(|u| u.as_str())
         .map(|s| s.to_string());
+        let year = song
+            .get("year")
+            .and_then(|y| y.as_str())
+            .and_then(|y| y.trim().parse::<i32>().ok())
+            .filter(|&y| y >= 1900 && y <= 2100);
 
         ids.insert(video_id.clone());
         let track_credits = crate::ytm::parse::library::track_artist_credits(song);
@@ -920,6 +928,7 @@ pub fn run_ytm_job(
             yt_video_id: Some(video_id),
             thumbnail_url,
             ytm_playback_url,
+            year,
             link_id: None,
             group_sources: Vec::new(),
         });

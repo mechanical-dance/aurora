@@ -81,7 +81,13 @@ def parse_dump(text, source_name):
             fail("pasted header block has no cookie header")
         headers.setdefault("x-goog-authuser", "0")
         return headers, "headers"
-
+        
+    # 2b) Raw cookie string: semicolon-separated rows, "name=value; name=value"
+    joined = " ".join(l.strip() for l in lines)
+    if "\t" not in joined and re.match(r"^[^\s=;:]+=", joined):
+        pairs = [p.strip() for p in joined.split(";") if "=" in p]
+        return {"cookie": "; ".join(pairs), "x-goog-authuser": "0"}, "cookie-string"
+        
     # 3) Cookie table: tab-separated rows, col 1 = name, col 2 = value.
     cookie_pairs = []
     for i, line in enumerate(lines, start=1):

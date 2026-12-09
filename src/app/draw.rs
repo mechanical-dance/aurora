@@ -154,6 +154,7 @@ impl App {
                 Overlay::Help { .. } => { let p = overlay::draw_help(f, area, self); self.help_page = p; }
                 Overlay::Palette { .. } => overlay::draw_palette(f, area, self),
                 Overlay::CatalogSearch { .. } => overlay::draw_catalog_search(f, area, self),
+                Overlay::HitMenu { .. } => overlay::draw_hit_menu(f, area, self),
                 Overlay::Quit => overlay::draw_quit(f, area, self),
                 Overlay::ClearQueueConfirm => overlay::draw_clear_queue_confirm(f, area, self),
                 Overlay::Prompt { .. } => {}
@@ -198,6 +199,7 @@ impl App {
             Overlay::Help { .. } => { let p = overlay::draw_help(f, area, self); self.help_page = p; }
             Overlay::Palette { .. } => overlay::draw_palette(f, area, self),
             Overlay::CatalogSearch { .. } => overlay::draw_catalog_search(f, area, self),
+            Overlay::HitMenu { .. } => overlay::draw_hit_menu(f, area, self),
             Overlay::Quit => overlay::draw_quit(f, area, self),
             Overlay::ClearQueueConfirm => overlay::draw_clear_queue_confirm(f, area, self),
             Overlay::Prompt { .. } => {}
@@ -732,10 +734,22 @@ impl App {
                 .unwrap_or(false);
 
             let (text, style): (String, Style) = match row.kind {
-                RowKind::Header => (
-                    format!("  {}", row.label),
-                    Style::default().fg(crate::theme::color(self.theme.panel_fg)).add_modifier(Modifier::BOLD),
-                ),
+                RowKind::Header => {
+                    // Album headers in the artist drill toggle collapse on
+                    // Enter; mark them with a disclosure triangle. The back
+                    // header and other headers stay plain.
+                    let in_artist_drill = matches!(self.nav.drill, Some(crate::nav::Drill::Artist(_)));
+                    let is_back = row.label.starts_with("◂");
+                    let marker = if in_artist_drill && !is_back {
+                        if self.nav.collapsed_albums.contains(&row.label) { "▸ " } else { "▾ " }
+                    } else {
+                        "  "
+                    };
+                    (
+                        format!("{}{}", marker, row.label),
+                        Style::default().fg(crate::theme::color(self.theme.panel_fg)).add_modifier(Modifier::BOLD),
+                    )
+                }
                 RowKind::Artist | RowKind::Album | RowKind::Playlist => (
                     format!("  {}  {}", truncate_chars(&row.label, 30), row.detail),
                     Style::default().fg(crate::theme::color(self.theme.bright)),
@@ -828,7 +842,7 @@ impl App {
                     )
                 }
             };
-            let style = if is_selected && row.kind != RowKind::Header {
+            let style = if is_selected && crate::nav::row_selectable(row, &self.nav) {
                 // Explicit RGB foreground chosen for contrast with the
                 // actual highlight background — never an ANSI black, which
                 // renders as terminal-dependent unreadable text.
@@ -1245,6 +1259,7 @@ impl App {
             Overlay::Help { .. } => { let p = overlay::draw_help(f, area, self); self.help_page = p; }
             Overlay::Palette { .. } => overlay::draw_palette(f, area, self),
             Overlay::CatalogSearch { .. } => overlay::draw_catalog_search(f, area, self),
+            Overlay::HitMenu { .. } => overlay::draw_hit_menu(f, area, self),
             Overlay::Quit => overlay::draw_quit(f, area, self),
             Overlay::ClearQueueConfirm => overlay::draw_clear_queue_confirm(f, area, self),
             Overlay::Prompt { .. } => {}
@@ -1389,6 +1404,7 @@ impl App {
             Overlay::Help { .. } => { let p = overlay::draw_help(f, area, self); self.help_page = p; }
             Overlay::Palette { .. } => overlay::draw_palette(f, area, self),
             Overlay::CatalogSearch { .. } => overlay::draw_catalog_search(f, area, self),
+            Overlay::HitMenu { .. } => overlay::draw_hit_menu(f, area, self),
             Overlay::Quit => overlay::draw_quit(f, area, self),
             Overlay::ClearQueueConfirm => overlay::draw_clear_queue_confirm(f, area, self),
             Overlay::Prompt { .. } => {}
@@ -1990,6 +2006,14 @@ impl App {
             Action::Quit,
         ];
         let mut parts: Vec<String> = Vec::new();
+        // Context hint: Enter collapses/expands an album in the artist drill.
+        if self.nav.drill.is_some() {
+            if let Some(row) = self.view.get(self.selected) {
+                if row.kind == crate::nav::RowKind::Header && !row.label.starts_with("◂") {
+                    parts.push("enter collapse".to_string());
+                }
+            }
+        }
         let mut help_idx: Option<usize> = None;
         for a in actions {
             let labels = crate::action::key_labels(&self.keymap, a);

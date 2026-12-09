@@ -203,6 +203,7 @@ impl App {
             Overlay::Menu { .. } => self.handle_menu_key(key),
             Overlay::TrackInfo { .. } => self.handle_track_info_key(key),
             Overlay::CatalogSearch { .. } => self.handle_catalog_search_key(key),
+            Overlay::HitMenu { .. } => self.handle_hit_menu_key(key),
             Overlay::Prompt { label: _, text, on_enter } => {
                 match key.code {
                     crossterm::event::KeyCode::Esc => { self.overlay = Overlay::None; }
@@ -300,7 +301,7 @@ impl App {
             self.nav.search.push_str(&clean);
             self.rebuild_view();
             if any {
-                self.selected = first_selectable(&self.view);
+                self.selected = first_selectable(&self.view, &self.nav);
                 self.ensure_selection_visible();
             }
         } else {
@@ -414,7 +415,7 @@ impl App {
                 crossterm::event::KeyCode::Char(c) => {
                     self.nav.search.push(c);
                     self.rebuild_view();
-                    self.selected = first_selectable(&self.view);
+                    self.selected = first_selectable(&self.view, &self.nav);
                     self.ensure_selection_visible();
                 }
                 _ => {}
@@ -466,7 +467,7 @@ impl App {
         if self.nav.section == Section::Queue { return; }
         let target = letter.to_ascii_lowercase();
         let pos = self.view.iter().position(|row| {
-            row.kind != RowKind::Header
+            crate::nav::row_selectable(row, &self.nav)
                 && row.label.trim_start().chars().next().map(|c| c.to_ascii_lowercase() == target).unwrap_or(false)
         });
         let Some(pos) = pos else { return };
@@ -746,11 +747,11 @@ impl App {
         let end = (self.list_start + h).min(self.view.len());
         if self.selected < self.list_start {
             for pos in self.list_start..end {
-                if self.view[pos].kind != RowKind::Header { self.selected = pos; break; }
+                if crate::nav::row_selectable(&self.view[pos], &self.nav) { self.selected = pos; break; }
             }
         } else if self.selected >= end {
             for pos in (self.list_start..end).rev() {
-                if self.view[pos].kind != RowKind::Header { self.selected = pos; break; }
+                if crate::nav::row_selectable(&self.view[pos], &self.nav) { self.selected = pos; break; }
             }
         }
         // A clamp that moved the cursor re-applies the selection span; pure
@@ -788,7 +789,7 @@ impl App {
             pos += delta;
             if pos < 0 || pos >= len as i32 { return; }
             let row = &self.view[pos as usize];
-            if row.kind != RowKind::Header {
+            if crate::nav::row_selectable(row, &self.nav) {
                 self.selected = pos as usize;
                 self.ensure_selection_visible();
                 return;
@@ -968,7 +969,7 @@ impl App {
         let mut pos = if top { 0usize } else { self.view.len() - 1 };
         while (top && pos < self.view.len()) || (!top && pos < self.view.len()) {
             let row = &self.view[pos];
-            if row.kind != RowKind::Header {
+            if crate::nav::row_selectable(row, &self.nav) {
                 self.selected = pos;
                 self.ensure_selection_visible();
                 return;
@@ -1079,6 +1080,6 @@ impl App {
 
 /// First row that carries a real item (skips section headers); 0 when the
 /// view has no selectable row.
-fn first_selectable(view: &[crate::nav::ViewRow]) -> usize {
-    view.iter().position(|r| r.kind != crate::nav::RowKind::Header).unwrap_or(0)
+fn first_selectable(view: &[crate::nav::ViewRow], nav: &crate::nav::Nav) -> usize {
+    view.iter().position(|r| crate::nav::row_selectable(r, nav)).unwrap_or(0)
 }

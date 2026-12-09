@@ -1786,6 +1786,48 @@ fn album_done_lands_in_items_and_db() {
     }
 
     #[test]
+    fn enter_on_album_header_toggles_collapse_and_keeps_cursor_on_header() {
+        let items = tracked(alpha_items());
+        let mut app = multi_app(items);
+        app.nav.section = Section::Artists;
+        app.nav.drill = Some(Drill::Artist("ada artist".to_string()));
+        app.rebuild_view();
+        let header_idx = app.view.iter().position(|r| r.kind == RowKind::Header && r.label == "Album A").expect("album header");
+        app.selected = header_idx;
+        let before = app.view.iter().filter(|r| r.kind == RowKind::Song).count();
+        assert_eq!(before, 2, "two songs in the one album");
+
+        app.dispatch(Action::Play);
+        assert!(app.nav.collapsed_albums.contains("Album A"), "collapse set records the header label");
+        let after_collapse = app.view.iter().filter(|r| r.kind == RowKind::Song).count();
+        assert_eq!(after_collapse, 0, "collapsed album hides its songs");
+        assert_eq!(app.view[app.selected].kind, RowKind::Header);
+        assert_eq!(app.view[app.selected].label, "Album A", "cursor stays on the album header");
+
+        app.dispatch(Action::Play);
+        assert!(!app.nav.collapsed_albums.contains("Album A"), "second Enter re-expands");
+        let restored = app.view.iter().filter(|r| r.kind == RowKind::Song).count();
+        assert_eq!(restored, 2, "re-expanded album shows its songs again");
+    }
+
+    #[test]
+    fn enter_on_album_header_collapses_only_that_album() {
+        let mut items = alpha_items();
+        items.get_mut(2).unwrap().year = Some(1984);
+        let mut app = multi_app(items);
+        app.nav.section = Section::Artists;
+        app.nav.drill = Some(Drill::Artist("ada artist".to_string()));
+        app.rebuild_view();
+        // Second album ("Album A" holds both items) — this album is dated,
+        // so its header label carries the year.
+        let header_idx = app.view.iter().position(|r| r.kind == RowKind::Header && r.label.starts_with("Album A")).expect("album header");
+        app.selected = header_idx;
+        app.dispatch(Action::Play);
+        let labels: Vec<&str> = app.view.iter().filter(|r| r.kind == RowKind::Song).map(|r| r.label.as_str()).collect();
+        assert!(labels.is_empty(), "collapse hides the whole album: {labels:?}");
+    }
+
+    #[test]
     fn s_cycles_track_title_artist_duration_inside_album_drill() {
         let items = tracked(alpha_items());
         let mut app = multi_app(items);
@@ -4056,6 +4098,7 @@ mod catalog_search_tests {
             duration_secs: 180,
             artwork_url: None,
             track_count: None,
+            year: None,
             in_library: false,
         }
     }
@@ -4121,6 +4164,7 @@ mod catalog_search_tests {
             duration_secs: 0,
             artwork_url: None,
             track_count: None,
+            year: None,
             in_library: false,
         };
         let mut app = catalog_search_app(local_item("existing", 10), vec![artist_hit]);
@@ -4241,6 +4285,7 @@ mod catalog_search_tests {
             duration_secs: 0,
             artwork_url: None,
             track_count: Some(3),
+            year: None,
             in_library: false,
         }
     }
@@ -4286,5 +4331,105 @@ mod catalog_search_tests {
         let key = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Esc, crossterm::event::KeyModifiers::NONE);
         app.handle_catalog_search_key(key);
         assert!(matches!(app.overlay, Overlay::None));
+    }
+
+    #[test]
+    fn shift_enter_opens_the_hit_menu() {
+        let mut app = catalog_search_app(local_item("existing", 10), vec![ytm_song_hit("vid-1", "T")]);
+        let key = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::SHIFT);
+        app.handle_catalog_search_key(key);
+        let Overlay::HitMenu { search, selected } = &app.overlay else {
+            panic!("expected hit menu, got {:?}", app.overlay);
+        };
+        assert_eq!(search.query, "test");
+        assert_eq!(search.hits.len(), 1);
+        assert_eq!(search.selected, 0);
+        assert_eq!(*selected, 0, "menu starts on the first entry");
+    }
+
+    #[test]
+    fn hit_menu_esc_restores_the_search_overlay() {
+        let mut app = catalog_search_app(local_item("existing", 10), vec![ytm_song_hit("vid-1", "T")]);
+        let shift_enter = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::SHIFT);
+        app.handle_catalog_search_key(shift_enter);
+        let esc = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Esc, crossterm::event::KeyModifiers::NONE);
+        app.handle_hit_menu_key(esc);
+        match &app.overlay {
+            Overlay::CatalogSearch { query, hits, selected, .. } => {
+                assert_eq!(query, "test");
+                assert_eq!(hits.len(), 1);
+                assert_eq!(*selected, 0);
+            }
+            _ => panic!("expected search overlay after esc"),
+        }
+    }
+
+    #[test]
+    fn hit_menu_enter_on_add_closes_menu_and_adds_the_hit() {
+        let mut app = catalog_search_app(local_item("existing", 10), vec![ytm_song_hit("vid-9", "Nite Song")]);
+        let shift_enter = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::SHIFT);
+        app.handle_catalog_search_key(shift_enter);
+        assert!(matches!(app.overlay, Overlay::HitMenu { .. }));
+        let plain_enter = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::NONE);
+        app.handle_hit_menu_key(plain_enter);
+        // Menu closed, search restored, item added.
+        assert!(app.items.iter().any(|i| i.id == "yt:vid-9"), "hit must be added to the library");
+        assert!(matches!(app.overlay, Overlay::CatalogSearch { .. }));
+    }
+
+    #[test]
+    fn hit_menu_view_artist_navigates_to_that_artist() {
+        let mut item = MediaItem::new(
+            "Existing".to_string(), "Artist A".to_string(), "Album X".to_string(), 100,
+            SourceType::YouTubeMusic, None,
+        );
+        item.yt_video_id = Some("vid-keep".to_string());
+        item.id = "yt:vid-keep".to_string();
+        let mut app = catalog_search_app(item, vec![ytm_song_hit("vid-new", "Nite Song")]);
+        let shift_enter = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::SHIFT);
+        app.handle_catalog_search_key(shift_enter);
+        // Move to the second entry ("view artist in library").
+        let down = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Down, crossterm::event::KeyModifiers::NONE);
+        app.handle_hit_menu_key(down);
+        let plain_enter = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::NONE);
+        app.handle_hit_menu_key(plain_enter);
+        assert!(matches!(app.overlay, Overlay::None), "search must close on navigation");
+        assert_eq!(app.nav.section, crate::nav::Section::Artists);
+        assert_eq!(app.nav.drill, Some(crate::nav::Drill::Artist("artist a".to_string())));
+    }
+
+    #[test]
+    fn hit_menu_view_artist_not_in_library_keeps_search_open_with_a_note() {
+        let mut app = catalog_search_app(local_item("existing", 10), vec![ytm_song_hit("vid-1", "T")]);
+        let shift_enter = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::SHIFT);
+        app.handle_catalog_search_key(shift_enter);
+        // Move to "view artist in library" (second entry).
+        let down = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Down, crossterm::event::KeyModifiers::NONE);
+        app.handle_hit_menu_key(down);
+        let plain_enter = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::NONE);
+        app.handle_hit_menu_key(plain_enter);
+        match &app.overlay {
+            Overlay::CatalogSearch { notes, .. } => {
+                assert!(notes.iter().any(|n| n.contains("not in library")), "notes: {:?}", notes);
+            }
+            _ => panic!("expected search overlay to stay open"),
+        }
+    }
+
+    #[test]
+    fn shift_enter_with_no_hits_is_a_noop() {
+        let (db, dbf) = test_db();
+        let mut app = App::new(db, vec![], dbf, None);
+        app.overlay = Overlay::CatalogSearch {
+            query: "zzz".to_string(),
+            hits: vec![],
+            selected: 0,
+            searching: false,
+            notes: vec![],
+            filter: None,
+        };
+        let key = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::SHIFT);
+        app.handle_catalog_search_key(key);
+        assert!(matches!(app.overlay, Overlay::CatalogSearch { .. }));
     }
 }

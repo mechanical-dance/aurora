@@ -1,5 +1,35 @@
 # aurora — release notes
 
+## 0.9.24 — search overlay + artist-drill finish
+
+Search overlay is now usable past 12 hits and ships a per-hit context menu:
+
+- Windowed results: the hits list keeps the cursor visible (no more
+  vanished cursor at the bottom of long lists), plus a dimmed position
+  indicator (`▲ n above · ▼ n below`) and a sized box.
+- Footer hints now highlight `enter`, `shift+enter`, `esc` and `↑/↓` (bold)
+  so the keys read as actions, not noise.
+- `shift+enter` opens a hit context menu (over the search box) with
+  **add to library** and **view artist in library**. Both close the menu;
+  the add path reuses the standard add-hit flow (notes and in-library
+  dedup included); the artist path drills into the artist in the library,
+  showing a `artist not in library yet — add some tracks first` note if the
+  artist is absent.
+- Help overlay lists the hit menu (`shift+enter`) and the album drill
+  (`enter` collapse/expand); the footer gains a context-sensitive
+  `enter collapse` hint when the cursor is on an album header in the
+  artist drill.
+
+Library view (artist drill + albums section):
+
+- Album headers in the artist drill are collapsible — `enter` toggles the
+  album, the header keeps its `▸/▾` marker, the drill keeps the cursor on
+  the header row. Album display labels carry the year in parentheses
+  (`Diamond Life (1984)`).
+- The albums section sorts chronologically (dated albums first, oldest
+  first, undated last), using each album's minimum track year, and its
+  rows carry the year. The artist drill does the same.
+
 ## 0.9.23 — catalog search: source tags and Apple-first ranking
 
 Catalog search rows now carry a source tag — `[apple]` / `[ytm]` — so the

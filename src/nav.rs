@@ -140,6 +140,17 @@ pub struct ViewRow {
     pub drill: Option<Drill>,
 }
 
+/// True when the cursor may land on this row. Headers are label-only rows
+/// the cursor skips, except album headers in the artist drill, which are
+/// the collapse toggles and must be landable. The back header ("◂ back")
+/// is never landable.
+pub fn row_selectable(row: &ViewRow, nav: &Nav) -> bool {
+    if row.kind != RowKind::Header {
+        return true;
+    }
+    matches!(nav.drill, Some(Drill::Artist(_))) && !row.label.starts_with("◂")
+}
+
 /// falls back to the track artist. Case-insensitive exact match.
 const VARIOUS_ARTIST_MARKERS: [&str; 4] = ["various artists", "various", "va", "v.a."];
 
@@ -382,6 +393,8 @@ pub struct Nav {
     pub albums_sort: NameOnlySort,
     pub drill: Option<Drill>,
     pub search: String,
+    /// Album display labels ("Diamond Life (1984)") collapsed in the artist drill.
+    pub collapsed_albums: std::collections::HashSet<String>,
 }
 
 impl Default for Nav {
@@ -393,11 +406,20 @@ impl Default for Nav {
             albums_sort: NameOnlySort::Name,
             drill: None,
             search: String::new(),
+            collapsed_albums: std::collections::HashSet::new(),
         }
     }
 }
 
-struct Grouped { label: String, count: usize, canonical: String, artist: Option<String> }
+struct Grouped { label: String, count: usize, canonical: String, artist: Option<String>, year: Option<i32> }
+
+/// Album display label with its year in parentheses, e.g. "Diamond Life (1984)".
+fn album_label(display: &str, year: Option<i32>) -> String {
+    match year {
+        Some(y) => format!("{display} ({y})"),
+        None => display.to_string(),
+    }
+}
 
 /// Row detail for a group: album rows show their artist so two same-named
 /// albums under different artists are visually distinct.
@@ -494,7 +516,7 @@ fn group_by_artist(items: &[MediaItem], g: &Grouping, needle: &str) -> Vec<Group
     }
     let mut out: Vec<Grouped> = map.into_iter()
         .filter(|(canon, (d, _))| needle.is_empty() || fuzzy_display_matches(needle, d, canon))
-        .map(|(canon, (display, count))| Grouped { label: display, count, canonical: canon, artist: None })
+        .map(|(canon, (display, count))| Grouped { label: display, count, canonical: canon, artist: None, year: None })
         .collect();
     if needle.is_empty() {
         out.sort_by_key(|a| a.label.to_lowercase());
@@ -509,21 +531,26 @@ fn group_by_artist(items: &[MediaItem], g: &Grouping, needle: &str) -> Vec<Group
 }
 
 fn group_by_album(items: &[MediaItem], g: &Grouping, needle: &str) -> Vec<Grouped> {
-    let mut map: HashMap<String, (String, String, usize)> = HashMap::new();
+    let mut map: HashMap<String, (String, String, usize, Option<i32>)> = HashMap::new();
     for it in items {
         let canon = g.album_key(it);
         if canon.is_empty() { continue; }
-        let entry = map.entry(canon.clone()).or_insert((g.album_display(it), g.artist_display(it), 0));
+        let entry = map.entry(canon.clone()).or_insert((g.album_display(it), g.artist_display(it), 0, None));
         entry.2 += 1;
+        if let Some(y) = it.year {
+            entry.3 = Some(match entry.3 { Some(best) => best.min(y), None => y });
+        }
     }
     let mut out: Vec<Grouped> = map.into_iter()
         // Match/score the album NAME only: the composite canon contains the
         // artist, which must not make an unrelated album "match".
-        .filter(|(_, (d, _, _))| needle.is_empty() || fuzzy_display_matches(needle, d, d))
-        .map(|(canon, (display, artist, count))| Grouped { label: display, count, canonical: canon, artist: Some(artist) })
+        .filter(|(_, (d, _, _, _))| needle.is_empty() || fuzzy_display_matches(needle, d, d))
+        .map(|(canon, (display, artist, count, year))| Grouped { label: display, count, canonical: canon, artist: Some(artist), year })
         .collect();
     if needle.is_empty() {
-        out.sort_by_key(|a| a.label.to_lowercase());
+        // Chronological: dated albums first, oldest first; undated last.
+        out.sort_by(|a, b| a.year.unwrap_or(i32::MAX).cmp(&b.year.unwrap_or(i32::MAX))
+            .then(a.label.to_lowercase().cmp(&b.label.to_lowercase())));
     } else {
         out.sort_by(|a, b| {
             let sa = display_score(needle, a.label.as_str(), a.label.as_str());
@@ -544,9 +571,10 @@ fn group_rows(groups: Vec<Grouped>, kind: RowKind) -> Vec<ViewRow> {
     }
     groups.into_iter().map(|g| {
         let detail = row_detail(&g);
+        let label = if kind == RowKind::Album { album_label(&g.label, g.year) } else { g.label };
         ViewRow {
         kind,
-        label: g.label,
+        label,
         detail,
         item_idx: None,
         queue_idx: None,
@@ -729,7 +757,7 @@ fn build_rows(
                 let detail = row_detail(&g);
                 ViewRow {
                 kind: RowKind::Album,
-                label: g.label,
+                label: album_label(&g.label, g.year),
                 detail,
                 item_idx: None,
                 queue_idx: None,
@@ -768,7 +796,7 @@ fn search_view(items: &[MediaItem], grouping: &Grouping, needle_raw: &str, playl
             if let Some(s) = name_match_strength(&g.label, &needle) {
                 tops.push((s, 1, g.label.to_lowercase(), ViewRow {
                     kind: RowKind::Album,
-                    label: g.label.clone(),
+                    label: album_label(&g.label, g.year),
                     detail: row_detail(&g),
                     item_idx: None, queue_idx: None,
                     drill: Some(Drill::Album(g.canonical.clone())),
@@ -868,7 +896,7 @@ fn search_view(items: &[MediaItem], grouping: &Grouping, needle_raw: &str, playl
             let detail = row_detail(&g);
             rows.push(ViewRow {
                 kind: RowKind::Album,
-                label: g.label,
+                label: album_label(&g.label, g.year),
                 detail,
                 item_idx: None, queue_idx: None,
                 drill: Some(Drill::Album(g.canonical)),
@@ -952,10 +980,11 @@ fn song_view(items: &[MediaItem], grouping: &Grouping, nav: &Nav) -> Vec<ViewRow
     }
 
     if let Some(Drill::Artist(a)) = &nav.drill {
-        // The artist view groups by album: albums in the natural
-        // (first-appearance) order across the library, tracks within each
-        // album in the effective sort order.
-        let mut groups: Vec<(String, String, Vec<usize>)> = Vec::new();
+        // The artist view groups by album: the albums sorted chronologically
+        // (dated albums oldest-first, undated last), tracks within each album
+        // in the effective sort order. Collapsed albums render their header
+        // only.
+        let mut groups: Vec<(String, String, Option<i32>, Vec<usize>)> = Vec::new();
         let mut group_idx: HashMap<String, usize> = HashMap::new();
         for (i, it) in items.iter().enumerate() {
             if grouping.artist_key(it) != *a { continue; }
@@ -967,25 +996,34 @@ fn song_view(items: &[MediaItem], grouping: &Grouping, nav: &Nav) -> Vec<ViewRow
                 Some(&j) => j,
                 None => {
                     let j = groups.len();
-                    groups.push((key.clone(), display, Vec::new()));
+                    groups.push((key.clone(), display, None, Vec::new()));
                     group_idx.insert(key, j);
                     j
                 }
             };
-            groups[g_idx].2.push(i);
+            if let Some(y) = it.year {
+                let year = &mut groups[g_idx].2;
+                *year = Some(match *year { Some(best) => best.min(y), None => y });
+            }
+            groups[g_idx].3.push(i);
         }
-        for (_, _, group_idxs) in &mut groups {
+        for (_, _, _, group_idxs) in &mut groups {
             group_idxs.sort_by(|&x, &y| sort_cmp(effective_sort, &items[x], &items[y]));
         }
-        for (_, display, group_idxs) in &groups {
+        groups.sort_by(|a, b| a.2.unwrap_or(i32::MAX).cmp(&b.2.unwrap_or(i32::MAX))
+            .then(a.1.to_lowercase().cmp(&b.1.to_lowercase())));
+        for (_, display, year, group_idxs) in &groups {
+            let label = album_label(display, *year);
+            let collapsed = nav.collapsed_albums.contains(&label);
             rows.push(ViewRow {
                 kind: RowKind::Header,
-                label: display.clone(),
+                label: label.clone(),
                 detail: String::new(),
                 item_idx: None,
                 queue_idx: None,
                 drill: None,
             });
+            if collapsed { continue; }
             for &i in group_idxs {
                 let it = &items[i];
                 rows.push(ViewRow {
@@ -1117,6 +1155,7 @@ mod tests {
         thumbnail_url: None,
         ytm_playback_url: None,
         link_id: None,
+        year: None,
         group_sources: Vec::new(),
         }
     }
@@ -1569,8 +1608,65 @@ mod queue_view_tests {
         thumbnail_url: None,
         ytm_playback_url: None,
         link_id: None,
+        year: None,
         group_sources: Vec::new(),
         }
+    }
+
+    #[test]
+    fn artist_drill_albums_dated_chronologically_with_year_in_label() {
+        let mut items = vec![
+            item("late-song", "alpha", "Late Album", 10),
+            item("early-song", "alpha", "Early Album", 10),
+            item("undated-song", "alpha", "Undated Album", 10),
+        ];
+        items[0].year = Some(2020);
+        items[1].year = Some(1984);
+        let nav = Nav { section: Section::Songs, drill: Some(Drill::Artist("alpha".to_string())), ..Nav::default() };
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let headers: Vec<&str> = rows.iter()
+            .filter(|r| r.kind == RowKind::Header && !r.label.starts_with("◂"))
+            .map(|r| r.label.as_str())
+            .collect();
+        assert_eq!(headers, vec!["Early Album (1984)", "Late Album (2020)", "Undated Album"]);
+        let songs: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Song).map(|r| r.label.as_str()).collect();
+        assert_eq!(songs, vec!["early-song", "late-song", "undated-song"]);
+    }
+
+    #[test]
+    fn artist_drill_collapsed_album_hides_its_songs() {
+        let mut items = vec![
+            item("early-song", "alpha", "Early Album", 10),
+            item("late-song", "alpha", "Late Album", 10),
+        ];
+        items[0].year = Some(1984);
+        items[1].year = Some(2020);
+        let nav = Nav {
+            section: Section::Songs,
+            drill: Some(Drill::Artist("alpha".to_string())),
+            collapsed_albums: std::collections::HashSet::from(["Early Album (1984)".to_string()]),
+            ..Nav::default()
+        };
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let songs: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Song).map(|r| r.label.as_str()).collect();
+        assert_eq!(songs, vec!["late-song"], "collapsed album's songs are hidden");
+        assert!(rows.iter().any(|r| r.kind == RowKind::Header && r.label == "Early Album (1984)"), "collapsed header still shown");
+    }
+
+    #[test]
+    fn albums_section_default_sort_is_chronological_with_year_label() {
+        let mut items = vec![
+            item("late-song", "alpha", "Late Album", 10),
+            item("early-song", "alpha", "Early Album", 10),
+            item("undated-song", "beta", "Undated Album", 10),
+        ];
+        items[0].year = Some(2020);
+        items[1].year = Some(1984);
+        items[2].year = None;
+        let nav = Nav { section: Section::Albums, ..Nav::default() };
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let labels: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Album).map(|r| r.label.as_str()).collect();
+        assert_eq!(labels, vec!["Early Album (1984)", "Late Album (2020)", "Undated Album"]);
     }
 
     #[test]

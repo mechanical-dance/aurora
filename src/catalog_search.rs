@@ -49,6 +49,9 @@ pub struct CatalogHit {
     pub artwork_url: Option<String>,
     /// Track count (Apple album hits only; unknown from YouTube Music search).
     pub track_count: Option<u32>,
+    /// Album year (4-digit) parsed from the song's run list (YouTube Music
+    /// only; Apple search hits don't carry one in this parse).
+    pub year: Option<i32>,
     /// Marks "this is already in the library" - set by the app before
     /// rendering/adding, not by the search.
     pub in_library: bool,
@@ -140,6 +143,11 @@ pub fn hit_from_ytm_item(item: &serde_json::Map<String, Value>) -> Option<Catalo
             .rfind(|s| !s.is_empty())
             .map(String::from)
     });
+    let year = item
+        .get("year")
+        .and_then(|y| y.as_str())
+        .and_then(|y| y.trim().parse::<i32>().ok())
+        .filter(|&y| y >= 1900 && y <= 2100);
     match result_type {
         "song" | "video" => {
             let video_id = item.get("videoId").and_then(|v| v.as_str())?.to_string();
@@ -153,6 +161,7 @@ pub fn hit_from_ytm_item(item: &serde_json::Map<String, Value>) -> Option<Catalo
                 duration_secs,
                 artwork_url,
                 track_count: None,
+                year,
                 in_library: false,
             })
         }
@@ -168,6 +177,7 @@ pub fn hit_from_ytm_item(item: &serde_json::Map<String, Value>) -> Option<Catalo
                 duration_secs: 0,
                 artwork_url,
                 track_count: None,
+                year,
                 in_library: false,
             })
         }
@@ -183,6 +193,7 @@ pub fn hit_from_ytm_item(item: &serde_json::Map<String, Value>) -> Option<Catalo
                 duration_secs: 0,
                 artwork_url,
                 track_count: None,
+                year: None,
                 in_library: false,
             })
         }
@@ -211,6 +222,7 @@ pub fn hit_from_apple_hit(h: &AppleSearchHit) -> Option<CatalogHit> {
         duration_secs: h.duration_secs,
         artwork_url: h.artwork_url.clone(),
         track_count: h.track_count,
+        year: None,
         in_library: false,
     })
 }
@@ -399,6 +411,11 @@ pub fn ytm_song_item(song: &Value) -> Option<crate::models::MediaItem> {
                 .rfind(|s| !s.is_empty())
                 .map(String::from)
         });
+    let year = song
+        .get("year")
+        .and_then(|y| y.as_str())
+        .and_then(|y| y.trim().parse::<i32>().ok())
+        .filter(|&y| y >= 1900 && y <= 2100);
     // Same key chain as the indexer: playbackTracking.videostatsPlaybackUrl.baseUrl.
     let ytm_playback_url = crate::ytm::nav::nav(
         song,
@@ -428,6 +445,7 @@ pub fn ytm_song_item(song: &Value) -> Option<crate::models::MediaItem> {
         yt_video_id: Some(video_id),
         thumbnail_url,
         ytm_playback_url,
+        year,
         link_id: None,
         group_sources: Vec::new(),
     })
@@ -456,6 +474,7 @@ pub fn ytm_song_hit_item(hit: &CatalogHit) -> crate::models::MediaItem {
         yt_video_id: Some(video_id),
         thumbnail_url: hit.artwork_url.clone(),
         ytm_playback_url: None,
+        year: hit.year.filter(|&y| y >= 1900 && y <= 2100),
         link_id: None,
         group_sources: Vec::new(),
     }
@@ -474,6 +493,7 @@ pub fn apple_song_item(hit: &CatalogHit, track_id: &str, track_name: &str) -> cr
         crate::models::SourceType::AppleMusic,
         None,
     );
+    item.year = hit.year;
     item.catalog_id = Some(track_id.to_string());
     item
 }
@@ -723,6 +743,7 @@ mod tests {
             duration_secs: 0,
             artwork_url: None,
             track_count: None,
+            year: None,
             in_library: false,
         }
     }

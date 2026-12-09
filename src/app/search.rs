@@ -324,6 +324,11 @@ impl App {
         }
         match key.code {
             crossterm::event::KeyCode::Enter => {
+                if key.modifiers.intersects(crossterm::event::KeyModifiers::SHIFT) {
+                    // Shift+Enter opens the hit context menu.
+                    self.open_hit_menu(query, hits, selected, searching, notes, filter);
+                    return;
+                }
                 self.set_catalog_search(query, hits, selected, searching, notes, filter);
                 self.add_catalog_hit();
                 return;
@@ -351,6 +356,122 @@ impl App {
         // Selection may have gone stale (new search re-selected 0) — clamp.
         selected = selected.min(hits.len().saturating_sub(1));
         self.set_catalog_search(query, hits, selected, searching, notes, filter);
+    }
+
+    /// Open the hit context menu for the current catalog hit (shift+enter).
+    pub(super) fn open_hit_menu(
+        &mut self,
+        query: String,
+        hits: Vec<CatalogHit>,
+        selected: usize,
+        searching: bool,
+        notes: Vec<String>,
+        filter: Option<HitKind>,
+    ) {
+        if selected >= hits.len() { return; }
+        self.overlay = Overlay::HitMenu {
+            search: crate::overlay::CatalogSearchSnapshot {
+                query, hits, selected, searching, notes, filter,
+            },
+            selected: 0,
+        };
+    }
+
+    /// Restore the search overlay that was backgrounded by the hit menu.
+    pub(super) fn close_hit_menu(&mut self) {
+        let Some(snapshot) = (match &self.overlay {
+            Overlay::HitMenu { search, .. } => Some(search.clone()),
+            _ => None,
+        }) else { return };
+        self.overlay = Overlay::CatalogSearch {
+            query: snapshot.query,
+            hits: snapshot.hits,
+            selected: snapshot.selected,
+            searching: snapshot.searching,
+            notes: snapshot.notes,
+            filter: snapshot.filter,
+        };
+    }
+
+    /// Key handling for the hit context menu.
+    pub(super) fn handle_hit_menu_key(&mut self, key: crossterm::event::KeyEvent) {
+        let (snapshot, menu_selected) = match &self.overlay {
+            Overlay::HitMenu { search, selected } => (search.clone(), *selected),
+            _ => return,
+        };
+        let hit = match snapshot.hits.get(snapshot.selected) {
+            Some(h) => h.clone(),
+            None => { self.close_hit_menu(); return; }
+        };
+        let mut entries: Vec<crate::overlay::HitMenuEntry> = vec![
+            crate::overlay::HitMenuEntry::AddToLibrary,
+        ];
+        let artist = hit.artist.as_deref().unwrap_or("");
+        if !artist.trim().is_empty() {
+            entries.push(crate::overlay::HitMenuEntry::ViewArtist);
+        }
+        let max = entries.len().saturating_sub(1);
+        let combo = crate::action::combo_from_event(key.code, key.modifiers);
+        let action = self.keymap.get(&combo).copied();
+        match action {
+            Some(Action::MoveDown) => {
+                let sel = (menu_selected + 1).min(max);
+                if let Overlay::HitMenu { search, .. } = &mut self.overlay {
+                    self.overlay = Overlay::HitMenu { search: search.clone(), selected: sel };
+                }
+            }
+            Some(Action::MoveUp) => {
+                let sel = menu_selected.saturating_sub(1);
+                if let Overlay::HitMenu { search, .. } = &mut self.overlay {
+                    self.overlay = Overlay::HitMenu { search: search.clone(), selected: sel };
+                }
+            }
+            _ => {}
+        }
+        match key.code {
+            crossterm::event::KeyCode::Esc => { self.close_hit_menu(); return; }
+            crossterm::event::KeyCode::Enter => {
+                let entry = entries.get(menu_selected).cloned();
+                self.close_hit_menu();
+                match entry {
+                    Some(crate::overlay::HitMenuEntry::AddToLibrary) => self.add_catalog_hit(),
+                    Some(crate::overlay::HitMenuEntry::ViewArtist) => self.view_hit_artist(&hit),
+                    None => {}
+                }
+                return;
+            }
+            _ => {}
+        }
+    }
+
+    /// Navigate the library to the hit's artist (renders in the library view;
+    /// the hit context menu is closed and the search state is discarded).
+    pub(super) fn view_hit_artist(&mut self, hit: &CatalogHit) {
+        let artist_name = hit.artist.as_deref().unwrap_or("").trim().to_string();
+        if artist_name.is_empty() {
+            self.status = "hit has no artist".to_string();
+            return;
+        }
+        let key = artist_name.to_lowercase();
+        let grouping = crate::nav::Grouping::new(&self.items);
+        let in_library = self.items.iter().any(|it| grouping.artist_key(it) == key);
+        if !in_library {
+            // Keep the search overlay open and let the note explain why.
+            self.set_catalog_search_notes(vec!["artist not in library yet — add some tracks first".to_string()]);
+            return;
+        }
+        // Navigate the library the same way the context menu's artist drill does.
+        self.close_catalog_search();
+        self.nav.section = nav::Section::Artists;
+        self.nav.drill = Some(nav::Drill::Artist(key));
+        self.nav.song_sort = crate::nav::SongSort::Track;
+        self.nav.search.clear();
+        self.search_mode = false;
+        self.selected = 0;
+        self.sidebar_cursor = crate::nav::SidebarCursor::Section(nav::Section::Artists);
+        self.rebuild_view();
+        self.ensure_selection_visible();
+        self.status = format!("artist: {}", artist_name);
     }
 }
 

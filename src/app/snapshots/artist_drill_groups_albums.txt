@@ -1,7 +1,7 @@
 aurora                     3 tracks, 2 artists, 2 albums, 0 art   vol 100                       idle
 ┌ ¹ browse ──────────────┐┌ ² Ada Artist — 2 tracks ───────────────────────┐┌ ³ now playing ───────┐
 │· library  1/3 ▸        ││  ◂ back                                        ││▀          ▀          │
-│· songs   3             ││  First Album                                   ││        ▄▄            │
+│· songs   3             ││▾ First Album                                   ││        ▄▄            │
 │· artists   2           ││  Alpha Song     Ada Art…  First Album    3:05  ││     ▀▀▀▀▀▀▀▀▀▄▄▀     │
 │· albums   2            ││  Charlie Track  Ada Art…  First Album    1:01  ││    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄▄│
 │· playlists   0 ▸       ││                                                ││  ▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│

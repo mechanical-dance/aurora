@@ -193,6 +193,7 @@ mod tests {
             file_path: None, art_path: None, music_id: None, catalog_id: None,
             disc_no: None, track_no, album_artist: None,
             yt_video_id: None, thumbnail_url: None, ytm_playback_url: None,
+            year: None,
             link_id: None, group_sources: Vec::new(),
         }
     }

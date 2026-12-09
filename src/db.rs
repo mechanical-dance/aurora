@@ -41,7 +41,8 @@ CREATE TABLE IF NOT EXISTS media_items (
     album_artist TEXT,
     yt_video_id TEXT,
     thumbnail_url TEXT,
-    ytm_playback_url TEXT
+    ytm_playback_url TEXT,
+    year INTEGER
 );
 CREATE TABLE IF NOT EXISTS playlists (
     id TEXT PRIMARY KEY,
@@ -206,6 +207,9 @@ impl Db {
         }
         if !media_cols.contains(&"ytm_playback_url".to_string()) {
             conn.execute("ALTER TABLE media_items ADD COLUMN ytm_playback_url TEXT", [])?;
+        }
+        if !media_cols.contains(&"year".to_string()) {
+            conn.execute("ALTER TABLE media_items ADD COLUMN year INTEGER", [])?;
         }
         // Cross-library linking: songs table + media_items.first_seen/link_id.
         conn.execute_batch("CREATE TABLE IF NOT EXISTS songs (
@@ -434,8 +438,8 @@ impl Db {
         let first_seen = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
         self.conn.execute(
-            "INSERT INTO media_items(id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,mtime,size,disc_no,track_no,album_artist,yt_video_id,thumbnail_url,ytm_playback_url,first_seen)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)
+            "INSERT INTO media_items(id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,mtime,size,disc_no,track_no,album_artist,yt_video_id,thumbnail_url,ytm_playback_url,year,first_seen)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)
              ON CONFLICT(id) DO UPDATE SET title=excluded.title, artist=excluded.artist,
                album=excluded.album, duration_secs=excluded.duration_secs,
                file_path=excluded.file_path, art_path=COALESCE(excluded.art_path, media_items.art_path), music_id=excluded.music_id,
@@ -445,7 +449,8 @@ impl Db {
                album_artist=excluded.album_artist,
                yt_video_id=excluded.yt_video_id,
                thumbnail_url=excluded.thumbnail_url,
-               ytm_playback_url=excluded.ytm_playback_url",
+               ytm_playback_url=excluded.ytm_playback_url,
+               year=excluded.year",
             params![
                 item.id, item.title, item.artist, item.album, item.duration_secs,
                 item.source_type.to_string(),
@@ -458,6 +463,7 @@ impl Db {
                 item.yt_video_id.clone(),
                 item.thumbnail_url.clone(),
                 item.ytm_playback_url.clone(),
+                item.year,
                 first_seen,
             ],
         )?;
@@ -722,7 +728,7 @@ impl Db {
     pub fn list(&self, filter: &str) -> Result<Vec<MediaItem>> {
         let needle = format!("%{}%", filter.to_lowercase());
         let mut stmt = self.conn.prepare(
-            "SELECT id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,catalog_id,disc_no,track_no,album_artist,yt_video_id,thumbnail_url,ytm_playback_url
+            "SELECT id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,catalog_id,disc_no,track_no,album_artist,yt_video_id,thumbnail_url,ytm_playback_url,year
              FROM media_items
              WHERE lower(title||' '||artist||' '||album) LIKE ?1
              ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE, title COLLATE NOCASE",
@@ -1246,6 +1252,7 @@ fn row_to_item(r: &rusqlite::Row) -> rusqlite::Result<MediaItem> {
     let yt_video_id: Option<String> = r.get::<_, Option<String>>(13).ok().flatten().filter(|s| !s.trim().is_empty());
     let thumbnail_url: Option<String> = r.get::<_, Option<String>>(14).ok().flatten().filter(|s| !s.trim().is_empty());
     let ytm_playback_url: Option<String> = r.get::<_, Option<String>>(15).ok().flatten().filter(|s| !s.trim().is_empty());
+    let year: Option<i32> = r.get::<_, Option<i64>>(16).ok().flatten().filter(|&n| n > 0).map(|n| n as i32);
     Ok(MediaItem {
         id: r.get(0)?,
         title: r.get(1)?,
@@ -1263,6 +1270,7 @@ fn row_to_item(r: &rusqlite::Row) -> rusqlite::Result<MediaItem> {
         yt_video_id,
         thumbnail_url,
         ytm_playback_url,
+        year,
         link_id: None,
         group_sources: Vec::new(),
     })
@@ -1295,6 +1303,7 @@ impl MediaItem {
             yt_video_id: None,
             thumbnail_url: None,
             ytm_playback_url: None,
+            year: None,
             link_id: None,
             group_sources: Vec::new(),
         }
@@ -1808,6 +1817,7 @@ mod tests {
             file_path: Some(dir_path.join(file)), art_path: None, music_id: None,
             catalog_id: None, disc_no: None, track_no: None, album_artist: None,
             yt_video_id: None, thumbnail_url: None, ytm_playback_url: None, link_id: None,
+            year: None,
             group_sources: Vec::new(),
         };
 
@@ -1869,6 +1879,7 @@ mod playlist_tests {
         thumbnail_url: None,
         ytm_playback_url: None,
         link_id: None,
+        year: None,
         group_sources: Vec::new(),
         }
     }
@@ -1931,6 +1942,7 @@ mod playlist_tests {
         thumbnail_url: None,
         ytm_playback_url: None,
         link_id: None,
+        year: None,
         group_sources: Vec::new(),
         }).unwrap();
         let pid_import = ApplePlaylistImport {
@@ -1965,6 +1977,7 @@ mod playlist_tests {
             thumbnail_url: None,
             ytm_playback_url: None,
             link_id: None,
+            year: None,
             group_sources: Vec::new(),
         }).unwrap();
         let import = YtmPlaylistImport {

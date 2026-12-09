@@ -66,6 +66,10 @@ pub struct MediaItem {
     /// `playbackTracking.videostatsPlaybackUrl.baseUrl` (YouTube Music only).
     /// Used for the history ping on track start; skipped when absent.
     pub ytm_playback_url: Option<String>,
+    /// Album year (4-digit), when known (local tags / YouTube Music song
+    /// parse). Apple Music: unknown (NULL). Used for chronological album
+    /// ordering in the library and the year shown on album header rows.
+    pub year: Option<i32>,
     /// Canonical song (link group) id this occurrence belongs to. NULL = not
     /// linked (singleton). Display/filter-only for the library view.
     pub link_id: Option<i64>,
