@@ -1040,18 +1040,28 @@ pub fn draw_catalog_search(f: &mut Frame, area: Rect, app: &App) {
             let fg = if selected_row { crate::theme::color(app.theme.overlay_selected) } else { crate::theme::color(app.theme.overlay_unselected) };
             let marker = if selected_row { "▶ " } else { "  " };
             let kind = hit.kind.label();
+            let tag = crate::catalog_search::source_tag(&hit.source);
             let artist = hit.artist.as_deref().unwrap_or("");
             let in_lib = if hit.in_library { " [in library]" } else { "" };
-            let mut row = if artist.is_empty() {
-                format!("{marker}{kind:<6} {}{in_lib}", hit.title)
+            let content = if artist.is_empty() {
+                format!("{}{}", hit.title, in_lib)
             } else {
-                format!("{marker}{kind:<6} {} — {}{in_lib}", hit.title, artist)
+                format!("{} — {}{}", hit.title, artist, in_lib)
             };
-            row = truncate_to_width(&row, inner.width as usize);
-            lines.push(Line::from(Span::styled(
-                row,
-                Style::default().fg(fg).add_modifier(ratatui::style::Modifier::BOLD),
-            )));
+            // Fixed prefix (marker + kind + tag) - truncate only the content.
+            let prefix_width = 2 + 6 + 1 + tag.chars().count() + 1;
+            let budget = (inner.width as usize).saturating_sub(prefix_width);
+            let content_trunc = truncate_to_width(&content, budget);
+            let bold = if selected_row { ratatui::style::Modifier::BOLD } else { ratatui::style::Modifier::empty() };
+            let tag_fg = match hit.source {
+                crate::models::SourceType::AppleMusic => crate::theme::color(app.theme.overlay_key),
+                _ => crate::theme::color(app.theme.dim),
+            };
+            lines.push(Line::from(vec![
+                Span::styled(format!("{marker}{kind:<6}"), Style::default().fg(fg).add_modifier(bold)),
+                Span::styled(format!(" {tag} "), Style::default().fg(tag_fg)),
+                Span::styled(content_trunc, Style::default().fg(fg).add_modifier(bold)),
+            ]));
         }
     }
     // Notes (search problems, album-add progress).

@@ -151,8 +151,13 @@ Add a kind flag to filter the hits while typing: `: search -song <query>`,
 query — the flag is kept as a filter). The active flag is shown in the overlay
 title (`: search (songs)`, `: search (albums)`, `: search (artists)`).
 
-Hits show kind (`song` / `album` / `artist`), title and artist, with an
-`[in library]` marker for hits that already exist. Song hits add immediately
+Hits show kind (`song` / `album` / `artist`), a source tag (`[apple]` /
+`[ytm]`), title and artist, with an `[in library]` marker for hits that
+already exist. Apple Music hits sort above YouTube Music hits (top hits
+keep their native order within each source) since YouTube Music returns
+lots of non-music junk — Apple hits stay first in the list.
+
+Song hits add immediately
 (`yt:<videoId>` / the Apple catalog id). Album hits fetch their tracks in the
 background and add each one (skips existing ones). Artist hits are listed
 but not addable — the catalogs don't expose an "add artist" action.

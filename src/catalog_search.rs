@@ -65,6 +65,45 @@ pub enum CatalogSearchMsg {
     },
 }
 
+/// Source priority for the merged hit list: first-party catalogs rank
+/// above YouTube Music (which tends to return a lot of non-music junk).
+fn source_priority(source: &SourceType) -> u8 {
+    match source {
+        SourceType::AppleMusic | SourceType::Local => 0,
+        SourceType::YouTubeMusic => 1,
+    }
+}
+
+/// Dedup by (source, kind, id, title) - the same song can appear in two
+/// shelves - and apply the source ranking (stable within each source:
+/// top hits keep their native order).
+fn dedup_and_rank(hits: Vec<CatalogHit>) -> Vec<CatalogHit> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for hit in hits {
+        let key = (
+            hit.source.clone(),
+            hit.kind,
+            hit.id.clone(),
+            hit.title.clone(),
+        );
+        if seen.insert(key) {
+            out.push(hit);
+        }
+    }
+    out.sort_by_key(|h| source_priority(&h.source));
+    out
+}
+
+/// Short display tag for the row's source column.
+pub fn source_tag(source: &SourceType) -> &'static str {
+    match source {
+        SourceType::AppleMusic => "[apple]",
+        SourceType::YouTubeMusic => "[ytm]",
+        SourceType::Local => "[local]",
+    }
+}
+
 /// Normalize one parsed YouTube Music search result into a hit.
 pub fn hit_from_ytm_item(item: &serde_json::Map<String, Value>) -> Option<CatalogHit> {
     let result_type = item.get("resultType").and_then(|v| v.as_str()).unwrap_or("");
@@ -273,20 +312,10 @@ fn run(
         }
     }
 
-    // Dedup hits by (source, kind, id) - the same song can appear in two shelves.
-    let mut seen = std::collections::HashSet::new();
-    let mut deduped = Vec::new();
-    for hit in hits {
-        let key = (
-            hit.source.clone(),
-            hit.kind,
-            hit.id.clone(),
-            hit.title.clone(),
-        );
-        if seen.insert(key) {
-            deduped.push(hit);
-        }
-    }
+    // Dedup by (source, kind, id, title), then order: Apple Music first
+    // (first-party), YouTube Music after it. Top hits keep their native
+    // (shelf) order within a source.
+    let deduped = dedup_and_rank(hits);
 
     let _ = tx.send(CatalogSearchMsg::Hits {
         seq,
@@ -681,6 +710,56 @@ mod tests {
         assert_eq!(item.catalog_id.as_deref(), Some("cat-9"));
         assert_eq!(item.title, "Track B");
         assert_eq!(item.source_type, SourceType::AppleMusic);
+    }
+
+    fn hit(source: SourceType, id: &str, title: &str) -> CatalogHit {
+        CatalogHit {
+            source,
+            kind: HitKind::Song,
+            id: id.into(),
+            title: title.into(),
+            artist: None,
+            album: None,
+            duration_secs: 0,
+            artwork_url: None,
+            track_count: None,
+            in_library: false,
+        }
+    }
+
+    #[test]
+    fn dedup_and_rank_puts_apple_first_then_ytm_keeping_native_order() {
+        let hits = vec![
+            hit(SourceType::YouTubeMusic, "yt-1", "Yt top"),
+            hit(SourceType::YouTubeMusic, "yt-2", "Yt second"),
+            hit(SourceType::AppleMusic, "ap-1", "Apple top"),
+            hit(SourceType::YouTubeMusic, "yt-3", "Yt third"),
+            hit(SourceType::AppleMusic, "ap-2", "Apple second"),
+        ];
+        let ranked = dedup_and_rank(hits);
+        let ids: Vec<&str> = ranked.iter().map(|h| h.id.as_str()).collect();
+        assert_eq!(ids, vec!["ap-1", "ap-2", "yt-1", "yt-2", "yt-3"]);
+    }
+
+    #[test]
+    fn dedup_and_rank_dedupes_same_source_kind_id_and_title() {
+        let hits = vec![
+            hit(SourceType::YouTubeMusic, "yt-1", "A"),
+            hit(SourceType::YouTubeMusic, "yt-1", "A"),
+            hit(SourceType::YouTubeMusic, "yt-1", "B"),
+            hit(SourceType::AppleMusic, "yt-1", "A"),
+        ];
+        let ranked = dedup_and_rank(hits);
+        // Apple hits stay separate from YouTube Music hits even at the same id.
+        assert_eq!(ranked.len(), 3);
+        assert!(ranked.iter().filter(|h| h.source == SourceType::YouTubeMusic).count() == 2);
+    }
+
+    #[test]
+    fn source_tag_labels_each_source() {
+        assert_eq!(source_tag(&SourceType::AppleMusic), "[apple]");
+        assert_eq!(source_tag(&SourceType::YouTubeMusic), "[ytm]");
+        assert_eq!(source_tag(&SourceType::Local), "[local]");
     }
 
     #[test]

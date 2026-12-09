@@ -1,5 +1,13 @@
 # aurora — release notes
 
+## 0.9.23 — catalog search: source tags and Apple-first ranking
+
+Catalog search rows now carry a source tag — `[apple]` / `[ytm]` — so the
+catalog a hit came from is visible at a glance (Apple Music tags in the
+accent, YouTube Music tags dim). Hits are also ranked: Apple Music hits sort
+above YouTube Music hits (stable within each source — top hits keep their
+native shelf order), since YouTube Music returns a lot of non-music junk.
+
 ## 0.9.22 — signing script for the media-key tap
 
 New `scripts/sign.sh`: builds the release binary and signs it. Defaults to an
