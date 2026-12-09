@@ -1,5 +1,17 @@
 # aurora — release notes
 
+## 0.9.30 — apple bulk parser tolerates null durations
+
+The Apple Music bulk scan
+(`Music.libraryPlaylists[0].tracks`) now parses whatever Music.app returns,
+including `urlTrack` stream entries that have no duration — a handful of
+unplayable link-tracks would otherwise fail the whole index with
+``apple bulk failed to parse: invalid type: null, expected f64``.
+
+- `parse_apple_bulk_output` — `duration` is now `Vec<Option<f64>>`; a null
+  duration falls back to 0 rather than aborting the parse.
+- New unit test for the null-duration case.
+
 ## 0.9.29 — catalog adds resolve against Music.app (playable, not "catalog only")
 
 Catalog adds are no longer "catalog only" placeholder rows. Every Apple Music

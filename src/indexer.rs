@@ -248,7 +248,7 @@ fn parse_apple_bulk_output(stdout: &[u8]) -> Result<Vec<MediaItem>> {
         name: Vec<Option<String>>,
         artist: Vec<Option<String>>,
         album: Vec<Option<String>>,
-        duration: Vec<f64>,
+        duration: Vec<Option<f64>>,
         pid: Vec<Option<String>>,
         track: Option<Vec<Option<f64>>>,
         disc: Option<Vec<Option<f64>>>,
@@ -264,7 +264,7 @@ fn parse_apple_bulk_output(stdout: &[u8]) -> Result<Vec<MediaItem>> {
         let name = raw.name[i].clone().unwrap_or_default();
         let artist = raw.artist[i].clone().unwrap_or_default();
         let album = raw.album[i].clone().unwrap_or_default();
-        let dur = raw.duration[i] as i64;
+        let dur = raw.duration[i].unwrap_or(0.0) as i64;
         let pid = raw.pid[i].clone().unwrap_or_default();
         let music_id = if !pid.trim().is_empty() {
             Some(pid.trim().to_string())
@@ -1144,6 +1144,15 @@ mod apple_bulk_tests {
         let stdout = br#"{"name":["Track"],"artist":["Artist"],"album":["Album"],"duration":[1.5],"pid":["abc123"]}"#;
         let items = parse_apple_bulk_output(stdout).unwrap();
         assert_eq!(items[0].album_artist, None);
+    }
+
+    #[test]
+    fn parse_apple_bulk_output_null_duration_is_zero() {
+        let stdout = br#"{"name":["Track","Stub"],"artist":["Artist",""],"album":["Album",""],"duration":[1.5,null],"pid":["abc123","def456"]}"#;
+        let items = parse_apple_bulk_output(stdout).unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].duration_secs, 1);
+        assert_eq!(items[1].duration_secs, 0);
     }
 
     #[test]
