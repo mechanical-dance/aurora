@@ -1075,8 +1075,7 @@ pub fn draw_catalog_search(f: &mut Frame, area: Rect, app: &App) {
             Style::default().fg(crate::theme::color(app.theme.dim)),
         )));
     } else {
-        for i in start..end {
-            let hit = &hits[i];
+        for (i, hit) in hits.iter().enumerate().take(end).skip(start) {
             let selected_row = i == selected;
             let fg = if selected_row { crate::theme::color(app.theme.overlay_selected) } else { crate::theme::color(app.theme.overlay_unselected) };
             let marker = if selected_row { "▶ " } else { "  " };
@@ -1192,7 +1191,7 @@ pub fn draw_hit_menu(f: &mut Frame, area: Rect, app: &App) {
     let has_artist = !artist.trim().is_empty();
     let entries = hit_menu_entries(hit);
     let box_width = area.width.saturating_sub(4).min(74);
-    let box_height = (entries.len() as u16 + 6) as u16; // borders + title + meta + entries + footer
+    let box_height = entries.len() as u16 + 6; // borders + title + meta + entries + footer
     let box_area = Rect::new(
         area.x + 2,
         area.y + area.height.saturating_sub(box_height + 1),
@@ -1228,8 +1227,8 @@ pub fn draw_hit_menu(f: &mut Frame, area: Rect, app: &App) {
         let marker = if selected_entry { "▸ " } else { "  " };
         let bold = if selected_entry { ratatui::style::Modifier::BOLD } else { ratatui::style::Modifier::empty() };
         let line = Line::from(vec![
-            Span::styled(format!("{marker}"), Style::default().fg(fg).add_modifier(bold)),
-            Span::styled(format!("{label}"), Style::default().fg(fg).add_modifier(bold)),
+            Span::styled(marker.to_string(), Style::default().fg(fg).add_modifier(bold)),
+            Span::styled(label.to_string(), Style::default().fg(fg).add_modifier(bold)),
         ]);
         f.render_widget(Paragraph::new(line), Rect::new(inner.x, y, inner.width, 1));
         y = y.saturating_add(1);

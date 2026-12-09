@@ -102,7 +102,7 @@ fn probe_file(path: &Path) -> Result<LocalMeta> {
     let album_artist = tag
         .and_then(|t| t.get_string(&lofty::prelude::ItemKey::AlbumArtist).map(|s| s.to_string()))
         .filter(|s| !s.trim().is_empty());
-    let year = tag.and_then(|t| t.year()).map(|y| y as i32).filter(|&y| y >= 1900 && y <= 2100);
+    let year = tag.and_then(|t| t.year()).map(|y| y as i32).filter(|&y| (1900..=2100).contains(&y));
     let dur = props.duration().as_secs() as i64;
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     Ok((
@@ -904,7 +904,7 @@ pub fn run_ytm_job(
             .get("year")
             .and_then(|y| y.as_str())
             .and_then(|y| y.trim().parse::<i32>().ok())
-            .filter(|&y| y >= 1900 && y <= 2100);
+            .filter(|&y| (1900..=2100).contains(&y));
 
         ids.insert(video_id.clone());
         let track_credits = crate::ytm::parse::library::track_artist_credits(song);

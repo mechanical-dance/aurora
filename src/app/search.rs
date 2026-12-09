@@ -445,7 +445,7 @@ impl App {
             _ => {}
         }
         match key.code {
-            crossterm::event::KeyCode::Esc => { self.close_hit_menu(); return; }
+            crossterm::event::KeyCode::Esc => { self.close_hit_menu(); }
             crossterm::event::KeyCode::Enter => {
                 let entry = entries.get(menu_selected).cloned();
                 self.close_hit_menu();
@@ -459,7 +459,6 @@ impl App {
                     Some(crate::overlay::HitMenuEntry::ViewArtist) => self.view_hit_artist(&hit),
                     None => {}
                 }
-                return;
             }
             _ => {}
         }

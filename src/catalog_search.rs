@@ -164,7 +164,7 @@ pub fn hit_from_ytm_item(item: &serde_json::Map<String, Value>) -> Option<Catalo
         .get("year")
         .and_then(|y| y.as_str())
         .and_then(|y| y.trim().parse::<i32>().ok())
-        .filter(|&y| y >= 1900 && y <= 2100);
+        .filter(|&y| (1900..=2100).contains(&y));
     let album_id = item
         .get("album")
         .and_then(|a| a.get("id"))
@@ -442,7 +442,7 @@ pub fn ytm_song_item(song: &Value) -> Option<crate::models::MediaItem> {
         .get("year")
         .and_then(|y| y.as_str())
         .and_then(|y| y.trim().parse::<i32>().ok())
-        .filter(|&y| y >= 1900 && y <= 2100);
+        .filter(|&y| (1900..=2100).contains(&y));
     // Same key chain as the indexer: playbackTracking.videostatsPlaybackUrl.baseUrl.
     let ytm_playback_url = crate::ytm::nav::nav(
         song,
@@ -501,7 +501,7 @@ pub fn ytm_song_hit_item(hit: &CatalogHit) -> crate::models::MediaItem {
         yt_video_id: Some(video_id),
         thumbnail_url: hit.artwork_url.clone(),
         ytm_playback_url: None,
-        year: hit.year.filter(|&y| y >= 1900 && y <= 2100),
+        year: hit.year.filter(|&y| (1900..=2100).contains(&y)),
         link_id: None,
         group_sources: Vec::new(),
     }
@@ -528,6 +528,7 @@ pub fn apple_song_item(hit: &CatalogHit, track_id: &str, track_name: &str) -> cr
 /// Fetch the tracks of one album and normalize them into MediaItems.
 /// `hit` carries the album's identity (source/id/title/artist) used for the
 /// synthesized per-track items. Never fails hard — errors land in `notes`.
+#[cfg_attr(test, allow(dead_code))]
 pub fn fetch_album_items(
     hit: &CatalogHit,
     ytm_auth: Option<&str>,
@@ -583,6 +584,7 @@ pub fn fetch_album_items(
 /// Resolve a song hit (or a synthetic "album from this song" hit) into an
 /// album hit the fetch worker can serve. Returns `None` when the album
 /// cannot be identified (no album name, or no usable album id).
+#[cfg_attr(test, allow(dead_code))]
 pub fn resolve_album_hit(
     hit: &CatalogHit,
     ytm_auth: Option<&str>,
@@ -640,13 +642,13 @@ pub fn resolve_album_hit(
                     }
                 }
             }
-            let Some(token) = token else { return None };
+            let token = token?;
             let artist_key = normalized_artist_key(hit.artist.as_deref().unwrap_or(""));
             match catalog::search_catalog(&album_name, "albums", 5, &token) {
                 Ok(hits) => {
                     let albums: Vec<CatalogHit> = hits
                         .iter()
-                        .filter_map(|h| hit_from_apple_hit(h))
+                        .filter_map(hit_from_apple_hit)
                         .filter(|h| h.kind == HitKind::Album)
                         .collect();
                     // Prefer the artist match; otherwise keep catalog order.
@@ -676,6 +678,7 @@ pub fn resolve_album_hit(
 /// that album) or a song/album-from-song hit (adds the song's album —
 /// resolved through `resolve_album_hit` first). Errors are reported
 /// inside the message (never panics).
+#[cfg_attr(test, allow(dead_code))]
 pub fn spawn_album_add(
     hit: CatalogHit,
     ytm_auth: Option<String>,
@@ -719,6 +722,7 @@ pub fn normalized_artist_key(s: &str) -> String {
 
 /// True when the hit's artist matches the requested artist. Hits without
 /// a known artist never match (we cannot prove the artist).
+#[cfg_attr(test, allow(dead_code))]
 fn hit_artist_matches(hit: &CatalogHit, artist_key: &str) -> bool {
     hit.artist.as_deref().map(|a| normalized_artist_key(a) == artist_key).unwrap_or(false)
 }
@@ -739,6 +743,7 @@ pub fn search_window(total: usize, selected: usize, max_visible: usize) -> (usiz
 /// artist, filter hits to that artist, fetch the top albums (capped), then
 /// add top song hits not covered by the albums. One request per catalog,
 /// 0.6s between album fetches. Never panics — failures land in `notes`.
+#[cfg_attr(test, allow(dead_code))]
 pub fn spawn_artist_explore(
     artist: String,
     ytm_auth: Option<String>,
@@ -765,7 +770,7 @@ pub fn spawn_artist_explore(
                 for h in hits_from_ytm_response(&resp) {
                     match h.kind {
                         HitKind::Album => { if hit_artist_matches(&h, &artist_key) { album_hits.push(h) } }
-                        HitKind::Song => { if hit_artist_matches(&h, &artist_key) { song_hits.push(h) } }
+                        HitKind::Song if hit_artist_matches(&h, &artist_key) => { song_hits.push(h) }
                         _ => {}
                     }
                 }
@@ -788,7 +793,7 @@ pub fn spawn_artist_explore(
                         if let Some(hit) = hit_from_apple_hit(h) {
                             match hit.kind {
                                 HitKind::Album => { if hit_artist_matches(&hit, &artist_key) { album_hits.push(hit) } }
-                                HitKind::Song => { if hit_artist_matches(&hit, &artist_key) { song_hits.push(hit) } }
+                                HitKind::Song if hit_artist_matches(&hit, &artist_key) => { song_hits.push(hit) }
                                 _ => {}
                             }
                         }
@@ -855,6 +860,7 @@ pub fn spawn_artist_explore(
 
 /// Build a MediaItem from one song hit (the raw hit itself, no album
 /// fetch). Used for song hits not already covered by an album fetch.
+#[cfg_attr(test, allow(dead_code))]
 fn song_hit_to_item(hit: &CatalogHit) -> Option<crate::models::MediaItem> {
     match hit.source {
         crate::models::SourceType::YouTubeMusic => Some(ytm_song_hit_item(hit)),

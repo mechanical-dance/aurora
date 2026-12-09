@@ -440,6 +440,7 @@ pub fn search_catalog(term: &str, types: &str, limit: usize, token: &str) -> Res
 /// Fetch one album's tracks (`albums/<id>?include=tracks`):
 /// [(song catalog id, track name)] in the album's track order. One HTTP
 /// request, Authorization bearer token required. Fails loudly on non-200.
+#[cfg_attr(test, allow(dead_code))]
 pub fn fetch_album_tracks(album_id: &str, token: &str) -> Result<Vec<(String, String)>> {
     let url = format!(
         "https://amp-api.music.apple.com/v1/catalog/us/albums/{}?include=tracks",
