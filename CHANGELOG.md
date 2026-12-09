@@ -1,5 +1,19 @@
 # aurora — release notes
 
+## 0.9.22 — signing script for the media-key tap
+
+New `scripts/sign.sh`: builds the release binary and signs it. Defaults to an
+ad-hoc signature (`codesign --sign -`) — free, no account, but the signature
+changes on every build, so the Accessibility grant for the media-key tap may
+need re-granting after each rebuild. `--developer-id "<identity>"` (or
+`AURORA_SIGN_IDENTITY`) signs with a Developer ID identity instead, which
+keeps the Accessibility grant stable across rebuilds and releases.
+Notarization is deliberately not done here — see README "Code signing".
+
+README: new "Code signing" section explaining what the Accessibility grant
+is tied to, what ad-hoc vs Developer ID signing entails, and what's left to
+the releaser.
+
 ## 0.9.21 — system media-key tap (hardware keys drive aurora)
 
 New `[media_keys]` config table (`enabled = true | false`, default true on
