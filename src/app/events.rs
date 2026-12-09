@@ -392,6 +392,36 @@ impl App {
     // ---------- shared messages ----------
 
     pub fn poll_messages(&mut self) {
+        // System media-key tap: drain key events; a tap that can no longer
+        // deliver (died, or failed to start) is dropped and reported once.
+        let mut key_msgs = Vec::new();
+        let mut failed_reason: Option<String> = None;
+        if let Some(rx) = self.media_key_rx.as_ref() {
+            loop {
+                match rx.try_recv() {
+                    Ok(crate::media_keys::TapMsg::Key(key)) => key_msgs.push(key),
+                    Ok(crate::media_keys::TapMsg::Failed(reason)) => {
+                        failed_reason = Some(reason);
+                        break;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    // Tap thread exited without a Failed message (disconnect).
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        failed_reason = Some("tap thread ended".to_string());
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(reason) = failed_reason {
+            self.media_key_rx = None;
+            self.record("media-keys", &reason);
+            self.status = format!("media keys unavailable: {reason}");
+            self.needs_draw = true;
+        }
+        for key in key_msgs {
+            self.handle_media_key(key);
+        }
         // Catalog search: debounce-spawn, drain in-flight results, drain
         // album-add results.
         self.spawn_catalog_search_if_due();

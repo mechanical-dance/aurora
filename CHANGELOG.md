@@ -1,5 +1,24 @@
 # aurora — release notes
 
+## 0.9.21 — system media-key tap (hardware keys drive aurora)
+
+New `[media_keys]` config table (`enabled = true | false`, default true on
+macOS). Aurora now installs a `CGEventTap` for the hardware media keys and
+takes them over itself instead of racing Music.app: play/pause, next,
+previous and the fast/rewind variants all route through aurora's existing
+`handle_media_key` (the same path the mpv keybind stream uses), so the keys
+work consistently regardless of what Music.app or mpv do. Keys aurora does
+not own (volume, brightness, …) pass straight through to the system.
+
+- Down-edge only, auto-repeat filtered; the whole event is consumed for
+  owned keys so Music.app never sees it.
+- Requires the Accessibility permission (System Settings → Privacy &
+  Security → Accessibility). If the tap cannot be created, the status line
+  reports it and aurora runs with the plain keybind path — not fatal.
+- `[media_keys] enabled = false` disables the tap entirely.
+- Tap is installed for the interactive run only (headless/test entry
+  points never install one).
+
 ## 0.9.20 — catalog search: search the upstream catalogs and add to the library
 
 New `: search` palette command. It opens a search box that queries the two

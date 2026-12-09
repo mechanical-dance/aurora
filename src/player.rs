@@ -47,11 +47,12 @@ pub enum Command {
     Shutdown,
 }
 
-/// Hardware/system next/previous key.
+/// Hardware/system next/previous/pause key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MediaKey {
     Next,
     Prev,
+    TogglePause,
 }
 
 #[derive(Clone, Debug)]

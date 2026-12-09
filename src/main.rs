@@ -25,6 +25,7 @@ mod ytm;
 mod source_set;
 mod shuffle;
 mod linking;
+mod media_keys;
 
 use std::time::Duration;
 
@@ -1017,7 +1018,21 @@ fn main() -> Result<()> {
             }
         }
     };
+    // System media-key tap: installed for the interactive run only. The
+    // tap owns the hardware keys Aurora handles; every other key passes
+    // through. On failure it sends `TapMsg::Failed` and Aurora runs with
+    // the plain keybind path.
+    let mut media_key_tap = None;
+    if cfg.media_keys_enabled {
+        let (tap, rx) = media_keys::MediaKeyTap::start();
+        app.media_key_rx = Some(rx);
+        media_key_tap = Some(tap);
+    }
     let result = run(&mut terminal, &mut app);
+    // Drop the tap while the terminal is still live — the tap is
+    // terminal-independent, but keeping it alive through run() and dropping
+    // it on the way out keeps shutdown order simple.
+    drop(media_key_tap);
     let mut out = std::io::stdout();
     let _ = app.kitty_cleanup(&mut out);
     restore_terminal(&mut terminal)?;

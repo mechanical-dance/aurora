@@ -47,6 +47,10 @@ pub struct Config {
     /// control ladder). `[apple] reclaim = "auto" | "manual"` (default
     /// auto). Unknown values warn and fall back to "auto".
     pub reclaim_auto: bool,
+    /// System media-key tap (F7/F8/F9 and similar). `[media_keys] enabled = true|false`
+    /// (default true on macOS). On failure the tap is skipped and Aurora
+    /// runs with the plain keybind path; the status line says why.
+    pub media_keys_enabled: bool,
     /// Whether the radio auto-advance tops the queue up with songs from
     /// YouTube Music's `next` endpoint when the queue runs out (default
     /// false — the queue ends at the end and no songs are fetched). Set
@@ -76,6 +80,7 @@ impl Default for Config {
             visualizer: "highres".to_string(),
             jump_modifier: Some(crate::action::JumpModifier::default()),
             reclaim_auto: true,
+            media_keys_enabled: true,
             radio_autoplay: false,
             keymap: action::default_keymap(),
             theme: crate::theme::Theme::default(),
@@ -157,6 +162,7 @@ struct Partial {
     #[serde(default)] auto_lock_secs: Option<u64>,
     #[serde(default)] visualizer: Option<String>,
     #[serde(default)] radio_autoplay: Option<bool>,
+    #[serde(default)] media_keys_enabled: Option<bool>,
 }
 
 impl Partial {
@@ -186,6 +192,7 @@ impl Partial {
             }
         }
         if let Some(v) = self.radio_autoplay { cfg.radio_autoplay = v; }
+        if let Some(v) = self.media_keys_enabled { cfg.media_keys_enabled = v; }
     }
 }
 
@@ -208,12 +215,19 @@ struct PartialToml {
     #[serde(default)] keys: Option<HashMap<String, Vec<String>>>,
     #[serde(default)] theme: Option<PartialTheme>,
     #[serde(default)] apple: Option<PartialApple>,
+    #[serde(default)] media_keys: Option<PartialMediaKeys>,
 }
 
 /// `[apple]` table: rung-3 reclaim behavior.
 #[derive(Debug, Default, Deserialize)]
 struct PartialApple {
     #[serde(default)] reclaim: Option<String>,
+}
+
+/// `[media_keys]` table: system media-key tap.
+#[derive(Debug, Default, Deserialize)]
+struct PartialMediaKeys {
+    #[serde(default)] enabled: Option<bool>,
 }
 
 /// `[theme]` overrides. Every field optional, values `"#rrggbb"`.
@@ -301,6 +315,9 @@ impl PartialToml {
                     }
                 }
             }
+        }
+        if let Some(mk) = self.media_keys {
+            if let Some(v) = mk.enabled { cfg.media_keys_enabled = v; }
         }
         if let Some(t) = self.theme {
             apply_theme(cfg, &t);
@@ -565,6 +582,35 @@ mod tests {
         assert!(w.iter().any(|s| s.contains("bogus")), "{:?}", w);
         // Bad hex must not clobber the default.
         assert_eq!(cfg.theme.border, crate::theme::Theme::default().border);
+    }
+}
+
+#[cfg(test)]
+mod media_keys_tests {
+    use super::*;
+
+    #[test]
+    fn media_keys_enabled_parses_true_and_false() {
+        let toml_str = "[media_keys]\nenabled = false\n";
+        let over: PartialToml = toml::from_str(toml_str).unwrap();
+        let mut cfg = Config::default();
+        over.apply(&mut cfg).unwrap();
+        assert!(!cfg.media_keys_enabled);
+
+        let toml_str = "[media_keys]\nenabled = true\n";
+        let over: PartialToml = toml::from_str(toml_str).unwrap();
+        let mut cfg = Config::default();
+        over.apply(&mut cfg).unwrap();
+        assert!(cfg.media_keys_enabled);
+    }
+
+    #[test]
+    fn media_keys_defaults_to_enabled_when_table_absent() {
+        let toml_str = "local_dirs = [\"~/Music\"]\n";
+        let over: PartialToml = toml::from_str(toml_str).unwrap();
+        let mut cfg = Config::default();
+        over.apply(&mut cfg).unwrap();
+        assert!(cfg.media_keys_enabled);
     }
 }
 

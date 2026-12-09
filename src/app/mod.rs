@@ -293,6 +293,10 @@ pub struct App {
     // Key tag identifies the track whose art this in-flight load serves —
     // a late result for a different track is ignored in poll_messages.
     pub art_rx: Option<Receiver<(String, anyhow::Result<image::DynamicImage>)>>,
+    /// In-flight system media-key tap receiver (src/media_keys.rs). None when
+    /// the tap was not started (disabled, or unsupported platform) or has
+    /// died; the drain in poll_messages drops it once the sender is gone.
+    pub media_key_rx: Option<std::sync::mpsc::Receiver<crate::media_keys::TapMsg>>,
     pub art_key: Option<String>,
     /// Key of the last failed art decode: ensure_art must not retry it.
     pub art_failed_key: Option<String>,
@@ -665,6 +669,7 @@ impl App {
         last_drawn_second: None,
             art: None,
             art_rx: None,
+            media_key_rx: None,
             art_key: None,
             art_failed_key: None,
             art_cache_dir: std::path::PathBuf::new(),

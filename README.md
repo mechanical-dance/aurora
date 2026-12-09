@@ -99,6 +99,12 @@ Apple Music (via Music.app's `aurora queue` mirror). Previous restarts the
 current track from the beginning when it has been playing more than 3
 seconds, otherwise returns to the previous track.
 
+On macOS, aurora can also take over the hardware media keys itself with a
+`CGEventTap` (see `[media_keys]` below): the play/pause/next/previous (and
+fast/rewind) keys drive aurora directly instead of Music.app, which needs
+the Accessibility permission. If the tap cannot be created the status line
+says so and aurora runs with the plain keybind path — that is not fatal.
+
 All bindings are configurable in `~/.config/aurora/config.toml` under
 `[keys]` (see below). `aurora --print-config` prints the effective config
 (defaults merged with yours).
@@ -178,6 +184,14 @@ reclaim = "auto"               # rung-3 control ladder: "auto" (default) = resta
                                # in the background when it stops mirroring the queue;
                                # "manual" = never restart automatically (status line + palette
                                # command instead)
+
+[media_keys]
+enabled = true                 # system media-key tap (macOS): F7/F8/F9-style keys drive
+                               # Aurora directly (play/pause, next, previous) instead of
+                               # Music.app. Needs the Accessibility permission —
+                               # System Settings → Privacy & Security → Accessibility —
+                               # or the tap is skipped and Aurora runs with the plain keybinds.
+                               # Default true; set false to disable entirely.
 ```
 
 Paths in `local_dirs` / `exclude_dirs` expand a leading `~/`. Reload with `r`

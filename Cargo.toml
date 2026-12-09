@@ -1,6 +1,6 @@
 [package]
 name = "aurora"
-version = "0.9.20"
+version = "0.9.21"
 edition = "2021"
 description = "Aurora — unified macOS TUI music player for Apple Music and Local Files"
 
@@ -35,3 +35,8 @@ sha1 = "0.11"
 
 [profile.release]
 opt-level = 3
+
+# System media-key tap (src/media_keys.rs): CFRunLoop + CFMachPort for the
+# CoreGraphics event tap. The tap callback itself is raw FFI in src/media_keys.rs.
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"

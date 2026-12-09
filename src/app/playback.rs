@@ -285,13 +285,7 @@ impl App {
                         _ => {}
                     }
                 }
-                crate::player::Event::MediaKey(key) => {
-                    self.needs_draw = true;
-                    match key {
-                        crate::player::MediaKey::Next => self.next_item(),
-                        crate::player::MediaKey::Prev => self.prev_item(),
-                    }
-                }
+                crate::player::Event::MediaKey(key) => self.handle_media_key(key),
                 crate::player::Event::AppleState { position, duration, state, paused, persistent_id } => {
                     self.handle_apple_state(position, duration, state, paused, persistent_id);
                 }
@@ -822,6 +816,18 @@ impl App {
         }) {
             self.selected = i;
             self.ensure_selection_visible();
+        }
+    }
+
+    /// Shared handler for hardware/system media keys: the player stream
+    /// (mpv keybinds) and the system tap (see src/media_keys.rs) both funnel
+    /// through here.
+    pub fn handle_media_key(&mut self, key: crate::player::MediaKey) {
+        self.needs_draw = true;
+        match key {
+            crate::player::MediaKey::Next => self.next_item(),
+            crate::player::MediaKey::Prev => self.prev_item(),
+            crate::player::MediaKey::TogglePause => self.toggle_pause(),
         }
     }
 
