@@ -510,8 +510,14 @@ pub fn ytm_song_hit_item(hit: &CatalogHit) -> crate::models::MediaItem {
 }
 
 /// Build an Apple Music MediaItem for one track (hit artist/album used for
-/// the album fields; the track gets only the catalog id it was found with).
-pub fn apple_song_item(hit: &CatalogHit, track_id: &str, track_name: &str) -> crate::models::MediaItem {
+/// the album fields; the track gets the catalog id it was found with and
+/// the Music.app persistent id when it was resolved against the library).
+pub fn apple_song_item(
+    hit: &CatalogHit,
+    track_id: &str,
+    track_name: &str,
+    music_id: Option<String>,
+) -> crate::models::MediaItem {
     let artist = hit.artist.clone().unwrap_or_default();
     // Album hits carry no separate album name — the title is the album.
     let album = hit
@@ -530,6 +536,7 @@ pub fn apple_song_item(hit: &CatalogHit, track_id: &str, track_name: &str) -> cr
     );
     item.year = hit.year;
     item.catalog_id = Some(track_id.to_string());
+    item.music_id = music_id;
     item
 }
 
@@ -576,7 +583,7 @@ pub fn fetch_album_items(
                             notes.push("album returned 0 tracks".to_string());
                         }
                         for (track_id, track_name) in tracks {
-                            items.push(apple_song_item(hit, &track_id, &track_name));
+                            items.push(apple_song_item(hit, &track_id, &track_name, None));
                         }
                     }
                     Err(e) => notes.push(format!("Apple Music album fetch failed: {e}")),
@@ -867,7 +874,7 @@ pub fn spawn_artist_explore(
 fn song_hit_to_item(hit: &CatalogHit) -> Option<crate::models::MediaItem> {
     match hit.source {
         crate::models::SourceType::YouTubeMusic => Some(ytm_song_hit_item(hit)),
-        crate::models::SourceType::AppleMusic => Some(apple_song_item(hit, &hit.id, &hit.title)),
+        crate::models::SourceType::AppleMusic => Some(apple_song_item(hit, &hit.id, &hit.title, None)),
         _ => None,
     }
 }
@@ -1039,7 +1046,7 @@ mod tests {
     #[test]
     fn apple_song_item_sets_catalog_id_and_track_name() {
         let hit = hit_from_apple_hit(&hit_song_fixture()).unwrap();
-        let item = apple_song_item(&hit, "cat-9", "Track B");
+        let item = apple_song_item(&hit, "cat-9", "Track B", None);
         assert_eq!(item.id, "apple:Track B|");
         assert_eq!(item.catalog_id.as_deref(), Some("cat-9"));
         assert_eq!(item.title, "Track B");
@@ -1107,7 +1114,7 @@ mod tests {
             album_name: Some("Album B".into()),
             ..hit_song_fixture()
         }).unwrap();
-        let item = apple_song_item(&hit, "cat-9", "Track B");
+        let item = apple_song_item(&hit, "cat-9", "Track B", None);
         assert_eq!(item.artist, "Artist A");
         assert_eq!(item.album, "Album B");
     }

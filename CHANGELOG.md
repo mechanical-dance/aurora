@@ -1,5 +1,32 @@
 # aurora — release notes
 
+## 0.9.29 — catalog adds resolve against Music.app (playable, not "catalog only")
+
+Catalog adds are no longer "catalog only" placeholder rows. Every Apple Music
+track that gets added is now resolved against Music.app's library first —
+the add only lands when the track is there, and the added item carries the
+persistent `music_id` it resolves to, so it plays.
+
+- `Driver::find_tracks` (new): one batched JXA call per add, returning one
+  persistent id per requested track (`None` = not in the library). `AppleDriver`
+  implements it; the payload/response parsing is a pure helper with unit tests.
+- Player thread gains `Command::FindTracks` (one-shot channel reply) — the UI
+  never blocks on Music.app.
+- Single-song adds (search overlay and context menu) and album-add completions
+  (YouTube Music items go straight through; Apple items resolve) go through one
+  `start_apple_lookup` path: in-flight status is "checking Music.app…", and
+  when the lookup lands, resolved tracks are added with the honest id and the
+  overlay notes say what happened.
+- Honest notes: songs not in Music.app are not added at all ("not in Music.app
+  — not added"); album adds skip missing tracks and report them; lookup
+  failures report honestly instead of silently dropping.
+- `apply_added_items` returns the number added so the album-add path only opens
+  the album when nothing was added but everything was found (already-in-library).
+- Tests: song add resolves + adds with persistent id, song not in the library is
+  rejected, album add resolves found tracks and skips absent ones, lookup
+  failure is honest, album already in library opens after resolution, all
+  absent adds nothing and doesn't open the album, parse helper tests.
+
 ## 0.9.28 — auth gate at startup
 
 At launch, aurora checks both auth sides before the interactive loop starts.

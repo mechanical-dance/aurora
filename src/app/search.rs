@@ -7,6 +7,23 @@
 use super::*;
 use crate::catalog_search::{CatalogHit, HitKind};
 
+/// One in-flight batched Apple-library resolution. The result comes from
+/// the player thread (one `Command::FindTracks` per lookup, batches
+/// tracked by (title, artist)).
+pub(crate) struct PendingAppleLookup {
+    pub(super) rx: std::sync::mpsc::Receiver<Result<Vec<Option<String>>, String>>,
+    pub(super) tracks: Vec<(String, String)>,
+    pub(super) kind: AppleLookupKind,
+}
+
+/// What happens when a pending Apple lookup lands.
+pub(crate) enum AppleLookupKind {
+    /// A single-song add (search-overlay or context-menu path).
+    Song { hit: crate::catalog_search::CatalogHit },
+    /// An album-add completion (worker items, AppleMusic).
+    AlbumAdd { label: String, items: Vec<MediaItem>, notes: Vec<String> },
+}
+
 impl App {
     /// Open the catalog search overlay. Called from the palette's `search`
     /// command (with the parsed filter) and the menu's catalog entries
@@ -162,15 +179,27 @@ impl App {
         match rx.try_recv() {
             Ok(crate::catalog_search::CatalogAddMsg::Items { label, items, notes }) => {
                 self.catalog_add_rx = None;
-                // Snapshot before the add: if every track was already
-                // in the library, the album is already here — open it in
-                // the library instead of just skipping it.
-                let existing: std::collections::HashSet<String> =
-                    self.items.iter().map(|i| i.id.clone()).collect();
-                let had_new = items.iter().any(|i| !existing.contains(&i.id));
-                self.apply_added_items(items, &label, notes);
-                if !had_new {
-                    self.open_album_in_library(&label);
+                let (apple_items, other_items): (Vec<MediaItem>, Vec<MediaItem>) = items
+                    .into_iter()
+                    .partition(|i| i.source_type == SourceType::AppleMusic);
+                if !other_items.is_empty() {
+                    // Non-Apple items (YouTube Music) go straight through.
+                    let label_clone = label.clone();
+                    let added = self.apply_added_items(other_items, &label, notes.clone());
+                    if added == 0 {
+                        self.open_album_in_library(&label_clone);
+                    }
+                }
+                if !apple_items.is_empty() {
+                    // Apple items can only be added once they are resolved
+                    // against Music.app's library — defer to the library
+                    // resolution (songs the library doesn't hold are never
+                    // added).
+                    let tracks: Vec<(String, String)> = apple_items
+                        .iter()
+                        .map(|i| (i.title.clone(), i.artist.clone()))
+                        .collect();
+                    self.start_apple_lookup(tracks, AppleLookupKind::AlbumAdd { label, items: apple_items, notes });
                 }
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {
@@ -180,6 +209,118 @@ impl App {
                 // Worker died before sending: give up.
                 self.catalog_add_rx = None;
                 self.status = "album add failed: worker ended".to_string();
+            }
+        }
+    }
+
+    /// Start a batched Apple-library resolution (one `FindTracks` command
+    /// on the player thread) — either a single song add or an album-add
+    /// completion. Honest status while in flight; current catalog in the
+    /// overlay gets replaced by the final note when it lands.
+    pub(super) fn start_apple_lookup(&mut self, tracks: Vec<(String, String)>, kind: AppleLookupKind) {
+        if self.apple_lookup.is_some() {
+            self.set_catalog_search_notes(vec!["already checking Music.app…".to_string()]);
+            return;
+        }
+        if tracks.is_empty() {
+            // Nothing to resolve — finish the lookup with nothing found.
+            self.finish_apple_lookup(tracks, kind, Ok(Vec::new()));
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        #[cfg(not(test))]
+        let _ = self.players.tx.send(crate::player::Command::FindTracks(tracks.clone(), tx));
+        #[cfg(test)]
+        {
+            let result = self.apple_lookup_stub.clone().unwrap_or_else(|| Ok(vec![None; tracks.len()]));
+            let _ = tx.send(result);
+        }
+        self.apple_lookup = Some(PendingAppleLookup { rx, tracks, kind });
+        self.status = "checking Music.app…".to_string();
+        self.set_catalog_search_notes(vec!["checking Music.app…".to_string()]);
+    }
+
+    /// Drain the in-flight Apple resolution and apply the result.
+    pub(crate) fn poll_apple_lookup(&mut self) {
+        let Some(pend) = self.apple_lookup.take() else { return };
+        match pend.rx.try_recv() {
+            Ok(result) => {
+                self.apple_lookup = None;
+                self.finish_apple_lookup(pend.tracks, pend.kind, result);
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                self.apple_lookup = Some(pend);
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.apple_lookup = None;
+                self.status = "Music.app lookup failed — not added".to_string();
+                self.set_catalog_search_notes(vec!["Music.app lookup failed — not added".to_string()]);
+            }
+        }
+    }
+
+    /// Apply a completed Apple lookup: build the items with their real
+    /// Music.app persistent ids (or honest notes when they are not in the
+    /// library), then hand them to the shared add path.
+    fn finish_apple_lookup(
+        &mut self,
+        tracks: Vec<(String, String)>,
+        kind: AppleLookupKind,
+        result: Result<Vec<Option<String>>, String>,
+    ) {
+        let lookup_failed = result.is_err();
+        let ids: Vec<Option<String>> = match result {
+            Ok(ids) => ids,
+            Err(_) => vec![None; tracks.len()],
+        };
+        match kind {
+            AppleLookupKind::Song { hit } => {
+                let title = hit.title.clone();
+                let pid = ids.into_iter().next().flatten();
+                match pid {
+                    Some(pid) => {
+                        let item = crate::catalog_search::apple_song_item(&hit, &hit.id, &title, Some(pid));
+                        self.apply_added_items(
+                            vec![item],
+                            &title,
+                            vec!["added from Apple Music (via Music.app)".to_string()],
+                        );
+                    }
+                    None => {
+                        let msg = if lookup_failed {
+                            "Music.app lookup failed — not added".to_string()
+                        } else {
+                            "not in Music.app — not added (add it in Music.app first)".to_string()
+                        };
+                        self.status = msg.clone();
+                        self.set_catalog_search_notes(vec![msg]);
+                    }
+                }
+            }
+            AppleLookupKind::AlbumAdd { label, items, notes } => {
+                let mut resolved: Vec<MediaItem> = Vec::new();
+                let mut skipped = 0usize;
+                for (item, pid) in items.into_iter().zip(ids) {
+                    match pid {
+                        Some(pid) => {
+                            let mut it = item;
+                            it.music_id = Some(pid);
+                            resolved.push(it);
+                        }
+                        None => skipped += 1,
+                    }
+                }
+                let mut notes = notes;
+                if lookup_failed {
+                    notes.push("Music.app lookup failed — nothing added".to_string());
+                } else if skipped > 0 {
+                    notes.push(format!("not in Music.app — skipped {} track(s)", skipped));
+                }
+                let added = self.apply_added_items(resolved, &label, notes);
+                if added == 0 && skipped == 0 {
+                    // Everything was already in the library — open the album.
+                    self.open_album_in_library(&label);
+                }
             }
         }
     }
@@ -204,8 +345,8 @@ impl App {
 
     /// Append new items to the library (deduped by item id), queue the
     /// writer and refresh the view. `notes` are shown in the overlay and
-    /// the status line.
-    pub(super) fn apply_added_items(&mut self, items: Vec<MediaItem>, label: &str, notes: Vec<String>) {
+    /// the status line. Returns the number of items actually added.
+    pub(super) fn apply_added_items(&mut self, items: Vec<MediaItem>, label: &str, notes: Vec<String>) -> usize {
         // Dedup against the library and between batches (by id).
         let existing: std::collections::HashSet<String> =
             self.items.iter().map(|i| i.id.clone()).collect();
@@ -230,7 +371,7 @@ impl App {
         if new_items.is_empty() {
             self.status = format!("nothing new added from {}", label);
             self.set_catalog_search_notes(notes);
-            return;
+            return 0;
         }
         let n = new_items.len();
         self.queue_writer(crate::app::index::WriterCmd::Upsert(new_items.clone()));
@@ -242,6 +383,7 @@ impl App {
         self.status = format!("added {n} track(s) from {label}");
         self.set_catalog_search_notes(notes);
         self.needs_draw = true;
+        n
     }
 
     /// Show `notes` as the overlay's note lines (and the status line).
@@ -274,9 +416,10 @@ impl App {
                     self.set_catalog_search_notes(vec![format!("already in library: {}", hit.title)]);
                     return;
                 }
-                let item = crate::catalog_search::apple_song_item(&hit, &hit.id, &hit.title);
-                let notes = vec!["added (catalog only — not in Music.app)".to_string()];
-                self.apply_added_items(vec![item], &hit.title, notes);
+                // Resolve against Music.app's library — the song is only
+                // added when it is there (playable).
+                let tracks = vec![(hit.title.clone(), hit.artist.clone().unwrap_or_default())];
+                self.start_apple_lookup(tracks, AppleLookupKind::Song { hit: hit.clone() });
             }
             (SourceType::YouTubeMusic, HitKind::Album) => {
                 self.spawn_album_add(hit);
@@ -656,9 +799,10 @@ impl App {
                     self.status = format!("already in library: {}", hit.title);
                     return;
                 }
-                let item = crate::catalog_search::apple_song_item(&hit, &hit.id, &hit.title);
-                let notes = vec!["added (catalog only — not in Music.app)".to_string()];
-                self.apply_added_items(vec![item], &hit.title, notes);
+                // Resolve against Music.app's library — the song is only
+                // added when it is there (playable).
+                let tracks = vec![(hit.title.clone(), hit.artist.clone().unwrap_or_default())];
+                self.start_apple_lookup(tracks, AppleLookupKind::Song { hit: hit.clone() });
             }
             _ => {
                 self.status = "cannot add this track from the catalog view".to_string();

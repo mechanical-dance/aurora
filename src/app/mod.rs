@@ -385,6 +385,12 @@ pub struct App {
     pub catalog_search_dirty_at: Option<std::time::Instant>,
     /// Background album-add fetch (one at a time).
     pub catalog_add_rx: Option<std::sync::mpsc::Receiver<crate::catalog_search::CatalogAddMsg>>,
+    /// In-flight batched Apple-library resolution (one FindTracks command
+    /// on the player thread; the result lands asynchronously).
+    pub apple_lookup: Option<crate::app::search::PendingAppleLookup>,
+    /// Test-only: canned resolution results for the in-flight lookup.
+    #[cfg(test)]
+    pub apple_lookup_stub: Option<Result<Vec<Option<String>>, String>>,
     /// Active artist-explore view (catalog). While `Some`, the view reads
     /// `catalog_artist.items` instead of the library, and playback/queues
     /// never touch it.
@@ -729,6 +735,9 @@ impl App {
             catalog_search_seq: 0,
             catalog_search_dirty_at: None,
             catalog_add_rx: None,
+            apple_lookup: None,
+            #[cfg(test)]
+            apple_lookup_stub: None,
             catalog_artist: None,
             art_backend: ArtBackend::Ratatui,
             index_rx: None,

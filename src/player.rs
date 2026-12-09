@@ -40,6 +40,10 @@ pub enum Command {
     /// Kill and respawn the persistent JXA helper (rung 1 of the loss
     /// ladder — the helper may be stuck; the re-mirror must not wait on it).
     Respawn,
+    /// Resolve tracks in Music.app's library; the reply comes back on the
+    /// one-shot channel (Ok = one persistent id per requested track,
+    /// None = not in the library; Err = lookup failure).
+    FindTracks(Vec<(String, String)>, Sender<Result<Vec<Option<String>>, String>>),
     /// Set output volume (0–100).
     SetVolume(u8),
     /// Mute/unmute output.
@@ -615,6 +619,10 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
                     self.watcher_handle = Some(handle);
                 }
                 // Local Attach: no-op per spec.
+            }
+            Command::FindTracks(tracks, reply_tx) => {
+                let result = self.apple.find_tracks(&tracks).map_err(|e| e.to_string());
+                let _ = reply_tx.send(result);
             }
             Command::SetVolume(v) => {
                 if let Some(s) = self.current_source.clone() {

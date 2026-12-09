@@ -65,6 +65,12 @@ pub trait Driver {
     fn queue_sync(&mut self, _pids: &[String]) -> Result<QueueSyncReport> {
         Ok(QueueSyncReport::default())
     }
+    /// Resolve tracks in the backing service's library by (name, artist).
+    /// Returns one persistent/catalog id per requested track (None = not in
+    /// the library). Default: unsupported.
+    fn find_tracks(&mut self, _tracks: &[(String, String)]) -> Result<Vec<Option<String>>> {
+        anyhow::bail!("find_tracks not supported")
+    }
     /// Start an item from Music.app's `aurora queue` playlist.
     /// `window` is the Apple window from the item to the end of the queue
     /// (forward, max 50) — the playlist is synced to that window before the

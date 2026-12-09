@@ -4232,6 +4232,40 @@ mod catalog_search_tests {
         it
     }
 
+    fn apple_song_hit(id: &str, title: &str, artist: &str) -> CatalogHit {
+        CatalogHit {
+            source: SourceType::AppleMusic,
+            kind: HitKind::Song,
+            id: id.to_string(),
+            title: title.to_string(),
+            artist: Some(artist.to_string()),
+            album: Some("Album X".to_string()),
+            duration_secs: 180,
+            artwork_url: None,
+            track_count: None,
+            year: None,
+            album_id: None,
+            in_library: false,
+        }
+    }
+
+    fn apple_item(catalog_id: &str, title: &str, artist: &str, album: &str) -> MediaItem {
+        let mut it = MediaItem::new(
+            title.to_string(),
+            artist.to_string(),
+            album.to_string(),
+            180,
+            SourceType::AppleMusic,
+            None,
+        );
+        it.catalog_id = Some(catalog_id.to_string());
+        it
+    }
+
+    fn apple_lookup_in_flight(app: &App) -> bool {
+        app.apple_lookup.is_some()
+    }
+
     #[test]
     fn catalog_add_song_appends_item_and_status() {
         let mut app = catalog_search_app(local_item("existing", 10), vec![ytm_song_hit("vid-9", "Nite Song")]);
@@ -4634,5 +4668,114 @@ mod catalog_search_tests {
         let key = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::SHIFT);
         app.handle_catalog_search_key(key);
         assert!(matches!(app.overlay, Overlay::CatalogSearch { .. }));
+    }
+
+    #[test]
+    fn apple_song_add_resolves_and_adds_with_persistent_id() {
+        let mut app = catalog_search_app(local_item("existing", 10), vec![apple_song_hit("song-1", "Nite Song", "Artist A")]);
+        app.apple_lookup_stub = Some(Ok(vec![Some("PID-1".to_string())]));
+        app.add_catalog_hit();
+        assert!(apple_lookup_in_flight(&app), "add must defer until the lookup lands");
+        assert!(!app.items.iter().any(|i| i.catalog_id.as_deref() == Some("song-1")),
+            "nothing may be added while the lookup is in flight");
+        app.poll_apple_lookup();
+        let new = app.items.iter().find(|i| i.catalog_id.as_deref() == Some("song-1"))
+            .expect("resolved track must be added");
+        assert_eq!(new.music_id.as_deref(), Some("PID-1"));
+        assert_eq!(new.source_type, SourceType::AppleMusic);
+        assert!(app.status.contains("added from Apple Music"), "status: {}", app.status);
+    }
+
+    #[test]
+    fn apple_song_add_not_in_library_is_not_added() {
+        let mut app = catalog_search_app(local_item("existing", 10), vec![apple_song_hit("song-1", "Nite Song", "Artist A")]);
+        // Stub unset — defaults to [None] (not in Music.app).
+        app.add_catalog_hit();
+        app.poll_apple_lookup();
+        assert!(!app.items.iter().any(|i| i.catalog_id.as_deref() == Some("song-1")),
+            "track must not be added when it is not in Music.app");
+        assert!(app.status.contains("not in Music.app"), "status: {}", app.status);
+    }
+
+    #[test]
+    fn apple_song_add_lookup_failure_is_honest() {
+        let mut app = catalog_search_app(local_item("existing", 10), vec![apple_song_hit("song-1", "Nite Song", "Artist A")]);
+        app.apple_lookup_stub = Some(Err("JXA exploded".to_string()));
+        app.add_catalog_hit();
+        app.poll_apple_lookup();
+        assert!(!app.items.iter().any(|i| i.catalog_id.as_deref() == Some("song-1")));
+        assert!(app.status.contains("lookup failed"), "status: {}", app.status);
+    }
+
+    #[test]
+    fn apple_album_add_resolves_found_tracks_and_skips_absent_ones() {
+        let (db, dbf) = test_db();
+        let mut app = App::new(db, vec![local_item("existing", 10)], dbf, None);
+        app.overlay = Overlay::CatalogSearch { query: "Diamond Life".to_string(), hits: vec![], selected: 0, searching: false, notes: vec![], filter: None };
+        app.apple_lookup_stub = Some(Ok(vec![Some("PID-A".to_string()), None]));
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.catalog_add_rx = Some(rx);
+        tx.send(crate::catalog_search::CatalogAddMsg::Items {
+            label: "Diamond Life".to_string(),
+            items: vec![
+                apple_item("song-1", "Song A", "Artist A", "Diamond Life"),
+                apple_item("song-2", "Song B", "Artist A", "Diamond Life"),
+            ],
+            notes: vec![],
+        }).unwrap();
+        app.poll_catalog_add();
+        assert!(apple_lookup_in_flight(&app), "album-add must wait for the Apple resolution");
+        assert!(!app.items.iter().any(|i| i.catalog_id.as_deref() == Some("song-1")));
+        app.poll_apple_lookup();
+        let found = app.items.iter().find(|i| i.catalog_id.as_deref() == Some("song-1"))
+            .expect("found track must be added");
+        assert_eq!(found.music_id.as_deref(), Some("PID-A"));
+        assert!(!app.items.iter().any(|i| i.catalog_id.as_deref() == Some("song-2")),
+            "tracks not in Music.app must not be added");
+        assert!(app.status.contains("not in Music.app"), "status: {}", app.status);
+    }
+
+    #[test]
+    fn apple_album_add_all_absent_adds_nothing_and_does_not_open_the_album() {
+        let (db, dbf) = test_db();
+        let mut app = App::new(db, vec![local_item("existing", 10)], dbf, None);
+        app.overlay = Overlay::CatalogSearch { query: "Diamond Life".to_string(), hits: vec![], selected: 0, searching: false, notes: vec![], filter: None };
+        app.apple_lookup_stub = Some(Ok(vec![None, None]));
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.catalog_add_rx = Some(rx);
+        tx.send(crate::catalog_search::CatalogAddMsg::Items {
+            label: "Diamond Life".to_string(),
+            items: vec![
+                apple_item("song-1", "Song A", "Artist A", "Diamond Life"),
+                apple_item("song-2", "Song B", "Artist A", "Diamond Life"),
+            ],
+            notes: vec![],
+        }).unwrap();
+        app.poll_catalog_add();
+        app.poll_apple_lookup();
+        assert!(!app.items.iter().any(|i| i.source_type == SourceType::AppleMusic));
+        assert!(app.status.contains("not in Music.app"), "status: {}", app.status);
+        assert!(matches!(app.nav.section, crate::nav::Section::Songs), "album must not open when nothing was added");
+    }
+
+    #[test]
+    fn apple_album_already_in_library_opens_it_after_resolution() {
+        let mut existing = apple_item("song-1", "Song A", "Artist A", "Diamond Life");
+        existing.id = "apple:Song A|Artist A".to_string();
+        let (db, dbf) = test_db();
+        let mut app = App::new(db, vec![existing], dbf, None);
+        app.overlay = Overlay::CatalogSearch { query: "Diamond Life".to_string(), hits: vec![], selected: 0, searching: false, notes: vec![], filter: None };
+        app.apple_lookup_stub = Some(Ok(vec![Some("PID-1".to_string())]));
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.catalog_add_rx = Some(rx);
+        tx.send(crate::catalog_search::CatalogAddMsg::Items {
+            label: "Diamond Life".to_string(),
+            items: vec![apple_item("song-1", "Song A", "Artist A", "Diamond Life")],
+            notes: vec![],
+        }).unwrap();
+        app.poll_catalog_add();
+        app.poll_apple_lookup();
+        assert_eq!(app.items.len(), 1, "album already in the library must not gain items");
+        assert!(matches!(app.nav.section, crate::nav::Section::Albums), "album must open in the library");
     }
 }

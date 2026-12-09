@@ -44,6 +44,7 @@ fn timeout_for(cmd: &str) -> Duration {
 ///   {"id":N,"cmd":"pause"} / "play" / "stop" / "next" / "previous"
 ///   {"id":N,"cmd":"seek","secs":42}
 ///   {"id":N,"cmd":"load","pid":"<hex id>"}
+///   {"id":N,"cmd":"find_tracks","tracks":[{"name":"...","artist":"..."}, ...]}
 ///   {"id":N,"cmd":"pos"} / "duration" / "state"
 const JXA_SCRIPT: &str = r#"
 ObjC.import('Foundation');
@@ -242,6 +243,31 @@ while (true) {
           reply(cmd.id, { name: t.name(), actual: r.actual, missing: r.missing });
           break;
         }
+        case 'find_tracks': {
+          // Resolve tracks against Music.app's library by (name, artist).
+          // whose({ name }) is exact-matched; the artist filter is done
+          // here (normalized) because whose({ name, artist }) is rejected
+          // by JXA. Returns per-track persistent ids (null = not found).
+          const jobs = Array.isArray(cmd.tracks) ? cmd.tracks : [];
+          const ids = [];
+          for (const job of jobs) {
+            const wantName = String((job && job.name) || '').trim();
+            const wantArtist = String((job && job.artist) || '').trim().toLowerCase();
+            let found = null;
+            if (wantName) {
+              const matches = Music.libraryPlaylists[0].tracks.whose({ name: wantName })();
+              for (const m of matches) {
+                if (!wantArtist || String(m.artist()).trim().toLowerCase() === wantArtist) {
+                  found = String(m.persistentID());
+                  break;
+                }
+              }
+            }
+            ids.push(found);
+          }
+          reply(cmd.id, { ids: ids });
+          break;
+        }
         default:
           throw new Error('unknown cmd: ' + cmd.cmd);
       }
@@ -424,8 +450,28 @@ impl AppleDriver {
     }
 }
 
+/// Parse a `find_tracks` reply: one persistent id per requested track
+/// (`None` = not in the library).
+fn parse_find_tracks_reply(v: &serde_json::Value) -> Vec<Option<String>> {
+    let ids = v.get("ids").and_then(|x| x.as_array()).cloned().unwrap_or_default();
+    ids.into_iter()
+        .map(|x| x.as_str().filter(|s| !s.is_empty()).map(String::from))
+        .collect()
+}
+
 impl Driver for AppleDriver {
     fn name(&self) -> &'static str { "apple_music (persistent JXA)" }
+
+    /// Resolve tracks against Music.app's library by (name, artist);
+    /// the whole batch goes through a single JXA call.
+    fn find_tracks(&mut self, tracks: &[(String, String)]) -> Result<Vec<Option<String>>> {
+        let payload: Vec<serde_json::Value> = tracks
+            .iter()
+            .map(|(name, artist)| serde_json::json!({"name": name, "artist": artist}))
+            .collect();
+        let v = self.call("find_tracks", Some(serde_json::json!({"tracks": payload})))?;
+        Ok(parse_find_tracks_reply(&v))
+    }
 
     /// Kill and respawn the persistent JXA helper. Best effort: if the
     /// fresh spawn fails, the helper stays dead and the next call respawns
@@ -589,5 +635,30 @@ mod timeout_tests {
         let child = helper.child.as_mut().unwrap();
         assert_eq!(child.id(), pid, "the dead-helper error must not respawn");
         assert!(child.try_wait().unwrap().is_none(), "queue_sync must not kill the helper");
+    }
+}
+
+#[cfg(test)]
+mod find_tracks_parse_tests {
+    use super::parse_find_tracks_reply;
+
+    #[test]
+    fn parses_valid_ids_and_nulls() {
+        let v = serde_json::json!({"id": 7, "ids": ["PID-A", null, "PID-C", ""]});
+        assert_eq!(
+            parse_find_tracks_reply(&v),
+            vec![Some("PID-A".to_string()), None, Some("PID-C".to_string()), None]
+        );
+    }
+
+    #[test]
+    fn missing_ids_key_yields_empty() {
+        assert_eq!(parse_find_tracks_reply(&serde_json::json!({})), Vec::<Option<String>>::new());
+    }
+
+    #[test]
+    fn ids_not_an_array_yields_empty() {
+        let v = serde_json::json!({"ids": "PID-A"});
+        assert_eq!(parse_find_tracks_reply(&v), Vec::<Option<String>>::new());
     }
 }
