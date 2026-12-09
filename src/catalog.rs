@@ -300,6 +300,167 @@ fn parse_album_tracks(body: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// --- Apple catalog search ---------------------------------------------------
+/// One hit from the Apple catalog search, normalized for the search overlay.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AppleSearchKind {
+    Song,
+    Album,
+    Artist,
+}
+
+#[derive(Debug, Clone)]
+pub struct AppleSearchHit {
+    pub kind: AppleSearchKind,
+    pub id: String,
+    pub title: String,
+    pub artist_name: Option<String>,
+    pub album_name: Option<String>,
+    pub artwork_url: Option<String>,
+    pub duration_secs: i64,
+    pub track_count: Option<u32>,
+}
+
+/// The items array of one type in a catalog search response:
+/// `results.<type>.data` (the search shape), or top-level `data` (older).
+fn search_hit_items<'a>(v: &'a serde_json::Value, type_key: &str) -> Option<&'a Vec<serde_json::Value>> {
+    v.pointer(&format!("/results/{type_key}/data"))
+        .or_else(|| v.get("data"))
+        .and_then(|d| d.as_array())
+}
+
+/// Extract the artwork URL from an attributes object (both `artwork.url`
+/// and the artist-artwork nested shape).
+fn search_hit_artwork_url(attrs: &serde_json::Value) -> Option<String> {
+    attrs
+        .get("artwork")?
+        .get("url")
+        .and_then(|u| u.as_str())
+        .map(String::from)
+}
+
+fn search_hit_duration_secs(attrs: &serde_json::Value) -> i64 {
+    for key in ["durationInMillis", "durationMillis"] {
+        if let Some(ms) = attrs.get(key).and_then(|d| d.as_i64()) {
+            return ms / 1000;
+        }
+    }
+    0
+}
+
+fn search_hit_track_count(attrs: &serde_json::Value) -> Option<u32> {
+    attrs
+        .get("trackCount")
+        .or_else(|| attrs.get("track_count"))
+        .and_then(|t| t.as_u64())
+        .map(|t| t as u32)
+}
+
+/// Parse a catalog search response (`types` comma-separated, e.g.
+/// "songs,albums,artists") into normalized hits. Unknown or malformed types
+/// are skipped; malformed hits are dropped.
+pub fn parse_search_hits(body: &str, types: &str) -> Vec<AppleSearchHit> {
+    let v: serde_json::Value = match serde_json::from_str(body) {
+        Ok(v) => v,
+        Err(_) => return Vec::new(),
+    };
+    let mut out = Vec::new();
+    for t in types.split(',') {
+        let type_key = t.trim().to_lowercase();
+        let Some(items) = search_hit_items(&v, &type_key) else {
+            continue;
+        };
+        let kind = match type_key.as_str() {
+            "songs" => AppleSearchKind::Song,
+            "albums" => AppleSearchKind::Album,
+            "artists" => AppleSearchKind::Artist,
+            _ => continue,
+        };
+        for hit in items {
+            let Some(attrs) = hit.get("attributes") else { continue };
+            let Some(id) = hit.get("id").and_then(|i| i.as_str()) else { continue };
+            let title = attrs
+                .get("name")
+                .and_then(|n| n.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if title.is_empty() {
+                continue;
+            }
+            let artist_name = attrs
+                .get("artistName")
+                .and_then(|n| n.as_str())
+                .map(String::from);
+            let album_name = attrs
+                .get("albumName")
+                .and_then(|n| n.as_str())
+                .map(String::from);
+            out.push(AppleSearchHit {
+                kind: kind.clone(),
+                id: id.to_string(),
+                title,
+                artist_name,
+                album_name,
+                artwork_url: search_hit_artwork_url(attrs),
+                duration_secs: search_hit_duration_secs(attrs),
+                track_count: search_hit_track_count(attrs),
+            });
+        }
+    }
+    out
+}
+
+/// Search the Apple catalog for `term` across the given `types` (comma
+/// separated: "songs", "albums", "artists"). One HTTP request, Authorization
+/// bearer token required. Fails loudly on non-200.
+pub fn search_catalog(term: &str, types: &str, limit: usize, token: &str) -> Result<Vec<AppleSearchHit>> {
+    let url = format!(
+        "https://amp-api.music.apple.com/v1/catalog/us/search?types={}&limit={}&term={}",
+        urlencode(types),
+        limit,
+        urlencode(term)
+    );
+    let owned_auth = format!("Bearer {}", token);
+    let hdr_refs: Vec<(&str, &str)> = vec![
+        ("Authorization", owned_auth.as_str()),
+        ("Origin", "https://music.apple.com"),
+        (
+            "User-Agent",
+            "Apple Music/19.0 (iPhone11,2; U; CPU iPhone OS 17_0 like Mac OS X)",
+        ),
+    ];
+    let r = curl_get_full(&url, &hdr_refs)?;
+    if r.status != 200 {
+        anyhow::bail!("Apple catalog search returned HTTP {}", r.status);
+    }
+    Ok(parse_search_hits(&r.body, types))
+}
+
+/// Fetch one album's tracks (`albums/<id>?include=tracks`):
+/// [(song catalog id, track name)] in the album's track order. One HTTP
+/// request, Authorization bearer token required. Fails loudly on non-200.
+pub fn fetch_album_tracks(album_id: &str, token: &str) -> Result<Vec<(String, String)>> {
+    let url = format!(
+        "https://amp-api.music.apple.com/v1/catalog/us/albums/{}?include=tracks",
+        album_id
+    );
+    let owned_auth = format!("Bearer {}", token);
+    let hdr_refs: Vec<(&str, &str)> = vec![
+        ("Authorization", owned_auth.as_str()),
+        ("Origin", "https://music.apple.com"),
+        (
+            "User-Agent",
+            "Apple Music/19.0 (iPhone11,2; U; CPU iPhone OS 17_0 like Mac OS X)",
+        ),
+    ];
+    let r = curl_get_full(&url, &hdr_refs)?;
+    if r.status != 200 {
+        anyhow::bail!("Apple album tracks returned HTTP {}", r.status);
+    }
+    Ok(parse_album_tracks(&r.body))
+}
+
 /// Spawn the background catalog pass. Returns the receiver of messages.
 pub fn spawn_catalog_pass(items: Vec<CatalogItem>, token: Option<String>) -> Receiver<CatalogMsg> {
     let (tx, rx) = channel();
@@ -524,5 +685,51 @@ mod tests {
     fn parse_first_album_hit_empty_when_no_match() {
         let body = r#"{"data":[{"id":"1","attributes":{"name":"Other","artistName":"Someone"}}]}"#;
         assert_eq!(parse_first_album_hit(body, "artist", "album"), None);
+    }
+
+    #[test]
+    fn parse_search_hits_reads_songs_albums_artists() {
+        let body = r#"{
+            "results": {
+                "songs": {"data": [{"id": "song1", "attributes": {"name": "Song A", "artistName": "Artist One", "albumName": "Album A", "durationInMillis": 248788, "artwork": {"url": "https://img.example/song"}}}]},
+                "albums": {"data": [{"id": "album1", "attributes": {"name": "Album A", "artistName": "Artist One", "trackCount": 12, "artwork": {"url": "https://img.example/album"}}}]},
+                "artists": {"data": [{"id": "artist1", "attributes": {"name": "Artist One", "artwork": {"url": "https://img.example/artist"}}}]}
+            }
+        }"#;
+        let hits = parse_search_hits(body, "songs,albums,artists");
+        assert_eq!(hits.len(), 3);
+        let song = hits.iter().find(|h| h.kind == AppleSearchKind::Song).unwrap();
+        assert_eq!(song.id, "song1");
+        assert_eq!(song.title, "Song A");
+        assert_eq!(song.artist_name.as_deref(), Some("Artist One"));
+        assert_eq!(song.album_name.as_deref(), Some("Album A"));
+        assert_eq!(song.duration_secs, 248);
+        assert_eq!(song.artwork_url.as_deref(), Some("https://img.example/song"));
+        let album = hits.iter().find(|h| h.kind == AppleSearchKind::Album).unwrap();
+        assert_eq!(album.id, "album1");
+        assert_eq!(album.track_count, Some(12));
+        let artist = hits.iter().find(|h| h.kind == AppleSearchKind::Artist).unwrap();
+        assert_eq!(artist.title, "Artist One");
+        assert_eq!(artist.duration_secs, 0);
+    }
+
+    #[test]
+    fn parse_search_hits_skips_malformed_and_unknown_types() {
+        let body = r#"{"results": {"songs": {"data": [{"id": "1", "attributes": {"name": ""}}, {"id": "2", "attributes": {"name": "Song"}}, {"attributes": {"name": "No ID"}}]}, "playlists": {"data": [{"id": "x", "attributes": {"name": "P"}}]}}}"#;
+        // "songs" only — playlists is not a supported type, and malformed hits are dropped.
+        let hits = parse_search_hits(body, "songs");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, "2");
+        assert_eq!(hits[0].kind, AppleSearchKind::Song);
+        assert!(parse_search_hits("not json", "songs").is_empty());
+        assert!(parse_search_hits("{}", "songs").is_empty());
+    }
+
+    #[test]
+    fn parse_search_hits_reads_top_level_data_shape() {
+        let body = r#"{"data": [{"id": "1", "attributes": {"name": "Song", "artistName": "A"}}]}"#;
+        let hits = parse_search_hits(body, "songs");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].title, "Song");
     }
 }

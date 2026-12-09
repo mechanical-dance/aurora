@@ -40,6 +40,18 @@ pub enum Overlay {
     Menu { item_id: String, level: MenuLevel, selected: usize, parent_selected: usize, batch: Option<Vec<String>> },
     /// Track info for one song (M3).
     TrackInfo { scroll: usize },
+    /// Search upstream catalogs (Apple Music + YouTube Music). `searching`
+    /// is true while a query is in flight; the list may be empty. Stale
+    /// results (superseded searches) are dropped by the receiver.
+    CatalogSearch {
+        query: String,
+        hits: Vec<crate::catalog_search::CatalogHit>,
+        selected: usize,
+        searching: bool,
+        notes: Vec<String>,
+        /// Kind filter applied after the search lands (e.g. "-album").
+        filter: Option<crate::catalog_search::HitKind>,
+    },
 }
 
 /// Levels of the song context menu.
@@ -53,6 +65,10 @@ pub enum MenuEntry {
     AddToPlaylist, Playlist { id: String, name: String }, NewPlaylist,
     Lyrics, TrackInfo,
     Shuffle { category: crate::shuffle::ShuffleCategory },
+    /// Open the catalog search overlay pre-filled with `query` (catalogs
+    /// search doesn't need a configurable key — the menu entry is how it
+    /// gets there from a song).
+    CatalogSearch { query: String },
 }
 
 /// Entries (with their lowercase labels) for one menu level.
@@ -67,6 +83,19 @@ pub fn menu_entries(app: &App, item_id: &str, level: MenuLevel) -> Vec<(MenuEntr
                 s(MenuEntry::AddToQueue, "add to queue"),
                 s(MenuEntry::AddToPlaylist, marks_label),
             ];
+            // Catalog search: the artist's and the album's catalogs,
+            // pre-filled with their names. The user picks an album hit and
+            // presses Enter to add the album.
+            if let Some(item) = app.menu_item(item_id) {
+                let artist = item.artist.trim();
+                if !artist.is_empty() {
+                    v.push(s(MenuEntry::CatalogSearch { query: artist.to_string() }, "search artist (catalogs)"));
+                }
+                let album = item.album.trim();
+                if !album.is_empty() && album != artist {
+                    v.push(s(MenuEntry::CatalogSearch { query: album.to_string() }, "add album (catalogs)"));
+                }
+            }
             // Lyrics follow the playing song, so offer them only for it.
             if app.current.as_ref().is_some_and(|c| c.item.id == item_id) && app.lyrics.is_some() {
                 v.push(s(MenuEntry::Lyrics, "lyrics"));
@@ -149,6 +178,13 @@ fn mode_keys(app: &App) -> Vec<(&'static str, Vec<(String, String)>)> {
         ("track info", vec![
             (format!("{} {}", first(crate::action::Action::MoveDown), first(crate::action::Action::MoveUp)), "scroll".to_string()),
             (format!("{} esc", labels(crate::action::Action::Left)), "close".to_string()),
+        ]),
+        ("catalog search", vec![
+            (format!("{} {}", first(crate::action::Action::MoveUp), first(crate::action::Action::MoveDown)), "move".to_string()),
+            ("enter".to_string(), "add hit to library".to_string()),
+            ("backspace".to_string(), "delete a character".to_string()),
+            ("esc".to_string(), "close".to_string()),
+            ("-song/-album/-artist".to_string(), "filter hits by kind".to_string()),
         ]),
         ("text prompt", vec![
             ("enter".to_string(), "save".to_string()),
@@ -353,7 +389,7 @@ pub fn palette_matches(_app: &App, query: &str, max_rows: usize) -> Vec<(Action,
 ///
 /// Returns ("theme", argument), ("apple-restart", argument), or ("merge", argument).
 pub fn palette_command(query: &str) -> Option<(&'static str, &str)> {
-    for word in ["apple-restart", "merge", "theme"] {
+    for word in ["apple-restart", "merge", "search", "theme"] {
         let Some(rest) = query.strip_prefix(word) else { continue };
         if rest.is_empty() { return Some((word, "")); }
         if let Some(after) = rest.strip_prefix(' ') {
@@ -361,6 +397,29 @@ pub fn palette_command(query: &str) -> Option<(&'static str, &str)> {
         }
     }
     None
+}
+
+/// Split a `: search` argument into a kind filter and the query. The flag
+/// is `-song` / `-album` / `-artist`, either alone (filter only, empty
+/// query) or followed by the query. An unknown or incomplete prefix is
+/// left as the query (the overlay re-searches it normally).
+pub fn split_search_filter(arg: &str) -> (Option<crate::catalog_search::HitKind>, String) {
+    let arg = arg.trim();
+    for (flag, kind) in [
+        ("-song", crate::catalog_search::HitKind::Song),
+        ("-album", crate::catalog_search::HitKind::Album),
+        ("-artist", crate::catalog_search::HitKind::Artist),
+    ] {
+        if arg == flag {
+            return (Some(kind), String::new());
+        }
+        if let Some(rest) = arg.strip_prefix(flag) {
+            if rest.starts_with(' ') {
+                return (Some(kind), rest.trim_start().to_string());
+            }
+        }
+    }
+    (None, arg.to_string())
 }
 
 /// Theme names matching the argument (empty argument lists everything).
@@ -398,13 +457,25 @@ pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
     let theme_cmd = palette_cmd.filter(|(cmd, _)| *cmd == "theme").map(|(_, arg)| arg.to_string());
     let apple_cmd = palette_cmd.filter(|(cmd, _)| *cmd == "apple-restart").map(|(_, arg)| arg.to_string());
     let merge_cmd = palette_cmd.filter(|(cmd, _)| *cmd == "merge").map(|(_, arg)| arg.to_string());
+    let search_cmd = palette_cmd.filter(|(cmd, _)| *cmd == "search").map(|(_, arg)| arg.to_string());
     let theme_list: Option<Vec<String>> = theme_cmd.as_deref().map(theme_rows);
     let merge_rows: Option<Vec<(String, String)>> = merge_cmd.as_deref().map(|arg| artist_matches(app, arg, 10));
-    let rows = match (&theme_list, &apple_cmd, &merge_rows) {
-        (Some(_), _, _) => Vec::new(), // actions are not used in theme mode
-        (None, Some(_), _) => Vec::new(), // single apple row, drawn separately
-        (None, None, Some(_)) => Vec::new(), // merge rows are drawn separately
-        (None, None, None) => palette_matches(app, &query, 10),
+    let search_rows: Option<Vec<String>> = search_cmd.as_ref().map(|arg| {
+        let (filter, _q) = split_search_filter(arg);
+        let suffix = match filter {
+            Some(crate::catalog_search::HitKind::Song) => " (songs)",
+            Some(crate::catalog_search::HitKind::Album) => " (albums)",
+            Some(crate::catalog_search::HitKind::Artist) => " (artists)",
+            None => "",
+        };
+        vec![format!("search — upstream catalogs{suffix}")]
+    });
+    let rows = match (&theme_list, &apple_cmd, &merge_rows, &search_rows) {
+        (Some(_), _, _, _) => Vec::new(), // actions are not used in theme mode
+        (None, Some(_), _, _) => Vec::new(), // single apple row, drawn separately
+        (None, None, Some(_), _) => Vec::new(), // merge rows are drawn separately
+        (None, None, None, Some(_)) => Vec::new(), // search row, drawn separately
+        (None, None, None, None) => palette_matches(app, &query, 10),
     };
     let apple_rows: Option<Vec<String>> = apple_cmd.as_ref().map(|reason| {
         let reason = reason.trim();
@@ -415,11 +486,12 @@ pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
         };
         vec![format!("apple-restart — restart Music.app to regain control{}", suffix)]
     });
-    let n_rows = match (&theme_list, &apple_rows, &merge_rows) {
-        (Some(r), _, _) => r.len(),
-        (None, Some(r), _) => r.len(),
-        (None, None, Some(r)) => r.len(),
-        (None, None, None) => rows.len(),
+    let n_rows = match (&theme_list, &apple_rows, &merge_rows, &search_rows) {
+        (Some(r), _, _, _) => r.len(),
+        (None, Some(r), _, _) => r.len(),
+        (None, None, Some(r), _) => r.len(),
+        (None, None, None, Some(r)) => r.len(),
+        (None, None, None, None) => rows.len(),
     };
     let selected = match &app.overlay {
         Overlay::Palette { selected, .. } => *selected,
@@ -435,6 +507,8 @@ pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
             Some((_, name)) => format!(" : merge {} → ", name),
             None => " : merge ".to_string(),
         }
+    } else if search_rows.is_some() {
+        " : search ".to_string()
     } else {
         " :  ".to_string()
     };
@@ -446,7 +520,17 @@ pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
 
     let inner = Rect::new(box_area.x + 1, box_area.y + 1, box_area.width.saturating_sub(2), box_area.height.saturating_sub(2));
     let mut lines: Vec<Line> = Vec::new();
-    if let Some(apple_rows) = &apple_rows {
+    if let Some(search_rows) = &search_rows {
+        for (i, row) in search_rows.iter().enumerate() {
+            let selected_row = i == selected;
+            let fg = if selected_row { crate::theme::color(app.theme.overlay_selected) } else { crate::theme::color(app.theme.overlay_unselected) };
+            let marker = if selected_row { "▶ " } else { "  " };
+            lines.push(Line::from(Span::styled(
+                format!("{marker}{row}"),
+                Style::default().fg(fg).add_modifier(ratatui::style::Modifier::BOLD),
+            )));
+        }
+    } else if let Some(apple_rows) = &apple_rows {
         if apple_rows.is_empty() {
             lines.push(Line::from(Span::styled(
                 "  no match",
@@ -896,3 +980,103 @@ pub fn draw_track_info(f: &mut Frame, area: Rect, app: &App) -> usize {
     body_h
 }
 
+
+/// Draw the catalog search overlay box (above the hints line, like the
+/// palette). `app.overlay` must be `Overlay::CatalogSearch`.
+pub fn draw_catalog_search(f: &mut Frame, area: Rect, app: &App) {
+    let (query, hits, selected, searching, notes, filter) = match &app.overlay {
+        Overlay::CatalogSearch { query, hits, selected, searching, notes, filter } => {
+            (query.clone(), hits.clone(), *selected, *searching, notes.clone(), *filter)
+        }
+        _ => return,
+    };
+    let show_rows = hits.len().min(12);
+    let n_rows = show_rows.max(1) + 1; // hits + at least one line
+    let box_width = area.width.saturating_sub(4).min(74);
+    let box_height = (n_rows + 3) as u16; // header + prompt line + footer
+    let box_area = Rect::new(
+        area.x + 2,
+        area.y + area.height.saturating_sub(box_height + 1),
+        box_width,
+        box_height.min(area.height.saturating_sub(1)),
+    );
+    clear_themed(f, box_area, &app.theme);
+
+    let filter_chip = match filter {
+        Some(crate::catalog_search::HitKind::Song) => " (songs) ",
+        Some(crate::catalog_search::HitKind::Album) => " (albums) ",
+        Some(crate::catalog_search::HitKind::Artist) => " (artists) ",
+        None => " ",
+    };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(crate::theme::color(app.theme.overlay_border)))
+        .title(Line::styled(format!(" : search{filter_chip}"), Style::default().fg(crate::theme::color(app.theme.section_header))));
+    f.render_widget(block, box_area);
+
+    let inner = Rect::new(box_area.x + 1, box_area.y + 1, box_area.width.saturating_sub(2), box_area.height.saturating_sub(2));
+    let mut lines: Vec<Line> = Vec::new();
+
+    // Query line (always the first row).
+    let prompt = if searching { format!("{query}▍ searching…") } else { format!("{query}▍") };
+    lines.push(Line::from(Span::styled(
+        truncate_to_width(&prompt, inner.width as usize),
+        Style::default().fg(crate::theme::color(app.theme.overlay_key)).add_modifier(ratatui::style::Modifier::BOLD),
+    )));
+
+    if searching && show_rows == 0 {
+        lines.push(Line::from(Span::styled(
+            "  searching Apple Music + YouTube Music…".to_string(),
+            Style::default().fg(crate::theme::color(app.theme.dim)),
+        )));
+    } else if hits.is_empty() {
+        lines.push(Line::from(Span::styled(
+            "  no matches".to_string(),
+            Style::default().fg(crate::theme::color(app.theme.dim)),
+        )));
+    } else {
+        for (i, hit) in hits.iter().take(12).enumerate() {
+            let selected_row = i == selected;
+            let fg = if selected_row { crate::theme::color(app.theme.overlay_selected) } else { crate::theme::color(app.theme.overlay_unselected) };
+            let marker = if selected_row { "▶ " } else { "  " };
+            let kind = hit.kind.label();
+            let artist = hit.artist.as_deref().unwrap_or("");
+            let in_lib = if hit.in_library { " [in library]" } else { "" };
+            let mut row = if artist.is_empty() {
+                format!("{marker}{kind:<6} {}{in_lib}", hit.title)
+            } else {
+                format!("{marker}{kind:<6} {} — {}{in_lib}", hit.title, artist)
+            };
+            row = truncate_to_width(&row, inner.width as usize);
+            lines.push(Line::from(Span::styled(
+                row,
+                Style::default().fg(fg).add_modifier(ratatui::style::Modifier::BOLD),
+            )));
+        }
+    }
+    // Notes (search problems, album-add progress).
+    for note in notes.iter().take(2) {
+        lines.push(Line::from(Span::styled(
+            format!("  {}", note),
+            Style::default().fg(crate::theme::color(app.theme.dim)),
+        )));
+    }
+
+    // Footer hints.
+    let hint = Line::from(vec![
+        Span::styled("enter", Style::default().fg(crate::theme::color(app.theme.overlay_key))),
+        Span::styled(" add   ", Style::default().fg(crate::theme::color(app.theme.dim))),
+        Span::styled("esc", Style::default().fg(crate::theme::color(app.theme.overlay_key))),
+        Span::styled(" close   ", Style::default().fg(crate::theme::color(app.theme.dim))),
+        Span::styled("↑/↓", Style::default().fg(crate::theme::color(app.theme.overlay_key))),
+        Span::styled(" move", Style::default().fg(crate::theme::color(app.theme.dim))),
+    ]);
+
+    let mut y = inner.y;
+    for line in lines {
+        f.render_widget(Paragraph::new(line), Rect::new(inner.x, y, inner.width, 1));
+        y = y.saturating_add(1);
+        if y >= inner.y + inner.height.saturating_sub(1) { break; }
+    }
+    f.render_widget(Paragraph::new(hint), Rect::new(inner.x, inner.y + inner.height.saturating_sub(1), inner.width, 1));
+}

@@ -75,6 +75,7 @@ Helper flags:
 | o | song menu (go to, queue, playlists, lyrics, track info) |
 | : | command palette (all actions) |
 | : set-apple-token | store the Apple lyrics token (palette only) |
+| : search [-song\|-album\|-artist] <query> | search the upstream catalogs (Apple Music + YouTube Music) and add results to the library (palette only); the flag filters hits by kind |
 | : theme <name> | apply a theme (preset or user file: `default`, `nord`, `gruvbox-dark`, `tokyo-night`, `matcha-dark-sea`, plus `dracula`, `solarized-dark`, `catppuccin-mocha`, `one-dark`, `kanagawa`, `everforest-dark`, `btop`, `btop-highcontrast`, `github-light`, `solarized-light`, `one-light`, `gruvbox-light` and `catppuccin-latte` — every preset also has a `<name>_transparent` variant with no background — or a name in `~/.config/aurora/themes/<name>.toml`). Note: `btop` and `btop-highcontrast` are btop-style Aurora presets, not official upstream themes — the RGB tables in `src/theme.rs` differ from btop's built-in Default and TTY tables |
 | t | toggle selection mode (first press selects the cursor track and anchors; arrows extend the range; press again to finish) |
 | Shift+Up / Shift+Down | select the current track and move up/down |
@@ -101,6 +102,34 @@ seconds, otherwise returns to the previous track.
 All bindings are configurable in `~/.config/aurora/config.toml` under
 `[keys]` (see below). `aurora --print-config` prints the effective config
 (defaults merged with yours).
+
+## Catalog search
+
+`: search` opens a search box and queries the upstream catalogs — Apple Music
+(amp-api) and YouTube Music (ytmusicapi-style endpoints) — in one background
+search. YouTube Music needs no auth; Apple Music uses the bearer token from
+the `set-apple-token` palette action (or the token cached from a prior
+search). Type at least 2 characters (results are dropped after every keystroke
+and re-fetched ~350 ms after you stop); Enter adds the selected hit to the
+library, Esc closes the overlay.
+
+Add a kind flag to filter the hits while typing: `: search -song <query>`,
+`: search -album <query>` or `: search -artist <query>` (optionally without a
+query — the flag is kept as a filter). The active flag is shown in the overlay
+title (`: search (songs)`, `: search (albums)`, `: search (artists)`).
+
+Hits show kind (`song` / `album` / `artist`), title and artist, with an
+`[in library]` marker for hits that already exist. Song hits add immediately
+(`yt:<videoId>` / the Apple catalog id). Album hits fetch their tracks in the
+background and add each one (skips existing ones). Artist hits are listed
+but not addable — the catalogs don't expose an "add artist" action.
+
+Added tracks are shown in the Songs section and play like any other library
+track: YouTube Music tracks drive through the YouTube Music driver (mpv +
+yt-dlp) and show their thumbnail; Apple Music tracks keep their catalog id,
+so Apple Music art and credits work for them. YouTube Music song hits added
+this way carry their video id and thumbnail URL, matching what the indexed
+library rows carry.
 
 ### Jump to letter
 

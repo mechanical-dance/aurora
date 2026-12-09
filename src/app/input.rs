@@ -15,11 +15,14 @@ impl App {
         let apple_cmd: Option<String> = if is_palette {
             overlay::palette_command(&query).filter(|(cmd, _)| *cmd == "apple-restart").map(|(_, arg)| arg.to_string())
         } else { None };
+        let search_cmd: Option<String> = if is_palette {
+            overlay::palette_command(&query).filter(|(cmd, _)| *cmd == "search").map(|(_, arg)| arg.to_string())
+        } else { None };
         let merge_cmd: Option<String> = if is_palette {
             overlay::palette_command(&query).filter(|(cmd, _)| *cmd == "merge").map(|(_, arg)| arg.to_string())
         } else { None };
         let merge_rows = if let Some(arg) = merge_cmd.as_deref() { overlay::artist_matches(self, arg, 10) } else { Vec::new() };
-        let rows = if is_palette && theme_cmd.is_none() && apple_cmd.is_none() && merge_cmd.is_none() { overlay::palette_matches(self, &query, 10) } else { Vec::new() };
+        let rows = if is_palette && theme_cmd.is_none() && apple_cmd.is_none() && merge_cmd.is_none() && search_cmd.is_none() { overlay::palette_matches(self, &query, 10) } else { Vec::new() };
         let theme_names = if let Some(arg) = theme_cmd.as_deref() { overlay::theme_rows(arg) } else { Vec::new() };
         let total = if is_help { overlay::help_lines(self).len() } else { 0usize };
         let max_scroll = total.saturating_sub(self.help_page.max(1));
@@ -53,6 +56,7 @@ impl App {
                 let theme_active = theme_cmd.is_some();
                 let apple_active = apple_cmd.is_some();
                 let merge_active = merge_cmd.is_some();
+                let search_active = search_cmd.is_some();
                 let max = if theme_active { theme_names.len().saturating_sub(1) } else if apple_active { 0 } else if merge_active { merge_rows.len().saturating_sub(1) } else { rows.len().saturating_sub(1) };
                 // Only consult the keymap for navigation when the key is not a
                 // plain printable: plain characters always type, whatever any
@@ -88,7 +92,15 @@ impl App {
                         leave = true;
                     }
                     crossterm::event::KeyCode::Enter => {
-                        if apple_active {
+                        if search_active {
+                            // `: search [-song|-album|-artist] <query>` —
+                            // open the catalog search overlay with the
+                            // parsed filter and query.
+                            let (filter, q) = overlay::split_search_filter(&search_cmd.clone().unwrap_or_default());
+                            self.overlay = Overlay::None;
+                            self.open_catalog_search(q, filter);
+                            leave = true;
+                        } else if apple_active {
                             // `apple-restart` palette command: run the restart
                             // on demand (no rate limit).
                             let reason = apple_cmd.clone().unwrap_or_default();
@@ -190,6 +202,7 @@ impl App {
             }
             Overlay::Menu { .. } => self.handle_menu_key(key),
             Overlay::TrackInfo { .. } => self.handle_track_info_key(key),
+            Overlay::CatalogSearch { .. } => self.handle_catalog_search_key(key),
             Overlay::Prompt { label: _, text, on_enter } => {
                 match key.code {
                     crossterm::event::KeyCode::Esc => { self.overlay = Overlay::None; }

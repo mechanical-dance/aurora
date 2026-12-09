@@ -18,6 +18,7 @@ mod player;
 mod lyrics;
 mod trackinfo;
 mod catalog;
+mod catalog_search;
 mod picker_cache;
 mod music_process;
 mod ytm;

@@ -1,5 +1,34 @@
 # aurora — release notes
 
+## 0.9.20 — catalog search: search the upstream catalogs and add to the library
+
+New `: search` palette command. It opens a search box that queries the two
+upstream catalogs in one background search — Apple Music (amp-api, using the
+bearer token set with `: set-apple-token`) and YouTube Music (the ported
+ytmusicapi client, no auth needed). Type at least 2 characters
+(debounced ~350 ms; the list is refetched on each keystroke) and the overlay
+lists the hits — song / album / artist, title and artist, with an
+`[in library]` marker for hits that are already in the library.
+
+- **Enter** adds the selected hit: song hits land immediately (`yt:<videoId>`
+  for YouTube Music, the Apple catalog id for Apple Music) through the same
+  upsert the indexer uses, so existing rows are updated in place.
+- **Album** hits fetch their tracks in the background and upsert each one
+  (existing rows are skipped). Album adds report progress in the overlay
+  notes; a second album add while one is in flight is rejected.
+- **Artist** hits are listed but not addable — the catalogs expose no
+  "add artist" action.
+- Stale searches are dropped by a sequence number; closing the overlay
+  (`Esc`) drops the in-flight search.
+- Type `: search -song <query>` / `: search -album <query>` / `: search -artist <query>`
+  to filter the overlay to a kind while typing (no flag = all kinds). The
+  flag is shown in the overlay title (`: search (albums)`).
+
+Added tracks appear in the Songs section and play like any other library
+track: YouTube Music tracks drive through the YouTube Music driver and show
+their thumbnail, Apple Music tracks keep their catalog id so Apple Music art
+and credits work.
+
 ## 0.9.19 — dedup works on non-Latin names, playlist names no longer unique
 
 The cross-source song grouping and the artist/album consolidation used to

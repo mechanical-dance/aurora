@@ -9,6 +9,7 @@ mod queue_ops;
 mod recovery;
 mod util;
 mod visualizer;
+mod search;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -342,6 +343,16 @@ pub struct App {
     pub prefetch_rx: Option<std::sync::mpsc::Receiver<String>>,
     pub prefetch_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub catalog_rx: Option<std::sync::mpsc::Receiver<CatalogMsg>>,
+    /// Catalog search overlay: the in-flight background search receiver.
+    pub catalog_search_rx: Option<std::sync::mpsc::Receiver<crate::catalog_search::CatalogSearchMsg>>,
+    /// Sequence number of the last spawned catalog search (echoed by the
+    /// worker so stale results can be dropped).
+    pub catalog_search_seq: u64,
+    /// Set when the overlay query changed; the debounce timer spawns the
+    /// background search once it elapses.
+    pub catalog_search_dirty_at: Option<std::time::Instant>,
+    /// Background album-add fetch (one at a time).
+    pub catalog_add_rx: Option<std::sync::mpsc::Receiver<crate::catalog_search::CatalogAddMsg>>,
     pub art_backend: ArtBackend,
     /// Deferred play-confirmation channel: after load_and_play we wait
     /// ~1.5s and only then trust the state Music.app reports.
@@ -677,6 +688,10 @@ impl App {
             prefetch_rx: None,
             prefetch_cancel: None,
             catalog_rx: None,
+            catalog_search_rx: None,
+            catalog_search_seq: 0,
+            catalog_search_dirty_at: None,
+            catalog_add_rx: None,
             art_backend: ArtBackend::Ratatui,
             index_rx: None,
             index_status: String::new(),

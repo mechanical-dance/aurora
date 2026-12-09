@@ -64,6 +64,13 @@ pub fn search(
     client.post("search", &body, None)
 }
 
+/// Fetch one album's browse response (`browseId`) — header + tracks.
+/// Same request shape the indexer uses for browse (`browse`, `{"browseId": ...}`).
+pub fn get_album(client: &YtmClient, browse_id: &str) -> Result<Value, YtmError> {
+    let body = serde_json::json!({ "browseId": browse_id });
+    client.post("browse", &body, None)
+}
+
 /// Build the watch request body (`next` endpoint; videoId/playlistId).
 pub fn watch_body(video_id: Option<&str>, playlist_id: Option<&str>, shuffle: bool, radio: bool) -> Result<Value, YtmError> {
     if video_id.is_none() && playlist_id.is_none() {

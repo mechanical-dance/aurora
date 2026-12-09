@@ -153,6 +153,7 @@ impl App {
                 Overlay::None => {}
                 Overlay::Help { .. } => { let p = overlay::draw_help(f, area, self); self.help_page = p; }
                 Overlay::Palette { .. } => overlay::draw_palette(f, area, self),
+                Overlay::CatalogSearch { .. } => overlay::draw_catalog_search(f, area, self),
                 Overlay::Quit => overlay::draw_quit(f, area, self),
                 Overlay::ClearQueueConfirm => overlay::draw_clear_queue_confirm(f, area, self),
                 Overlay::Prompt { .. } => {}
@@ -196,6 +197,7 @@ impl App {
             Overlay::None => {}
             Overlay::Help { .. } => { let p = overlay::draw_help(f, area, self); self.help_page = p; }
             Overlay::Palette { .. } => overlay::draw_palette(f, area, self),
+            Overlay::CatalogSearch { .. } => overlay::draw_catalog_search(f, area, self),
             Overlay::Quit => overlay::draw_quit(f, area, self),
             Overlay::ClearQueueConfirm => overlay::draw_clear_queue_confirm(f, area, self),
             Overlay::Prompt { .. } => {}
@@ -262,7 +264,7 @@ impl App {
         let s = n.to_string();
         let mut out = String::new();
         for (i, ch) in s.chars().enumerate() {
-            if i > 0 && (s.len() - i) % 3 == 0 { out.push(','); }
+            if i > 0 && (s.len() - i).is_multiple_of(3) { out.push(','); }
             out.push(ch);
         }
         out
@@ -273,7 +275,7 @@ impl App {
     /// index is running. The number part is live; the source field cycles
     /// every 3 seconds through the still-indexing sources.
     pub(super) fn index_top_line(&mut self) -> Option<String> {
-        if self.index_rx.is_none() { return None; }
+        self.index_rx.as_ref()?;
         let now = std::time::Instant::now();
         match self.index_cycle_at {
             Some(t) if now.duration_since(t) >= std::time::Duration::from_secs(3) => {
@@ -1242,6 +1244,7 @@ impl App {
             Overlay::None => {}
             Overlay::Help { .. } => { let p = overlay::draw_help(f, area, self); self.help_page = p; }
             Overlay::Palette { .. } => overlay::draw_palette(f, area, self),
+            Overlay::CatalogSearch { .. } => overlay::draw_catalog_search(f, area, self),
             Overlay::Quit => overlay::draw_quit(f, area, self),
             Overlay::ClearQueueConfirm => overlay::draw_clear_queue_confirm(f, area, self),
             Overlay::Prompt { .. } => {}
@@ -1385,6 +1388,7 @@ impl App {
             Overlay::None => {}
             Overlay::Help { .. } => { let p = overlay::draw_help(f, area, self); self.help_page = p; }
             Overlay::Palette { .. } => overlay::draw_palette(f, area, self),
+            Overlay::CatalogSearch { .. } => overlay::draw_catalog_search(f, area, self),
             Overlay::Quit => overlay::draw_quit(f, area, self),
             Overlay::ClearQueueConfirm => overlay::draw_clear_queue_confirm(f, area, self),
             Overlay::Prompt { .. } => {}

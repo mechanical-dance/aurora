@@ -169,6 +169,14 @@ impl App {
                 self.shuffle_by_category(category);
                 return;
             }
+            MenuEntry::CatalogSearch { query } => {
+                // Close the menu and open the catalog search overlay
+                // pre-filled with the artist/album names — the user picks
+                // a hit and presses Enter to add it.
+                self.overlay = Overlay::None;
+                self.open_catalog_search(query.clone(), None);
+                return;
+            }
             _ => {}
         }
         self.overlay = Overlay::None;

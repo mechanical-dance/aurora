@@ -901,6 +901,74 @@ fn context_menu_esc_restores_parent_selection() {
 }
 
 #[test]
+fn context_menu_lists_catalog_entries_for_song_with_artist_and_album() {
+    let mut app = snap_app(items());
+    app.selected = 0;
+    app.handle_key(shift_enter());
+    assert!(matches!(app.overlay, Overlay::Menu { .. }));
+    let entries = crate::overlay::menu_entries(&app, &items()[0].id, crate::overlay::MenuLevel::Root);
+    let labels: Vec<&str> = entries.iter().map(|(_, l)| l.as_str()).collect();
+    assert!(labels.contains(&"search artist (catalogs)"), "labels: {labels:?}");
+    assert!(labels.contains(&"add album (catalogs)"), "labels: {labels:?}");
+}
+
+#[test]
+fn context_menu_search_artist_entry_opens_overlay_prefilled_with_artist() {
+    let mut app = snap_app(items());
+    app.selected = 0;
+    app.handle_key(shift_enter());
+    // j x4 → "search artist (catalogs)" (row 4)
+    for _ in 0..4 { app.handle_key(plain_key(crossterm::event::KeyCode::Char('j'))); }
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    match &app.overlay {
+        Overlay::CatalogSearch { query, .. } => assert_eq!(query, "Ada Artist", "artist should be pre-filled"),
+        other => panic!("expected catalog search overlay, got {other:?}"),
+    }
+}
+
+#[test]
+fn context_menu_add_album_entry_opens_overlay_prefilled_with_album() {
+    let mut app = snap_app(items());
+    app.selected = 0;
+    app.handle_key(shift_enter());
+    // j x5 → "add album (catalogs)" (row 5)
+    for _ in 0..5 { app.handle_key(plain_key(crossterm::event::KeyCode::Char('j'))); }
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    match &app.overlay {
+        Overlay::CatalogSearch { query, .. } => assert_eq!(query, "First Album", "album should be pre-filled"),
+        other => panic!("expected catalog search overlay, got {other:?}"),
+    }
+}
+
+#[test]
+fn context_menu_catalog_entries_hidden_for_empty_artist_and_album() {
+    let mut it = items()[0].clone();
+    it.artist = String::new();
+    it.album = String::new();
+    let mut app = snap_app(vec![it.clone()]);
+    app.selected = 0;
+    app.handle_key(shift_enter());
+    let entries = crate::overlay::menu_entries(&app, &it.id, crate::overlay::MenuLevel::Root);
+    let labels: Vec<&str> = entries.iter().map(|(_, l)| l.as_str()).collect();
+    assert!(!labels.contains(&"search artist (catalogs)"), "labels: {labels:?}");
+    assert!(!labels.contains(&"add album (catalogs)"), "labels: {labels:?}");
+}
+
+#[test]
+fn context_menu_catalog_entries_dedup_when_artist_equals_album() {
+    let mut it = items()[0].clone();
+    it.artist = "Same Name".to_string();
+    it.album = "Same Name".to_string();
+    let mut app = snap_app(vec![it.clone()]);
+    app.selected = 0;
+    app.handle_key(shift_enter());
+    let entries = crate::overlay::menu_entries(&app, &it.id, crate::overlay::MenuLevel::Root);
+    let labels: Vec<&str> = entries.iter().map(|(_, l)| l.as_str()).collect();
+    assert!(labels.contains(&"search artist (catalogs)"), "labels: {labels:?}");
+    assert!(!labels.contains(&"add album (catalogs)"), "album entry must be dropped when album == artist: {labels:?}");
+}
+
+#[test]
 fn context_menu_new_playlist_then_add_to_playlist() {
     let mut app = snap_app(items());
     for it in items() { app.db.upsert_media(&it).unwrap(); }
@@ -1123,6 +1191,70 @@ fn palette_q_appends_to_query() {
         Overlay::Palette { query, .. } => assert_eq!(query, "lq", "q should append to the query"),
         other => panic!("expected palette, got {other:?}"),
     }
+}
+
+#[test]
+fn palette_search_enter_opens_catalog_overlay_with_query() {
+    let mut app = snap_app(items());
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));
+    for c in "search iron".chars() {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Char(c)));
+    }
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    match &app.overlay {
+        Overlay::CatalogSearch { query, filter, .. } => {
+            assert_eq!(query, "iron", "query should be pre-filled: {query}");
+            assert!(filter.is_none(), "no filter without a flag: {filter:?}");
+        }
+        other => panic!("expected catalog search overlay, got {other:?}"),
+    }
+}
+
+#[test]
+fn palette_search_with_album_flag_opens_overlay_with_filter_and_query() {
+    let mut app = snap_app(items());
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));
+    for c in "search -album iron maiden".chars() {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Char(c)));
+    }
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    match &app.overlay {
+        Overlay::CatalogSearch { query, filter, .. } => {
+            assert_eq!(query, "iron maiden", "query should exclude the flag: {query}");
+            assert_eq!(*filter, Some(crate::catalog_search::HitKind::Album), "filter should parse the -album flag: {filter:?}");
+        }
+        other => panic!("expected catalog search overlay, got {other:?}"),
+    }
+}
+
+#[test]
+fn palette_search_with_song_flag_and_no_query_opens_overlay_with_filter_only() {
+    let mut app = snap_app(items());
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));
+    for c in "search -song".chars() {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Char(c)));
+    }
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    match &app.overlay {
+        Overlay::CatalogSearch { query, filter, .. } => {
+            assert_eq!(query, "", "query should be empty: {query}");
+            assert_eq!(*filter, Some(crate::catalog_search::HitKind::Song), "filter should parse the -song flag: {filter:?}");
+        }
+        other => panic!("expected catalog search overlay, got {other:?}"),
+    }
+}
+
+#[test]
+fn palette_search_no_match_stays_open() {
+    let mut app = snap_app(items());
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));
+    for c in "search".chars() {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Char(c)));
+    }
+    // The palette stays open with the search row until Enter.
+    assert!(matches!(app.overlay, Overlay::Palette { .. }), "palette should stay open: {:?}", app.overlay);
+    let s = render(&mut app, 100, 30);
+    assert!(s.contains("search"), "palette should render the search row:\n{s}");
 }
 
 #[test]

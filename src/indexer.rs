@@ -433,7 +433,7 @@ pub fn run_local_job(
                             .unwrap_or(0);
                         mt == *mtime && m.len() as i64 == *size
                     }).unwrap_or(false);
-                    if ok { false } else { true }
+                    !ok
                 }
                 None => true,
             }

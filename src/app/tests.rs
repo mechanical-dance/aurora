@@ -4039,3 +4039,252 @@ mod index_top_line_tests {
         assert_eq!(line, "indexing · indexing", "line: {line}");
     }
 }
+
+#[cfg(test)]
+mod catalog_search_tests {
+    use super::*;
+    use crate::catalog_search::{CatalogHit, HitKind};
+
+    fn ytm_song_hit(video_id: &str, title: &str) -> CatalogHit {
+        CatalogHit {
+            source: SourceType::YouTubeMusic,
+            kind: HitKind::Song,
+            id: video_id.to_string(),
+            title: title.to_string(),
+            artist: Some("Artist A".to_string()),
+            album: Some("Album X".to_string()),
+            duration_secs: 180,
+            artwork_url: None,
+            track_count: None,
+            in_library: false,
+        }
+    }
+
+    fn catalog_search_app(item: MediaItem, hits: Vec<CatalogHit>) -> App {
+        let (db, dbf) = test_db();
+        let mut app = App::new(db, vec![item], dbf, None);
+        app.overlay = Overlay::CatalogSearch {
+            query: "test".to_string(),
+            hits,
+            selected: 0,
+            searching: false,
+            notes: vec![],
+            filter: None,
+        };
+        app
+    }
+
+    fn ytm_item(video_id: &str) -> MediaItem {
+        let mut it = MediaItem::new(
+            "Existing".to_string(), "a".to_string(), "b".to_string(), 100,
+            SourceType::YouTubeMusic, None,
+        );
+        it.yt_video_id = Some(video_id.to_string());
+        it.id = format!("yt:{}", video_id);
+        it
+    }
+
+    #[test]
+    fn catalog_add_song_appends_item_and_status() {
+        let mut app = catalog_search_app(local_item("existing", 10), vec![ytm_song_hit("vid-9", "Nite Song")]);
+        let before = app.items.len();
+        app.add_catalog_hit();
+        assert_eq!(app.items.len(), before + 1);
+        let last = app.items.last().unwrap();
+        assert_eq!(last.id, "yt:vid-9");
+        assert_eq!(last.yt_video_id.as_deref(), Some("vid-9"));
+        assert!(app.status.contains("added 1 track"), "status: {}", app.status);
+    }
+
+    #[test]
+    fn catalog_add_song_already_in_library_is_a_noop() {
+        let mut app = catalog_search_app(ytm_item("vid-9"), vec![ytm_song_hit("vid-9", "Nite Song")]);
+        let before = app.items.len();
+        app.add_catalog_hit();
+        assert_eq!(app.items.len(), before);
+        if let Overlay::CatalogSearch { notes, .. } = &app.overlay {
+            assert!(notes.iter().any(|n| n.contains("already in library")), "notes: {:?}", notes);
+        } else {
+            panic!("expected catalog search overlay");
+        }
+    }
+
+    #[test]
+    fn catalog_add_artist_hit_is_rejected_with_a_note() {
+        let artist_hit = CatalogHit {
+            source: SourceType::YouTubeMusic,
+            kind: HitKind::Artist,
+            id: "UC-1".to_string(),
+            title: "Artist One".to_string(),
+            artist: None,
+            album: None,
+            duration_secs: 0,
+            artwork_url: None,
+            track_count: None,
+            in_library: false,
+        };
+        let mut app = catalog_search_app(local_item("existing", 10), vec![artist_hit]);
+        let before = app.items.len();
+        app.add_catalog_hit();
+        assert_eq!(app.items.len(), before);
+        if let Overlay::CatalogSearch { notes, .. } = &app.overlay {
+            assert!(notes.iter().any(|n| n.contains("artist hits can't be added")), "notes: {:?}", notes);
+        } else {
+            panic!("expected catalog search overlay");
+        }
+    }
+
+    #[test]
+    fn catalog_add_worker_items_are_applied() {
+        let (db, dbf) = test_db();
+        let mut app = App::new(db, vec![local_item("existing", 10)], dbf, None);
+        app.overlay = Overlay::CatalogSearch {
+            query: "album".to_string(),
+            hits: vec![],
+            selected: 0,
+            searching: false,
+            notes: vec![],
+            filter: None,
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let items = vec![ytm_item("vid-7")];
+        app.catalog_add_rx = Some(rx);
+        tx.send(crate::catalog_search::CatalogAddMsg::Items {
+            label: "Album X".to_string(),
+            items,
+            notes: vec![],
+        }).unwrap();
+        app.poll_catalog_add();
+        assert!(app.items.iter().any(|i| i.id == "yt:vid-7"));
+        assert!(app.status.contains("added 1 track"), "status: {}", app.status);
+    }
+
+    #[test]
+    fn stale_catalog_search_result_is_dropped() {
+        let (db, dbf) = test_db();
+        let mut app = App::new(db, vec![], dbf, None);
+        app.catalog_search_seq = 5;
+        app.overlay = Overlay::CatalogSearch {
+            query: "test".to_string(),
+            hits: vec![],
+            selected: 0,
+            searching: true,
+            notes: vec![],
+            filter: None,
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.catalog_search_rx = Some(rx);
+        // Message with a stale sequence number (older search).
+        tx.send(crate::catalog_search::CatalogSearchMsg::Hits {
+            seq: 3,
+            hits: vec![ytm_song_hit("vid-stale", "Stale")],
+            notes: vec![],
+        }).unwrap();
+        app.poll_catalog_search();
+        // Not applied: overlay still searching, no hits.
+        if let Overlay::CatalogSearch { hits, searching, .. } = &app.overlay {
+            assert!(hits.is_empty());
+            assert!(searching);
+        } else {
+            panic!("expected catalog search overlay");
+        }
+    }
+
+    #[test]
+    fn current_search_result_is_applied_and_marked_in_library() {
+        let (db, dbf) = test_db();
+        let mut items = vec![ytm_item("vid-keep")];
+        let mut app = App::new(db, items.clone(), dbf, None);
+        app.catalog_search_seq = 5;
+        app.overlay = Overlay::CatalogSearch {
+            query: "test".to_string(),
+            hits: vec![],
+            selected: 0,
+            searching: true,
+            notes: vec![],
+            filter: None,
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.catalog_search_rx = Some(rx);
+        tx.send(crate::catalog_search::CatalogSearchMsg::Hits {
+            seq: 5,
+            hits: vec![
+                ytm_song_hit("vid-keep", "Kept"),
+                ytm_song_hit("vid-new", "New Track"),
+            ],
+            notes: vec!["note".to_string()],
+        }).unwrap();
+        app.poll_catalog_search();
+        if let Overlay::CatalogSearch { hits, searching, notes, .. } = &app.overlay {
+            assert!(!searching);
+            assert_eq!(hits.len(), 2);
+            assert!(hits[0].in_library, "first hit should be marked in-library");
+            assert!(!hits[1].in_library, "second hit should be new");
+            assert_eq!(notes.as_slice(), ["note"]);
+        } else {
+            panic!("expected catalog search overlay");
+        }
+        // Items were not modified by a search result.
+        assert_eq!(app.items.len(), items.len());
+        items.clear();
+        assert!(app.status.is_empty() || !app.status.contains("added"));
+    }
+
+    fn album_hit(id: &str, title: &str) -> CatalogHit {
+        CatalogHit {
+            source: SourceType::YouTubeMusic,
+            kind: HitKind::Album,
+            id: id.to_string(),
+            title: title.to_string(),
+            artist: Some("Artist A".to_string()),
+            album: None,
+            duration_secs: 0,
+            artwork_url: None,
+            track_count: Some(3),
+            in_library: false,
+        }
+    }
+
+    #[test]
+    fn search_results_are_filtered_by_the_kind_flag() {
+        let (db, dbf) = test_db();
+        let mut app = App::new(db, vec![], dbf, None);
+        app.catalog_search_seq = 5;
+        app.overlay = Overlay::CatalogSearch {
+            query: "iron".to_string(),
+            hits: vec![],
+            selected: 0,
+            searching: true,
+            notes: vec![],
+            filter: Some(HitKind::Album),
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.catalog_search_rx = Some(rx);
+        tx.send(crate::catalog_search::CatalogSearchMsg::Hits {
+            seq: 5,
+            hits: vec![
+                ytm_song_hit("vid-1", "Song One"),
+                album_hit("ALB-1", "Album One"),
+                album_hit("ALB-2", "Album Two"),
+            ],
+            notes: vec![],
+        }).unwrap();
+        app.poll_catalog_search();
+        if let Overlay::CatalogSearch { hits, filter, searching, .. } = &app.overlay {
+            assert!(!searching);
+            assert_eq!(*filter, Some(HitKind::Album), "filter must survive the update");
+            assert_eq!(hits.len(), 2, "song hits must be dropped by the -album filter: {hits:?}");
+            assert!(hits.iter().all(|h| h.kind == HitKind::Album));
+        } else {
+            panic!("expected catalog search overlay");
+        }
+    }
+
+    #[test]
+    fn esc_closes_the_overlay() {
+        let mut app = catalog_search_app(local_item("existing", 10), vec![ytm_song_hit("vid-1", "T")]);
+        let key = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Esc, crossterm::event::KeyModifiers::NONE);
+        app.handle_catalog_search_key(key);
+        assert!(matches!(app.overlay, Overlay::None));
+    }
+}
