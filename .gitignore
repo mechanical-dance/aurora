@@ -13,3 +13,7 @@ docs/
 AGENTS.md
 scratch.md
 /scratch/
+
+# Session cookies / dump files (session credentials — never commit)
+cookies
+ytm-cookies.txt
