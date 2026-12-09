@@ -668,12 +668,52 @@ fn context_menu_keeps_the_cover_visible_while_modals_hide_it() {
         crate::overlay::Overlay::Quit,
         crate::overlay::Overlay::ClearQueueConfirm,
         crate::overlay::Overlay::TrackInfo { scroll: 0 },
+        crate::overlay::Overlay::AuthGate { apple: true, ytm: true },
     ] {
         app.overlay = overlay.clone();
         assert!(app.overlay_hides_art(), "modal {:?} must hide the cover", overlay);
     }
     app.overlay = crate::overlay::Overlay::None;
     assert!(!app.overlay_hides_art(), "no overlay must not hide the cover");
+}
+
+#[test]
+fn auth_gate_dismisses_on_any_key() {
+    let (db, path) = test_db();
+    let item = local_item("song", 100);
+    let mut app = test_app(db, path, item);
+    app.overlay = crate::overlay::Overlay::AuthGate { apple: true, ytm: true };
+    // Any key dismisses the gate; the key is consumed by the overlay and
+    // does not also dispatch an action.
+    app.handle_key(crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Char('x'),
+        crossterm::event::KeyModifiers::NONE,
+    ));
+    assert!(matches!(app.overlay, crate::overlay::Overlay::None), "auth gate must dismiss on any key");
+    assert_eq!(app.status, "", "the dismiss key must not dispatch an action");
+}
+
+#[test]
+fn auth_gate_popup_renders_missing_sides_and_any_key_hint() {
+    use ratatui::{backend::TestBackend, Terminal};
+    let (db, path) = test_db();
+    let item = local_item("song", 100);
+    let mut app = test_app(db, path, item);
+    app.overlay = crate::overlay::Overlay::AuthGate { apple: true, ytm: true };
+    let mut term = Terminal::new(TestBackend::new(120, 24)).unwrap();
+    term.draw(|f| app.draw(f, "")).unwrap();
+    let buf = term.backend().buffer().clone();
+    let mut text = String::new();
+    for row in buf.content().chunks(120) {
+        text.push_str(&row.iter().map(|c| c.symbol()).collect::<String>());
+        text.push('\n');
+    }
+    assert!(text.contains("auth needed"), "popup title must render:\n{text}");
+    assert!(text.contains("apple music"), "missing apple side must render:\n{text}");
+    assert!(text.contains("youtube music"), "missing ytm side must render:\n{text}");
+    assert!(text.contains("set-apple-token"), "apple fix must render:\n{text}");
+    assert!(text.contains("ytm_auth"), "ytm fix must render:\n{text}");
+    assert!(text.contains("any key"), "dismiss hint must render:\n{text}");
 }
 
 #[test]

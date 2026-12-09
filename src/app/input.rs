@@ -202,6 +202,8 @@ impl App {
             }
             Overlay::Menu { .. } => self.handle_menu_key(key),
             Overlay::TrackInfo { .. } => self.handle_track_info_key(key),
+            // The auth gate dismisses on any key press.
+            Overlay::AuthGate { .. } => { self.overlay = Overlay::None; }
             Overlay::CatalogSearch { .. } => self.handle_catalog_search_key(key),
             Overlay::HitMenu { .. } => self.handle_hit_menu_key(key),
             Overlay::Prompt { label: _, text, on_enter } => {

@@ -59,6 +59,10 @@ pub enum Overlay {
         search: CatalogSearchSnapshot,
         selected: usize,
     },
+    /// Startup auth warning: one of the two tokens is missing or unusable.
+    /// `apple` and `ytm` are the flags for which side is missing — the
+    /// popup lists what to fix and dismisses on any key.
+    AuthGate { apple: bool, ytm: bool },
 }
 
 /// A snapshot of the catalog search overlay, saved when the hit context
@@ -714,6 +718,57 @@ pub fn draw_clear_queue_confirm(f: &mut Frame, area: Rect, app: &App) {
         Span::styled("no", Style::default().fg(crate::theme::color(app.theme.dim))),
     ]);
     f.render_widget(Paragraph::new(keys), Rect::new(inner.x, inner.y + 3, inner.width, 1));
+}
+
+/// Draw the startup auth-gate popup: one modal box listing which token(s)
+/// are missing and how to re-auth. Dismiss is any key press; the caller
+/// sets the flags before showing it.
+pub fn draw_auth_gate(f: &mut Frame, area: Rect, app: &App) {
+    let Overlay::AuthGate { apple, ytm } = &app.overlay else { return };
+    let fix_lines: Vec<(&str, &str)> = [
+        if *apple { Some(("apple music", ": set-apple-token  (stores the lyrics token)")) } else { None },
+        if *ytm { Some(("youtube music", "set ytm_auth in config.toml  (header file or JSON)")) } else { None },
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+
+    let h = (5 + fix_lines.len() * 2) as u16;
+    let w = area.width.saturating_sub(20).max(30);
+    let x = area.x + area.width.saturating_sub(w) / 2;
+    let y = area.y + area.height.saturating_sub(h) / 3;
+    let box_area = Rect::new(x, y, w, h);
+
+    clear_themed(f, box_area, &app.theme);
+    let block = Block::default()
+        .title(Line::styled(" auth needed ", Style::default().fg(crate::theme::color(app.theme.section_header))))
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(crate::theme::color(app.theme.overlay_border)));
+    f.render_widget(block.clone(), box_area);
+    let inner = block.inner(box_area);
+
+    let head = Line::from(Span::styled(
+        "aurora is missing an authenticated token.",
+        Style::default().fg(crate::theme::color(app.theme.panel_fg)),
+    ));
+    f.render_widget(Paragraph::new(head), Rect::new(inner.x, inner.y + 1, inner.width, 1));
+
+    let mut row = inner.y + 2;
+    for (name, fix) in fix_lines {
+        let line = Line::from(vec![
+            Span::styled(format!(" {} ", name), Style::default().fg(crate::theme::color(app.theme.accent))),
+            Span::styled("— ".to_string(), Style::default().fg(crate::theme::color(app.theme.dim))),
+            Span::styled(fix.to_string(), Style::default().fg(crate::theme::color(app.theme.panel_fg))),
+        ]);
+        f.render_widget(Paragraph::new(line), Rect::new(inner.x, row, inner.width, 1));
+        row += 2;
+    }
+
+    let keys = Line::from(vec![
+        Span::styled(" any key ", Style::default().fg(crate::theme::color(app.theme.overlay_playing))),
+        Span::styled("to dismiss", Style::default().fg(crate::theme::color(app.theme.dim))),
+    ]);
+    f.render_widget(Paragraph::new(keys), Rect::new(inner.x, row, inner.width, 1));
 }
 
 /// Draw the quit confirmation dialog (centered, dim backdrop).

@@ -40,6 +40,32 @@ fn has_cookie_or_sapisid(headers: &std::collections::HashMap<String, String>) ->
     })
 }
 
+/// True when the `ytm_auth` spec is configured and usable for authenticated
+/// YouTube Music requests. Mirrors the fallback logic in `client_for_auth`:
+/// a spec is usable when it parses and yields either browser-auth state
+/// (the cookie or a bare `__Secure-3PAPISID`) or a bearer-style header set
+/// with no cookie marker — anything else would fall back to
+/// unauthenticated, which the startup auth gate reports as missing.
+pub fn ytm_auth_usable(auth: Option<&str>) -> bool {
+    let Some(spec) = auth else { return false };
+    if spec.trim().is_empty() {
+        return false;
+    }
+    let Ok((headers, _cpn)) = crate::ytm::auth::parse_auth_str(spec) else {
+        return false;
+    };
+    if headers.is_empty() {
+        return false;
+    }
+    if crate::ytm::auth::browser_auth_from_headers(&headers).is_some() {
+        return true;
+    }
+    // A file carrying a cookie/sapisid marker that yields no session is
+    // broken — not usable, exactly as in client_for_auth. Anything else is
+    // a bearer-style header set and is carried verbatim.
+    !has_cookie_or_sapisid(&headers)
+}
+
 
 /// Compact a response body for an error message — truncated with a
 /// trailing ellipsis so the telemetry line stays readable.
@@ -736,6 +762,27 @@ mod tests {
         let _client = YtmClient::client_for_auth(Some("/nonexistent/auth.json"));
         let _client = YtmClient::client_for_auth(Some("not-json-not-file"));
         let _client = YtmClient::client_for_auth(None);
+    }
+
+    #[test]
+    fn ytm_auth_usable_mirrors_client_for_auth_fallback() {
+        // None / empty spec → not usable.
+        assert!(!ytm_auth_usable(None));
+        assert!(!ytm_auth_usable(Some("")));
+        assert!(!ytm_auth_usable(Some("   ")));
+        // Unparseable spec → not usable.
+        assert!(!ytm_auth_usable(Some("not-json-not-file")));
+        assert!(!ytm_auth_usable(Some("/nonexistent/auth.json")));
+        // Bearer-style headers (no cookie marker) → usable, carried verbatim.
+        assert!(ytm_auth_usable(Some(r#"{"authorization": "Bearer x"}"#)));
+        // Browser session (explicit bare __Secure-3PAPISID) → usable.
+        assert!(ytm_auth_usable(Some(r#"{"__Secure-3PAPISID": "9hkQb5mLiU6T123456789012345678", "x-goog-authuser": "0"}"#)));
+        // Cookie with a usable sapisid → usable.
+        assert!(ytm_auth_usable(Some(r#"{"cookie": "SAPISID=abc123; __Secure-3PAPISID=abc123"}"#)));
+        // Cookie carrying no sapisid → not usable (same fallback as client_for_auth).
+        assert!(!ytm_auth_usable(Some(r#"{"cookie": "foo=bar"}"#)));
+        // Cookie that yields browser auth but with a placeholder value → not usable.
+        assert!(!ytm_auth_usable(Some(r#"{"__Secure-3PAPISID": "x"}"#)));
     }
 
     #[test]

@@ -951,6 +951,15 @@ fn main() -> Result<()> {
     app.has_apple_token = catalog::apple_token().is_some();
     app.index_youtube_music = cfg.index_youtube_music;
     app.radio_autoplay = cfg.radio_autoplay;
+    // Startup auth gate: if either token is missing or unusable, show the
+    // re-auth popup before the first key press. YTM is only gated when the
+    // source is enabled — a disabled source is not missing auth.
+    let apple_missing = !app.has_apple_token;
+    let ytm_missing = cfg.index_youtube_music
+        && !crate::ytm::client::ytm_auth_usable(app.ytm_auth.as_deref());
+    if apple_missing || ytm_missing {
+        app.overlay = crate::overlay::Overlay::AuthGate { apple: apple_missing, ytm: ytm_missing };
+    }
     app.ensure_apple_ids_fresh();
     app.record("session", "start");
     // Catalog pass: rows with no catalog id yet get matched in the

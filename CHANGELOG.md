@@ -1,5 +1,23 @@
 # aurora — release notes
 
+## 0.9.28 — auth gate at startup
+
+At launch, aurora checks both auth sides before the interactive loop starts.
+If either side isn't authed, a modal popup lists what's missing, the fix for
+each side, and "press any key" to dismiss — the app keeps running with
+whatever auth is present.
+
+- `Overlay::AuthGate` + `draw_auth_gate` in `src/overlay.rs`: centered popup,
+  one line per missing side with its fix, dismiss hint.
+- `ytm_auth_usable()` in `src/ytm/client.rs` mirrors the `client_for_auth`
+  fallback — `None` / garbage / unparseable specs report "not usable";
+  browser specs with `__Secure-3PAPISID` report usable (cookie-less specs
+  don't).
+- Dismissal goes through the overlay key handler like every other modal;
+  `overlay_hides_art` treats it as a modal; quit keys still quit.
+
+Tests: `ytm_auth_usable`, dismiss-on-any-key, popup render, modals hide the cover.
+
 ## 0.9.27 — dedup persisted and applied on load
 
 The cross-source track deduplication is now persisted and applied at startup
