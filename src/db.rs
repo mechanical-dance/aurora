@@ -728,7 +728,7 @@ impl Db {
     pub fn list(&self, filter: &str) -> Result<Vec<MediaItem>> {
         let needle = format!("%{}%", filter.to_lowercase());
         let mut stmt = self.conn.prepare(
-            "SELECT id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,catalog_id,disc_no,track_no,album_artist,yt_video_id,thumbnail_url,ytm_playback_url,year
+            "SELECT id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,catalog_id,disc_no,track_no,album_artist,yt_video_id,thumbnail_url,ytm_playback_url,year,link_id
              FROM media_items
              WHERE lower(title||' '||artist||' '||album) LIKE ?1
              ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE, title COLLATE NOCASE",
@@ -920,14 +920,14 @@ impl Db {
     /// merged art and group_sources). Ordered like `list()`.
     pub fn list_songs(&self, filter: &str) -> Result<Vec<MediaItem>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,catalog_id,disc_no,track_no,album_artist,yt_video_id,thumbnail_url,ytm_playback_url,link_id,first_seen
+            "SELECT id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,catalog_id,disc_no,track_no,album_artist,yt_video_id,thumbnail_url,ytm_playback_url,year,link_id,first_seen
              FROM media_items",
         )?;
         struct Row { item: MediaItem, first_seen: i64, link_id: Option<i64> }
         let rows: Vec<Row> = stmt.query_map([], |r| {
             let mut it = row_to_item(r)?;
-            let link_id: Option<i64> = r.get::<_, Option<i64>>(16).ok().flatten();
-            let first_seen: i64 = r.get::<_, Option<i64>>(17).ok().flatten().unwrap_or(0);
+            let link_id: Option<i64> = r.get::<_, Option<i64>>(17).ok().flatten();
+            let first_seen: i64 = r.get::<_, Option<i64>>(18).ok().flatten().unwrap_or(0);
             it.link_id = link_id;
             Ok(Row { item: it, first_seen, link_id })
         })?.collect::<Result<Vec<_>, _>>()?;
@@ -1253,6 +1253,7 @@ fn row_to_item(r: &rusqlite::Row) -> rusqlite::Result<MediaItem> {
     let thumbnail_url: Option<String> = r.get::<_, Option<String>>(14).ok().flatten().filter(|s| !s.trim().is_empty());
     let ytm_playback_url: Option<String> = r.get::<_, Option<String>>(15).ok().flatten().filter(|s| !s.trim().is_empty());
     let year: Option<i32> = r.get::<_, Option<i64>>(16).ok().flatten().filter(|&n| n > 0).map(|n| n as i32);
+    let link_id: Option<i64> = r.get::<_, Option<i64>>(17).ok().flatten();
     Ok(MediaItem {
         id: r.get(0)?,
         title: r.get(1)?,
@@ -1271,7 +1272,7 @@ fn row_to_item(r: &rusqlite::Row) -> rusqlite::Result<MediaItem> {
         thumbnail_url,
         ytm_playback_url,
         year,
-        link_id: None,
+        link_id,
         group_sources: Vec::new(),
     })
 }

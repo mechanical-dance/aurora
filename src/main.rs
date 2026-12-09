@@ -315,7 +315,11 @@ fn run_apple_cmd_bench(_cfg: &Config) -> Result<()> {
 /// so the read-only handle below sees the same row ids the writer thread will
 /// operate on. Idempotent on an already-migrated cache.
 fn startup_init(cfg: &Config) -> Result<()> {
-    drop(Db::open(&cfg.db_path)?);
+    let mut db = Db::open(&cfg.db_path)?;
+    // Persist the cross-source song grouping (songs + media_items.link_id)
+    // so the view loads deduped from the first frame, not only after a
+    // manual index. Idempotent: writes nothing when already up to date.
+    db.relink()?;
     Ok(())
 }
 
@@ -323,7 +327,7 @@ fn run_shot(cfg: &Config) -> Result<()> {
     startup_init(cfg)?;
     let db = Db::open_read_only(&cfg.db_path)?;
     let stored_theme = db.get_meta("theme");
-    let items = db.list("").unwrap_or_default();
+    let items = db.list_songs("").unwrap_or_default();
     let mut app = App::new(db, items, cfg.db_path.clone(), None);
     app.no_apple = !cfg.index_apple_music;
     app.art_cache_dir = cfg.art_cache_dir.clone();
@@ -892,7 +896,7 @@ fn main() -> Result<()> {
         let picker = ratatui_image::picker::Picker::from_fontsize((8, 16));
         startup_init(&cfg)?;
         let db = Db::open_read_only(&cfg.db_path)?;
-        let items = db.list("").unwrap_or_default();
+        let items = db.list_songs("").unwrap_or_default();
         let mut app = App::new(db, items, cfg.db_path.clone(), None);
         app.no_apple = !cfg.index_apple_music;
         app.art_cache_dir = cfg.art_cache_dir.clone();
@@ -925,7 +929,7 @@ fn main() -> Result<()> {
     startup_init(&cfg)?;
     let db = Db::open_read_only(&cfg.db_path)?;
     let stored_theme = db.get_meta("theme");
-    let items = db.list("").unwrap_or_default();
+    let items = db.list_songs("").unwrap_or_default();
 
     let mut app = App::new(db, items, cfg.db_path.clone(), cfg.ytm_auth.clone());
     app.no_apple = !cfg.index_apple_music;

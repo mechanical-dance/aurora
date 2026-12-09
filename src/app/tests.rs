@@ -1621,6 +1621,70 @@ fn album_done_lands_in_items_and_db() {
     }
 
     #[test]
+    fn restore_session_remaps_raw_ids_saved_before_the_linking_pass() {
+        // A session saved before the cross-source song grouping (raw
+        // per-source occurrence ids, e.g. `apple:<music_id>`) must restore
+        // the queue against the grouped display ids instead of dropping
+        // every entry.
+        let dir = std::env::temp_dir().join(format!(
+            "aurora-app-test-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::SeqCst)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.db");
+        let _ = std::fs::remove_file(&path);
+        let mut db = Db::open(&path).unwrap();
+        // Two raw rows = one song in two sources.
+        let mut apple = MediaItem::new(
+            "Same Song".into(), "Same Artist".into(), "Same Album".into(), 180,
+            SourceType::AppleMusic, None,
+        );
+        apple.music_id = Some("ABCDEF1234567890".to_string());
+        apple.id = format!("apple:{}", apple.music_id.as_ref().unwrap());
+        let mut local = MediaItem::new(
+            "Same Song".into(), "Same Artist".into(), "Same Album".into(), 180,
+            SourceType::Local, Some(std::path::PathBuf::from("/tmp/fake/same-song.mp3")),
+        );
+        local.duration_secs = 180;
+        db.upsert_media(&apple).unwrap();
+        db.upsert_media(&local).unwrap();
+        db.relink().unwrap();
+        let raw_apple_id = apple.id.clone();
+        let raw_local_id = local.id.clone();
+        let display = db.list_songs("").unwrap();
+        assert_eq!(display.len(), 1, "two rows for one song must group to one display item");
+        let display_id = display[0].id.clone();
+        assert_ne!(display_id, raw_apple_id, "the display item must not be the raw apple id");
+        // A saved session carries the raw occurrence ids (pre-change format).
+        let state = crate::session::SessionState {
+            item_id: raw_local_id.clone(),
+            position: 30.0,
+            duration: 180.0,
+            queue_ids: vec![raw_apple_id, raw_local_id],
+            original_ids: None,
+            pos: 1,
+            shuffle: false,
+            repeat: "off".to_string(),
+            volume: 70,
+            muted: false,
+            locked: false,
+            paused: true,
+            library_sources: crate::source_set::SourceSet::ALL,
+            selected_item_id: None,
+        };
+        crate::session::save(&mut db, &state).unwrap();
+        let mut app = App::new(db, display, path, None);
+        let (cmd_tx, _cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.restore_session();
+        let q = app.queue.as_ref().expect("queue must be restored from the session");
+        let ids: Vec<&str> = q.items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, vec![display_id.as_str(), display_id.as_str()],
+            "both saved raw occurrences must remap onto the grouped display item");
+        assert_eq!(q.pos, 1, "the saved position must survive the remap");
+        assert_eq!(q.current().unwrap().id, display_id);
+    }
+
+    #[test]
     fn restore_session_shuffle_off_keeps_duplicate_occurrence() {
         // Saved session: shuffled live order [charlie, A, bravo, A], the
         // playing occurrence is the 2nd A (live pos 3); original pre-shuffle

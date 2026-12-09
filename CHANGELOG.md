@@ -1,5 +1,28 @@
 # aurora — release notes
 
+## 0.9.27 — dedup persisted and applied on load
+
+The cross-source track deduplication is now persisted and applied at startup
+instead of only after a manual index (`i`):
+
+- `startup_init` runs the `relink()` song-grouping pass (songs +
+  `media_items.link_id`), idempotent on an already-up-to-date cache, so the
+  grouping survives between launches and the next manual index.
+- The startup load (`main` / `--shot` / `--draw-once`) now reads
+  `list_songs("")` — one display row per song group — instead of the raw
+  per-source rows. Launching aurora no longer shows duplicate Apple/YouTube
+  Music occurrences until you press `i`.
+- `list_songs` read the `link_id` column where the `year` column was
+  expected (every post-index album header was showing the group id as its
+  year); the SELECT now carries `year` before `link_id`, and `row_to_item`
+  reads the `link_id` directly.
+- Sessions saved before this change (raw occurrence ids like
+  `apple:<music_id>`) are remapped in-memory to the grouped display ids on
+  restore, so the queue and cursor survive the upgrade instead of being
+  silently dropped. The remap is in-memory; the next save rewrites the
+  session with normalized ids.
+
+
 ## 0.9.26 — catalog refactor: fake-transport tests, no dead code
 
 The catalog search paths are now signal-tested end to end with fake transports

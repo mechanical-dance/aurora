@@ -524,6 +524,7 @@ impl App {
             self.restore_session_with(None, running, None, mirror_playing);
             return;
         };
+        let state = self.remap_session_ids(state);
         // Local-file sessions never involve Music.app; skip the live queries.
         let item_source = Some(state.item_id.as_str())
             .and_then(|id| self.items.iter().find(|i| i.id == id))
@@ -535,6 +536,44 @@ impl App {
         } else {
             self.restore_session_with(Some(state), false, None, false);
         }
+    }
+
+    /// Sessions saved before the cross-source song grouping (raw occurrence
+    /// ids like `apple:<music_id>`) never match the grouped display ids the
+    /// app now loads, so the restore would silently drop every queued entry.
+    /// Remap each saved id through the raw → song group → display path and
+    /// restore the queue instead. Ids that already match pass through
+    /// unchanged; the remap is in-memory, and the next save rewrites the
+    /// session with normalized ids.
+    fn remap_session_ids(&self, state: crate::session::SessionState) -> crate::session::SessionState {
+        let raw_ids: Vec<&str> = [state.item_id.as_str()].into_iter()
+            .chain(state.queue_ids.iter().map(|s| s.as_str()))
+            .chain(state.selected_item_id.as_deref())
+            .chain(state.original_ids.as_deref().into_iter().flatten().map(|s| s.as_str()))
+            .collect();
+        let mut any_unmatched = false;
+        for id in &raw_ids {
+            if !self.items.iter().any(|it| it.id == *id) { any_unmatched = true; break; }
+        }
+        if !any_unmatched { return state; }
+        let raw = self.db.list("").unwrap_or_default();
+        let grouped_by_link: std::collections::HashMap<i64, &str> = self.items.iter()
+            .filter_map(|it| it.link_id.map(|lid| (lid, it.id.as_str())))
+            .collect();
+        let raw_to_display: std::collections::HashMap<&str, &str> = raw.iter()
+            .filter_map(|it| it.link_id.and_then(|lid| grouped_by_link.get(&lid).map(|&disp| (it.id.as_str(), disp))))
+            .collect();
+        let items_by_id: std::collections::HashMap<&str, ()> = self.items.iter().map(|it| (it.id.as_str(), ())).collect();
+        let remap = |id: &str| -> String {
+            if items_by_id.contains_key(id) { id.to_string() }
+            else { raw_to_display.get(id).map(|&s| s.to_string()).unwrap_or_else(|| id.to_string()) }
+        };
+        let mut s = state;
+        s.item_id = remap(&s.item_id);
+        s.queue_ids = s.queue_ids.iter().map(|id| remap(id)).collect();
+        s.selected_item_id = s.selected_item_id.as_deref().map(&remap);
+        s.original_ids = s.original_ids.as_deref().map(|v| v.iter().map(|id| remap(id)).collect::<Vec<_>>());
+        s
     }
 
     /// The testable core of restore_session: `music_running` /
