@@ -1997,7 +1997,7 @@ impl App {
         // Catalog artist view: honest hints — rows are catalog tracks, not
         // library files, so Enter adds the track to the library (not play).
         if self.catalog_artist.is_some() {
-            let row_kind = self.view.get(self.selected).map(|r| r.kind.clone());
+            let row_kind = self.view.get(self.selected).map(|r| r.kind);
             let select_hint = match row_kind {
                 Some(crate::nav::RowKind::Header) => "enter collapse",
                 Some(crate::nav::RowKind::Song) => "enter add",
@@ -2006,7 +2006,7 @@ impl App {
             let row_is_back = self.view.get(self.selected).map(|r| r.label.starts_with("◂")).unwrap_or(false);
             let select_hint = if row_is_back { "enter back" } else { select_hint };
             let line = Line::from(vec![
-                Span::styled(format!(" esc back  "), Style::default().fg(crate::theme::color(self.theme.accent))),
+                Span::styled(" esc back  ".to_string(), Style::default().fg(crate::theme::color(self.theme.accent))),
                 Span::styled(select_hint.to_string(), Style::default().fg(crate::theme::color(self.theme.accent))),
                 Span::styled(" · ↑↓ move".to_string(), Style::default().fg(crate::theme::color(self.theme.label_dim))),
             ]);

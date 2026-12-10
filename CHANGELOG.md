@@ -1,5 +1,11 @@
 # aurora — release notes
 
+## 0.9.34 — clippy clean (release gate)
+
+- `src/app/draw.rs`: drop an unnecessary `.clone()` on the `Copy` RowKind
+  and a useless `format!` — `cargo clippy --release --all-targets -D warnings`
+  is clean again (the gate in `scripts/check.sh`). No behavior change.
+
 ## 0.9.33 — live auth probe for the startup gate
 
 The 0.9.28 auth gate reported only tokens that are *absent* (no Keychain
