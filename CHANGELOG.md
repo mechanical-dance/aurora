@@ -1,5 +1,39 @@
 # aurora — release notes
 
+## 0.9.31 — add songs/albums to the real Apple Music library
+
+Entering a catalog hit now writes the hit to the user's real Apple Music
+library (iCloud/web library via `amp-api.music.apple.com`), in addition to
+the local aurora library. The verified route is one POST per add:
+`POST /v1/me/library?ids[songs]=<id>` / `?ids[albums]=<id>` — the query-string
+payload form the web player uses for the "Add to Library" the controls do.
+
+- New `src/library_add.rs`: `ExternalLibrary` (Apple Music today, extensible
+  to other backends), one POST per request, Keychain user token in
+  `media-user-token`/`Cookie` with the web-player bearer in `Authorization`,
+  same token-refresh flow as lyrics (single 401/403 retry). Honest outcomes:
+  2xx = added, 429 = rate-limited, 401/403 = token expired (`: set-apple-token`),
+  other HTTP codes reported as-is.
+- `CatalogTransport::post` on the trait (curl-backed, fake in tests).
+- Song adds (Enter, context menu, catalog view row) and album-add completions
+  (background fetch resolves → single album POST) write to the cloud library.
+  The cloud add is independent of the local Music.app resolution — the song
+  lands in the Apple Music library even when Music.app doesn't have it (the
+  local add still requires it to be playable there). Album adds fire when the album is
+  resolved, regardless of which tracks Music.app lists.
+- YouTube Music hits never touch a cloud library (no such endpoint).
+- One add at a time; the completion (or honest failure) shows as a bold
+  notice segment on the title bar (highest priority) plus the status line and
+  overlay notes.
+- Verified live against the real API on 2026-12-10 (items already in the
+  library — nothing was added): song add (1513610989) → **202 Accepted**;
+  album add (61018952, the FINAL FANTASY VII soundtrack) → **202 Accepted**.
+
+- Tests: the module (URL building, header shape, verdicts, single-retry
+  token refresh) and app (song/album fire the cloud add, YouTube Music does
+  not, already-in-library skip, poll success/failure/worker-end, title-bar
+  notice render) — 858 tests pass.
+
 ## 0.9.30 — apple bulk parser tolerates null durations
 
 The Apple Music bulk scan

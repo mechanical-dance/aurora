@@ -15,18 +15,24 @@ use std::time::{Duration, Instant};
 /// exercised for real signal flow without touching the wire.
 pub trait CatalogTransport: Send + Sync {
     fn get_json(&self, url: &str, headers: &[(&str, &str)]) -> Result<HttpResult>;
+    /// POST to `url` with no body (the library-add routes take their payload
+    /// in the query string). Same shape as `get_json`.
+    fn post(&self, url: &str, headers: &[(&str, &str)]) -> Result<HttpResult>;
 }
 
 /// Shared, cheaply-cloneable transport handle for the background workers
 /// (they move a client into a thread, so a `&dyn` is not enough).
 pub type SharedCatalogTransport = Arc<dyn CatalogTransport>;
 
-/// Production transport: shells out to curl (see `curl_get_full`).
+/// Production transport: shells out to curl (see `curl_request`).
 pub struct CurlCatalogTransport;
 
 impl CatalogTransport for CurlCatalogTransport {
     fn get_json(&self, url: &str, headers: &[(&str, &str)]) -> Result<HttpResult> {
-        curl_get_full(url, headers)
+        curl_request(url, headers, "GET")
+    }
+    fn post(&self, url: &str, headers: &[(&str, &str)]) -> Result<HttpResult> {
+        curl_request(url, headers, "POST")
     }
 }
 
@@ -49,7 +55,7 @@ pub enum CatalogMsg {
     },
 }
 
-fn urlencode(s: &str) -> String {
+pub(crate) fn urlencode(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.' || b == b'~' {
@@ -154,11 +160,15 @@ pub struct HttpResult {
     pub body: String,
 }
 
-/// GETs `url` with curl, returning the status code and body. The status
-/// code is parsed from the trailing `%{http_code}` marker so body content
-/// is preserved verbatim.
-pub(crate) fn curl_get_full(url: &str, headers: &[(&str, &str)]) -> Result<HttpResult> {
+/// GETs or POSTs `url` with curl, returning the status code and body. The
+/// status code is parsed from the trailing `%{http_code}` marker so body
+/// content is preserved verbatim.
+pub(crate) fn curl_request(url: &str, headers: &[(&str, &str)], method: &str) -> Result<HttpResult> {
     let mut args = vec!["-sS".to_string(), "-L".to_string()];
+    if method == "POST" {
+        args.push("-X".to_string());
+        args.push("POST".to_string());
+    }
     for (k, v) in headers {
         args.push("-H".to_string());
         args.push(format!("{}: {}", k, v));
@@ -783,6 +793,9 @@ mod tests {
                 }
             }
             anyhow::bail!("no fake response for url: {}", url)
+        }
+        fn post(&self, url: &str, _headers: &[(&str, &str)]) -> Result<HttpResult> {
+            self.get_json(url, _headers)
         }
     }
 

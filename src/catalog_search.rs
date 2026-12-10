@@ -398,10 +398,16 @@ pub fn spawn_search(
 pub enum CatalogAddMsg {
     /// The album's tracks were fetched and normalized. `items` is the full
     /// candidate list — the caller dedups against the library and upserts.
+    /// `album_id`/`album_source` are the resolved album's identity (Apple
+    /// catalog id, or a YouTube `browseId`) — needed by the app to write
+    /// the album into the external library as well. `None` when the album
+    /// could not be identified.
     Items {
         label: String,
         items: Vec<crate::models::MediaItem>,
         notes: Vec<String>,
+        album_id: Option<String>,
+        album_source: Option<SourceType>,
     },
 }
 
@@ -701,6 +707,8 @@ pub fn spawn_album_add(
     std::thread::spawn(move || {
         let mut notes: Vec<String> = Vec::new();
         let album = resolve_album_hit(&hit, &ytm_client, transport.as_ref(), apple_token.as_deref(), &mut notes);
+        let album_id = album.as_ref().map(|a| a.id.clone());
+        let album_source = album.as_ref().map(|a| a.source.clone());
         let (label, items, fetch_notes) = match album {
             // The label is the resolved album's name, not the raw hit's.
             Some(album) => {
@@ -711,7 +719,7 @@ pub fn spawn_album_add(
             None => (hit.album.clone().unwrap_or(hit.title.clone()), Vec::new(), vec!["could not identify the album for this hit".to_string()]),
         };
         notes.extend(fetch_notes);
-        let _ = tx.send(CatalogAddMsg::Items { label, items, notes });
+        let _ = tx.send(CatalogAddMsg::Items { label, items, notes, album_id, album_source });
     });
     rx
 }
@@ -1134,6 +1142,9 @@ mod tests {
             }
             anyhow::bail!("no fake response for url: {}", url)
         }
+        fn post(&self, url: &str, _headers: &[(&str, &str)]) -> anyhow::Result<crate::catalog::HttpResult> {
+            self.get_json(url, _headers)
+        }
     }
 
     struct FakeYtmTransport {
@@ -1334,7 +1345,7 @@ mod tests {
         let transport = std::sync::Arc::new(apple_transport());
         let rx = spawn_album_add(song, client, transport, Some("tok".to_string()));
         let msg = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("album add message must arrive");
-        let CatalogAddMsg::Items { label, items, notes } = msg;
+        let CatalogAddMsg::Items { label, items, notes, .. } = msg;
         assert_eq!(label, "Album A");
         assert_eq!(items.len(), 2);
         assert!(notes.is_empty());

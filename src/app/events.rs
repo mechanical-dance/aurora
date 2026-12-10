@@ -428,6 +428,7 @@ impl App {
         self.poll_catalog_search();
         self.poll_catalog_add();
         self.poll_apple_lookup();
+        self.poll_library_add();
         self.poll_catalog_artist();
         // Auto-lock after the configured idle time.
         if self.auto_lock_secs > 0 && !self.locked

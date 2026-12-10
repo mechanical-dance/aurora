@@ -334,8 +334,12 @@ impl App {
         let counts_seg = indexing_line.unwrap_or_else(|| {
             format!("{} tracks, {} artists, {} albums, {} art", compact(track_count), compact(artist_count), compact(album_count), compact(art_count))
         });
+        // One-shot library-add notice ("<title> added to <library> library")
+        // — the highest priority, so it survives narrow bars.
+        let notice_seg = self.library_add_notice.clone().unwrap_or_default();
         let secondary: Vec<(String, u8, ratatui::style::Style)> = vec![
-            (marks_seg, 1, Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)),
+            (notice_seg, 4, Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)),
+            (marks_seg, 1, Style::default().fg(crate::theme::color(self.theme.accent))),
             (counts_seg, 3, Style::default().fg(crate::theme::color(self.theme.label_dim))),
             (vol_bit, 2, Style::default().fg(crate::theme::color(self.theme.label_dim))),
         ];

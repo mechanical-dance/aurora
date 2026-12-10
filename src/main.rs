@@ -26,6 +26,7 @@ mod source_set;
 mod shuffle;
 mod linking;
 mod media_keys;
+mod library_add;
 
 use std::time::Duration;
 

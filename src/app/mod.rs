@@ -388,6 +388,20 @@ pub struct App {
     /// In-flight batched Apple-library resolution (one FindTracks command
     /// on the player thread; the result lands asynchronously).
     pub apple_lookup: Option<crate::app::search::PendingAppleLookup>,
+    /// Background external-library add (e.g. Apple Music's iCloud library).
+    /// One at a time; the current completion is reported on the title bar.
+    pub library_add_rx: Option<std::sync::mpsc::Receiver<crate::library_add::Msg>>,
+    /// Test-only: records the last external-library add intent.
+    #[cfg(test)]
+    pub library_add_stub: Option<(
+        crate::library_add::ExternalLibrary,
+        crate::library_add::AddKind,
+        String,
+        String,
+    )>,
+    /// One-shot notice for the title bar: "<title> added to <library> library"
+    /// (or the honest failure message). Shown until the next library add.
+    pub library_add_notice: Option<String>,
     /// Test-only: canned resolution results for the in-flight lookup.
     #[cfg(test)]
     pub apple_lookup_stub: Option<Result<Vec<Option<String>>, String>>,
@@ -735,6 +749,10 @@ impl App {
             catalog_search_seq: 0,
             catalog_search_dirty_at: None,
             catalog_add_rx: None,
+            library_add_rx: None,
+            library_add_notice: None,
+            #[cfg(test)]
+            library_add_stub: None,
             apple_lookup: None,
             #[cfg(test)]
             apple_lookup_stub: None,

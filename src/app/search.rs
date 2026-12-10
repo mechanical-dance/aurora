@@ -177,7 +177,7 @@ impl App {
         let Some(rx) = self.catalog_add_rx.take() else { return };
         // Non-blocking drain (one message per add).
         match rx.try_recv() {
-            Ok(crate::catalog_search::CatalogAddMsg::Items { label, items, notes }) => {
+            Ok(crate::catalog_search::CatalogAddMsg::Items { label, items, notes, album_id, album_source }) => {
                 self.catalog_add_rx = None;
                 let (apple_items, other_items): (Vec<MediaItem>, Vec<MediaItem>) = items
                     .into_iter()
@@ -199,7 +199,17 @@ impl App {
                         .iter()
                         .map(|i| (i.title.clone(), i.artist.clone()))
                         .collect();
-                    self.start_apple_lookup(tracks, AppleLookupKind::AlbumAdd { label, items: apple_items, notes });
+                    self.start_apple_lookup(tracks, AppleLookupKind::AlbumAdd { label: label.clone(), items: apple_items, notes });
+                }
+                // Write the resolved album into the external library as
+                // well (Apple only — YouTube Music has no cloud library).
+                if let (Some(album_id), Some(SourceType::AppleMusic)) = (album_id, album_source) {
+                    self.spawn_library_add(
+                        crate::library_add::ExternalLibrary::AppleMusic,
+                        crate::library_add::AddKind::Album,
+                        album_id,
+                        label,
+                    );
                 }
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {
@@ -416,6 +426,15 @@ impl App {
                     self.set_catalog_search_notes(vec![format!("already in library: {}", hit.title)]);
                     return;
                 }
+                // Write the song into the user's real Apple Music library
+                // (the external library) — independent of the local
+                // Music.app resolution below.
+                self.spawn_library_add(
+                    crate::library_add::ExternalLibrary::AppleMusic,
+                    crate::library_add::AddKind::Song,
+                    hit.id.clone(),
+                    hit.title.clone(),
+                );
                 // Resolve against Music.app's library — the song is only
                 // added when it is there (playable).
                 let tracks = vec![(hit.title.clone(), hit.artist.clone().unwrap_or_default())];
@@ -433,6 +452,73 @@ impl App {
             }
             _ => {
                 self.set_catalog_search_notes(vec!["unsupported hit type".to_string()]);
+            }
+        }
+    }
+
+    /// Spawn a background external-library add (one at a time). The add is
+    /// independent of the local Music.app resolution: it writes the song or
+    /// album into the user's real Apple Music library (and, in the future,
+    /// other backends). No-op in unit tests — tests inject the receiver
+    /// directly.
+    pub(super) fn spawn_library_add(
+        &mut self,
+        library: crate::library_add::ExternalLibrary,
+        kind: crate::library_add::AddKind,
+        id: String,
+        label: String,
+    ) {
+        #[cfg(not(test))]
+        {
+            if self.library_add_rx.is_some() {
+                self.set_catalog_search_notes(vec!["another library add is already in flight".to_string()]);
+                return;
+            }
+            self.library_add_notice = None;
+            self.status = format!("adding to {} library…", library.label());
+            self.library_add_rx = Some(crate::library_add::spawn(
+                crate::library_add::Request { library, kind, id, label },
+                self.db_path.clone(),
+            ));
+            self.needs_draw = true;
+        }
+        #[cfg(test)]
+        {
+            // Tests never spawn the worker: record the intent instead.
+            self.library_add_notice = None;
+            self.status = format!("adding to {} library…", library.label());
+            self.library_add_stub = Some((library, kind, id, label));
+        }
+    }
+
+    /// Drain a finished external-library add: report it on the title bar
+    /// (and the status line + overlay notes), honestly covering failure.
+    pub(crate) fn poll_library_add(&mut self) {
+        let Some(rx) = self.library_add_rx.take() else { return };
+        match rx.try_recv() {
+            Ok(crate::library_add::Msg::Done { library, kind, label, outcome }) => {
+                let _ = kind; // recorded for callers that want per-kind wording
+                self.library_add_rx = None;
+                let msg = match outcome {
+                    crate::library_add::Outcome::Added => {
+                        format!("{} added to {} library", label, library.label())
+                    }
+                    crate::library_add::Outcome::Failed(reason) => {
+                        format!("could not add {} to {} library: {}", label, library.label(), reason)
+                    }
+                };
+                self.library_add_notice = Some(msg.clone());
+                self.set_catalog_search_notes(vec![msg]);
+                self.needs_draw = true;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                self.library_add_rx = Some(rx);
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.library_add_rx = None;
+                self.library_add_notice = None;
+                self.status = "library add failed — worker ended".to_string();
+                self.needs_draw = true;
             }
         }
     }
@@ -799,6 +885,15 @@ impl App {
                     self.status = format!("already in library: {}", hit.title);
                     return;
                 }
+                // Write the song into the user's real Apple Music library
+                // (the external library) — independent of the local
+                // Music.app resolution below.
+                self.spawn_library_add(
+                    crate::library_add::ExternalLibrary::AppleMusic,
+                    crate::library_add::AddKind::Song,
+                    hit.id.clone(),
+                    hit.title.clone(),
+                );
                 // Resolve against Music.app's library — the song is only
                 // added when it is there (playable).
                 let tracks = vec![(hit.title.clone(), hit.artist.clone().unwrap_or_default())];

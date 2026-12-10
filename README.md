@@ -164,6 +164,16 @@ the background and add each one (skips existing ones) — and if every track
 is already in the library, the album opens in the library instead of
 silently skipping. Artist hits open the artist-explore view (see below).
 
+Apple Music adds also write to the real Apple Music library (iCloud/web
+library, `amp-api.music.apple.com`) — the song or album lands in the
+user's Apple Music library via `POST /v1/me/library?ids[songs]=<id>` /
+`?ids[albums]=<id>` (verified 2026-12-10: 202 Accepted for a song and an album already in the library). This is separate
+from aurora's local library and from Music.app resolution: the song is
+added to aurora's library only when Music.app lists it. One add at a time;
+the completion (or honest failure) shows on the title bar as a notice.
+YouTube Music hits only touch the local library — YouTube Music has no
+cloud library endpoint here.
+
 The shift+enter context menu offers: **add to library**, **add album to
 library** (song hits — resolves song → album and fetches the album's
 tracks), **explore artist (catalogs)** and **view artist in library**.
