@@ -1,5 +1,35 @@
 # aurora — release notes
 
+## 0.9.33 — live auth probe for the startup gate
+
+The 0.9.28 auth gate reported only tokens that are *absent* (no Keychain
+entry, unusable YTM spec) — an instant, certain verdict. This release
+verifies tokens that are *present*, in the background:
+
+- New `src/auth_probe.rs`: a pure verdict-mapping core (`apple_status_to_verdict`,
+  `probe_apple`, `classify_ytm`) plus one `spawn` worker that wires the real
+  transports. Apple verifies the Keychain user token against the one read
+  route that exercises it (the lyrics endpoint on the first song that has a
+  catalog id — no probe without a catalog id, never a fake verdict). YTM
+  verifies the session with one bounded `browse` first-page request.
+- Verdicts: 2xx/404 (or a worked request) = alive; a confirmed 401/403 (after
+  one web-player bearer refresh, the same flow as lyrics) = dead; network
+  errors, timeouts, missing catalog ids = unknown — a token is never called
+  broken because the network is down.
+- The app drains the probe in `poll_messages`. A confirmed-dead Apple token
+  clears the lyrics hint (`has_apple_token = false`) and the gate overlay is
+  re-shown; a confirmed-dead YTM flag likewise. A verdict that finds everything
+  alive changes nothing. If the user has an open menu/search, the finding goes
+  to the status line instead of stealing the screen — the modal only opens
+  when the overlay layer is free.
+- Telemetry: one `auth-probe` line records the verdicts; dead sides add one more.
+
+- Tests: the module's verdict mapping and both probes against fake transports
+  (200/404/401-with-refresh/401-with-failed-refresh/500/transport-error,
+  YTM 200/401/403/Auth/Transport/Parse) and app-level apply-probe behavior
+  (dead apple forces the gate + clears the hint, all-alive is a no-op, an open
+  menu is never stomped, a missing side stays missing) — 892 tests pass.
+
 ## 0.9.32 — catalog view polish: honest hints, persistent context, auto-dismiss, auto-index
 
 The artist-explore catalog view now says what it is: the title bar shows a

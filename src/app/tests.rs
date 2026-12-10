@@ -717,6 +717,94 @@ fn auth_gate_popup_renders_missing_sides_and_any_key_hint() {
 }
 
 #[test]
+fn auth_probe_dead_apple_shows_gate_and_clears_hint() {
+    let (db, path) = test_db();
+    let item = local_item("song", 100);
+    let mut app = test_app(db, path, item);
+    app.has_apple_token = true;
+    app.overlay = crate::overlay::Overlay::None;
+    app.apply_auth_probe(crate::auth_probe::AuthProbeMsg {
+        apple: Some(crate::auth_probe::Verdict::Dead),
+        ytm: Some(crate::auth_probe::Verdict::Alive),
+    });
+    assert!(!app.has_apple_token, "dead apple token must clear the lyrics hint");
+    assert!(
+        matches!(app.overlay, crate::overlay::Overlay::AuthGate { apple: true, ytm: false }),
+        "gate must re-show with the dead side, got {:?}", app.overlay
+    );
+}
+
+#[test]
+fn auth_probe_all_alive_changes_nothing() {
+    let (db, path) = test_db();
+    let item = local_item("song", 100);
+    let mut app = test_app(db, path, item);
+    app.has_apple_token = true;
+    app.overlay = crate::overlay::Overlay::None;
+    app.apply_auth_probe(crate::auth_probe::AuthProbeMsg {
+        apple: Some(crate::auth_probe::Verdict::Alive),
+        ytm: Some(crate::auth_probe::Verdict::Alive),
+    });
+    assert!(app.has_apple_token, "alive probe must not clear the hint");
+    assert!(matches!(app.overlay, crate::overlay::Overlay::None), "nothing to show");
+}
+
+#[test]
+fn auth_probe_dead_side_never_stomps_an_open_menu() {
+    let (db, path) = test_db();
+    let item = local_item("song", 100);
+    let mut app = test_app(db, path, item);
+    app.overlay = crate::overlay::Overlay::Help { scroll: 0 };
+    app.apply_auth_probe(crate::auth_probe::AuthProbeMsg {
+        apple: Some(crate::auth_probe::Verdict::Dead),
+        ytm: None,
+    });
+    assert!(
+        matches!(app.overlay, crate::overlay::Overlay::Help { .. }),
+        "an open menu is never replaced by the auth modal"
+    );
+    assert!(app.status.contains("apple"), "status line must carry the finding: {:?}", app.status);
+}
+
+#[test]
+fn auth_probe_missing_side_stays_missing_even_if_unprobed() {
+    // The instant gate flags a missing side; the probe never runs against a
+    // missing side, so it must not get cleared by the probe.
+    let (db, path) = test_db();
+    let item = local_item("song", 100);
+    let mut app = test_app(db, path, item);
+    app.auth_missing_apple = true;
+    app.auth_missing_ytm = false;
+    app.has_apple_token = false;
+    app.overlay = crate::overlay::Overlay::AuthGate { apple: true, ytm: false };
+    app.apply_auth_probe(crate::auth_probe::AuthProbeMsg {
+        apple: None, // never probed — no token
+        ytm: Some(crate::auth_probe::Verdict::Alive),
+    });
+    assert!(
+        matches!(app.overlay, crate::overlay::Overlay::AuthGate { apple: true, ytm: false }),
+        "missing apple side must keep the gate: {:?}", app.overlay
+    );
+}
+
+#[test]
+fn auth_probe_dead_ytm_shows_gate_with_ytm_side() {
+    let (db, path) = test_db();
+    let item = local_item("song", 100);
+    let mut app = test_app(db, path, item);
+    app.has_apple_token = true;
+    app.overlay = crate::overlay::Overlay::None;
+    app.apply_auth_probe(crate::auth_probe::AuthProbeMsg {
+        apple: Some(crate::auth_probe::Verdict::Alive),
+        ytm: Some(crate::auth_probe::Verdict::Dead),
+    });
+    assert!(
+        matches!(app.overlay, crate::overlay::Overlay::AuthGate { apple: false, ytm: true }),
+        "gate must show the dead ytm side, got {:?}", app.overlay
+    );
+}
+
+#[test]
 fn art_hidden_while_fade_overlay_is_up() {
     use crate::app::ArtBackend;
     let (db, path) = test_db();

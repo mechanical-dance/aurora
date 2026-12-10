@@ -27,6 +27,7 @@ mod shuffle;
 mod linking;
 mod media_keys;
 mod library_add;
+mod auth_probe;
 
 use std::time::Duration;
 
@@ -960,6 +961,31 @@ fn main() -> Result<()> {
         && !crate::ytm::client::ytm_auth_usable(app.ytm_auth.as_deref());
     if apple_missing || ytm_missing {
         app.overlay = crate::overlay::Overlay::AuthGate { apple: apple_missing, ytm: ytm_missing };
+    }
+    // Live auth probe: the instant gate above only reports absence. The
+    // probe verifies present tokens in the background and applies its
+    // verdicts when they land (poll_messages drains it). Apple probes
+    // against the first song with a catalog id; YTM probes one browse
+    // request. A missing side is never probed.
+    app.auth_missing_apple = apple_missing;
+    app.auth_missing_ytm = ytm_missing;
+    #[cfg(not(test))]
+    {
+        let first_catalog_id = app
+            .items
+            .iter()
+            .find_map(|i| i.catalog_id.clone().filter(|c| !c.trim().is_empty()));
+        app.auth_probe_rx = Some(crate::auth_probe::spawn(
+            cfg.db_path.clone(),
+            if app.has_apple_token { first_catalog_id } else { None },
+            if cfg.index_youtube_music
+                && crate::ytm::client::ytm_auth_usable(app.ytm_auth.as_deref())
+            {
+                app.ytm_auth.clone()
+            } else {
+                None
+            },
+        ));
     }
     app.ensure_apple_ids_fresh();
     app.record("session", "start");

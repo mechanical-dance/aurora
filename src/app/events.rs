@@ -429,6 +429,10 @@ impl App {
         self.poll_catalog_add();
         self.poll_apple_lookup();
         self.poll_library_add();
+        // Live auth probe: once it lands, apply the verdicts (a dead
+        // side forces re-auth; a live side changes nothing the gate
+        // already shows).
+        self.poll_auth_probe();
         self.poll_catalog_artist();
         // One-shot library-add notice auto-dismisses after a few seconds.
         if let Some(at) = self.library_add_notice_at {
@@ -729,6 +733,61 @@ impl App {
         self.maybe_refresh_position();
         self.auto_advance_if_needed();
         self.end_of_update();
+    }
+
+    /// Drain the background live-auth probe (spawned at startup).
+    pub(crate) fn poll_auth_probe(&mut self) {
+        let Some(rx) = self.auth_probe_rx.as_ref() else { return };
+        match rx.try_recv() {
+            Ok(msg) => {
+                self.auth_probe_rx = None;
+                self.record("auth-probe", &format!("apple={:?} ytm={:?}", msg.apple, msg.ytm));
+                self.apply_auth_probe(msg);
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.record("auth-probe", "worker ended without a verdict");
+                self.auth_probe_rx = None;
+            }
+        }
+    }
+
+    /// Apply the live probe verdicts. A confirmed-dead side is treated as
+    /// missing: the apple hint hides the lyrics pane's re-auth marker and
+    /// the gate overlay is (re)shown. Never stomps an open menu/search —
+    /// those get a status line instead.
+    pub(crate) fn apply_auth_probe(&mut self, msg: crate::auth_probe::AuthProbeMsg) {
+        let apple_dead = matches!(msg.apple, Some(crate::auth_probe::Verdict::Dead));
+        if apple_dead {
+            self.has_apple_token = false;
+            self.record("auth-probe", "apple token rejected by the live probe");
+        }
+        let ytm_dead = matches!(msg.ytm, Some(crate::auth_probe::Verdict::Dead));
+        if ytm_dead {
+            self.record("auth-probe", "youtube music session rejected by the live probe");
+        }
+        let apple = self.auth_missing_apple || apple_dead;
+        let ytm = self.auth_missing_ytm || ytm_dead;
+        if !apple && !ytm {
+            return; // every probed side verified alive — nothing to show
+        }
+        if matches!(
+            self.overlay,
+            crate::overlay::Overlay::None | crate::overlay::Overlay::AuthGate { .. }
+        ) {
+            self.overlay = crate::overlay::Overlay::AuthGate { apple, ytm };
+            self.needs_draw = true;
+        } else {
+            self.status = match (apple, ytm) {
+                (true, true) => "auth probe: both tokens rejected — re-auth needed".to_string(),
+                (true, false) => "auth probe: apple token rejected — re-auth needed".to_string(),
+                (false, true) => {
+                    "auth probe: youtube music session rejected — re-auth needed".to_string()
+                }
+                (false, false) => return,
+            };
+            self.needs_draw = true;
+        }
     }
 
     /// Handle the deferred play-confirmation after load_and_play.

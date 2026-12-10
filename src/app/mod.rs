@@ -583,6 +583,15 @@ pub struct App {
     /// pane shows the no-token hint instead of an empty pane when it's
     /// false.
     pub has_apple_token: bool,
+    /// True when the Apple user token was absent at launch (instant gate).
+    /// Unprobed: the live probe never runs against a missing side.
+    pub auth_missing_apple: bool,
+    /// True when the YouTube Music source is enabled but its spec is
+    /// unusable at launch (instant gate). Unprobed, as above.
+    pub auth_missing_ytm: bool,
+    /// Background live-auth probe for the startup gate (spawned in main.rs).
+    /// Drained in `poll_messages`; a finished probe applies its verdicts.
+    pub auth_probe_rx: Option<std::sync::mpsc::Receiver<crate::auth_probe::AuthProbeMsg>>,
     /// Transient overlay shown in place of the volume/mute state and token
     /// feedback. Drawn last, over everything (including the Kitty image).
     /// None when the overlay has faded out.
@@ -831,6 +840,9 @@ impl App {
             marquee_since: std::time::Instant::now(),
             marquee_key: None,
             has_apple_token: false,
+            auth_missing_apple: false,
+            auth_missing_ytm: false,
+            auth_probe_rx: None,
             fade_overlay: None,
             fade_overlay_rect: None,
             loss: None,
