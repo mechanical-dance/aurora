@@ -306,8 +306,16 @@ fn parse_first_album_hit(body: &str, artist: &str, album: &str) -> Option<String
     None
 }
 
-/// Parses one albums/<id>?include=tracks response → [(song id, track name)].
-fn parse_album_tracks(body: &str) -> Vec<(String, String)> {
+/// One album track with its duration (seconds; 0 = unknown).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AlbumTrack {
+    pub id: String,
+    pub name: String,
+    pub duration_secs: i64,
+}
+
+/// Parses one albums/<id>?include=tracks response → [AlbumTrack].
+fn parse_album_tracks(body: &str) -> Vec<AlbumTrack> {
     let v: serde_json::Value = match serde_json::from_str(body) {
         Ok(v) => v,
         Err(_) => return Vec::new(),
@@ -328,7 +336,12 @@ fn parse_album_tracks(body: &str) -> Vec<(String, String)> {
                 .get("attributes")
                 .and_then(|a| a.get("name"))
                 .and_then(|n| n.as_str())?;
-            Some((id.to_string(), name.to_string()))
+            let duration_secs = t
+                .get("attributes")
+                .map(search_hit_duration_secs)
+                .unwrap_or(0)
+                .max(0);
+            Some(AlbumTrack { id: id.to_string(), name: name.to_string(), duration_secs })
         })
         .collect()
 }
@@ -352,6 +365,7 @@ pub struct AppleSearchHit {
     pub artwork_url: Option<String>,
     pub duration_secs: i64,
     pub track_count: Option<u32>,
+    pub year: Option<i32>,
 }
 
 /// The items array of one type in a catalog search response:
@@ -429,6 +443,10 @@ pub fn parse_search_hits(body: &str, types: &str) -> Vec<AppleSearchHit> {
                 .get("albumName")
                 .and_then(|n| n.as_str())
                 .map(String::from);
+            let year = attrs
+                .get("releaseDate")
+                .and_then(|v| v.as_str())
+                .and_then(crate::models::year_from_release_date_str);
             out.push(AppleSearchHit {
                 kind: kind.clone(),
                 id: id.to_string(),
@@ -438,6 +456,7 @@ pub fn parse_search_hits(body: &str, types: &str) -> Vec<AppleSearchHit> {
                 artwork_url: search_hit_artwork_url(attrs),
                 duration_secs: search_hit_duration_secs(attrs),
                 track_count: search_hit_track_count(attrs),
+                year,
             });
         }
     }
@@ -477,13 +496,13 @@ pub fn search_catalog(
 }
 
 /// Fetch one album's tracks (`albums/<id>?include=tracks`):
-/// [(song catalog id, track name)] in the album's track order. One HTTP
+/// [AlbumTrack] in the album's track order. One HTTP
 /// request, Authorization bearer token required. Fails loudly on non-200.
 pub fn fetch_album_tracks(
     transport: &dyn CatalogTransport,
     album_id: &str,
     token: &str,
-) -> Result<Vec<(String, String)>> {
+) -> Result<Vec<AlbumTrack>> {
     let url = format!(
         "https://amp-api.music.apple.com/v1/catalog/us/albums/{}?include=tracks",
         album_id
@@ -600,7 +619,7 @@ fn run(items: Vec<CatalogItem>, mut token: Option<String>, transport: SharedCata
         };
 
         // Fetch the album's tracks (one request at most per 0.6s).
-        let mut matched_tracks: Vec<(String, String)> = Vec::new();
+        let mut matched_tracks: Vec<AlbumTrack> = Vec::new();
         if !album_id.is_empty() {
             let elapsed = last_request.elapsed();
             if elapsed < Duration::from_millis(600) {
@@ -626,8 +645,8 @@ fn run(items: Vec<CatalogItem>, mut token: Option<String>, transport: SharedCata
                 } else {
                     matched_tracks
                         .iter()
-                        .find(|(_, name)| norm(name) == norm(title))
-                        .map(|(id, _)| id.clone())
+                        .find(|t| norm(&t.name) == norm(title))
+                        .map(|t| t.id.clone())
                 };
                 (item_id.clone(), song_id.unwrap_or_default())
             })
@@ -710,8 +729,20 @@ mod tests {
         assert_eq!(
             parse_album_tracks(body),
             vec![
-                ("song1".to_string(), "One".to_string()),
-                ("song2".to_string(), "Two".to_string()),
+                AlbumTrack { id: "song1".to_string(), name: "One".to_string(), duration_secs: 0 },
+                AlbumTrack { id: "song2".to_string(), name: "Two".to_string(), duration_secs: 0 },
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_album_tracks_reads_durations() {
+        let body = r#"{"data":[{"attributes":{"name":"T"},"relationships":{"tracks":{"data":[{"id":"song1","attributes":{"name":"One","durationInMillis":123000}},{"id":"song2","attributes":{"name":"Two"}}]}}}]}"#;
+        assert_eq!(
+            parse_album_tracks(body),
+            vec![
+                AlbumTrack { id: "song1".to_string(), name: "One".to_string(), duration_secs: 123 },
+                AlbumTrack { id: "song2".to_string(), name: "Two".to_string(), duration_secs: 0 },
             ]
         );
     }
@@ -758,6 +789,22 @@ mod tests {
         let artist = hits.iter().find(|h| h.kind == AppleSearchKind::Artist).unwrap();
         assert_eq!(artist.title, "Artist One");
         assert_eq!(artist.duration_secs, 0);
+    }
+
+    #[test]
+    fn parse_search_hits_reads_release_year_from_songs_and_albums() {
+        let body = r#"{
+            "results": {
+                "songs": {"data": [{"id": "song1", "attributes": {"name": "Song A", "releaseDate": "2021-06-01"}}]},
+                "albums": {"data": [{"id": "album1", "attributes": {"name": "Album A", "releaseDate": "1991-01-01"}}]}
+            }
+        }"#;
+        let hits = parse_search_hits(body, "songs,albums");
+        assert_eq!(hits.len(), 2);
+        let song = hits.iter().find(|h| h.kind == AppleSearchKind::Song).unwrap();
+        assert_eq!(song.year, Some(2021));
+        let album = hits.iter().find(|h| h.kind == AppleSearchKind::Album).unwrap();
+        assert_eq!(album.year, Some(1991));
     }
 
     #[test]
@@ -855,7 +902,10 @@ mod tests {
             responses: vec![("albums/album-9?".to_string(), 200, body)],
         };
         let tracks = fetch_album_tracks(&transport, "album-9", "tok").expect("tracks must parse");
-        assert_eq!(tracks, vec![("song1".to_string(), "One".to_string()), ("song2".to_string(), "Two".to_string())]);
+        assert_eq!(tracks, vec![
+            AlbumTrack { id: "song1".to_string(), name: "One".to_string(), duration_secs: 0 },
+            AlbumTrack { id: "song2".to_string(), name: "Two".to_string(), duration_secs: 0 },
+        ]);
     }
 
     #[test]

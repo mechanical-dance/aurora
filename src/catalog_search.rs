@@ -249,7 +249,7 @@ pub fn hit_from_apple_hit(h: &AppleSearchHit) -> Option<CatalogHit> {
         duration_secs: h.duration_secs,
         artwork_url: h.artwork_url.clone(),
         track_count: h.track_count,
-        year: None,
+        year: h.year,
         album_id: None,
         in_library: false,
     })
@@ -522,6 +522,7 @@ pub fn apple_song_item(
     hit: &CatalogHit,
     track_id: &str,
     track_name: &str,
+    duration_secs: Option<i64>,
     music_id: Option<String>,
 ) -> crate::models::MediaItem {
     let artist = hit.artist.clone().unwrap_or_default();
@@ -532,11 +533,15 @@ pub fn apple_song_item(
         .filter(|s| !s.trim().is_empty())
         .or_else(|| if hit.kind == HitKind::Album { Some(hit.title.clone()) } else { None })
         .unwrap_or_default();
+    let duration = duration_secs
+        .filter(|&d| d > 0)
+        .unwrap_or(hit.duration_secs)
+        .max(0);
     let mut item = crate::models::MediaItem::new(
         track_name.to_string(),
         artist,
         album,
-        hit.duration_secs.max(0),
+        duration,
         crate::models::SourceType::AppleMusic,
         None,
     );
@@ -588,8 +593,8 @@ pub fn fetch_album_items(
                         if tracks.is_empty() {
                             notes.push("album returned 0 tracks".to_string());
                         }
-                        for (track_id, track_name) in tracks {
-                            items.push(apple_song_item(hit, &track_id, &track_name, None));
+                        for track in tracks {
+                            items.push(apple_song_item(hit, &track.id, &track.name, Some(track.duration_secs), None));
                         }
                     }
                     Err(e) => notes.push(format!("Apple Music album fetch failed: {e}")),
@@ -882,7 +887,7 @@ pub fn spawn_artist_explore(
 fn song_hit_to_item(hit: &CatalogHit) -> Option<crate::models::MediaItem> {
     match hit.source {
         crate::models::SourceType::YouTubeMusic => Some(ytm_song_hit_item(hit)),
-        crate::models::SourceType::AppleMusic => Some(apple_song_item(hit, &hit.id, &hit.title, None)),
+        crate::models::SourceType::AppleMusic => Some(apple_song_item(hit, &hit.id, &hit.title, None, None)),
         _ => None,
     }
 }
@@ -970,6 +975,7 @@ mod tests {
             artwork_url: Some("https://img/big.jpg".into()),
             duration_secs: 210,
             track_count: None,
+            year: Some(1992),
         };
         let hit = hit_from_apple_hit(&hit).unwrap();
         assert_eq!(hit.kind, HitKind::Song);
@@ -991,6 +997,7 @@ mod tests {
             artwork_url: None,
             duration_secs: 0,
             track_count: None,
+            year: None,
         }
     }
 
@@ -1054,7 +1061,7 @@ mod tests {
     #[test]
     fn apple_song_item_sets_catalog_id_and_track_name() {
         let hit = hit_from_apple_hit(&hit_song_fixture()).unwrap();
-        let item = apple_song_item(&hit, "cat-9", "Track B", None);
+        let item = apple_song_item(&hit, "cat-9", "Track B", None, None);
         assert_eq!(item.id, "apple:Track B|");
         assert_eq!(item.catalog_id.as_deref(), Some("cat-9"));
         assert_eq!(item.title, "Track B");
@@ -1122,7 +1129,7 @@ mod tests {
             album_name: Some("Album B".into()),
             ..hit_song_fixture()
         }).unwrap();
-        let item = apple_song_item(&hit, "cat-9", "Track B", None);
+        let item = apple_song_item(&hit, "cat-9", "Track B", None, None);
         assert_eq!(item.artist, "Artist A");
         assert_eq!(item.album, "Album B");
     }
@@ -1193,8 +1200,8 @@ mod tests {
             "data": [{
                 "attributes": {"name": "Album A"},
                 "relationships": {"tracks": {"data": [
-                    {"id": "song-1", "attributes": {"name": "One"}},
-                    {"id": "song-2", "attributes": {"name": "Two"}}
+                    {"id": "song-1", "attributes": {"name": "One", "durationInMillis": 201000}},
+                    {"id": "song-2", "attributes": {"name": "Two", "durationInMillis": 98700}}
                 ]}}
             }]
         })
@@ -1334,8 +1341,20 @@ mod tests {
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].title, "One");
         assert_eq!(items[0].catalog_id.as_deref(), Some("song-1"));
+        assert_eq!(items[0].duration_secs, 201);
         assert_eq!(items[1].title, "Two");
+        assert_eq!(items[1].duration_secs, 98);
         assert_eq!(items[1].source_type, SourceType::AppleMusic);
+    }
+
+    #[test]
+    fn fetch_album_items_apple_inherits_album_year() {
+        let mut album = apple_hit(HitKind::Album, "album-2", "Album A", "Artist One");
+        album.year = Some(1991);
+        let client = fake_ytm_client(empty_ytm(), empty_ytm());
+        let transport = apple_transport();
+        let (items, _) = fetch_album_items(&album, &client, &transport, Some("tok"));
+        assert!(items.iter().all(|i| i.year == Some(1991)));
     }
 
     #[test]

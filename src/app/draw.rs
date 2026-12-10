@@ -335,9 +335,16 @@ impl App {
             format!("{} tracks, {} artists, {} albums, {} art", compact(track_count), compact(artist_count), compact(album_count), compact(art_count))
         });
         // One-shot library-add notice ("<title> added to <library> library")
-        // — the highest priority, so it survives narrow bars.
+        // — shown over the bar for a few seconds.
         let notice_seg = self.library_add_notice.clone().unwrap_or_default();
+        // Persistent catalog context: while the artist-explore catalog view is
+        // open, the bar shows which artist you are browsing so the list is
+        // never ambiguous. Higher priority than the notice.
+        let catalog_seg = self.catalog_artist.as_ref().map(|v| {
+            format!("◂ catalog: {}", truncate_to_width(&v.artist, 28))
+        }).unwrap_or_default();
         let secondary: Vec<(String, u8, ratatui::style::Style)> = vec![
+            (catalog_seg, 5, Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)),
             (notice_seg, 4, Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)),
             (marks_seg, 1, Style::default().fg(crate::theme::color(self.theme.accent))),
             (counts_seg, 3, Style::default().fg(crate::theme::color(self.theme.label_dim))),
@@ -1987,6 +1994,47 @@ impl App {
     }
 
     pub(super) fn draw_hints(&mut self, f: &mut Frame, area: Rect) {
+        // Catalog artist view: honest hints — rows are catalog tracks, not
+        // library files, so Enter adds the track to the library (not play).
+        if self.catalog_artist.is_some() {
+            let row_kind = self.view.get(self.selected).map(|r| r.kind.clone());
+            let select_hint = match row_kind {
+                Some(crate::nav::RowKind::Header) => "enter collapse",
+                Some(crate::nav::RowKind::Song) => "enter add",
+                _ => "enter",
+            };
+            let row_is_back = self.view.get(self.selected).map(|r| r.label.starts_with("◂")).unwrap_or(false);
+            let select_hint = if row_is_back { "enter back" } else { select_hint };
+            let line = Line::from(vec![
+                Span::styled(format!(" esc back  "), Style::default().fg(crate::theme::color(self.theme.accent))),
+                Span::styled(select_hint.to_string(), Style::default().fg(crate::theme::color(self.theme.accent))),
+                Span::styled(" · ↑↓ move".to_string(), Style::default().fg(crate::theme::color(self.theme.label_dim))),
+            ]);
+            f.render_widget(
+                Paragraph::new(line).style(Style::default().bg(crate::theme::bg(self.theme.background))),
+                area,
+            );
+            return;
+        }
+        // Hit menu open: only the menu's own keys — the idle list hints
+        // would mislead about what Enter does.
+        if matches!(self.overlay, Overlay::HitMenu { .. }) {
+            let move_keys: Vec<String> = [Action::MoveUp, Action::MoveDown]
+                .iter()
+                .filter_map(|a| crate::action::key_labels(&self.keymap, *a).first().cloned())
+                .collect();
+            let move_lbl = move_keys.join("/");
+            let line = Line::from(vec![
+                Span::styled(format!(" {move_lbl} move  "), Style::default().fg(crate::theme::color(self.theme.accent))),
+                Span::styled("enter select  ".to_string(), Style::default().fg(crate::theme::color(self.theme.accent))),
+                Span::styled("esc close".to_string(), Style::default().fg(crate::theme::color(self.theme.label_dim))),
+            ]);
+            f.render_widget(
+                Paragraph::new(line).style(Style::default().bg(crate::theme::bg(self.theme.background))),
+                area,
+            );
+            return;
+        }
         // Prompt bar — always visible. Enter applies, Esc clears, / toggles.
         if self.search_mode || !self.nav.search.is_empty() {
             let query = if self.search_mode {
@@ -2020,8 +2068,8 @@ impl App {
             Action::Quit,
         ];
         let mut parts: Vec<String> = Vec::new();
-        // Context hint: Enter collapses/expands an album in the artist drill.
         if self.nav.drill.is_some() {
+            // Context hint: Enter collapses/expands an album in the artist drill.
             if let Some(row) = self.view.get(self.selected) {
                 if row.kind == crate::nav::RowKind::Header && !row.label.starts_with("◂") {
                     parts.push("enter collapse".to_string());

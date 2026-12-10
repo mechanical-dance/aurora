@@ -1,5 +1,20 @@
 # aurora — release notes
 
+## 0.9.32 — catalog view polish: honest hints, persistent context, auto-dismiss, auto-index
+
+The artist-explore catalog view now says what it is: the title bar shows a
+persistent `◂ catalog: <artist>` segment while the view is open, and the
+footer hints match the rows — `esc back`, `enter add` on song rows (Enter adds
+the track to the library, not play), `enter collapse` on album headers,
+`enter back` on the back header, `↑↓ move`. Catalog rows render real durations
+(Apple song + album-track `durationInMillis`) and album rows show their year.
+A successful external library add now re-scans the library automatically, so
+the added album shows up without a restart or a manual re-index; the
+"added to library" title-bar notice fades away after a few seconds instead
+of sticking forever. The shift+enter hit context menu now shows only its own
+keys in the footer (move / enter select / esc close), with a full-path
+regression test through `handle_key`.
+
 ## 0.9.31 — add songs/albums to the real Apple Music library
 
 Entering a catalog hit now writes the hit to the user's real Apple Music

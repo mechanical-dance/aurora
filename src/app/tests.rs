@@ -4409,6 +4409,46 @@ mod catalog_search_tests {
     }
 
     #[test]
+    fn catalog_add_song_resolution_keys_item_by_persistent_id() {
+        // When a catalog song resolves against Music.app, the added item is
+        // keyed by the same persistent id the index scan uses, so it dedups
+        // against the scan row instead of doubling up.
+        let mut app = catalog_search_app(local_item("existing", 10), vec![apple_song_hit("song-1", "Nite Song", "Artist A")]);
+        app.apple_lookup_stub = Some(Ok(vec![Some("PID-1".to_string())]));
+        app.add_catalog_hit();
+        app.poll_apple_lookup();
+        let new = app.items.iter().find(|i| i.catalog_id.as_deref() == Some("song-1"))
+            .expect("resolved track must be added");
+        assert_eq!(new.id, "apple:PID-1", "id must match the index scan's key");
+        assert_eq!(new.music_id.as_deref(), Some("PID-1"));
+    }
+
+    #[test]
+    fn catalog_add_album_resolution_keys_items_by_persistent_id() {
+        let mut app = catalog_search_app(local_item("existing", 10), vec![]);
+        app.apple_lookup_stub = Some(Ok(vec![Some("PID-A".to_string()), None]));
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.catalog_add_rx = Some(rx);
+        tx.send(crate::catalog_search::CatalogAddMsg::Items {
+            label: "Album A".to_string(),
+            items: vec![
+                apple_item("song-1", "Song A", "Artist A", "Album A"),
+                apple_item("song-2", "Song B", "Artist A", "Album A"),
+            ],
+            notes: vec![],
+            album_id: None,
+            album_source: None,
+        }).unwrap();
+        app.poll_catalog_add();
+        app.poll_apple_lookup();
+        let new = app.items.iter().find(|i| i.catalog_id.as_deref() == Some("song-1"))
+            .expect("resolved track must be added");
+        assert_eq!(new.id, "apple:PID-A", "id must match the index scan's key");
+        assert!(app.items.iter().all(|i| i.catalog_id.as_deref() != Some("song-2")),
+            "unresolved track must not be added");
+    }
+
+    #[test]
     fn catalog_add_worker_items_are_applied() {
         let (db, dbf) = test_db();
         let mut app = App::new(db, vec![local_item("existing", 10)], dbf, None);
@@ -4675,6 +4715,54 @@ mod catalog_search_tests {
     }
 
     #[test]
+    fn hit_menu_opens_and_adds_through_the_full_handle_key_path() {
+        // End-to-end regression: Shift+Enter through `handle_key` must open
+        // the hit menu and Enter must add the song to the library — the same
+        // path a user drives (the direct `handle_catalog_search_key` tests
+        // skip the `handle_key` dispatch and the kitty/shift-enter handling).
+        let hits = vec![apple_song_hit("s1", "Song One", "Artist A")];
+        let item = local_item("existing", 10);
+        let mut app = catalog_search_app(item.clone(), hits);
+        app.apple_lookup_stub = Some(Ok(vec![Some("PID-5".to_string())]));
+        let shift_enter = crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::SHIFT,
+        );
+        app.handle_key(shift_enter);
+        match &app.overlay {
+            Overlay::HitMenu { .. } => {}
+            other => panic!("expected hit menu, got {other:?}"),
+        }
+        // A context menu is never a sidebar change; the library view is kept.
+        app.handle_key(crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::NONE));
+        assert!(matches!(app.overlay, Overlay::CatalogSearch { .. }),
+            "adding from the menu must close it and restore the search: {:?}", app.overlay);
+        // The add resolves through the Apple-lookup worker; drain it.
+        app.poll_apple_lookup();
+        assert!(app.items.iter().any(|i| i.id == "apple:PID-5"),
+            "hit added to the library: {:?}", app.items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn hit_menu_is_menu_first_not_toggle_play_through_handle_key() {
+        // Plain Enter (no shift) in search is play, not the menu — the two
+        // must never be interchanged.
+        let hits = vec![apple_song_hit("s1", "Song One", "Artist A")];
+        let item = local_item("existing", 10);
+        let mut app = catalog_search_app(item.clone(), hits);
+        app.handle_key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        match &app.overlay {
+            Overlay::Menu { .. } => panic!("plain Enter must not open the hit menu"),
+            Overlay::CatalogSearch { .. } => {}
+            _ => {}
+        }
+        assert!(app.catalog_artist.is_none());
+    }
+
+    #[test]
     fn apple_song_add_resolves_and_adds_with_persistent_id() {
         let mut app = catalog_search_app(local_item("existing", 10), vec![apple_song_hit("song-1", "Nite Song", "Artist A")]);
         app.apple_lookup_stub = Some(Ok(vec![Some("PID-1".to_string())]));
@@ -4864,6 +4952,74 @@ mod catalog_search_tests {
     }
 
     #[test]
+    fn library_add_notice_auto_dismisses_after_eight_seconds() {
+        let mut app = test_app(test_db().0, test_db().1, local_item("existing", 10));
+        app.library_add_notice = Some("A Based Prayer added to Apple Music library".to_string());
+        app.library_add_notice_at = Some(std::time::Instant::now() - std::time::Duration::from_secs(9));
+        app.poll_messages();
+        assert_eq!(app.library_add_notice, None, "notice must age out");
+        assert!(app.library_add_notice_at.is_none());
+    }
+
+    #[test]
+    fn library_add_notice_not_yet_dismissed_when_fresh() {
+        let mut app = test_app(test_db().0, test_db().1, local_item("existing", 10));
+        app.library_add_notice = Some("A Based Prayer added to Apple Music library".to_string());
+        app.library_add_notice_at = Some(std::time::Instant::now());
+        app.poll_messages();
+        assert_eq!(app.library_add_notice.as_deref(), Some("A Based Prayer added to Apple Music library"));
+    }
+
+    #[test]
+    fn library_add_success_triggers_reindex() {
+        // Scratch dir as the index source; the local job against an empty
+        // dir is fast. This is the behavior the user asked for: a successful
+        // external library add must re-scan so the added album shows up.
+        let dir = std::env::temp_dir().join(format!(
+            "aurora-add-reindex-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::SeqCst)));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = std::env::temp_dir().join(format!(
+            "aurora-add-reindex-art-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::SeqCst)));
+        let mut app = test_app(test_db().0, test_db().1, local_item("existing", 10));
+        app.index_config = Some((vec![dir.clone()], vec![], false, cache.clone()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.library_add_rx = Some(rx);
+        tx.send(crate::library_add::Msg::Done {
+            library: crate::library_add::ExternalLibrary::AppleMusic,
+            kind: crate::library_add::AddKind::Song,
+            label: "A Based Prayer".to_string(),
+            outcome: crate::library_add::Outcome::Added,
+        }).unwrap();
+        app.poll_library_add();
+        assert!(app.index_rx.is_some(), "a successful external add must trigger a re-index");
+        for _ in 0..200 {
+            app.poll_messages();
+            if app.index_rx.is_none() { break; }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(app.index_rx.is_none(), "re-index must complete");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn library_add_failure_does_not_trigger_reindex() {
+        let mut app = test_app(test_db().0, test_db().1, local_item("existing", 10));
+        app.index_config = Some((vec![], vec![], false, std::env::temp_dir()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.library_add_rx = Some(rx);
+        tx.send(crate::library_add::Msg::Done {
+            library: crate::library_add::ExternalLibrary::AppleMusic,
+            kind: crate::library_add::AddKind::Song,
+            label: "A Based Prayer".to_string(),
+            outcome: crate::library_add::Outcome::Failed("HTTP 409".to_string()),
+        }).unwrap();
+        app.poll_library_add();
+        assert!(app.index_rx.is_none(), "a failed add must not trigger a re-index");
+    }
+
+    #[test]
     fn library_add_failure_is_honest() {
         let mut app = test_app(test_db().0, test_db().1, local_item("existing", 10));
         let (tx, rx) = std::sync::mpsc::channel();
@@ -4893,8 +5049,10 @@ mod catalog_search_tests {
 
     #[test]
     fn apple_album_already_in_library_opens_it_after_resolution() {
+        // Simulate a scan-created row: persistent-id key, like the index writes.
         let mut existing = apple_item("song-1", "Song A", "Artist A", "Diamond Life");
-        existing.id = "apple:Song A|Artist A".to_string();
+        existing.id = "apple:PID-1".to_string();
+        existing.music_id = Some("PID-1".to_string());
         let (db, dbf) = test_db();
         let mut app = App::new(db, vec![existing], dbf, None);
         app.overlay = Overlay::CatalogSearch { query: "Diamond Life".to_string(), hits: vec![], selected: 0, searching: false, notes: vec![], filter: None };

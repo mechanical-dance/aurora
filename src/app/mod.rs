@@ -400,8 +400,11 @@ pub struct App {
         String,
     )>,
     /// One-shot notice for the title bar: "<title> added to <library> library"
-    /// (or the honest failure message). Shown until the next library add.
+    /// (or the honest failure message). Auto-dismisses after a few seconds;
+    /// also cleared by the next library add.
     pub library_add_notice: Option<String>,
+    /// When `library_add_notice` was set (drives the auto-dismiss timer).
+    pub library_add_notice_at: Option<std::time::Instant>,
     /// Test-only: canned resolution results for the in-flight lookup.
     #[cfg(test)]
     pub apple_lookup_stub: Option<Result<Vec<Option<String>>, String>>,
@@ -751,6 +754,7 @@ impl App {
             catalog_add_rx: None,
             library_add_rx: None,
             library_add_notice: None,
+            library_add_notice_at: None,
             #[cfg(test)]
             library_add_stub: None,
             apple_lookup: None,

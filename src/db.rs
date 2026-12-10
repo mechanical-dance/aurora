@@ -438,8 +438,8 @@ impl Db {
         let first_seen = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
         self.conn.execute(
-            "INSERT INTO media_items(id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,mtime,size,disc_no,track_no,album_artist,yt_video_id,thumbnail_url,ytm_playback_url,year,first_seen)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)
+            "INSERT INTO media_items(id,title,artist,album,duration_secs,source_type,file_path,art_path,music_id,mtime,size,disc_no,track_no,album_artist,yt_video_id,thumbnail_url,ytm_playback_url,year,first_seen,catalog_id)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)
              ON CONFLICT(id) DO UPDATE SET title=excluded.title, artist=excluded.artist,
                album=excluded.album, duration_secs=excluded.duration_secs,
                file_path=excluded.file_path, art_path=COALESCE(excluded.art_path, media_items.art_path), music_id=excluded.music_id,
@@ -450,7 +450,8 @@ impl Db {
                yt_video_id=excluded.yt_video_id,
                thumbnail_url=excluded.thumbnail_url,
                ytm_playback_url=excluded.ytm_playback_url,
-               year=excluded.year",
+               year=excluded.year,
+               catalog_id=COALESCE(excluded.catalog_id, media_items.catalog_id)",
             params![
                 item.id, item.title, item.artist, item.album, item.duration_secs,
                 item.source_type.to_string(),
@@ -465,6 +466,7 @@ impl Db {
                 item.ytm_playback_url.clone(),
                 item.year,
                 first_seen,
+                item.catalog_id.clone(),
             ],
         )?;
         Ok(())
@@ -647,21 +649,30 @@ impl Db {
     pub fn remove_stale_apple(&mut self, ids: &std::collections::HashSet<String>) -> Result<usize> {
         self.count_write_op();
         self.in_tx(|db| -> Result<usize> {
+        // Keep any row that carries a catalog_id: those were added from
+        // the catalog and may not have a scanned persistent id (e.g. added
+        // before the scan had anything to dedup against). Rows from the
+        // scan have music_id == the persistent id and are swept normally.
         let mut stmt = db.conn.prepare(
-            "SELECT id, music_id FROM media_items WHERE source_type='apple_music'",
+            "SELECT id, music_id, catalog_id FROM media_items WHERE source_type='apple_music'",
         )?;
         let rows = stmt
             .query_map([], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
         let mut deleted = 0usize;
-        for (id, mid) in rows {
+        for (id, mid, catalog_id) in rows {
+            let catalog_added = catalog_id.as_ref().map(|c| !c.trim().is_empty()).unwrap_or(false);
             let alive = mid.as_ref().map(|m| {
                 let m = m.trim();
                 !m.is_empty() && ids.contains(m)
             }).unwrap_or(false);
-            if !alive {
+            if !alive && !catalog_added {
                 db.conn.execute("DELETE FROM media_items WHERE id=?1", params![id])?;
                 deleted += 1;
             }
@@ -2073,6 +2084,38 @@ mod playlist_tests {
         let rows = db.list("").unwrap();
         assert_eq!(rows[0].disc_no, Some(2));
         assert_eq!(rows[0].track_no, Some(7));
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn remove_stale_apple_keeps_catalog_added_rows_without_persistent_id() {
+        let tmp = std::env::temp_dir().join(format!("aurora-test-staleapple-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        let mut db = Db::open(&tmp).unwrap();
+        // Scan-created row with a persistent id that is NOT in the fresh scan set.
+        let mut dead = MediaItem::new("Dead Track".into(), "Dead Artist".into(), "Dead Album".into(), 10, SourceType::AppleMusic, None);
+        dead.id = "apple:dead-pid".to_string();
+        dead.music_id = Some("dead-pid".to_string());
+        db.upsert_media(&dead).unwrap();
+        // Catalog-added row that never resolved (no music_id) but carries a catalog id.
+        let mut added = MediaItem::new("Added Track".into(), "Added Artist".into(), "Added Album".into(), 10, SourceType::AppleMusic, None);
+        added.id = "apple:added-cat".to_string();
+        added.catalog_id = Some("cat-1".to_string());
+        db.upsert_media(&added).unwrap();
+        // Fresh-scan row (must survive).
+        let mut alive = MediaItem::new("Alive Track".into(), "Alive Artist".into(), "Alive Album".into(), 10, SourceType::AppleMusic, None);
+        alive.id = "apple:alive-pid".to_string();
+        alive.music_id = Some("alive-pid".to_string());
+        db.upsert_media(&alive).unwrap();
+
+        let alive_set: std::collections::HashSet<String> = ["alive-pid".to_string()].into_iter().collect();
+        let deleted = db.remove_stale_apple(&alive_set).unwrap();
+        assert_eq!(deleted, 1, "only the dead scan row may be removed");
+        let rows = db.list("").unwrap();
+        let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        assert!(ids.contains(&"apple:alive-pid"));
+        assert!(ids.contains(&"apple:added-cat"), "catalog-added row must survive the sweep");
+        assert!(!ids.contains(&"apple:dead-pid"));
         let _ = std::fs::remove_file(&tmp);
     }
 }

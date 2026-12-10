@@ -113,6 +113,23 @@ fn snap_album_drill_with_track_numbers() {
 }
 
 #[test]
+fn snap_catalog_view() {
+    // Artist-explore catalog view: rows come from the catalog worker, the
+    // title bar shows the artist context and the footer shows honest hints.
+    let mut app = snap_app(vec![]);
+    app.set_catalog_artist_view("Ada Artist".to_string());
+    if let Some(v) = app.catalog_artist.as_mut() {
+        v.items = items();
+        v.loading = false;
+        v.notes = vec![];
+        v.rx = None;
+    }
+    app.rebuild_view();
+    let s = render(&mut app, 100, 30);
+    check("catalog_view", &s);
+}
+
+#[test]
 fn snap_paused_local() {
     let its = items();
     let mut app = snap_app(its.clone());
@@ -159,6 +176,39 @@ fn snap_search_prompt() {
     app.rebuild_view();
     let s = render(&mut app, 100, 30);
     check("search_prompt", &s);
+}
+
+#[test]
+fn snap_hit_menu() {
+    // The context menu for a catalog hit: entries + honest footer hints.
+    let mut app = snap_app(items());
+    let hit = crate::catalog_search::CatalogHit {
+        source: SourceType::AppleMusic,
+        kind: crate::catalog_search::HitKind::Song,
+        id: "s1".to_string(),
+        title: "Song One".to_string(),
+        artist: Some("Ada Artist".to_string()),
+        album: Some("First Album".to_string()),
+        duration_secs: 185,
+        artwork_url: None,
+        track_count: None,
+        year: None,
+        album_id: None,
+        in_library: false,
+    };
+    app.overlay = Overlay::HitMenu {
+        search: crate::overlay::CatalogSearchSnapshot {
+            query: "song".to_string(),
+            hits: vec![hit],
+            selected: 0,
+            searching: false,
+            notes: vec![],
+            filter: None,
+        },
+        selected: 0,
+    };
+    let s = render(&mut app, 100, 30);
+    check("hit_menu", &s);
 }
 
 #[test]

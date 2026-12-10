@@ -230,7 +230,7 @@ pub fn apple_bulk() -> Result<Vec<MediaItem>> {
 const T = Music.libraryPlaylists[0].tracks;
 JSON.stringify({ name: T.name(), artist: T.artist(), album: T.album(),
   duration: T.duration(), pid: T.persistentID(), track: T.trackNumber(),
-  disc: T.discNumber(), albumArtist: T.albumArtist() });"#;
+  disc: T.discNumber(), albumArtist: T.albumArtist(), releaseDate: T.releaseDate() });"#;
     let out = std::process::Command::new("osascript")
         .args(["-l", "JavaScript", "-e", script])
         .output()?;
@@ -254,6 +254,8 @@ fn parse_apple_bulk_output(stdout: &[u8]) -> Result<Vec<MediaItem>> {
         disc: Option<Vec<Option<f64>>>,
         #[serde(rename = "albumArtist")]
         album_artist: Option<Vec<Option<String>>>,
+        #[serde(rename = "releaseDate")]
+        release_date: Option<Vec<Option<String>>>,
     }
     let raw: Raw = serde_json::from_slice(stdout)
         .map_err(|e| anyhow::anyhow!("apple bulk failed to parse: {}", e))?;
@@ -284,6 +286,10 @@ fn parse_apple_bulk_output(stdout: &[u8]) -> Result<Vec<MediaItem>> {
         item.track_no = pick(&raw.track, i);
         item.disc_no = pick(&raw.disc, i);
         item.album_artist = pick_text(&raw.album_artist, i);
+        item.year = raw.release_date.as_ref()
+            .and_then(|v| v.get(i))
+            .and_then(|o| o.as_ref())
+            .and_then(|s| crate::models::year_from_release_date_str(s));
         items.push(item);
     }
     Ok(items)
@@ -1173,6 +1179,22 @@ mod apple_bulk_tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].track_no, Some(7));
         assert_eq!(items[0].disc_no, Some(2));
+    }
+
+    #[test]
+    fn parse_apple_bulk_output_reads_release_year() {
+        let stdout = br#"{"name":["Track","NoDate"],"artist":["Artist","Artist"],"album":["Album","Album"],"duration":[1.5,1.5],"pid":["abc123","def456"],"releaseDate":["Wed Sep 23 1992 08:00:00 GMT-0400",null]}"#;
+        let items = parse_apple_bulk_output(stdout).unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].year, Some(1992));
+        assert_eq!(items[1].year, None);
+    }
+
+    #[test]
+    fn parse_apple_bulk_output_tolerates_missing_release_date_array() {
+        let stdout = br#"{"name":["Track"],"artist":["Artist"],"album":["Album"],"duration":[1.5],"pid":["abc123"]}"#;
+        let items = parse_apple_bulk_output(stdout).unwrap();
+        assert_eq!(items[0].year, None);
     }
 
     #[test]

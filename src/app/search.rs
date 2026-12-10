@@ -289,7 +289,13 @@ impl App {
                 let pid = ids.into_iter().next().flatten();
                 match pid {
                     Some(pid) => {
-                        let item = crate::catalog_search::apple_song_item(&hit, &hit.id, &title, Some(pid));
+                        let mut item = crate::catalog_search::apple_song_item(&hit, &hit.id, &title, None, Some(pid.clone()));
+                        // Key the item by the same persistent id the JXA scan
+                        // uses, so the catalog-added row dedups against the
+                        // scan row instead of showing twice.
+                        if !pid.trim().is_empty() {
+                            item.id = format!("apple:{}", pid.trim());
+                        }
                         self.apply_added_items(
                             vec![item],
                             &title,
@@ -314,7 +320,10 @@ impl App {
                     match pid {
                         Some(pid) => {
                             let mut it = item;
-                            it.music_id = Some(pid);
+                            if !pid.trim().is_empty() {
+                                it.id = format!("apple:{}", pid.trim());
+                                it.music_id = Some(pid.clone());
+                            }
                             resolved.push(it);
                         }
                         None => skipped += 1,
@@ -499,6 +508,7 @@ impl App {
             Ok(crate::library_add::Msg::Done { library, kind, label, outcome }) => {
                 let _ = kind; // recorded for callers that want per-kind wording
                 self.library_add_rx = None;
+                let added = matches!(outcome, crate::library_add::Outcome::Added);
                 let msg = match outcome {
                     crate::library_add::Outcome::Added => {
                         format!("{} added to {} library", label, library.label())
@@ -508,7 +518,15 @@ impl App {
                     }
                 };
                 self.library_add_notice = Some(msg.clone());
+                self.library_add_notice_at = Some(std::time::Instant::now());
                 self.set_catalog_search_notes(vec![msg]);
+                // The real library changed: re-scan so the added album shows
+                // up in the library view without a restart or manual index.
+                if added {
+                    if let Some((dirs, exclude, apple, cache)) = self.index_config.clone() {
+                        self.start_index(dirs, exclude, apple, cache, false);
+                    }
+                }
                 self.needs_draw = true;
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {
@@ -517,6 +535,7 @@ impl App {
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.library_add_rx = None;
                 self.library_add_notice = None;
+                self.library_add_notice_at = None;
                 self.status = "library add failed — worker ended".to_string();
                 self.needs_draw = true;
             }

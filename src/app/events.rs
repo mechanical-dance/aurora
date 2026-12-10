@@ -430,6 +430,14 @@ impl App {
         self.poll_apple_lookup();
         self.poll_library_add();
         self.poll_catalog_artist();
+        // One-shot library-add notice auto-dismisses after a few seconds.
+        if let Some(at) = self.library_add_notice_at {
+            if at.elapsed() >= std::time::Duration::from_secs(8) {
+                self.library_add_notice = None;
+                self.library_add_notice_at = None;
+                self.needs_draw = true;
+            }
+        }
         // Auto-lock after the configured idle time.
         if self.auto_lock_secs > 0 && !self.locked
             && self.last_input.elapsed() >= std::time::Duration::from_secs(self.auto_lock_secs)

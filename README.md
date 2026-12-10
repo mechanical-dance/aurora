@@ -174,6 +174,15 @@ the completion (or honest failure) shows on the title bar as a notice.
 YouTube Music hits only touch the local library — YouTube Music has no
 cloud library endpoint here.
 
+The completion (or an honest failure) shows on the title bar as a notice
+for a few seconds, then it fades; a successful add also re-scans the
+library so the added album shows up without a restart or manual index.
+While the artist-explore view is open the title bar keeps a persistent
+`◂ catalog: <artist>` context segment, so the list is never ambiguous.
+The footer hints match the context: in the catalog view only `esc back`,
+`enter add` (on song rows; `enter collapse` on album headers) and `↑↓ move` are
+shown, and while the context menu is open only its own keys (`move` / `enter select` / `esc close`).
+
 The shift+enter context menu offers: **add to library**, **add album to
 library** (song hits — resolves song → album and fetches the album's
 tracks), **explore artist (catalogs)** and **view artist in library**.
