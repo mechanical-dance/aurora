@@ -984,9 +984,10 @@ mod tests {
 
     // ---- YouTube Music lyrics (N4) ----
 
-    fn load_fixture(name: &str) -> Value {
+    fn load_fixture(name: &str) -> Option<Value> {
         let path = format!("tests/ytm/{}", name);
-        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+        let text = std::fs::read_to_string(path).ok()?;
+        Some(serde_json::from_str(&text).unwrap())
     }
 
     struct FakeTransport {
@@ -1046,7 +1047,7 @@ mod tests {
 
     #[test]
     fn parse_timed_lyrics_reads_timed_fixture() {
-        let f = load_fixture("lyrics_browse_timed.json");
+        let Some(f) = load_fixture("lyrics_browse_timed.json") else { return };
         let Some(Lyrics::Synced(lines)) = parse_timed_lyrics(&f) else { panic!("expected Synced") };
         assert_eq!(
             lines,
@@ -1057,14 +1058,14 @@ mod tests {
 
     #[test]
     fn parse_plain_lyrics_reads_plain_fixture() {
-        let f = load_fixture("lyrics_browse_plain.json");
+        let Some(f) = load_fixture("lyrics_browse_plain.json") else { return };
         let Some(Lyrics::Plain(text)) = parse_plain_lyrics(&f) else { panic!("expected Plain") };
         assert_eq!(text, "First line\nSecond line\nThird line");
     }
 
     #[test]
     fn parse_browse_lyrics_falls_back_to_plain_shape() {
-        let f = load_fixture("lyrics_browse_plain.json");
+        let Some(f) = load_fixture("lyrics_browse_plain.json") else { return };
         let Some(Lyrics::Plain(text)) = parse_browse_lyrics(&f) else { panic!("expected Plain") };
         assert!(text.contains("First line"));
     }
@@ -1110,9 +1111,10 @@ mod tests {
 
     #[test]
     fn load_ytm_with_drives_full_flow_through_fake_transport() {
+        let Some(timed_fixture) = load_fixture("lyrics_browse_timed.json") else { return };
         let pages = vec![
             Ok(next_with_lyrics_tab("MPLYt_fake-lyrics-id")),
-            Ok(load_fixture("lyrics_browse_timed.json")),
+            Ok(timed_fixture),
         ];
         let client = fake(pages);
         let (lyrics, status) = load_ytm_with(&client, "vid123");

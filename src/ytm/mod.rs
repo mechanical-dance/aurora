@@ -6,7 +6,8 @@
 //!
 //! Parsers are ported from ytmusicapi (https://github.com/sigma67/ytmusicapi),
 //! release 1.12.4 (commit 86fcd17ee3ff0d19bc807558d4e1a637df395143), MIT licensed.
-//! See tests/ytm/LICENSE for the MIT notice.
+//! The upstream MIT notice ships with the parsers; see `NOTICE` for the
+//! attribution (`tests/ytm/` fixtures are not published).
 //!
 //! Design:
 //! - Raw responses are first-class: every endpoint returns the parsed result
