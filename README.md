@@ -1,6 +1,6 @@
 # aurora
 
-**Unified macOS TUI music player for Apple Music and local files.**
+**Unified macOS TUI music player for Apple Music, YouTube Music and local files.**
 A single "single source of truth" library, a drift-resistant predictive clock,
 and an asynchronous, crushed-pixel artwork renderer — all on your own machine,
 no datacenter required.

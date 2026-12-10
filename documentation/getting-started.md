@@ -1,6 +1,6 @@
 # Getting started
 
-Aurora is a **macOS** TUI music player for **Apple Music** and local files.
+Aurora is a **macOS** TUI music player for **Apple Music**, **YouTube Music** (playlists, playback, catalog search) and local files.
 It needs a terminal — the default high-resolution visualizer wants kitty or
 a halfblock-capable terminal; the half-block aurora and the ratatui fallback
 work anywhere.
@@ -10,6 +10,12 @@ work anywhere.
 External tools, used at runtime:
 
 - **local playback and artwork** — `mpv` and `ffprobe` (from ffmpeg/libav)
+- **YouTube Music** — `mpv` and `yt-dlp` (`mpv --ytdl-raw-options`).
+  Browse, search and playback work unauthenticated; library and history need
+  the `: ytm-login` palette command (header file `~/.config/aurora/ytm-headers.json`,
+  mode 0600, pointed at by `ytm_auth = "~/.config/aurora/ytm-headers.json"` in
+  `config.toml`). Private or age-restricted tracks play with the same
+  cookies; without them, yt-dlp runs unauthenticated
 - **Apple Music** — `osascript` and the installed Music.app (`Music`)
 - **image/art pipeline** — the `kitty` graphics protocol for the `highres`
   visualizer (falls back automatically in other terminals)
