@@ -17,7 +17,7 @@ cargo build --release
 ./target/release/aurora                  # launch
 ```
 
-Requires macOS, `mpv`/`ffprobe`, the Music.app and `osascript` for Apple Music,
+Requires macOS, `mpv` for local playback, the Music.app and `osascript` for Apple Music,
 and the `kitty` graphics protocol for the default high-resolution visualizer.
 
 ## Documentation

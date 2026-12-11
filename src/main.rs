@@ -392,7 +392,7 @@ fn headless_selftest(cfg: &Config) -> Result<()> {
     println!("  db opened; {} items already indexed", db.count()?);
 
     // Scan only the first directory's first few files to verify the
-    // ffprobe pipeline without touching the whole library.
+    // lofty pipeline without touching the whole library.
     let mut probe_items = 0usize;
     let mut probe_art = 0usize;
     for d in &cfg.local_dirs {

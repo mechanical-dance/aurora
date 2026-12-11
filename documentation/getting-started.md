@@ -9,7 +9,7 @@ work anywhere.
 
 External tools, used at runtime:
 
-- **local playback and artwork** — `mpv` and `ffprobe` (from ffmpeg/libav)
+- **local playback** — `mpv`; local metadata and embedded art are read in-process via `lofty` (no ffprobe/ffmpeg needed)
 - **YouTube Music** — `mpv` and `yt-dlp` (`mpv --ytdl-raw-options`).
   Browse, search and playback work unauthenticated; library and history need
   the `: ytm-login` palette command (header file `~/.config/aurora/ytm-headers.json`,
@@ -30,7 +30,7 @@ cargo build --release
 ## First run
 
 On first launch aurora starts an indexer in the background, scans `~/Music`
-by default (local files via `ffprobe`), and populates a local SQLite cache at
+by default (local files read in-process via `lofty`), and populates a local SQLite cache at
 `~/.local/share/aurora/aurora.db`. The list fills in progressively — it never
 blocks the UI.
 

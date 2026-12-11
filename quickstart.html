@@ -70,7 +70,7 @@ playback position from the system clock.</p>
 <ul>
   <li><strong>Rust</strong> — <code>cargo</code> (stable, 1.70+)</li>
   <li><strong>mpv</strong> — headless playback: <code>brew install mpv</code></li>
-  <li><strong>ffmpeg</strong> + <strong>ffprobe</strong> — local metadata &amp; art extraction</li>
+  <li><strong>lofty</strong> — bundled in-process library reading metadata &amp; embedded art (no ffprobe/ffmpeg needed)</li>
   <li><strong>osascript</strong> — ships with macOS; drives Music.app for Apple Music</li>
 </ul>
 
@@ -84,30 +84,29 @@ playback position from the system clock.</p>
 <span class="comment"># launch</span>
 <span class="prompt">$</span> ./target/release/aurora</code></pre>
 <p>On first launch the app starts a background indexer in the background —
-local files are scanned from <code>~/Music</code> by default (metadata via
-<code>ffprobe</code>, embedded art via <code>ffmpeg</code>), plus an optional
+local files are scanned from <code>~/Music</code> by default (metadata and
+embedded art read in-process via <code>lofty</code>), plus an optional
 Apple Music pass. The list populates as indexing completes; watch the status
 bar in the top of the screen.</p>
 
 <h2><span class="num">03</span>Keys</h2>
 <div class="keys">
   <span class="key">↑ / ↓</span><span class="kbd-label">move selection (or <code>j</code>/<code>k</code>)</span>
-  <span class="key">← / →</span><span class="kbd-label">collapse/expand tree nodes</span>
+  <span class="key">← / →</span><span class="kbd-label">move drill or section (Songs / Artists / Albums / Playlists / Queue)</span>
   <span class="key">Enter</span><span class="kbd-label">play selected track (or first track of album/artist)</span>
   <span class="key">Space</span><span class="kbd-label">pause / resume</span>
   <span class="key">[ / ]</span><span class="kbd-label">seek ∓ 10 s relative to the current estimate</span>
-  <span class="key">N</span><span class="kbd-label">next track</span>
-  <span class="key">P</span><span class="kbd-label">previous track</span>
+  <span class="key">n / b</span><span class="kbd-label">next / previous track</span>
   <span class="key">/</span><span class="kbd-label">filter the library (type to narrow it)</span>
-  <span class="key">I</span><span class="kbd-label">re-index now (background thread)</span>
-  <span class="key">R</span><span class="kbd-label">refresh the list</span>
-  <span class="key">Q</span><span class="kbd-label">quit (also <code>Ctrl-C</code>)</span>
+  <span class="key">i / I</span><span class="kbd-label">incremental / full re-index (background thread)</span>
+  <span class="key">r</span><span class="kbd-label">refresh the list</span>
+  <span class="key">q</span><span class="kbd-label">quit (also <code>Ctrl-C</code>)</span>
 </div>
 
 <h2><span class="num">04</span>Headless verification</h2>
 <p>Several flags let you prove the pipeline works without opening the TUI:</p>
 <div class="grid">
-  <div class="card"><h3>--selftest</h3><p>Headless sanity checks — opens the SQLite cache, probes a few local files with ffprobe, verifies the art cache dir. Prints PASS/FAIL lines.</p></div>
+  <div class="card"><h3>--selftest</h3><p>Headless sanity checks — opens the SQLite cache, probes a few local files via <code>lofty</code>, verifies the art cache dir. Prints PASS/FAIL lines.</p></div>
   <div class="card"><h3>--draw-once</h3><p>Renders a single frame into a buffer and exits. Good for confirming the UI draws without a terminal.</p></div>
   <div class="card"><h3>--mpv-smoke</h3><p>Loads a real file with mpv headless and exercises duration / position / pause / resume / seek / stop.</p></div>
 </div>
@@ -121,16 +120,14 @@ bar in the top of the screen.</p>
 </table>
 
 <h2><span class="num">06</span>Config file (optional)</h2>
-<pre><code><span class="comment"># ~/.config/aurora/config.json</span>
-{
-  "local_dirs": ["~/Music"],
-  "index_apple_music": true,
-  "db_path": "~/.local/share/aurora/aurora.db",
-  "art_cache_dir": "~/.cache/aurora/art",
-  "sync_interval_secs": 12
-}</code></pre>
-<div class="note"><strong>Note:</strong> <code>~</code> is not expanded yet —
-use absolute paths or <code>./…</code>.</div>
+<pre><code><span class="comment"># ~/.config/aurora/config.toml</span>
+local_dirs = ["~/Music"]
+exclude_dirs = ["~/Music/Samples"]
+index_apple_music = true
+db_path = "~/.local/share/aurora/aurora.db"
+art_cache_dir = "~/.cache/aurora/art"</code></pre>
+<div class="note"><strong>Note:</strong> <code>~/</code> is expanded in
+<code>local_dirs</code> / <code>exclude_dirs</code> (and <code>ytm_auth</code>).</div>
 
 <h2><span class="num">07</span>Layout at a glance</h2>
 <pre><code>┌ aurora   <span class="comment">N items</span>   status   /filter · PLAYING ┐
@@ -152,10 +149,11 @@ use absolute paths or <code>./…</code>.</div>
 
 <h2><span class="num">08</span>Known limitations</h2>
 <ul>
-  <li>Apple Music tracks play but show a <em>placeholder</em> grid — AppleScript doesn't expose an art URL.</li>
-  <li>Playlists are not implemented in this revision (schema only).</li>
-  <li>Playlists exist in the schema; no playlist UI yet — the app plays the filtered library list.</li>
-  <li><code>~</code> is not expanded in config paths.</li>
+  <li>Apple Music artwork comes from Music.app (album art via AppleScript) and
+  the web-player API (song art via <code>catalog_id</code>) — a failed fetch leaves
+  the placeholder grid while the art pane fills as soon as the fetch lands.</li>
+  <li>Local files are read in-process via <code>lofty</code> — no ffprobe/ffmpeg
+  subprocess is spawned at index time.</li>
 </ul>
 
 <footer>aurora · ~/code/audio/aurora · Rust + ratatui + SQLite + mpv · macOS</footer>

@@ -13,8 +13,9 @@ via `osascript`; `local.rs` spawns mpv headless (`--idle=yes`) with
 ## Indexer
 
 `src/indexer.rs` — background thread. Local files: walk dirs (symlink-safe),
-extract metadata with `ffprobe`, embedded art via `ffmpeg`. Apple Music:
-chunked `osascript` passes (200 tracks each, per-track on-error for URL tracks).
+extract metadata and embedded art in-process via `lofty` (no ffprobe/ffmpeg
+subprocess). Apple Music: chunked `osascript` passes (200 tracks each,
+per-track on-error for URL tracks).
 
 Batches of ~100 items stream into the UI as they're indexed, so the list fills
 up progressively; stale local files are removed once the index completes.
@@ -66,9 +67,13 @@ details + progress bar.
 - `draw.rs` + `visualizer.rs` (rendering)
 - `input.rs` (keys, mouse, dispatch)
 - `playback.rs` + `events.rs` (player commands and events)
-- `queue_ops.rs`
-- `index.rs`
+- `queue_ops.rs` (queue edits)
+- `index.rs` (background indexer + stale removal)
 - `media.rs` (art, lyrics, kitty)
+- `search.rs` (catalog search overlay)
+- `menu.rs` (context menus)
+- `recovery.rs` (loss-of-control detection + recovery ladder)
+- `snapshots.rs` (snapshot golden tests)
 - `util.rs`
 
 (Lyrics rendering is documented in [lyrics](lyrics.md).)
