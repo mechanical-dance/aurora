@@ -4863,7 +4863,10 @@ mod catalog_search_tests {
             .expect("resolved track must be added");
         assert_eq!(new.music_id.as_deref(), Some("PID-1"));
         assert_eq!(new.source_type, SourceType::AppleMusic);
-        assert!(app.status.contains("added from Apple Music"), "status: {}", app.status);
+        // The song is added and then starts playing (the fix-3 contract).
+        let pending = app.pending_load.as_ref().map(|c| c.id.as_str().to_string());
+        assert_eq!(pending.as_deref(), Some(new.id.as_str()),
+            "resolved song must start playing: pending={:?} status={}", pending, app.status);
     }
 
     #[test]

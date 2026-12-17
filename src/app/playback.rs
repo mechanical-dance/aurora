@@ -776,10 +776,12 @@ impl App {
     /// write connection — the App's own handle is read-only.
     /// Session saves are routed through the shared writer thread and wait
     /// for the ack, so the UI never blocks on a fresh write connection.
-    fn save_session_write(&mut self, state: Option<&crate::session::SessionState>) -> anyhow::Result<()> {
+    /// Bounded writer-ack wait — the shutdown path uses a short cap so a
+    /// wedged writer cannot hold the terminal (and the pane) hostage.
+    fn save_session_write_bounded(&mut self, state: Option<&crate::session::SessionState>, cap: std::time::Duration) -> anyhow::Result<()> {
         let (tx, rx) = std::sync::mpsc::channel();
         self.queue_writer(crate::app::index::WriterCmd::SaveSession { state: state.cloned(), reply: tx });
-        match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+        match rx.recv_timeout(cap) {
             Ok(Ok(())) => Ok(()),
             Ok(Err(e)) => Err(anyhow::anyhow!("session write failed: {}", e)),
             Err(_) => Err(anyhow::anyhow!("session write timed out")),
@@ -793,13 +795,20 @@ impl App {
     /// is no queue or the queue was cleared. `reason` is logged to telemetry
     /// so a report can tell ‘quit’ from ‘autosave’ from ‘signal’.
     pub(super) fn save_session(&mut self, reason: &str) {
+        self.save_session_bounded(reason, std::time::Duration::from_secs(5))
+    }
+
+    /// Save the session with an explicit cap on the writer-ack wait — the
+    /// shutdown path uses a short cap so a wedged writer cannot hold the
+    /// terminal (and the pane) hostage on exit.
+    pub(super) fn save_session_bounded(&mut self, reason: &str, cap: std::time::Duration) {
         self.session_save_pending = false;
         let queue_ids: Vec<String> = self.queue.as_ref().map(|q| q.items.iter().map(|i| i.id.clone()).collect()).unwrap_or_default();
         // No queue, or the user cleared it: the session is gone. The App's
         // handle is read-only, so this critical write goes through the
         // shared writer thread like every other.
         if self.queue_cleared || queue_ids.is_empty() {
-            let _ = self.save_session_write(None);
+            let _ = self.save_session_write_bounded(None, cap);
             self.record("session-save", &format!("removed ({})", reason));
             return;
         }
@@ -811,7 +820,7 @@ impl App {
             .or_else(|| self.queue.as_ref().and_then(|q| q.items.get(q.pos)).cloned());
         let Some(item) = item else {
             self.session_save_pending = false;
-            let _ = self.save_session_write(None);
+            let _ = self.save_session_write_bounded(None, cap);
             self.record("session-save", &format!("removed ({})", reason));
             return;
         };
@@ -845,7 +854,7 @@ impl App {
             selected_item_id,
         };
         self.session_save_pending = false;
-        if self.save_session_write(Some(&state)).is_ok() {
+        if self.save_session_write_bounded(Some(&state), cap).is_ok() {
             self.last_session_save = Some(std::time::Instant::now());
             self.record("session-save", &format!("{} (queue={} pos={})", reason, state.queue_ids.len(), state.pos));
         } else {

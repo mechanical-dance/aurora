@@ -255,7 +255,9 @@ impl App {
             let _ = self.players.tx.send(crate::player::Command::Stop);
         }
         remove_apple_marker();
-        self.save_session(reason);
+        // Shutdown path: bound the writer ack so a wedged writer can never
+        // hold the terminal (and the pane) hostage on the way out.
+        self.save_session_bounded(reason, std::time::Duration::from_secs(1));
         self.record("session-end", "");
         self.quit = true;
     }

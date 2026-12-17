@@ -435,6 +435,14 @@ pub fn palette_command(query: &str) -> Option<(&'static str, &str)> {
             return Some((word, after.trim_start()));
         }
     }
+    // Partial command word: `:sea` while typing `search` must route to the
+    // search command (with an empty argument), not fuzzy-match an action.
+    // Only search gets the fallback — prefixes of theme/merge/apple-restart
+    // must stay in the ordinary action list so the theme preview can be
+    // restored on backspace.
+    if !query.is_empty() && !query.contains(' ') && "search".starts_with(query) {
+        return Some(("search", ""));
+    }
     None
 }
 

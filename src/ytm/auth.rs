@@ -8,12 +8,13 @@ use crate::ytm::YtmError;
 
 /// Returns the main `SAPISID` cookie value from a raw cookie string — the
 /// value the page's cookie reader uses for the SAPISIDHASH part (it reads
-/// `SAPISID` first, falling back to `__Secure-3PAPISID`).
+/// `SAPISID` first, falling back to `__Secure-3PAPISID` and `__Secure-3PSIDCC`).
 pub fn sapisid_from_cookie(raw_cookie: &str) -> Result<String, YtmError> {
     let cookie = parse_cookie_string(raw_cookie)?;
     let value = cookie
         .get("SAPISID")
         .or_else(|| cookie.get("__Secure-3PAPISID"))
+        .or_else(|| cookie.get("__Secure-3PSIDCC"))
         .map(|v| v.to_string());
     value.ok_or_else(|| YtmError::Auth("Your cookie is missing the required value SAPISID (or __Secure-3PAPISID)".to_string()))
 }
@@ -21,13 +22,17 @@ pub fn sapisid_from_cookie(raw_cookie: &str) -> Result<String, YtmError> {
 /// Cookie value for the SAPISID3PHASH part (`__Secure-3PAPISID`).
 pub fn sapisid_3p_from_cookie(raw_cookie: &str) -> Option<String> {
     let cookie = parse_cookie_string(raw_cookie).ok()?;
-    cookie.get("__Secure-3PAPISID").map(|v| v.to_string())
+    cookie.get("__Secure-3PAPISID")
+        .or_else(|| cookie.get("__Secure-3PSIDCC"))
+        .map(|v| v.to_string())
 }
 
 /// Cookie value for the SAPISID1PHASH part (`__Secure-1PAPISID`).
 pub fn sapisid_1p_from_cookie(raw_cookie: &str) -> Option<String> {
     let cookie = parse_cookie_string(raw_cookie).ok()?;
-    cookie.get("__Secure-1PAPISID").map(|v| v.to_string())
+    cookie.get("__Secure-1PAPISID")
+        .or_else(|| cookie.get("__Secure-1PSIDCC"))
+        .map(|v| v.to_string())
 }
 
 /// Parse a cookie string like `foo=bar; __Secure-3PAPISID="xyz"` into a map.
@@ -153,7 +158,7 @@ pub fn write_cookies_file(auth: &str, path: &std::path::Path) -> Result<usize, Y
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("cookie"))
         .map(|(_, v)| url_decode_header(v))
-        .filter(|v| !v.trim().is_empty())
+        .filter(|v| v.contains("=") && !v.trim().is_empty())
         .map(|v| {
             let t = v.trim();
             // A cookie field holding a bare value is a template-shape
@@ -334,14 +339,14 @@ pub fn browser_auth_from_headers(headers: &std::collections::HashMap<String, Str
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("cookie"))
         .map(|(_, v)| v)?;
-    let sapisid = if cookie.contains("__Secure-3PAPISID=") {
+    let sapisid = if cookie.contains("=") {
         sapisid_from_cookie(cookie).ok()?
     } else {
         let v = cookie.trim();
         if plausible_bare_sapisid(v) { v.to_string() } else { return None; }
     };
     let sapisid_1p = sapisid_1p_from_cookie(cookie);
-    let sapisid_3p = if cookie.contains("__Secure-3PAPISID=") {
+    let sapisid_3p = if cookie.contains("=") {
         sapisid_3p_from_cookie(cookie)
     } else {
         // Bare-value shape: treat the credential as the 3P value too.
@@ -364,7 +369,7 @@ pub fn cookie_header_value(headers: &std::collections::HashMap<String, String>, 
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("cookie"))
         .map(|(_, v)| v.clone())
-        .filter(|v| v.contains("__Secure-3PAPISID="))
+        .filter(|v| v.contains("=") && !v.trim().is_empty())
         .unwrap_or_else(|| format!("__Secure-3PAPISID={sapisid}"))
 }
 
@@ -770,5 +775,26 @@ mod cookies_tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("sp a c e"), "raw bytes must be restored: {text}");
         std::fs::remove_file(&path).ok();
+    }
+}
+
+#[cfg(test)]
+mod sidcc_tests {
+    #[test]
+    fn browser_auth_accepts_sidcc_cookie_shape() {
+        let headers = std::collections::HashMap::from([(
+            "cookie".to_string(),
+            "SIDCC=a1; __Secure-1PSIDCC=b2; __Secure-3PSIDCC=c3; __Secure-YNID=d4".to_string(),
+        )]);
+        let b = super::browser_auth_from_headers(&headers).expect("sidcc cookie must yield browser auth");
+        assert_eq!(b.sapisid, "c3");
+        assert_eq!(b.sapisid_1p.as_deref(), Some("b2"));
+        assert_eq!(b.sapisid_3p.as_deref(), Some("c3"));
+    }
+
+    #[test]
+    fn bare_and_no_sapisid_shapes_rejected() {
+        let headers = std::collections::HashMap::from([("cookie".to_string(), "foo=bar; baz=quux".to_string())]);
+        assert!(super::browser_auth_from_headers(&headers).is_none());
     }
 }

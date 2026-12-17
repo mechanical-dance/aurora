@@ -49,6 +49,20 @@ impl App {
         self.needs_draw = true;
     }
 
+    /// Play a catalog song just added (or already in the library). Apple
+    /// songs are played by finish_apple_lookup once the Music.app
+    /// resolution lands; everything else plays synchronously here.
+    pub(super) fn play_catalog_song(&mut self, hit: &CatalogHit) {
+        if hit.source != SourceType::YouTubeMusic {
+            return;
+        }
+        let Some(item) = self.items.iter().find(|i| {
+            i.source_type == SourceType::YouTubeMusic
+                && i.yt_video_id.as_deref() == Some(hit.id.as_str())
+        }).cloned() else { return };
+        self.play_item(&item, None);
+    }
+
     /// Set the overlay state in one shot (the key handler re-assigns).
     pub(crate) fn set_catalog_search(
         &mut self,
@@ -301,6 +315,13 @@ impl App {
                             &title,
                             vec!["added from Apple Music (via Music.app)".to_string()],
                         );
+                        // The song was added to the library: start playing it.
+                        if let Some(it) = self.items.iter().find(|i| {
+                            i.source_type == SourceType::AppleMusic
+                                && i.catalog_id.as_deref() == Some(hit.id.as_str())
+                        }).cloned() {
+                            self.play_item(&it, None);
+                        }
                     }
                     None => {
                         let msg = if lookup_failed {
@@ -598,8 +619,15 @@ impl App {
                     self.open_hit_menu(query, hits, selected, searching, notes, filter);
                     return;
                 }
+                let enter_hit = hits.get(selected).cloned();
                 self.set_catalog_search(query, hits, selected, searching, notes, filter);
                 self.add_catalog_hit();
+                // Songs close the overlay, add to the library and start
+                // playing immediately.
+                if let Some(hit) = enter_hit.filter(|h| h.kind == HitKind::Song) {
+                    self.close_catalog_search();
+                    self.play_catalog_song(&hit);
+                }
                 return;
             }
             crossterm::event::KeyCode::Backspace => {
