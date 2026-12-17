@@ -524,6 +524,14 @@ impl App {
                 Ok(Err(e)) => {
                     self.ytm_import_rx = None;
                     self.record("ytm-playlists-failed", &e.to_string());
+                    let err = e.to_string();
+                    if err.starts_with("http 401") || err.starts_with("http 403") || err.starts_with("auth error") {
+                        self.record("auth-dead", "youtube music rejected a playlists fetch");
+                        self.apply_auth_probe(crate::auth_probe::AuthProbeMsg {
+                            apple: None,
+                            ytm: Some(crate::auth_probe::Verdict::Dead),
+                        });
+                    }
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
                 Err(_) => { self.ytm_import_rx = None; }

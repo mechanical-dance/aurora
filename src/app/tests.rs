@@ -5162,4 +5162,18 @@ mod catalog_search_tests {
         assert_eq!(app.items.len(), 1, "album already in the library must not gain items");
         assert!(matches!(app.nav.section, crate::nav::Section::Albums), "album must open in the library");
     }
+
+    #[test]
+    fn enter_on_song_already_in_library_jumps_and_plays() {
+        let item = ytm_item("vid-1");
+        let mut app = catalog_search_app(item.clone(), vec![ytm_song_hit("vid-1", "Nite Song")]);
+        app.handle_key(crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Enter, crossterm::event::KeyModifiers::NONE));
+        assert!(matches!(app.overlay, Overlay::None), "overlay must close: {:?}", app.overlay);
+        assert_eq!(app.items.len(), 1, "already-in-library song must not be re-added");
+        let pending = app.pending_load.as_ref().map(|c| c.id.as_str().to_string());
+        assert_eq!(pending.as_deref(), Some(item.id.as_str()), "must start playing: pending={:?}", pending);
+        let selected_row = app.view.get(app.selected);
+        assert_eq!(selected_row.and_then(|r| app.row_item_id(r)), Some(item.id.as_str()),
+            "must jump the library cursor to the song");
+    }
 }

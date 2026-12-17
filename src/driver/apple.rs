@@ -78,7 +78,7 @@ function findTrack(pid) {
 
 // Full rebuild: delete everything, then duplicate the window in order.
 function fullRebuild(playlist, pids) {
-  while (playlist.tracks.length > 0) step('mirror:delete', () => playlist.tracks[0].delete());
+  while (playlist.tracks.length > 0) step('mirror:delete', () => Music.delete(playlist.tracks[0]));
   for (const pid of pids) {
     const t = step('mirror:findtrack', () => findTrack(String(pid)));
     if (t !== null) step('mirror:duplicate', () => Music.duplicate(t, { to: playlist }));
@@ -109,7 +109,7 @@ function mirrorWindow(pids) {
       const tp = String(step('mirror:read', () => t.persistentID()));
       if (pids.indexOf(tp) < 0) toDelete.push(t);
     }
-    for (const t of toDelete) step('mirror:delete', () => t.delete());
+    for (const t of toDelete) step('mirror:delete', () => Music.delete(t));
     const keep = [];
     for (let i = 0; i < playlist.tracks.length; i++) {
       keep.push(String(step('mirror:read', () => playlist.tracks[i].persistentID())));

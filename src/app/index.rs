@@ -639,6 +639,16 @@ impl App {
                 self.failure_note = Some(format!("{} failed: {}", source_label(source), error));
                 self.record("index-failed", &format!("{}: {}", source_label(source), error));
                 self.index_status = format!("{} failed: {}", source_label(source), error);
+                // A rejected YTM session (401/403/auth) means the saved auth
+                // is dead — surface the re-auth gate now, even though the
+                // startup probe already ran and already cleared it.
+                if source == indexer::IndexSource::YouTubeMusic && ytm_auth_dead_error(&error) {
+                    self.record("auth-dead", "youtube music rejected a runtime request");
+                    self.apply_auth_probe(crate::auth_probe::AuthProbeMsg {
+                        apple: None,
+                        ytm: Some(crate::auth_probe::Verdict::Dead),
+                    });
+                }
                 self.queue_final_metas();
                 self.maybe_finish();
             }
@@ -680,4 +690,11 @@ impl App {
         self.counts_dirty = true;
         self.rebuild_view();
     }
+}
+
+/// True when an index-failure error string looks like a rejected YTM session.
+fn ytm_auth_dead_error(error: &str) -> bool {
+    error.starts_with("http 401")
+        || error.starts_with("http 403")
+        || error.starts_with("auth error")
 }

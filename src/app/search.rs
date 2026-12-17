@@ -52,6 +52,34 @@ impl App {
     /// Play a catalog song just added (or already in the library). Apple
     /// songs are played by finish_apple_lookup once the Music.app
     /// resolution lands; everything else plays synchronously here.
+    /// Find the library item corresponding to a catalog song hit, if it
+    /// already exists (YouTube Music by video id; Apple Music by catalog id).
+    pub(super) fn catalog_hit_library_item(&self, hit: &CatalogHit) -> Option<MediaItem> {
+        match hit.source {
+            SourceType::YouTubeMusic => self.items.iter().find(|i| {
+                i.source_type == SourceType::YouTubeMusic
+                    && i.yt_video_id.as_deref() == Some(hit.id.as_str())
+            }).cloned(),
+            SourceType::AppleMusic => self.items.iter().find(|i| {
+                i.source_type == SourceType::AppleMusic
+                    && i.catalog_id.as_deref() == Some(hit.id.as_str())
+            }).cloned(),
+            _ => None,
+        }
+    }
+
+    /// Reveal a library item: select its row and scroll it into view.
+    pub(super) fn reveal_item_in_library(&mut self, item: &MediaItem) {
+        self.rebuild_view();
+        for (i, row) in self.view.iter().enumerate() {
+            if self.row_item_id(row) == Some(item.id.as_str()) {
+                self.selected = i;
+                self.ensure_selection_visible();
+                return;
+            }
+        }
+    }
+
     pub(super) fn play_catalog_song(&mut self, hit: &CatalogHit) {
         if hit.source != SourceType::YouTubeMusic {
             return;
@@ -620,6 +648,16 @@ impl App {
                     return;
                 }
                 let enter_hit = hits.get(selected).cloned();
+                // Song already in the library: close, jump to the song in
+                // the library and play it — no add, no lookup.
+                if let Some(hit) = enter_hit.clone().filter(|h| h.kind == HitKind::Song) {
+                    if let Some(item) = self.catalog_hit_library_item(&hit) {
+                        self.close_catalog_search();
+                        self.reveal_item_in_library(&item);
+                        self.play_item(&item, None);
+                        return;
+                    }
+                }
                 self.set_catalog_search(query, hits, selected, searching, notes, filter);
                 self.add_catalog_hit();
                 // Songs close the overlay, add to the library and start

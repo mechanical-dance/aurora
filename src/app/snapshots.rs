@@ -3925,3 +3925,16 @@ fn short_compact_fullscreen_keeps_footer_at_bottom() {
     let last_line = s.lines().last().unwrap_or("");
     assert!(last_line.contains("enter"), "footer is the last row:\n{s}");
 }
+
+#[test]
+fn palette_search_row_opens_catalog_search() {
+    let mut app = snap_app(items());
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char(':')));
+    let rows = overlay::palette_matches(&app, "", 10);
+    let target = rows.iter().position(|(a, _)| *a == Action::Search).expect("search row in empty palette");
+    for _ in 0..target {
+        app.handle_key(plain_key(crossterm::event::KeyCode::Down));
+    }
+    app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+    assert!(matches!(app.overlay, Overlay::CatalogSearch { .. }), "palette search row must open catalog search: {:?}", app.overlay);
+}

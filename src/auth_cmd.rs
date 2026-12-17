@@ -1,0 +1,177 @@
+//! `aurora auth` — auth health report + re-auth helper for the two
+//! credentialed surfaces (Apple Music `media-user-token` in the Keychain,
+//! YouTube Music auth spec in a file or the Keychain).
+//!
+//! Non-interactive by default: prints per-side presence, then verifies
+//! present tokens with one live request each (non-fatal on network
+//! failure — reported as "unknown"). `--open` opens both login tabs in the
+//! default browser first. `--capture <apple|ytm>` takes the value through
+//! a masked prompt and stores it (Apple: Keychain; YTM: Keychain entry
+//! `ytm-auth`, re-pointing `ytm_auth` at it in config if you set it).
+
+use anyhow::{bail, Context, Result};
+use std::io::{self, BufRead, Write};
+
+fn keychain_write(account: &str, value: &str) -> Result<()> {
+    let out = std::process::Command::new("security")
+        .args([
+            "add-generic-password",
+            "-U",
+            "-s",
+            "aurora",
+            "-a",
+            account,
+            "-w",
+            value,
+        ])
+        .output()
+        .context("running security add-generic-password")?;
+    if !out.status.success() {
+        bail!(
+            "security add-generic-password exited with {}: {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    Ok(())
+}
+
+#[cfg(not(test))]
+use std::sync::mpsc::RecvTimeoutError;
+#[cfg(not(test))]
+use std::time::Duration;
+
+pub fn run(open: bool, capture: Option<&str>) -> Result<()> {
+    let config = crate::config::Config::load()?;
+
+    if open {
+        let _ = std::process::Command::new("open")
+            .arg("https://music.apple.com")
+            .arg("https://music.youtube.com")
+            .status();
+        println!("login tabs opened — sign in (or re-login) in the browser, then press Enter here.");
+        io::stdin().lock().read_line(&mut String::new())?;
+    }
+
+    if let Some(side) = capture {
+        return capture_value(side);
+    }
+
+    let apple_token = crate::catalog::apple_token();
+    let ytm_spec = config.ytm_auth.as_deref().unwrap_or("").trim().to_string();
+    let ytm_usable = !ytm_spec.is_empty() && crate::ytm::client::ytm_auth_usable(Some(&ytm_spec));
+
+    println!("auth check");
+    println!(
+        "  Apple: {}",
+        match apple_token {
+            Some(_) => "media-user-token present in Keychain".to_string(),
+            None => "media-user-token missing — login needed".to_string(),
+        }
+    );
+    println!(
+        "  YouTube Music: {}",
+        match (ytm_spec.is_empty(), ytm_usable) {
+            (true, _) => "ytm_auth not configured".to_string(),
+            (false, true) => "auth spec usable".to_string(),
+            (false, false) => "auth spec present but unusable — file/keychain value needs re-capture".to_string(),
+        }
+    );
+
+    #[cfg(not(test))]
+    if !config.ytm_auth.as_deref().unwrap_or("").is_empty() || apple_token.is_some() {
+        let catalog_id = crate::db::Db::open(&config.db_path)
+            .ok()
+            .and_then(|db| db.list_songs("").ok())
+            .and_then(|items| items.into_iter().find_map(|i| i.catalog_id))
+            .filter(|c| !c.trim().is_empty());
+        let rx = crate::auth_probe::spawn(
+            config.db_path.clone(),
+            if apple_token.is_some() { catalog_id } else { None },
+            if ytm_usable { Some(ytm_spec.clone()) } else { None },
+        );
+        match rx.recv_timeout(Duration::from_secs(60)) {
+            Ok(msg) => {
+                println!("  Apple probe: {}", fmt_verdict(msg.apple));
+                println!("  YTM probe:   {}", fmt_verdict(msg.ytm));
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                println!("  probe timed out — treating as unknown (offline or slow network)");
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                println!("  probe worker ended without a verdict");
+            }
+        }
+    }
+
+    let mut bad = false;
+    if apple_token.is_none() {
+        bad = true;
+        println!("Apple: re-login in Safari, then `aurora auth --capture apple`");
+    }
+    if ytm_spec.is_empty() || !ytm_usable {
+        bad = true;
+        println!("YouTube Music: re-login in Safari, then `aurora auth --capture ytm`");
+    }
+    if bad {
+        bail!("auth incomplete");
+    }
+    Ok(())
+}
+
+#[cfg(not(test))]
+fn fmt_verdict(v: Option<crate::auth_probe::Verdict>) -> &'static str {
+    match v {
+        Some(crate::auth_probe::Verdict::Alive) => "alive",
+        Some(crate::auth_probe::Verdict::Dead) => "DEAD — re-auth needed",
+        Some(crate::auth_probe::Verdict::Unknown) => "unknown (network/offline — not proof of death)",
+        None => "not probed (missing token or disabled source)",
+    }
+}
+
+fn capture_value(side: &str) -> Result<()> {
+    let value = masked_prompt_manual(side)?;
+    let value = value.trim().to_string();
+    if value.is_empty() {
+        bail!("empty value — nothing stored");
+    }
+    match side {
+        "apple" => {
+            crate::catalog::set_apple_token(&value)?;
+            println!("stored media-user-token in Keychain (aurora/media-user-token)");
+        }
+        "ytm" => {
+            keychain_write("ytm-auth", &value)?;
+            println!("stored YTM auth in Keychain (aurora/ytm-auth)");
+            println!("set `ytm_auth = \"keychain\"` in config.toml to use it");
+        }
+        other => bail!("unknown auth side '{other}' (expected apple|ytm)"),
+    }
+    Ok(())
+}
+
+/// Plain (non-raw-mode) masked prompt: read a line with echo disabled via
+/// crossterm raw mode, byte-wise.
+fn masked_prompt_manual(side: &str) -> Result<String> {
+    use crossterm::event::{read, Event, KeyCode, KeyEventKind};
+    use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
+    let label = if side == "apple" { "media-user-token" } else { "ytm auth (cookie or header JSON)" };
+    io::stdout().write_all(format!("{label} (input hidden): ").as_bytes())?;
+    let _ = io::stdout().flush();
+    enable_raw_mode()?;
+    let mut value = String::new();
+    loop {
+        match read()? {
+            Event::Key(k) if k.kind == KeyEventKind::Press => match k.code {
+                KeyCode::Enter => break,
+                KeyCode::Backspace => { value.pop(); }
+                KeyCode::Char(c) => value.push(c),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    disable_raw_mode()?;
+    io::stdout().write_all(b"\n")?;
+    Ok(value)
+}

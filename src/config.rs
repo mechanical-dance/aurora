@@ -129,9 +129,32 @@ impl Config {
         cfg.exclude_dirs = cfg.exclude_dirs.into_iter().map(expand_home).collect();
         cfg.ytm_auth = cfg
             .ytm_auth
-            .map(|spec| expand_home(PathBuf::from(&spec)).to_string_lossy().into_owned());
+            .map(|spec| expand_home(PathBuf::from(&spec)).to_string_lossy().into_owned())
+            .filter(|s| !s.is_empty())
+            .map(|spec| match_keychain_spec(&spec).unwrap_or(spec));
         Ok(cfg)
     }
+}
+
+/// If `spec` is a keychain reference (`keychain` or `keychain:<account>`),
+/// resolve it to the stored secret. Unusable references (missing entry)
+/// resolve to the empty string so the caller falls back to the
+/// missing-auth path (the gate/probe fires).
+fn match_keychain_spec(spec: &str) -> Option<String> {
+    let rest = spec.strip_prefix("keychain")?;
+    if !rest.is_empty() && !rest.starts_with(':') {
+        return None;
+    }
+    let account = rest.strip_prefix(':').unwrap_or("ytm-auth");
+    let out = std::process::Command::new("security")
+        .args(["find-generic-password", "-s", "aurora", "-a", account, "-w"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return Some(String::new()); // force the missing path
+    }
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    Some(s)
 }
 
 /// Expand a leading `~/` (or a bare `~`) to the home directory.

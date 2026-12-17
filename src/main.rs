@@ -28,6 +28,7 @@ mod linking;
 mod media_keys;
 mod library_add;
 mod auth_probe;
+mod auth_cmd;
 
 use std::time::Duration;
 
@@ -47,7 +48,7 @@ fn print_usage() {
         "aurora v{} — unified macOS TUI music player\n\
          \n\
          USAGE:\n  aurora [OPTIONS]\n\n\
-         OPTIONS:\n  --selftest    Run headless sanity checks (db, index, artifacts) and exit\n  --ytm-selftest  Live YouTube Music check: search/watch/playlist parsers, exit fails on empty\n  --ytm-library   Live, authenticated library check: runs the YTM job (all three library lists), prints counts, exit fails on empty\n  --ytm-playlists  Live, authenticated playlist-import check: fetches the playlists grid + per-playlist tracks, prints counts, exit fails on empty\n  --no-apple    Skip Apple Music indexing\n  --no-local    Skip local file indexing\n  --no-ytm      Skip YouTube Music indexing\n  --dirs DIR[,DIR]  Override local directories to scan\n  --apple-cmd-bench  Bench persistent JXA vs one-shot osascript\n  --print-config  Print the effective config as TOML and exit\n  --help         Show this help",
+         OPTIONS:\n  --selftest    Run headless sanity checks (db, index, artifacts) and exit\n  --ytm-selftest  Live YouTube Music check: search/watch/playlist parsers, exit fails on empty\n  --ytm-library   Live, authenticated library check: runs the YTM job (all three library lists), prints counts, exit fails on empty\n  --ytm-playlists  Live, authenticated playlist-import check: fetches the playlists grid + per-playlist tracks, prints counts, exit fails on empty\n  --no-apple    Skip Apple Music indexing\n  --no-local    Skip local file indexing\n  --no-ytm      Skip YouTube Music indexing\n  --dirs DIR[,DIR]  Override local directories to scan\n  --apple-cmd-bench  Bench persistent JXA vs one-shot osascript\n  --print-config  Print the effective config as TOML and exit\n  --auth          Probe both auth sides and report\n  --auth-open     Open Safari login tabs first (before the probe)\n  --auth-capture apple|ytm   Masked prompt, store the value in the Keychain\n  --help         Show this help",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -56,6 +57,7 @@ struct CliArgs {
     cfg: Config, selftest: bool, no_local: bool, draw_once: bool, shot: bool,
     mpv_smoke: bool, mpv_events: bool, mpv_respawn: bool, apple_cmd_bench: bool,
     headless_index: bool, print_config: bool, ytm_selftest: bool, ytm_library: bool, ytm_playlists: bool,
+    auth_open: bool, auth_browser: bool, auth_capture: Option<String>,
 }
 
 fn parse_args() -> Result<CliArgs> {
@@ -74,6 +76,9 @@ fn parse_args() -> Result<CliArgs> {
     let mut ytm_selftest = false;
     let mut ytm_library = false;
     let mut ytm_playlists = false;
+    let mut auth_open = false;
+    let mut auth_browser = false;
+    let mut auth_capture: Option<String> = None;
     let mut dirs: Option<Vec<std::path::PathBuf>> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -86,6 +91,12 @@ fn parse_args() -> Result<CliArgs> {
             "--ytm-selftest" => ytm_selftest = true,
             "--ytm-library" => ytm_library = true,
             "--ytm-playlists" => ytm_playlists = true,
+            "--auth" => auth_open = true,
+            "--auth-open" => auth_browser = true,
+            "--auth-capture" => {
+                let side = args.next().with_context(|| "--auth-capture expects apple|ytm")?;
+                auth_capture = Some(side);
+            }
             "--mpv-smoke" => mpv_smoke = true,
             "--mpv-events" => mpv_events = true,
             "--mpv-respawn" => mpv_respawn = true,
@@ -118,6 +129,7 @@ fn parse_args() -> Result<CliArgs> {
     Ok(CliArgs {
         cfg, selftest, no_local, draw_once, shot, mpv_smoke, mpv_events,
         mpv_respawn, apple_cmd_bench, headless_index, print_config, ytm_selftest, ytm_library, ytm_playlists,
+        auth_open: auth_open || auth_browser || auth_capture.is_some(), auth_browser, auth_capture,
     })
 }
 
@@ -887,6 +899,9 @@ fn main() -> Result<()> {
     }
     if args.apple_cmd_bench {
         return run_apple_cmd_bench(&cfg);
+    }
+    if args.auth_open {
+        return crate::auth_cmd::run(args.auth_browser, args.auth_capture.as_deref());
     }
 
     if args.shot {

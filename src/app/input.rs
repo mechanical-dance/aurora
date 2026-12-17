@@ -147,7 +147,13 @@ impl App {
                             self.restore_theme_preview();
                             if let Some((a, _)) = rows.get(idx) {
                                 self.overlay = Overlay::None;
-                                self.dispatch(*a);
+                                if *a == Action::Search {
+                                    // The palette's search row opens the
+                                    // catalog search, not the library search.
+                                    self.open_catalog_search(String::new(), None);
+                                } else {
+                                    self.dispatch(*a);
+                                }
                                 leave = true;
                             }
                         }
