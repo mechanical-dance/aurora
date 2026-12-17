@@ -104,7 +104,21 @@ pub(crate) fn probe_apple(
 /// counts as dead; everything else is inconclusive.
 pub(crate) fn classify_ytm(result: &Result<serde_json::Value, crate::ytm::YtmError>) -> Verdict {
     match result {
-        Ok(_) => Verdict::Alive,
+        // A 200 only proves the endpoint answered — not that the session is
+        // alive. Parse the body: a signed-in session returns a library list;
+        // an expired one returns a login/error page that parses to zero songs.
+        Ok(body) => {
+            let songs = crate::ytm::parse::library::parse_library_songs(body)
+                .get("parsed")
+                .and_then(|p| p.as_array())
+                .map(|a| a.len())
+                .unwrap_or(0);
+            if songs > 0 {
+                Verdict::Alive
+            } else {
+                Verdict::Dead
+            }
+        }
         Err(crate::ytm::YtmError::Http {
             status: 401 | 403,
             ..
@@ -251,9 +265,34 @@ mod tests {
     }
 
     #[test]
-    fn ytm_ok_is_alive() {
-        let result = Ok::<serde_json::Value, crate::ytm::YtmError>(serde_json::json!({"a": 1}));
+    fn ytm_ok_with_songs_is_alive() {
+        // Signed-in shape: a musicShelfRenderer page parses to songs.
+        let song = serde_json::json!({
+            "musicResponsiveListItemRenderer": {
+                "flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [
+                    {"text": "Song", "navigationEndpoint": {"watchEndpoint": {"videoId": "v1"}}}
+                ]}}}],
+                "overlay": {"musicItemThumbnailOverlayRenderer": {"content": {
+                    "musicPlayButtonRenderer": {"playNavigationEndpoint": {"watchEndpoint": {"videoId": "v1"}}}
+                }}}
+            }
+        });
+        let body = serde_json::json!({
+            "contents": {"singleColumnBrowseResultsRenderer": {"tabs": [{
+                "tabRenderer": {"content": {"sectionListRenderer": {"contents": [
+                    {"itemSectionRenderer": {"contents": [{"musicShelfRenderer": {"contents": [song]}}]}}
+                ]}}}
+            }]}}
+        });
+        let result = Ok::<serde_json::Value, crate::ytm::YtmError>(body);
         assert_eq!(classify_ytm(&result), Verdict::Alive);
+    }
+
+    #[test]
+    fn ytm_ok_with_zero_songs_is_dead() {
+        // Expired session: 200 but the login/error page parses to nothing.
+        let result = Ok::<serde_json::Value, crate::ytm::YtmError>(serde_json::json!({"a": 1}));
+        assert_eq!(classify_ytm(&result), Verdict::Dead);
     }
 
     #[test]
