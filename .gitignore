@@ -20,3 +20,5 @@ ytm-cookies.txt
 
 # Test fixtures captured from live API responses (not published)
 tests/ytm/
+node_modules/
+package*.json
