@@ -1,5 +1,9 @@
 # aurora — release notes
 
+## 0.9.80 — standardized telemetry labels
+
+All source-bearing metrics now use a single `source` label (`apple_music` / `youtube_music` / `local`) instead of `service`. Library tracks are emitted per source instead of apple/other.
+
 ## 0.9.76 — valid histogram scrape
 
 Histogram buckets render as a single label group (`name{source=…,le=…}`) with cumulative counts, fixing broken Grafana latency panels.
