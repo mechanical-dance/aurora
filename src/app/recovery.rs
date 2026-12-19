@@ -425,13 +425,29 @@ impl App {
             self.record("loss-rung", "rung 1: same track playing, watcher live — skipped reload");
             return;
         }
+        // Position to restore: confirmed beat estimate, then the restored
+        // resume point, then the clock.
+        let position = self.confirmed_position
+            .filter(|p| *p > 1.0)
+            .or_else(|| self.current.as_ref().and_then(|c| c.resume_from).filter(|p| *p > 1.0))
+            .or_else(|| { let p = self.clock.estimated_position(); (p > 1.0).then_some(p) });
+        // Same track already playing and a position is known: re-mirror and
+        // seek in place instead of reloading — a reload restarts the song
+        // from 0 and only afterwards seeks back.
+        if let Some(position) = position.filter(|_| same_track) {
+            let start = self.queue.as_ref().map(|q| q.pos).unwrap_or(0);
+            let pids = self.mirrored_window_from(start);
+            let epoch = self.bump_mirror_epoch();
+            self.queue_sync_in_flight = true;
+            let _ = self.players.tx.send(crate::player::Command::QueueSync(pids, epoch));
+            let _ = self.players.tx.send(crate::player::Command::Seek(position));
+            self.clock.hard_sync(position, self.clock.duration());
+            self.status = "re-mirroring queue…".to_string();
+            self.record("loss-rung", &format!("rung 1: same track — re-mirror + seek to {:.1}s", position));
+            return;
+        }
         if same_track && self.pending_seek.is_none() {
-            let position = self.confirmed_position
-                .filter(|p| *p > 1.0)
-                .unwrap_or_else(|| self.clock.estimated_position());
-            if position > 1.0 {
-                self.pending_seek = Some(position);
-            }
+            if let Some(p) = position { self.pending_seek = Some(p); }
         }
         self.play_item(&item, Some(pos));
     }

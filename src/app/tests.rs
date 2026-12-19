@@ -3379,6 +3379,23 @@ fn rung_1_remirrors_and_plays_on_lost_mirror() {
 }
 
 #[test]
+fn rung_1_seeks_in_place_when_same_track_has_a_position() {
+    let (mut app, cmd_rx) = apple_queue_app();
+    app.mirror_failure = Some("no answer".to_string());
+    app.loss = Some(held_episode(10, 0, None));
+    app.confirmed_position = Some(42.0);
+    app.maybe_check_loss();
+    let cmds: Vec<_> = cmd_rx.try_iter().collect();
+    assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::QueueSync(..))),
+        "rung 1 must re-mirror without reloading: {:?}", cmds);
+    assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::Seek(p) if (*p - 42.0).abs() < 0.1)),
+        "rung 1 must seek to the confirmed position: {:?}", cmds);
+    assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::LoadInQueue(..))),
+        "same-track rung 1 must not reload the song: {:?}", cmds);
+    assert!(app.pending_load.is_none());
+}
+
+#[test]
 fn watcher_silent_freezes_the_clock_and_status() {
     let (mut app, _cmd_rx) = apple_queue_app();
     app.clock.on_load(10.0, 180.0);
