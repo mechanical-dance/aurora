@@ -178,12 +178,42 @@ fn capture_value(side: &str) -> Result<()> {
             println!("stored media-user-token in Keychain (aurora/media-user-token)");
         }
         "ytm" => {
+            let value = normalize_ytm_paste(&value)?;
+            if !value.to_ascii_lowercase().contains("__secure-3papisid") {
+                bail!("paste is missing __Secure-3PAPISID — not a valid YTM session. Nothing stored.");
+            }
             keychain_write("ytm-auth", &value)?;
             println!("stored YTM auth in Keychain (aurora/ytm-auth)");
-            println!("set `ytm_auth = \"keychain\"` in config.toml to use it");
+            point_ytm_auth_at_keychain()?;
         }
         other => bail!("unknown auth side '{other}' (expected apple|ytm)"),
     }
+    Ok(())
+}
+
+
+fn point_ytm_auth_at_keychain() -> Result<()> {
+    let h = std::env::var("HOME")?;
+    let path = std::path::PathBuf::from(h).join(".config/aurora/config.toml");
+    let backup = path.with_extension("toml.bak");
+    let current = std::fs::read_to_string(&path).context("reading config.toml")?;
+    let mut out = String::new();
+    let mut found = false;
+    for line in current.lines() {
+        if line.trim_start().starts_with("ytm_auth") && line.contains('=') {
+            out.push_str("ytm_auth = \"keychain\"\n");
+            found = true;
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    if !found {
+        out.push_str("\nytm_auth = \"keychain\"\n");
+    }
+    std::fs::copy(&path, &backup).context("backing up config.toml")?;
+    std::fs::write(&path, out).context("writing config.toml")?;
+    println!("config.toml now points ytm_auth at the Keychain (backup: {})", backup.display());
     Ok(())
 }
 
@@ -211,4 +241,31 @@ fn masked_prompt_manual(side: &str) -> Result<String> {
     disable_raw_mode()?;
     io::stdout().write_all(b"\n")?;
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_ytm_paste;
+
+    #[test]
+    fn normalize_raw_header_dump() {
+        let raw = ":method: POSTj:scheme: httpsj:authority: music.youtube.comjCookie: SIDCC=a; b=1; __Secure-3PAPISID=xyzjX-Goog-AuthUser: 0jX-Youtube-Bootstrap-Logged-In: truej";
+        let json = normalize_ytm_paste(raw).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["cookie"], "SIDCC=a; b=1; __Secure-3PAPISID=xyz");
+        assert_eq!(v["x-goog-authuser"], "0");
+    }
+
+    #[test]
+    fn normalize_json_passthrough() {
+        let json = normalize_ytm_paste("{\"cookie\":\"a=b\"}").unwrap();
+        assert!(json.contains("\"cookie\":\"a=b\""));
+    }
+
+    #[test]
+    fn normalize_bare_cookie() {
+        let json = normalize_ytm_paste("a=1; b=2; __Secure-3PAPISID=x").unwrap();
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["cookie"], "a=1; b=2; __Secure-3PAPISID=x");
+    }
 }
