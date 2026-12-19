@@ -1,5 +1,9 @@
 # aurora — release notes
 
+## 0.9.93 - menu-driven auth/accessibility + themes
+
+The Info tab gains `auth` (apple-token prompt when missing, else auth gate) and `accessibility` (opens the System Settings pane) action rows; a new Themes section lists every available theme (Enter applies it). Settings/Info/Themes remain non-keybind tabs.
+
 ## 0.9.92 - Info tab & keybind-tab labels
 
 `?` now prefixes keybind tabs with `keys:`, adds an Info tab (version, config path, telemetry path, YouTube Music auth state, thanks line), and shows auth/telemetry as read-only rows in Settings.
