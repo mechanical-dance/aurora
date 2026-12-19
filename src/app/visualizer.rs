@@ -98,9 +98,7 @@ pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64, seed: u64) -> Vec<f
             }
             // Horizontal wavefronts sweeping across the field.
             let wavefront = (x as f64 * 0.045 - t * 1.05 + s * 0.17).sin() * 0.5 + 0.5;
-            // Vertical rays inside the curtains — thin bright streaks.
-            let ray = (x as f64 * 0.55 + y as f64 * 0.55 + t * 0.7 + s * 0.21).sin() * 0.5 + 0.5;
-            intensity *= (0.72 + 0.28 * ray) * (0.82 + 0.30 * wavefront);
+            intensity *= (0.82 + 0.30 * wavefront);
             let v = (intensity * height_fade).clamp(0.0, 1.0);
             out.push(v as f32);
         }
@@ -426,8 +424,7 @@ pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64, seed: u6
                 intensity += band * ring_w;
             }
             let wavefront = (x as f64 * 0.012 - t * 1.05 + s * 0.17).sin() * 0.5 + 0.5;
-            let ray = (x as f64 * 0.045 + y as f64 * 0.035 + t * 0.7 + s * 0.21).sin() * 0.5 + 0.5;
-            intensity *= (0.72 + 0.28 * ray) * (0.82 + 0.30 * wavefront);
+            intensity *= (0.82 + 0.30 * wavefront);
             let v = (intensity * height_fade).clamp(0.0, 1.0) * dim;
             let col = if v > 0.05 {
                 let h_ratio = y as f64 / h.max(1) as f64;
