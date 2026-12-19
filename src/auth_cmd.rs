@@ -41,17 +41,9 @@ use std::sync::mpsc::RecvTimeoutError;
 #[cfg(not(test))]
 use std::time::Duration;
 
-pub fn run(open: bool, capture: Option<&str>, browser: bool) -> Result<()> {
+pub fn run(open: bool, capture: Option<&str>) -> Result<()> {
     let config = crate::config::Config::load()?;
 
-    #[cfg(not(test))]
-    if browser {
-        return auth_browser_capture();
-    }
-    #[cfg(test)]
-    if browser {
-        anyhow::bail!("browser capture not available in tests");
-    }
 
     if open {
         let _ = std::process::Command::new("open")
@@ -124,30 +116,6 @@ pub fn run(open: bool, capture: Option<&str>, browser: bool) -> Result<()> {
     }
     if bad {
         bail!("auth incomplete");
-    }
-    Ok(())
-}
-
-/// Launch the scripted Brave extractor: the user logs in inside the window,
-/// then the cookie header is written to ~/.config/aurora/ytm-headers.json
-/// and the `aurora`/`ytm-auth` Keychain entry. No Google products involved —
-/// Brave is a Chromium-engine browser the user already has installed.
-#[cfg(not(test))]
-fn auth_browser_capture() -> Result<()> {
-    let repo_root = std::env::current_dir()?;
-    let script = repo_root.join("scripts/auth-browser.mjs");
-    if !script.exists() {
-        anyhow::bail!(
-            "scripts/auth-browser.mjs not found ({}) — run `aurora` from the aurora repo root, or install playwright dependencies",
-            script.display()
-        );
-    }
-    let status = std::process::Command::new("node")
-        .arg(&script)
-        .status()
-        .context("running node scripts/auth-browser.mjs")?;
-    if !status.success() {
-        anyhow::bail!("browser auth capture failed (exit {status})");
     }
     Ok(())
 }
