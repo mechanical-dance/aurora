@@ -1083,19 +1083,22 @@ impl App {
             // --- up next (below details; in wide fullscreen the queue
             // lives in the right column instead) ---
             if !wide_fullscreen {
-                // Heading + at least one row must fit in the info area;
-                // otherwise the section is omitted entirely (not a heading
-                // with clipped rows).
-                let room = info_area.height as usize;
-                let row_capacity = room.saturating_sub(2); // spacer + rule
-                if has_upcoming && row_capacity >= 1 {
-                    lines.push(Line::default());
-                    lines.push(self.up_next_rule(details_w));
+                // Heading only when it plus at least one row fit; otherwise
+                // the queue content takes priority — show it with no heading.
+                let room = (info_area.height as usize).saturating_sub(lines.len());
+                let dim = Style::default().fg(crate::theme::color(self.theme.dim));
+                if has_upcoming && room >= 1 {
+                    let show_header = room >= 3;
+                    if show_header {
+                        lines.push(Line::default());
+                        lines.push(self.up_next_rule(details_w));
+                    }
+                    let capacity = if show_header { room - 2 } else { room };
                     if is_replay {
-                        lines.push(Line::from(Span::styled(truncate_to_width("repeat one — replaying", details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
+                        lines.push(Line::from(Span::styled(truncate_to_width("repeat one — replaying", details_w), dim)));
                     } else {
-                        for it in upcoming.iter().take(row_capacity) {
-                            lines.push(Line::from(Span::styled(truncate_to_width(&format!("{} · {}", it.title, it.artist), details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
+                        for it in upcoming.iter().take(capacity) {
+                            lines.push(Line::from(Span::styled(truncate_to_width(&format!("{} · {}", it.title, it.artist), details_w), dim)));
                         }
                     }
                 }
@@ -1119,20 +1122,24 @@ impl App {
         // --- wide fullscreen right column: Up Next ---
         if let Some(right) = right_area {
             let mut qlines: Vec<Line> = Vec::new();
-            qlines.push(Line::default());
-            qlines.push(self.up_next_rule(right.width));
-            let remaining = right.height.saturating_sub(2) as usize; // spacer + rule
+            let mut remaining = right.height as usize;
+            let show_header = remaining >= 3;
+            if show_header {
+                qlines.push(Line::default());
+                qlines.push(self.up_next_rule(right.width));
+                remaining -= 2;
+            }
+            let dim = Style::default().fg(crate::theme::color(self.theme.dim));
             if is_replay {
-                let _ = remaining;
                 qlines.push(Line::from(Span::styled(
                     truncate_to_width("repeat one — replaying", right.width),
-                    Style::default().fg(crate::theme::color(self.theme.dim)),
+                    dim,
                 )));
             } else {
                 for it in upcoming.iter().take(remaining) {
                     qlines.push(Line::from(Span::styled(
                         truncate_to_width(&format!("{} · {}", it.title, it.artist), right.width),
-                        Style::default().fg(crate::theme::color(self.theme.dim)),
+                        dim,
                     )));
                 }
             }
