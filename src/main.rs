@@ -344,7 +344,7 @@ fn run_shot(cfg: &Config) -> Result<()> {
     let db = Db::open_read_only(&cfg.db_path)?;
     let stored_theme = db.get_meta("theme");
     let items = db.list_songs("").unwrap_or_default();
-    let mut app = App::new(db, items, cfg.db_path.clone(), None);
+    let mut app = App::new(db, items, cfg.db_path.clone(), None, None);
     app.no_apple = !cfg.index_apple_music;
     app.art_cache_dir = cfg.art_cache_dir.clone();
     app.picker = ratatui_image::picker::Picker::from_fontsize((8, 16));
@@ -916,7 +916,7 @@ fn main() -> Result<()> {
         startup_init(&cfg)?;
         let db = Db::open_read_only(&cfg.db_path)?;
         let items = db.list_songs("").unwrap_or_default();
-        let mut app = App::new(db, items, cfg.db_path.clone(), None);
+        let mut app = App::new(db, items, cfg.db_path.clone(), None, None);
         app.no_apple = !cfg.index_apple_music;
         app.art_cache_dir = cfg.art_cache_dir.clone();
         app.picker = picker;
@@ -953,7 +953,8 @@ fn main() -> Result<()> {
     let stored_theme = db.get_meta("theme");
     let items = db.list_songs("").unwrap_or_default();
 
-    let mut app = App::new(db, items, cfg.db_path.clone(), cfg.ytm_auth.clone());
+    let ytm_source = crate::driver::ytm::AuthSource::from_spec(cfg.ytm_auth_raw.as_deref());
+    let mut app = App::new(db, items, cfg.db_path.clone(), cfg.ytm_auth.clone(), Some(ytm_source));
     app.no_apple = !cfg.index_apple_music;
     app.art_cache_dir = cfg.art_cache_dir.clone();
     app.log_path = cfg.log_path.clone();

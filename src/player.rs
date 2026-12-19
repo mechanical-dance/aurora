@@ -108,12 +108,12 @@ pub struct PlayerHandle {
 
 /// Spawn the player thread. The handle is cheap to clone by reference;
 /// `send` is the only operation the UI performs (plus `try_recv`).
-pub fn spawn(ytm_auth: Option<String>) -> PlayerHandle {
+pub fn spawn(ytm_auth: Option<String>, ytm_source: Option<crate::driver::ytm::AuthSource>) -> PlayerHandle {
     let (cmd_tx, cmd_rx) = channel::<Command>();
     let (evt_tx, evt_rx) = channel::<Event>();
     let handle = std::thread::Builder::new()
         .name("aurora-player".to_string())
-        .spawn(move || run_player(cmd_rx, evt_tx, ytm_auth))
+        .spawn(move || run_player(cmd_rx, evt_tx, ytm_auth, ytm_source))
         .expect("spawn player thread");
     PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: Some(handle) }
 }
@@ -371,8 +371,8 @@ fn query_state<A: Driver>(
 
 type SpawnWatcher = fn(Sender<Event>) -> anyhow::Result<(Arc<AtomicBool>, std::process::Child, JoinHandle<()>)>;
 
-fn run_player(rx: Receiver<Command>, tx: Sender<Event>, ytm_auth: Option<String>) {
-    run_player_with(rx, tx, MpvDriver::new(), AppleDriver::new(), Box::new(YtmDriver::with_auth(ytm_auth)), spawn_apple_watcher)
+fn run_player(rx: Receiver<Command>, tx: Sender<Event>, ytm_auth: Option<String>, ytm_source: Option<crate::driver::ytm::AuthSource>) {
+    run_player_with(rx, tx, MpvDriver::new(), AppleDriver::new(), Box::new(YtmDriver::with_auth_and_source(ytm_auth, ytm_source.unwrap_or(crate::driver::ytm::AuthSource::None))), spawn_apple_watcher)
 }
 
 struct PlayerCtx<'a, A: Driver> {
@@ -399,7 +399,14 @@ struct PlayerCtx<'a, A: Driver> {
 impl<'a, A: Driver> PlayerCtx<'a, A> {
     fn kill_reader(&mut self) {
         if let Some(f) = self.reader_stop.take() { f.store(true, Ordering::Release); }
-        let _ = self.reader_handle.take();
+        // Wait for the old reader to actually exit before the new load
+        // starts — otherwise the old reader (still polling the shared
+        // socket) forwards the new track's events tagged with the stale
+        // seq, and an old event can be consumed on the new load's
+        // critical path. Bounded: the reader exits in ~250ms.
+        if let Some(h) = self.reader_handle.take() {
+            let _ = h.join();
+        }
     }
 
     fn kill_watcher(&mut self) {

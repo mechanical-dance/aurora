@@ -25,6 +25,10 @@ pub struct Config {
     /// a JSON file with them. When unset the YouTube Music index job is
     /// skipped.
     pub ytm_auth: Option<String>,
+    /// Raw `ytm_auth` string from the config file (before keychain
+    /// resolution) — so a rotated jar can be persisted back to the same
+    /// store it came from.
+    pub ytm_auth_raw: Option<String>,
     /// Local SQLite path (default ~/.local/share/aurora/aurora.db)
     pub db_path: PathBuf,
     /// Artwork cache dir (default ~/.cache/aurora/art)
@@ -71,6 +75,7 @@ impl Default for Config {
             index_apple_music: true,
             index_youtube_music: true,
             ytm_auth: None,
+            ytm_auth_raw: None,
             db_path: h.join(".local/share/aurora/aurora.db"),
             art_cache_dir: h.join(".cache/aurora/art"),
             log_path: h.join(".local/share/aurora/error.log"),
@@ -127,10 +132,11 @@ impl Config {
         }
         cfg.local_dirs = cfg.local_dirs.into_iter().map(expand_home).collect();
         cfg.exclude_dirs = cfg.exclude_dirs.into_iter().map(expand_home).collect();
-        cfg.ytm_auth = cfg
-            .ytm_auth
+        let raw = cfg.ytm_auth.clone()
             .map(|spec| expand_home(PathBuf::from(&spec)).to_string_lossy().into_owned())
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.is_empty());
+        cfg.ytm_auth_raw = raw.clone();
+        cfg.ytm_auth = raw
             .map(|spec| match_keychain_spec(&spec).unwrap_or(spec));
         Ok(cfg)
     }
