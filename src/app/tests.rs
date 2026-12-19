@@ -3421,6 +3421,24 @@ fn watcher_silent_engages_rung_1_replay() {
 }
 
 #[test]
+fn end_loss_episode_resumes_the_clock_and_restores_status() {
+    // Ending a loss episode must resume the clock when control is regained
+    // and an Apple track is intended to play, and clear the stale watcher
+    // status back to the playing line (errors/other statuses untouched).
+    let (mut app, _cmd_rx) = apple_queue_app();
+    app.controlled_mode = true;
+    app.mirror_sync_key = Some(vec!["PID_A".to_string()]);
+    app.status = "watcher silent — re-requesting play…".to_string();
+    app.end_loss_episode();
+    assert!(app.clock.is_running(), "the clock must resume on control regain");
+    assert_eq!(
+        app.status,
+        format!("playing: {}", app.items[0].title),
+        "the stale watcher status must be restored to the playing line"
+    );
+}
+
+#[test]
 fn watcher_silent_during_pending_load_engages_rung_1() {
     let (mut app, cmd_rx) = apple_queue_app();
     app.current = None;

@@ -379,6 +379,23 @@ impl App {
             self.controlled_mode = false;
             self.record("loss-controlled-end", "mirror verified");
         }
+        // Regaining control resumes the clock (the watcher tick does
+        // `set_running(!paused)`), but the watcher-silent status set while
+        // the episode was active stays stale. Clear it back to the playing
+        // status once the clock is running again; other statuses (errors,
+        // etc.) are left untouched.
+        let was_frozen = !self.clock.is_running();
+        if self.apple_intent_playing() && !self.clock.is_running() {
+            self.clock.set_running(true);
+        }
+        if was_frozen
+            && self.apple_intent_playing()
+            && self.status == "watcher silent — re-requesting play…"
+        {
+            if let Some(current) = self.current.as_ref() {
+                self.status = format!("playing: {}", current.item.title);
+            }
+        }
     }
 
     fn exit_loss_episode(&mut self, how: &str) {
