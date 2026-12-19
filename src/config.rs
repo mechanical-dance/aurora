@@ -60,14 +60,9 @@ pub struct Config {
     /// false — the queue ends at the end and no songs are fetched). Set
     /// `radio_autoplay = true` to opt in.
     pub radio_autoplay: bool,
-    /// Push events/metrics to the local Victoria pipeline (default true;
-    /// best-effort — never breaks playback). `[telemetry] push = false`
-    /// disables.
-    pub telemetry_push: bool,
-    /// VictoriaLogs base URL.
-    pub telemetry_vl_url: String,
-    /// VictoriaMetrics base URL (/api/v1/import/prometheus).
-    pub telemetry_vm_url: String,
+    /// Port for the local /metrics HTTP server (default 9464). Bound to
+    /// 127.0.0.1 only; scraped by vmagent. 0 = ephemeral.
+    pub metrics_port: u16,
 }
 
 fn home() -> PathBuf {
@@ -95,9 +90,7 @@ impl Default for Config {
             reclaim_auto: true,
             media_keys_enabled: true,
             radio_autoplay: false,
-            telemetry_push: true,
-            telemetry_vl_url: "http://127.0.0.1:9428".to_string(),
-            telemetry_vm_url: "http://127.0.0.1:8428".to_string(),
+            metrics_port: 9464,
             keymap: action::default_keymap(),
             theme: crate::theme::Theme::default(),
             theme_overrides: PartialTheme::default(),
@@ -203,9 +196,7 @@ struct Partial {
     #[serde(default)] visualizer: Option<String>,
     #[serde(default)] radio_autoplay: Option<bool>,
     #[serde(default)] media_keys_enabled: Option<bool>,
-    #[serde(default)] telemetry_push: Option<bool>,
-    #[serde(default)] telemetry_vl_url: Option<String>,
-    #[serde(default)] telemetry_vm_url: Option<String>,
+    #[serde(default)] metrics_port: Option<u16>,
 }
 
 impl Partial {
@@ -236,9 +227,7 @@ impl Partial {
         }
         if let Some(v) = self.radio_autoplay { cfg.radio_autoplay = v; }
         if let Some(v) = self.media_keys_enabled { cfg.media_keys_enabled = v; }
-        if let Some(v) = self.telemetry_push { cfg.telemetry_push = v; }
-        if let Some(v) = self.telemetry_vl_url { cfg.telemetry_vl_url = v; }
-        if let Some(v) = self.telemetry_vm_url { cfg.telemetry_vm_url = v; }
+        if let Some(v) = self.metrics_port { cfg.metrics_port = v; }
     }
 }
 
@@ -265,12 +254,10 @@ struct PartialToml {
     #[serde(default)] telemetry: Option<PartialTelemetry>,
 }
 
-/// `[telemetry]` table: Victoria pipeline push (default 127.0.0.1:9428/8428).
+/// `[telemetry]` table: metrics HTTP endpoint.
 #[derive(Debug, Default, Deserialize)]
 struct PartialTelemetry {
-    #[serde(default)] push: Option<bool>,
-    #[serde(default)] vl_url: Option<String>,
-    #[serde(default)] vm_url: Option<String>,
+    #[serde(default)] metrics_port: Option<u16>,
 }
 
 /// `[apple]` table: rung-3 reclaim behavior.
@@ -375,9 +362,7 @@ impl PartialToml {
             if let Some(v) = mk.enabled { cfg.media_keys_enabled = v; }
         }
         if let Some(t) = self.telemetry.as_ref() {
-            if let Some(v) = t.push { cfg.telemetry_push = v; }
-            if let Some(v) = t.vl_url.clone() { cfg.telemetry_vl_url = v; }
-            if let Some(v) = t.vm_url.clone() { cfg.telemetry_vm_url = v; }
+            if let Some(v) = t.metrics_port { cfg.metrics_port = v; }
         }
         if let Some(t) = self.theme {
             apply_theme(cfg, &t);

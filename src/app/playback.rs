@@ -95,6 +95,7 @@ impl App {
         }
         self.play_failed = false;
         self.pending_load = Some(item.clone());
+        self.pending_load_started = Some(std::time::Instant::now());
         self.pending_load_seq = Some(seq);
         self.pending_since = Some(std::time::Instant::now());
         self.seek_in_flight = None;
@@ -165,6 +166,16 @@ impl App {
                     self.pending_load = None;
                     self.pending_load_seq = None;
                     self.current_load_seq = Some(seq);
+                    if let Some(started) = self.pending_load_started.take() {
+                        let source = item.source_type.to_string();
+                        let label: [(&str, &str); 1] = [("source", source.as_str())];
+                        crate::metrics::histogram_observe(
+                            "aurora_load_seconds",
+                            &label,
+                            started.elapsed().as_secs_f64(),
+                            &[0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0],
+                        );
+                    }
                     // Local playback: trust the player's reported position.
                     let mut dur = item.duration_secs as f64;
                     if duration > 0.0 { dur = duration; }
@@ -1006,7 +1017,7 @@ impl App {
             Some(item) => {
                 // The mirrored-window skip is decided by the caller
                 // (auto_advance_if_needed); auto_next always plays the next.
-                crate::telemetry_push::record_metric("aurora_auto_advance", &[("result", "next")], 1.0);
+                crate::metrics::counter_inc("aurora_auto_advance_total", &[("result", "next")], 1.0);
                 self.play_item(&item, pos);
                 self.sync_selection_to_current();
             }
@@ -1025,7 +1036,7 @@ impl App {
                     self.sync_selection_to_current();
                     return;
                 }
-                crate::telemetry_push::record_metric("aurora_auto_advance", &[("result", "end")], 1.0);
+                crate::metrics::counter_inc("aurora_auto_advance_total", &[("result", "end")], 1.0);
                 let _ = self.players.tx.send(crate::player::Command::Detach);
                 self.clear_current_belief();
                 self.status = "end of queue".to_string();

@@ -276,6 +276,8 @@ pub struct App {
     pub players: crate::player::PlayerHandle,
     /// Play command in flight: an event has not arrived yet.
     pub pending_load: Option<MediaItem>,
+    /// When the in-flight load was dispatched (for the load-time histogram).
+    pub pending_load_started: Option<std::time::Instant>,
     /// Supersession token for the in-flight load dispatched at play_item.
     /// Any Loaded/TrackEnd event whose seq is older is discarded — a late
     /// event from a superseded load must never apply or advance the queue.
@@ -735,6 +737,7 @@ impl App {
             clock: PredictiveClock::new(),
             players: crate::player::spawn(ytm_auth.clone(), ytm_source),
             pending_load: None,
+            pending_load_started: None,
             pending_load_seq: None,
             current_load_seq: None,
             queue_cleared: false,
@@ -1184,7 +1187,7 @@ impl App {
     /// Record a telemetry event. Never breaks playback.
     pub fn record(&self, kind: &str, msg: &str) {
         crate::log::write_log_line(&self.telemetry_path, kind, msg);
-        crate::telemetry_push::record_event(kind, msg);
+        crate::metrics::counter_inc("aurora_events_total", &[("kind", kind)], 1.0);
     }
 
     /// Bump the mirror-window supersession token — the mirror now reflects
