@@ -78,7 +78,7 @@ pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64, seed: u64) -> Vec<f
                 let sweep = (t * (0.05 + li * 0.02) + li * 1.1 + s * 0.13).sin() * cols as f64 * 0.10;
                 let center = cols as f64 * (0.18 + li * 0.21) + drift + wobble + sweep;
                 let d = x as f64 - center;
-                let sigma = cols as f64 * (0.045 + li * 0.012) * breathe + 1.6;
+                let sigma = cols as f64 * (0.075 + li * 0.018) * breathe + 2.4;
                 intensity += (-(d * d) / (2.0 * sigma * sigma)).exp() * vertical_w;
             }
             // Broad arc curtains: wide, curved bands whose curve and height
@@ -99,7 +99,7 @@ pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64, seed: u64) -> Vec<f
             // Horizontal wavefronts sweeping across the field.
             let wavefront = (x as f64 * 0.045 - t * 1.05 + s * 0.17).sin() * 0.5 + 0.5;
             // Vertical rays inside the curtains — thin bright streaks.
-            let ray = (x as f64 * 0.85 + t * 0.7 + s * 0.21).sin() * 0.5 + 0.5;
+            let ray = (x as f64 * 0.55 + y as f64 * 0.55 + t * 0.7 + s * 0.21).sin() * 0.5 + 0.5;
             intensity *= (0.72 + 0.28 * ray) * (0.82 + 0.30 * wavefront);
             let v = (intensity * height_fade).clamp(0.0, 1.0);
             out.push(v as f32);
@@ -404,7 +404,7 @@ pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64, seed: u6
                 let d = x as f64 - center;
                 // Sigma scales with image size so curtains look the same at
                 // any resolution (half-block grid used cols*0.045+1.6).
-                let sigma = w as f64 * (0.045 + li * 0.012) * breathe + 1.6 * (w as f64 / 50.0);
+                let sigma = w as f64 * (0.075 + li * 0.018) * breathe + 2.4 * (w as f64 / 50.0);
                 intensity += (-(d * d) / (2.0 * sigma * sigma)).exp() * vertical_w;
             }
             // Broad arc curtains.
@@ -420,7 +420,7 @@ pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64, seed: u6
                 intensity += band * (0.46 + ai * 0.20) * breathe * horizontal_w;
             }
             let wavefront = (x as f64 * 0.012 - t * 1.05 + s * 0.17).sin() * 0.5 + 0.5;
-            let ray = (x as f64 * 0.05 + t * 0.7 + s * 0.21).sin() * 0.5 + 0.5;
+            let ray = (x as f64 * 0.045 + y as f64 * 0.035 + t * 0.7 + s * 0.21).sin() * 0.5 + 0.5;
             intensity *= (0.72 + 0.28 * ray) * (0.82 + 0.30 * wavefront);
             let v = (intensity * height_fade).clamp(0.0, 1.0) * dim;
             let col = if v > 0.05 {
