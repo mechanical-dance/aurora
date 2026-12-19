@@ -1,5 +1,9 @@
 # aurora — release notes
 
+## 0.9.70 — light UI loop: sidebar counts
+
+Sidebar/top-bar artist/album/favorite counts now come from the counts recomputed once per view rebuild, instead of per-frame scans and grouping construction. Favorite toggles mark counts dirty so the cache stays fresh. Sidebar scroll cost drops materially with a large library.
+
 ## 0.9.67 — light UI loop
 
 Per-frame UI-thread work cut: visualizer lines cached per tick, highres aurora capped at 420 px / 130 ms cadence, ensure_art early-outs once settled, source_count memoized per frame, lyrics/up-next/marquee no longer clone per frame.
