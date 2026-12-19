@@ -1,30 +1,30 @@
 aurora                     3 tracks, 2 artists, 2 albums, 0 art   vol 100                       idle
 ┌ ┌ help ────────────────────────────────────────────────────────────────────────────────────────┐─┐
-│·│  Settings                                       [             seek back 10 seconds           │ │
-│▶│  [x]  Apple Music index                         ]             seek forward 10 seconds        │ │
-│·│  [x]  YouTube Music index                       m             toggle mute                    │ │
-│·│  [ ]  System media keys                         S             toggle shuffle                 │ │
-│·│  [x]  Auto-reclaim Music on loss                v             toggle visualizer              │ │
-│·│  [ ]  Radio autoplay when queue ends            navigation                                   │ │
-│·│  app                                            h left   back / clear search / previous sect…│ │
-│ │  :      command palette (all actions)           g home   jump to first row                   │ │
-│ │  ctrl+l lock / unlock the UI                    G end    jump to last row                    │ │
-│ │  q      quit aurora                             j down   move selection down                 │ │
-│ │  playback                                       pagedown move selection down a page          │ │
-│ │  a             add selected song to queue       k up     move selection up                   │ │
-│ │  R             cycle repeat mode                pageup   move selection up a page            │ │
-│ │  -             decrease volume                  l right  next section / drill in             │ │
-│ │  + =           increase volume                  library                                      │ │
-│ │  y             lyrics: off → mini → full        p   add selected tracks (or the cursor trac… │ │
-│ │  J             move selected queue row down     P   add the copied batch to a playlist       │ │
-│ │  K             move selected queue row up       C   clear the selection                      │ │
-│ │  n             next track                       Y   copy selected tracks (or cursor track)   │ │
-│ │  space         pause or resume playback         s   cycle sort order                         │ │
-│ │  A             play selected song next          tab expand / collapse the library row, or t… │ │
-│ │  enter         play selected track              I   full re-index                            │ │
-│ │  N b           previous track                   i   incremental re-index                     │ │
-└─│  x             remove selected queue row        r   refresh library                          │─┘
-┌─│  : clear-queue remove the whole queue (asks f…  o   song menu (go to, queue, playlists, inf… │─┐
-│░│  w             save queue as playlist           f   toggle favorite on the cursor track      │0│
-└─└↓ more (j/k) · enter toggle · esc close───────────────────────────────────────────────────────┘─┘
+│·│ Settings  app  playback  navigation  library  view  search box  palette  song menu  album …  │ │
+│▶│  [x]  Apple Music index                                                                      │ │
+│·│  [x]  YouTube Music index                                                                    │ │
+│·│  [ ]  System media keys                                                                      │ │
+│·│  [x]  Auto-reclaim Music on loss                                                             │ │
+│·│  [ ]  Radio autoplay when queue ends                                                         │ │
+│·│                                                                                              │ │
+│ │                                                                                              │ │
+│ │                                                                                              │ │
+│ │                                                                                              │ │
+│ │                                                                                              │ │
+│ │                                                                                              │ │
+│ │                                                                                              │ │
+│ │                                                                                              │ │
+│ │                                                                                              │ │
+│ │                                                                                              │ │
+│ │                                                                                              │ │
+│ │                                                                                              │ │
+│ │                                                                                              │ │
+│ │                                                                                              │ │
+│ │                                                                                              │ │
+│ │                                                                                              │ │
+│ │                                                                                              │ │
+└─│                                                                                              │─┘
+┌─│                                                                                              │─┐
+│░│                                                                                              │0│
+└─└enter toggle · esc close──────────────────────────────────────────────────────────────────────┘─┘
   enter play · / search · space pause · n next · N prev · f favorite · t select · Y copy · ? help

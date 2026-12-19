@@ -43,6 +43,7 @@ impl App {
         let theme_names = if let Some(arg) = theme_cmd.as_deref() { overlay::theme_rows(arg) } else { Vec::new() };
         let help_flat = if is_help { Some(overlay::help_lines(self)) } else { None };
         let help_settings = if is_help { Some(overlay::settings_rows(self)) } else { None };
+        let help_tabs = if is_help { Some(overlay::help_tabs(self)) } else { None };
         let mut needs_theme_restore = false;
         let mut help_toggle: Option<String> = None;
         match &mut self.overlay {
@@ -51,9 +52,11 @@ impl App {
                 // so Vim/Emacs style remaps apply inside the help too.
                 let flat = help_flat.as_ref().unwrap();
                 let settings = help_settings.as_ref().unwrap();
+                let tabs = help_tabs.as_ref().unwrap();
                 let total = flat.len();
                 let page = self.help_page.max(1);
                 let mut cur = (*cursor).min(total.saturating_sub(1));
+                let tab_idx = overlay::help_tab_index(&tabs, cur);
                 let action = self.keymap.get(&crate::action::combo_from_event(key.code, key.modifiers)).copied();
                 let toggle_key = &mut help_toggle;
                 match action {
@@ -61,6 +64,18 @@ impl App {
                     Some(Action::MoveUp) => cur = cur.saturating_sub(1),
                     Some(Action::PageDown) => cur = (cur + page).min(total.saturating_sub(1)),
                     Some(Action::PageUp) => cur = cur.saturating_sub(page),
+                    Some(Action::Left) => {
+                        let t = tab_idx.saturating_sub(1);
+                        cur = tabs[t].start + 0;
+                        let tab = &tabs[t];
+                        *scroll = 0;
+                        let _ = tab;
+                    }
+                    Some(Action::Right) => {
+                        let t = (tab_idx + 1).min(tabs.len().saturating_sub(1));
+                        cur = tabs[t].start;
+                        *scroll = 0;
+                    }
                     Some(Action::Help) => { self.overlay = Overlay::None; return; }
                     _ => {
                         match key.code {
@@ -86,9 +101,17 @@ impl App {
                         }
                     }
                 }
-                // keep the cursor visible
-                if cur >= *scroll + page { *scroll = cur - page + 1; }
-                if cur < *scroll { *scroll = cur; }
+                // clamp cursor to the current tab and keep it visible
+                let tab_idx = overlay::help_tab_index(&tabs, cur);
+                let tab = &tabs[tab_idx];
+                cur = cur.clamp(tab.start, tab.end.saturating_sub(1));
+                let cur_in = cur - tab.start;
+                let tab_page = self.help_page.max(1);
+                let tab_max_scroll = (tab.end - tab.start).saturating_sub(tab_page);
+                *scroll = (*scroll).min(tab_max_scroll);
+                if cur_in >= *scroll + tab_page { *scroll = cur_in - tab_page + 1; }
+                if cur_in < *scroll { *scroll = cur_in; }
+                *scroll = (*scroll).min(tab_max_scroll);
                 *cursor = cur;
             }
             Overlay::Palette { .. } => {

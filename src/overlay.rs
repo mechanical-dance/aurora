@@ -340,7 +340,43 @@ pub fn help_lines(app: &App) -> Vec<FlatItem> {
     help_flat(app)
 }
 
-/// Draw the help overlay (the whole screen minus a 2-column / 1-row margin, laid out in columns). Returns the page size in lines, which input uses to clamp scrolling.
+/// One tab of the help menu: the content rows [start, end) of the flattened list.
+#[derive(Debug, Clone)]
+pub struct HelpTab {
+    pub name: &'static str,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// Tabs derived from the flattened help list (one per section).
+pub fn help_tabs(app: &App) -> Vec<HelpTab> {
+        let flat = help_flat(app);
+    let mut tabs = Vec::new();
+    let mut i = 0;
+    while i < flat.len() {
+        if let FlatItem::Section(name) = flat[i] {
+            let mut j = i + 1;
+            while j < flat.len() && !matches!(flat[j], FlatItem::Section(_)) { j += 1; }
+            tabs.push(HelpTab { name, start: i + 1, end: j });
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    tabs
+}
+
+/// Index of the tab containing `cursor` (falls back to the nearest preceding tab, else 0).
+pub fn help_tab_index(tabs: &[HelpTab], cursor: usize) -> usize {
+    for (i, t) in tabs.iter().enumerate() {
+        if cursor >= t.start && cursor < t.end { return i; }
+    }
+    tabs.iter().rposition(|t| cursor >= t.start).unwrap_or(0)
+}
+
+/// Draw the help overlay (the whole screen minus a 2-column / 1-row margin):
+/// a tab strip across the top, one tab's rows below, footer at the bottom.
+/// Returns the page size in lines, which input uses to clamp scrolling.
 pub fn draw_help(f: &mut Frame, area: Rect, app: &App) -> usize {
     let box_area = Rect::new(
         area.x + 2,
@@ -362,90 +398,106 @@ pub fn draw_help(f: &mut Frame, area: Rect, app: &App) -> usize {
         box_area.width.saturating_sub(2),
         box_area.height.saturating_sub(2),
     );
-    let body_h = inner.height as usize;
+    let tab_strip_h = 1u16;
+    let body_h_full = inner.height.saturating_sub(tab_strip_h) as usize;
+    let body_h = body_h_full.saturating_sub(1) as usize; // one footer row
 
     let flat = help_flat(app);
     let settings = settings_rows(app);
-    let total = flat.len();
-    // Per-section key column: widest key in the section, max 14.
+    let tabs = help_tabs(app);
+    let (mut scroll, cursor) = match &app.overlay {
+        Overlay::Help { scroll, cursor } => (*scroll, *cursor),
+        _ => (0usize, 0usize),
+    };
+    let tab_idx = help_tab_index(&tabs, cursor);
+    let tab = &tabs[tab_idx];
+    let rows: Vec<&FlatItem> = flat.iter().skip(tab.start).take(tab.end - tab.start).collect();
+    let row_count = rows.len();
+    scroll = scroll.min(row_count.saturating_sub(body_h.max(1)));
+
+    // Tab strip.
+    let total_tab_w = tabs.iter().map(|t| t.name.len() + 2).sum::<usize>();
+    let tabs_width = inner.width.saturating_sub(2) as usize;
+    let mut tab_spans: Vec<Span> = Vec::new();
+    for (i, t) in tabs.iter().enumerate() {
+        let name = if i == tab_idx { format!(" {} ", t.name) } else { format!(" {} ", t.name) };
+        let active = i == tab_idx;
+        let style = if active {
+            Style::default().fg(crate::theme::color(app.theme.overlay_selected)).add_modifier(ratatui::style::Modifier::BOLD)
+        } else {
+            Style::default().fg(crate::theme::color(app.theme.dim))
+        };
+        let avail = tabs_width.saturating_sub(tab_spans.iter().map(|s| unicode_width::UnicodeWidthStr::width(s.content.as_ref())).sum::<usize>());
+        if avail < 4 { break; }
+        let width = unicode_width::UnicodeWidthStr::width(name.as_str()).min(avail);
+        if width == 0 { break; }
+        tab_spans.push(Span::styled(truncate_to_width(&name, width), style));
+    }
+    let _ = total_tab_w;
+    f.render_widget(
+        Paragraph::new(Line::from(tab_spans)),
+        Rect::new(inner.x, inner.y, inner.width, 1),
+    );
+
+    // Body.
     let mut key_w: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
-    for item in &flat {
+    for item in &rows {
         if let FlatItem::Help { keys, sec, .. } = item {
             let entry = key_w.entry(*sec).or_insert(0);
             *entry = (*entry).max(UnicodeWidthStr::width(keys.as_str()).min(14));
         }
     }
-    let ncols = if inner.width as usize >= 140 { 3 } else if inner.width as usize >= 60 { 2 } else { 1 };
-    let col_w = (inner.width as usize / ncols).max(1);
-    let page = ncols * body_h;
 
-    let (mut scroll, cursor) = match &app.overlay {
-        Overlay::Help { scroll, cursor } => (*scroll, *cursor),
-        _ => (0usize, 0usize),
-    };
-    scroll = scroll.min(total.saturating_sub(page));
-    let cursor = cursor.min(total.saturating_sub(1));
-
-    for n in 0..ncols {
-        let start = scroll + n * body_h;
-        if start >= total { break; }
-        let col_x = inner.x + (n * col_w) as u16;
-        if col_x >= inner.x + inner.width { break; }
-        let col_width = if n + 1 >= ncols {
-            inner.width.saturating_sub((n * col_w) as u16)
-        } else {
-            col_w as u16
-        };
-        let mut col_lines: Vec<Line> = Vec::new();
-        for (actual_idx, item) in flat.iter().enumerate().skip(start).take(body_h) {
-            let is_cursor = actual_idx == cursor;
-            let sel = Style::default().fg(crate::theme::color(app.theme.overlay_selected)).add_modifier(ratatui::style::Modifier::BOLD);
-            match item {
-                FlatItem::Section(name) => {
-                    let style = if is_cursor { sel } else { Style::default().fg(crate::theme::color(app.theme.section_header)).add_modifier(ratatui::style::Modifier::BOLD) };
-                    col_lines.push(Line::from(Span::styled(
-                        truncate_to_width(&format!("  {}", name), col_width as usize),
-                        style,
-                    )));
-                }
-                FlatItem::Setting(i) => {
-                    let s = &settings[*i];
-                    let mark = if s.on { "[x]" } else { "[ ]" };
-                    let line = format!("  {}  {}", mark, s.desc);
-                    let span = truncate_to_width(&line, col_width as usize);
-                    let style = if is_cursor { sel } else if s.on {
-                        Style::default().fg(crate::theme::color(app.theme.overlay_playing))
-                    } else {
-                        Style::default().fg(crate::theme::color(app.theme.dim))
-                    };
-                    col_lines.push(Line::from(Span::styled(span, style)));
-                }
-                FlatItem::Help { keys, desc, sec } => {
-                    let w = key_w.get(sec).copied().unwrap_or(0);
-                    let keys_str = format!("  {:<w$} ", keys, w = w);
-                    let avail = col_width.saturating_sub(UnicodeWidthStr::width(keys_str.as_str()) as u16) as usize;
-                    let desc_trunc = truncate_to_width(desc, avail.min(40));
-                    if is_cursor {
-                        col_lines.push(Line::from(Span::styled(truncate_to_width(&format!("  {keys_str}{desc_trunc}", keys_str = keys_str), col_width as usize), sel)));
-                    } else {
-                        col_lines.push(Line::from(vec![
-                            Span::styled(keys_str, Style::default().fg(crate::theme::color(app.theme.overlay_key))),
-                            Span::styled(desc_trunc, Style::default().fg(crate::theme::color(app.theme.dim))),
-                        ]));
-                    }
+    let mut col_lines: Vec<Line> = Vec::new();
+    for (i, item) in rows.iter().enumerate().skip(scroll).take(body_h) {
+        let global_idx = tab.start + i;
+        let is_cursor = global_idx == cursor;
+        let sel = Style::default().fg(crate::theme::color(app.theme.overlay_selected)).add_modifier(ratatui::style::Modifier::BOLD);
+        match item {
+            FlatItem::Section(name) => {
+                let style = if is_cursor { sel } else { Style::default().fg(crate::theme::color(app.theme.section_header)).add_modifier(ratatui::style::Modifier::BOLD) };
+                col_lines.push(Line::from(Span::styled(truncate_to_width(&format!("  {}", name), inner.width as usize), style)));
+            }
+            FlatItem::Setting(i) => {
+                let s = &settings[*i];
+                let mark = if s.on { "[x]" } else { "[ ]" };
+                let line = format!("  {}  {}", mark, s.desc);
+                let span = truncate_to_width(&line, inner.width as usize);
+                let style = if is_cursor { sel } else if s.on {
+                    Style::default().fg(crate::theme::color(app.theme.overlay_playing))
+                } else {
+                    Style::default().fg(crate::theme::color(app.theme.dim))
+                };
+                col_lines.push(Line::from(Span::styled(span, style)));
+            }
+            FlatItem::Help { keys, desc, sec } => {
+                let w = key_w.get(sec).copied().unwrap_or(0);
+                let keys_str = format!("  {:<w$} ", keys, w = w);
+                let avail = inner.width.saturating_sub(UnicodeWidthStr::width(keys_str.as_str()) as u16) as usize;
+                let desc_trunc = truncate_to_width(desc, avail.min(40));
+                if is_cursor {
+                    col_lines.push(Line::from(Span::styled(truncate_to_width(&format!("  {keys_str}{desc_trunc}", keys_str = keys_str), inner.width as usize), sel)));
+                } else {
+                    col_lines.push(Line::from(vec![
+                        Span::styled(keys_str, Style::default().fg(crate::theme::color(app.theme.overlay_key))),
+                        Span::styled(desc_trunc, Style::default().fg(crate::theme::color(app.theme.dim))),
+                    ]));
                 }
             }
         }
-        let para = Paragraph::new(col_lines);
-        f.render_widget(para, Rect::new(col_x, inner.y, col_width, body_h as u16));
     }
+    f.render_widget(Paragraph::new(col_lines), Rect::new(inner.x, inner.y + tab_strip_h, inner.width, body_h as u16));
 
-    // Footer — shows whether the view scrolls, and what Enter does.
-    let more = scroll < total.saturating_sub(page);
+    // Footer — btop-style page indicator when the tab scrolls, plus what Enter does.
+    let page = body_h.max(1);
+    let total = row_count;
+    let more = scroll < total.saturating_sub(page.max(1));
+    let page_count = total.div_ceil(page.max(1));
+    let cur_page = scroll / page.max(1) + 1;
     let footer_y = box_area.y + box_area.height.saturating_sub(1);
     let first = |a: crate::action::Action| crate::action::key_labels(&app.keymap, a).first().cloned().unwrap_or_else(|| "?".to_string());
     let footer_text = if more {
-        format!("↓ more ({}/{}) · enter toggle · esc close", first(crate::action::Action::MoveDown), first(crate::action::Action::MoveUp))
+        format!("{} page {}/{} · {} · enter toggle · esc close", "↓ more", cur_page, page_count, first(crate::action::Action::MoveDown))
     } else {
         "enter toggle · esc close".to_string()
     };

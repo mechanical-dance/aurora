@@ -478,7 +478,9 @@ fn now_playing_title_marquee_scrolls() {
 #[test]
 fn help_lists_palette_and_hides_palette_only_actions() {
     let mut app = snap_app(items());
-    app.overlay = Overlay::Help { scroll: 0, cursor: 0 };
+    let tabs = crate::overlay::help_tabs(&app);
+    let palette = tabs.iter().find(|t| t.name == "app").unwrap();
+    app.overlay = Overlay::Help { scroll: 0, cursor: palette.start };
     let s = render(&mut app, 100, 30);
     assert!(!s.contains(": set-apple-token"), "palette-only actions stay out of the help list:\n{s}");
     assert!(s.contains("command palette (all actions)"), "help should list the palette itself:\n{s}");
@@ -704,9 +706,11 @@ fn snap_visualizer_half_blocks() {
 #[test]
 fn help_shows_more_indicator_at_100x30() {
     let mut app = snap_app(items());
-    app.overlay = Overlay::Help { scroll: 0, cursor: 0 };
-    let s = render(&mut app, 100, 30);
-    assert!(s.contains("↓ more (j/k)"), "small help should show the more indicator:\n{s}");
+    let tabs = crate::overlay::help_tabs(&app);
+    let target = tabs.iter().max_by_key(|t| t.end - t.start).unwrap();
+    app.overlay = Overlay::Help { scroll: 0, cursor: target.start };
+    let s = render(&mut app, 100, 14);
+    assert!(s.contains("↓ more page 1"), "small help should show the more indicator:\n{s}");
 }
 
 #[test]
