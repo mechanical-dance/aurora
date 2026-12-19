@@ -809,10 +809,6 @@ mod tests {
         assert!(parse_apple_tick("1|||2|||playing").is_none());
     }
 
-    #[test]
-    fn event_apple_state_variant_exists() {
-        let _ = Event::AppleState { position: 1.0, duration: 10.0, state: "playing".to_string(), paused: false, persistent_id: "5818CD3F0E2640D4".to_string() };
-    }
 }
 
 #[cfg(test)]

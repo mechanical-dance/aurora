@@ -117,21 +117,24 @@ pub fn parse_watch_playlist(data: &Value) -> Map<String, Value> {
 mod tests {
     use super::*;
 
-    fn read_fixture(name: &str) -> Option<Value> {
+    fn read_fixture(name: &str) -> Value {
         let path = format!("tests/ytm/{}", name);
-        let text = std::fs::read_to_string(&path).ok()?;
-        Some(serde_json::from_str(&text).unwrap())
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("fixture {path}: {e}"));
+        serde_json::from_str(&text).unwrap()
     }
 
-    fn read_expected(name: &str) -> Option<Value> {
-        let text = std::fs::read_to_string(format!("tests/ytm/expected_output/{name}")).ok()?;
-        Some(serde_json::from_str(&text).unwrap())
+    fn read_expected(name: &str) -> Value {
+        let path = format!("tests/ytm/expected_output/{name}");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("fixture {path}: {e}"));
+        serde_json::from_str(&text).unwrap()
     }
 
     #[test]
     fn artist_description_matches_golden_artist1() {
-        let Some(doc) = read_fixture("2026_05_get_artist1.json") else { return };
-        let Some(expected) = read_expected("2026_05_get_artist1.json") else { return };
+        let doc = read_fixture("2026_05_get_artist1.json");
+        let expected = read_expected("2026_05_get_artist1.json");
         let result = parse_artist_description(&doc);
         assert_eq!(result["description"], expected["description"], "description");
         assert_eq!(result["descriptionRuns"], expected["descriptionRuns"], "descriptionRuns");
@@ -139,8 +142,8 @@ mod tests {
 
     #[test]
     fn artist_description_matches_golden_artist2() {
-        let Some(doc) = read_fixture("2026_05_get_artist2.json") else { return };
-        let Some(expected) = read_expected("2026_05_get_artist2.json") else { return };
+        let doc = read_fixture("2026_05_get_artist2.json");
+        let expected = read_expected("2026_05_get_artist2.json");
         let result = parse_artist_description(&doc);
         assert_eq!(result["description"], expected["description"], "description");
         assert_eq!(result["descriptionRuns"], expected["descriptionRuns"], "descriptionRuns");
@@ -148,8 +151,8 @@ mod tests {
 
     #[test]
     fn artist_description_matches_golden_hashtag() {
-        let Some(doc) = read_fixture("2026_07_get_artist_hashtag.json") else { return };
-        let Some(expected) = read_expected("2026_07_get_artist_hashtag.json") else { return };
+        let doc = read_fixture("2026_07_get_artist_hashtag.json");
+        let expected = read_expected("2026_07_get_artist_hashtag.json");
         let result = parse_artist_description(&doc);
         assert_eq!(result["description"], expected["description"], "description");
         assert_eq!(result["descriptionRuns"], expected["descriptionRuns"], "descriptionRuns");

@@ -401,20 +401,23 @@ pub fn parse_albums(results: &[Value]) -> Vec<Value> {
 mod tests {
     use super::*;
 
-    fn read_fixture(name: &str) -> Option<Value> {
+    fn read_fixture(name: &str) -> Value {
         let path = format!("tests/ytm/{}", name);
-        let text = std::fs::read_to_string(&path).ok()?;
-        Some(serde_json::from_str(&text).unwrap())
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("fixture {path}: {e}"));
+        serde_json::from_str(&text).unwrap()
     }
 
-    fn read_expected(name: &str) -> Option<Value> {
-        let text = std::fs::read_to_string(format!("tests/ytm/expected_output/{name}")).ok()?;
-        Some(serde_json::from_str(&text).unwrap())
+    fn read_expected(name: &str) -> Value {
+        let path = format!("tests/ytm/expected_output/{name}");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("fixture {path}: {e}"));
+        serde_json::from_str(&text).unwrap()
     }
 
     #[test]
     fn album_header_2024_parses_revival() {
-        let Some(doc) = read_fixture("2024_03_get_album.json") else { return };
+        let doc = read_fixture("2024_03_get_album.json");
         let album = parse_album_header_2024(&doc);
         assert_eq!(album.get("title").and_then(|t| t.as_str()), Some("Revival"));
         assert_eq!(album.get("type").and_then(|t| t.as_str()), Some("Album"));
@@ -432,7 +435,7 @@ mod tests {
 
     #[test]
     fn album_2024_tracks_and_carousels() {
-        let Some(doc) = read_fixture("2024_03_get_album.json") else { return };
+        let doc = read_fixture("2024_03_get_album.json");
         let album = parse_album_response(&doc);
         let album = album.as_object().unwrap();
         let tracks = album.get("tracks").and_then(|t| t.as_array()).cloned().unwrap_or_default();
@@ -446,8 +449,8 @@ mod tests {
     #[test]
     fn album_2026_description_matches_golden() {
         // Mirrors the Python test — only description + descriptionRuns are asserted.
-        let Some(doc) = read_fixture("2026_05_get_album.json") else { return };
-        let Some(expected) = read_expected("2026_05_get_album.json") else { return };
+        let doc = read_fixture("2026_05_get_album.json");
+        let expected = read_expected("2026_05_get_album.json");
         let album = parse_album_response(&doc);
         let actual_description = album.get("description").cloned().unwrap_or(Value::Null);
         let actual_runs = album.get("descriptionRuns").cloned().unwrap_or(Value::Null);

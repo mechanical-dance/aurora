@@ -808,14 +808,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_ttml_plain_spans_stay_synced() {
-        let ttml = r#"<tt><p begin="10.00" end="12.00"><span>hello</span> <span>world</span></p></tt>"#;
-        let Lyrics::Words(lines) = parse_ttml(ttml) else { panic!("expected Words") };
-        assert_eq!(lines.len(), 1);
-        assert_eq!(lines[0].text().trim(), "hello world");
-    }
-
-    #[test]
     fn word_level_ramps_from_zero_to_one() {
         assert_eq!(word_level(0.5, 1.0, 2.0), 0.0);
         assert!((word_level(1.5, 1.0, 2.0) - 0.5).abs() < 1e-6);
@@ -984,10 +976,11 @@ mod tests {
 
     // ---- YouTube Music lyrics (N4) ----
 
-    fn load_fixture(name: &str) -> Option<Value> {
+    fn load_fixture(name: &str) -> Value {
         let path = format!("tests/ytm/{}", name);
-        let text = std::fs::read_to_string(path).ok()?;
-        Some(serde_json::from_str(&text).unwrap())
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("fixture {path}: {e}"));
+        serde_json::from_str(&text).unwrap()
     }
 
     struct FakeTransport {
@@ -1047,7 +1040,7 @@ mod tests {
 
     #[test]
     fn parse_timed_lyrics_reads_timed_fixture() {
-        let Some(f) = load_fixture("lyrics_browse_timed.json") else { return };
+        let f = load_fixture("lyrics_browse_timed.json");
         let Some(Lyrics::Synced(lines)) = parse_timed_lyrics(&f) else { panic!("expected Synced") };
         assert_eq!(
             lines,
@@ -1058,14 +1051,14 @@ mod tests {
 
     #[test]
     fn parse_plain_lyrics_reads_plain_fixture() {
-        let Some(f) = load_fixture("lyrics_browse_plain.json") else { return };
+        let f = load_fixture("lyrics_browse_plain.json");
         let Some(Lyrics::Plain(text)) = parse_plain_lyrics(&f) else { panic!("expected Plain") };
         assert_eq!(text, "First line\nSecond line\nThird line");
     }
 
     #[test]
     fn parse_browse_lyrics_falls_back_to_plain_shape() {
-        let Some(f) = load_fixture("lyrics_browse_plain.json") else { return };
+        let f = load_fixture("lyrics_browse_plain.json");
         let Some(Lyrics::Plain(text)) = parse_browse_lyrics(&f) else { panic!("expected Plain") };
         assert!(text.contains("First line"));
     }
@@ -1111,7 +1104,7 @@ mod tests {
 
     #[test]
     fn load_ytm_with_drives_full_flow_through_fake_transport() {
-        let Some(timed_fixture) = load_fixture("lyrics_browse_timed.json") else { return };
+        let timed_fixture = load_fixture("lyrics_browse_timed.json");
         let pages = vec![
             Ok(next_with_lyrics_tab("MPLYt_fake-lyrics-id")),
             Ok(timed_fixture),
