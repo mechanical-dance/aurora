@@ -50,7 +50,7 @@ pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64) -> Vec<f32> {
                     + 0.14 * (x as f64 * 0.23 - t * 0.19).sin().abs());
             // Slow orientation phase: 0 = mostly vertical curtains,
             // 1 = mostly horizontal veils. Eased so it swings over ~30s.
-            let orient = (t * 0.20 + 1.1).sin().abs().powf(1.4);
+            let orient = 0.5 + 0.5 * (t * 0.20 - 0.4).sin();
             let vertical_w = 1.0 - 0.85 * orient;
             let horizontal_w = 0.15 + 0.85 * orient;
             // Vertical mode: curtains fall off toward the top, with a
@@ -359,7 +359,7 @@ pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64) -> image
             let top_frac = 0.06
                 + 0.30 * (0.5 + 0.5 * (x as f64 * 0.0022 + t * 0.13).sin())
                 + 0.14 * (x as f64 * 0.0056 - t * 0.19).sin().abs();
-            let orient = (t * 0.20 + 1.1).sin().abs().powf(1.4);
+            let orient = 0.5 + 0.5 * (t * 0.20 - 0.4).sin();
             let vertical_w = 1.0 - 0.85 * orient;
             let horizontal_w = 0.15 + 0.85 * orient;
             let height_fade = ((y as f64 / h as f64) - top_frac)
