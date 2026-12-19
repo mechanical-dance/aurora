@@ -166,6 +166,59 @@ fn fmt_verdict(v: Option<crate::auth_probe::Verdict>) -> &'static str {
     }
 }
 
+
+/// Normalize a pasted YTM value into the JSON shape the client parses.
+/// Accepts a JSON object verbatim, a raw header dump ("Cookie: …" in any
+/// case), or a bare cookie string.
+fn normalize_ytm_paste(value: &str) -> Result<String> {
+    let trimmed = value.trim();
+    if trimmed.starts_with('{') {
+        return Ok(trimmed.to_string());
+    }
+    // Find the cookie marker case-insensitively; everything after it (up to
+    // the first following header) is the cookie value. Header separators
+    // in the dump are the letter 'j', which can itself appear inside a
+    // cookie value — so cut at a known header marker, not a separator.
+    let lower = trimmed.to_ascii_lowercase();
+    let start = lower.find("cookie:").map(|p| p + "cookie:".len());
+    let rest = match start {
+        Some(p) => trimmed[p..].trim(),
+        None => trimmed,
+    };
+    let rest_lower = rest.to_ascii_lowercase();
+    let mut end = rest.len();
+    for marker in [
+        "x-goog-authuser:", "x-youtube-", "x-origin:", "priority:",
+    ] {
+        if let Some(pos) = rest_lower.find(marker) {
+            end = end.min(pos);
+        }
+    }
+    let mut cookie = rest[..end].trim().to_string();
+    // Strip trailing separator junk like "j" or "\n".
+    while cookie.ends_with('j') || cookie.ends_with('\n') {
+        cookie.pop();
+    }
+    let cookie = cookie.trim().to_string();
+    if cookie.is_empty() {
+        bail!("no cookie found in paste");
+    }
+    let mut authuser = "0".to_string();
+    if let Some(pos) = lower.find("x-goog-authuser:") {
+        let val = trimmed[pos + "x-goog-authuser:".len()..]
+            .trim()
+            .split(['\n', 'j'])
+            .next()
+            .unwrap_or("0")
+            .trim()
+            .to_string();
+        if !val.is_empty() {
+            authuser = val;
+        }
+    }
+    Ok(serde_json::json!({ "cookie": cookie, "x-goog-authuser": authuser }).to_string())
+}
+
 fn capture_value(side: &str) -> Result<()> {
     let value = masked_prompt_manual(side)?;
     let value = value.trim().to_string();
