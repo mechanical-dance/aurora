@@ -3969,3 +3969,25 @@ fn mark_key_on_selected_track_toggles_marks_off() {
     assert!(marks(&app).is_empty(), "re-pressing the mark key toggles a marked track off");
     assert!(app.selection.is_none());
 }
+
+#[test]
+fn favorite_toggle_shows_heart_in_list_and_topbar() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    for item in app.items.clone() { app.db.upsert_media(&item).unwrap(); }
+    app.handle_key(crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Char('f'), crossterm::event::KeyModifiers::NONE));
+    assert!(!app.favorites.is_empty(), "f must favorite the cursor song");
+    let s = render(&mut app, 100, 30);
+    let bar_line = s.lines().next().unwrap_or("");
+    assert!(bar_line.contains('♥'), "toolbar must show the favorites count:\n{s}");
+    assert!(s.lines().any(|l| l.contains('♥')), "list must show the heart:\n{s}");
+}
+
+#[test]
+fn toolbar_shows_favorites_count_when_empty() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    let s = render(&mut app, 100, 30);
+    let bar_line = s.lines().next().unwrap_or("");
+    assert!(bar_line.contains("♥ 0"), "toolbar must show the favorites count even when empty:\n{s}");
+}

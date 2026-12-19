@@ -370,14 +370,15 @@ impl App {
         let catalog_seg = self.catalog_artist.as_ref().map(|v| {
             format!("◂ catalog: {}", truncate_to_width(&v.artist, 28))
         }).unwrap_or_default();
-        let fav_seg = if self.favorites.is_empty() {
-            String::new()
+        let fav_seg = format!("♥ {}", self.favorites.len());
+        let fav_style = if self.favorites.is_empty() {
+            Style::default().fg(crate::theme::color(self.theme.dim))
         } else {
-            format!("♥ {}", self.favorites.len())
+            Style::default().fg(crate::theme::color(self.theme.accent))
         };
         let secondary: Vec<(String, u8, ratatui::style::Style)> = vec![
             (catalog_seg, 5, Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)),
-            (fav_seg, 2, Style::default().fg(crate::theme::color(self.theme.accent))),
+            (fav_seg, 2, fav_style),
             (notice_seg, 4, Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)),
             (marks_seg, 1, Style::default().fg(crate::theme::color(self.theme.accent))),
             (counts_seg, 3, Style::default().fg(crate::theme::color(self.theme.label_dim))),
