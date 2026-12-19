@@ -57,7 +57,8 @@ impl App {
             | crate::overlay::Overlay::Quit
             | crate::overlay::Overlay::ClearQueueConfirm
             | crate::overlay::Overlay::TrackInfo { .. }
-            | crate::overlay::Overlay::AuthGate { .. })
+            | crate::overlay::Overlay::AuthGate { .. }
+            | crate::overlay::Overlay::AccessibilityPrompt)
     }
 
     /// Which non-hints pane has focus. Aurora keeps all selection in the list
@@ -180,6 +181,7 @@ impl App {
                 Overlay::Quit => overlay::draw_quit(f, area, self),
                 Overlay::ClearQueueConfirm => overlay::draw_clear_queue_confirm(f, area, self),
                 Overlay::AuthGate { .. } => overlay::draw_auth_gate(f, area, self),
+                Overlay::AccessibilityPrompt => overlay::draw_accessibility_prompt(f, area, self),
                 Overlay::Prompt { .. } => {}
                 Overlay::Menu { .. } => overlay::draw_menu(f, area, self),
                 Overlay::TrackInfo { .. } => { let p = overlay::draw_track_info(f, area, self); self.info_page = p; }
@@ -226,6 +228,7 @@ impl App {
             Overlay::Quit => overlay::draw_quit(f, area, self),
             Overlay::ClearQueueConfirm => overlay::draw_clear_queue_confirm(f, area, self),
             Overlay::AuthGate { .. } => overlay::draw_auth_gate(f, area, self),
+                Overlay::AccessibilityPrompt => overlay::draw_accessibility_prompt(f, area, self),
             Overlay::Prompt { .. } => {}
             Overlay::Menu { .. } => overlay::draw_menu(f, area, self),
             Overlay::TrackInfo { .. } => { let p = overlay::draw_track_info(f, area, self); self.info_page = p; }
@@ -1315,6 +1318,7 @@ impl App {
             Overlay::Quit => overlay::draw_quit(f, area, self),
             Overlay::ClearQueueConfirm => overlay::draw_clear_queue_confirm(f, area, self),
             Overlay::AuthGate { .. } => overlay::draw_auth_gate(f, area, self),
+                Overlay::AccessibilityPrompt => overlay::draw_accessibility_prompt(f, area, self),
             Overlay::Prompt { .. } => {}
             Overlay::Menu { .. } => overlay::draw_menu(f, area, self),
             Overlay::TrackInfo { .. } => { let p = overlay::draw_track_info(f, area, self); self.info_page = p; }
@@ -1461,6 +1465,7 @@ impl App {
             Overlay::Quit => overlay::draw_quit(f, area, self),
             Overlay::ClearQueueConfirm => overlay::draw_clear_queue_confirm(f, area, self),
             Overlay::AuthGate { .. } => overlay::draw_auth_gate(f, area, self),
+                Overlay::AccessibilityPrompt => overlay::draw_accessibility_prompt(f, area, self),
             Overlay::Prompt { .. } => {}
             Overlay::Menu { .. } => overlay::draw_menu(f, area, self),
             Overlay::TrackInfo { .. } => { let p = overlay::draw_track_info(f, area, self); self.info_page = p; }
