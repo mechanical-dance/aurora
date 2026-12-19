@@ -1,5 +1,11 @@
 # aurora — release notes
 
+## 0.9.64 — media-key tap retry
+
+When the media-key tap could not be created at startup (e.g. missing
+Accessibility permission), aurora now drops the dead tap and re-installs it
+every 2s until it works, instead of running with keys dead for the whole session.
+
 ## 0.9.62 — seek-in-place rung-1 recovery
 
 When rung 1 of the loss ladder fired for a track already playing, it
