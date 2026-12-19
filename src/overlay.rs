@@ -59,6 +59,9 @@ pub enum Overlay {
         search: CatalogSearchSnapshot,
         selected: usize,
     },
+    /// Media keys need the Accessibility grant: one modal box, any key
+    /// opens the Accessibility pane and dismisses. Durable at the call site.
+    AccessibilityPrompt,
     /// Startup auth warning: one of the two tokens is missing or unusable.
     /// `apple` and `ytm` are the flags for which side is missing — the
     /// popup lists what to fix and dismisses on any key.
@@ -737,6 +740,39 @@ pub fn draw_clear_queue_confirm(f: &mut Frame, area: Rect, app: &App) {
         Span::styled("no", Style::default().fg(crate::theme::color(app.theme.dim))),
     ]);
     f.render_widget(Paragraph::new(keys), Rect::new(inner.x, inner.y + 3, inner.width, 1));
+}
+
+/// Draw the accessibility-prompt box: one modal box for the media-key
+/// Accessibility grant. Dismissed on any key (the caller opens the pane).
+pub fn draw_accessibility_prompt(f: &mut Frame, area: Rect, app: &App) {
+    let Overlay::AccessibilityPrompt = &app.overlay else { return };
+    let h = 6;
+    let w = area.width.saturating_sub(20).max(30);
+    let x = area.x + area.width.saturating_sub(w) / 2;
+    let y = area.y + area.height.saturating_sub(h) / 3;
+    let box_area = Rect::new(x, y, w, h);
+    clear_themed(f, box_area, &app.theme);
+    let block = Block::default()
+        .title(Line::styled(" media keys ", Style::default().fg(crate::theme::color(app.theme.section_header))))
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(crate::theme::color(app.theme.overlay_border)));
+    f.render_widget(block.clone(), box_area);
+    let inner = block.inner(box_area);
+    let head = Line::from(Span::styled(
+        "aurora needs Accessibility permission for media keys.",
+        Style::default().fg(crate::theme::color(app.theme.panel_fg)),
+    ));
+    f.render_widget(Paragraph::new(head), Rect::new(inner.x, inner.y + 1, inner.width, 1));
+    let hint = Line::from(Span::styled(
+        "grant it in System Settings → Privacy & Security → Accessibility",
+        Style::default().fg(crate::theme::color(app.theme.dim)),
+    ));
+    f.render_widget(Paragraph::new(hint), Rect::new(inner.x, inner.y + 2, inner.width, 1));
+    let keys = Line::from(vec![
+        Span::styled(" any key ", Style::default().fg(crate::theme::color(app.theme.overlay_playing))),
+        Span::styled("to open Accessibility settings", Style::default().fg(crate::theme::color(app.theme.dim))),
+    ]);
+    f.render_widget(Paragraph::new(keys), Rect::new(inner.x, inner.y + 4, inner.width, 1));
 }
 
 /// Draw the startup auth-gate popup: one modal box listing which token(s)

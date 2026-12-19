@@ -1220,7 +1220,32 @@ impl App {
         self.show_fade(text);
     }
 
-    /// Record a telemetry event. Never breaks playback.
+    /// True while the durable marker exists: the Accessibility dialog has
+    /// been shown for the current grant.
+    /// Path to the durable marker for the Accessibility dialog. Lives next to
+    /// the telemetry log (no new config field).
+    fn accessibility_prompt_marker_path(&self) -> std::path::PathBuf {
+        let base = self.telemetry_path.parent().map(|p| p.to_path_buf())
+            .unwrap_or_else(|| std::path::PathBuf::from("."));
+        base.join("accessibility-prompt.flag")
+    }
+    pub(crate) fn accessibility_prompt_marker_exists(&self) -> bool {
+        self.accessibility_prompt_marker_path().exists()
+    }
+    pub(crate) fn accessibility_prompt_marker_write(&self) {
+        let _ = std::fs::write(self.accessibility_prompt_marker_path(), "");
+    }
+    pub(crate) fn accessibility_prompt_marker_clear(&self) {
+        let _ = std::fs::remove_file(self.accessibility_prompt_marker_path());
+    }
+    /// Open the Accessibility settings pane and persist the marker so the
+    /// dialog does not re-open until media keys actually start working.
+    pub(crate) fn accessibility_prompt_open_pane(&self) {
+        crate::media_keys::open_accessibility_settings();
+        self.accessibility_prompt_marker_write();
+    }
+
+/// Record a telemetry event. Never breaks playback.
     pub fn record(&self, kind: &str, msg: &str) {
         crate::log::write_log_line(&self.telemetry_path, kind, msg);
         crate::metrics::counter_inc("aurora_events_total", &[("kind", kind)], 1.0);
