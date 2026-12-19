@@ -58,17 +58,26 @@ pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64) -> Vec<f32> {
                 let wobble = (y as f64 * 0.22 + t * 0.45 + li * 2.0).sin() * cols as f64 * 0.045;
                 // Horizontal sweep: the whole curtain field slides slowly in x.
                 let sweep = (t * (0.05 + li * 0.02) + li * 1.1).sin() * cols as f64 * 0.10;
-                let center = cols as f64 * (0.18 + li * 0.21) + drift + wobble + sweep;
+                // Diagonal tilt: curtains lean sideways, steep toward the bottom.
+                let tilt = (prows as f64 - y as f64 - 0.4 * prows as f64) * (0.14 + li * 0.05);
+                let center = cols as f64 * (0.18 + li * 0.21) + drift + wobble + sweep + tilt;
                 let d = x as f64 - center;
                 let sigma = cols as f64 * (0.045 + li * 0.012) + 1.6;
                 intensity += (-(d * d) / (2.0 * sigma * sigma)).exp();
             }
+            // Broad arc curtain: a wide, curved band sweeping slowly across the sky.
+            let arc_y = prows as f64 * (0.38 + 0.20 * (x as f64 * 0.018 + t * 0.08).sin());
+            let arc_d = (y as f64 - arc_y) / (prows as f64 * 0.30);
+            let arc = (-(arc_d * arc_d) / 2.0).exp();
+            intensity += arc * 0.55;
             // Pillars: narrow bright columns that wander horizontally and
             // fade in and out.
             for p in 0..3i32 {
                 let pi = p as f64;
                 let wander = (t * (0.21 + pi * 0.07) + pi * 2.4).sin();
-                let center = cols as f64 * (0.22 + pi * 0.27) + wander * cols as f64 * 0.13;
+                // Pillars lean diagonally like the reference photos.
+                let lean = (prows as f64 - y as f64 - 0.5 * prows as f64) * (0.22 + pi * 0.06);
+                let center = cols as f64 * (0.22 + pi * 0.27) + wander * cols as f64 * 0.13 + lean;
                 let sigma = cols as f64 * 0.018 + 1.1;
                 let d = x as f64 - center;
                 let pulse = 0.35 + 0.65 * (t * (0.55 + pi * 0.18) + pi * 1.7).sin().abs();
@@ -347,18 +356,25 @@ pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64) -> image
                 let drift = (t * speed * 0.6 + li * 1.9).sin() * w as f64 * 0.14;
                 let wobble = (y as f64 * 0.012 + t * 0.45 + li * 2.0).sin() * w as f64 * 0.045;
                 let sweep = (t * (0.05 + li * 0.02) + li * 1.1).sin() * w as f64 * 0.10;
-                let center = w as f64 * (0.18 + li * 0.21) + drift + wobble + sweep;
+                let tilt = (h as f64 - y as f64 - 0.4 * h as f64) * (0.14 + li * 0.05);
+                let center = w as f64 * (0.18 + li * 0.21) + drift + wobble + sweep + tilt;
                 let d = x as f64 - center;
                 // Sigma scales with image size so curtains look the same at
                 // any resolution (half-block grid used cols*0.045+1.6).
                 let sigma = w as f64 * (0.045 + li * 0.012) + 1.6 * (w as f64 / 50.0);
                 intensity += (-(d * d) / (2.0 * sigma * sigma)).exp();
             }
+            // Broad arc curtain.
+            let arc_y = h as f64 * (0.38 + 0.20 * (x as f64 * 0.0045 + t * 0.08).sin());
+            let arc_d = (y as f64 - arc_y) / (h as f64 * 0.30);
+            let arc = (-(arc_d * arc_d) / 2.0).exp();
+            intensity += arc * 0.55;
             // Pillars: narrow bright columns wandering horizontally.
             for p in 0..3i32 {
                 let pi = p as f64;
                 let wander = (t * (0.21 + pi * 0.07) + pi * 2.4).sin();
-                let center = w as f64 * (0.22 + pi * 0.27) + wander * w as f64 * 0.13;
+                let lean = (h as f64 - y as f64 - 0.5 * h as f64) * (0.22 + pi * 0.06);
+                let center = w as f64 * (0.22 + pi * 0.27) + wander * w as f64 * 0.13 + lean;
                 let sigma = w as f64 * 0.018 + 1.1;
                 let d = x as f64 - center;
                 let pulse = 0.35 + 0.65 * (t * (0.55 + pi * 0.18) + pi * 1.7).sin().abs();
