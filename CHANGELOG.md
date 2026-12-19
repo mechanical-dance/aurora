@@ -1,5 +1,9 @@
 # aurora — release notes
 
+## 0.9.88 — settings-first ? menu
+
+`?` Now opens a settings-first help menu: a Settings section lists the boolean toggles (index Apple Music/YouTube Music, system media keys, auto-reclaim Music on loss, radio autoplay) and applies them in place, saving back to config.toml. The command list is streamlined: palette-only actions, fallback selection bindings and obscure keys are hidden (still reachable via the command palette).
+
 ## 0.9.87 — clock resumes when a loss episode ends
 
 `end_loss_episode` resumes the clock and restores the playing status; the status was frozen/stale after a loss episode.
