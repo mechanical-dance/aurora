@@ -55,9 +55,21 @@ pub fn run(open: bool, capture: Option<&str>) -> Result<()> {
     }
 
     if let Some(side) = capture {
-        return capture_value(side);
+        let url = match side {
+            "apple" => "https://music.apple.com",
+            _ => "https://music.youtube.com",
+        };
+        let _ = std::process::Command::new("open").arg(url).status();
+        println!("tab opened — sign in there, then press Enter here.");
+        io::stdin().lock().read_line(&mut String::new())?;
+        capture_value(side)?;
+        return report_and_probe(crate::config::Config::load()?);
     }
 
+    report_and_probe(config)
+}
+
+fn report_and_probe(config: crate::config::Config) -> Result<()> {
     let apple_token = crate::catalog::apple_token();
     let ytm_spec = config.ytm_auth.as_deref().unwrap_or("").trim().to_string();
     let ytm_usable = !ytm_spec.is_empty() && crate::ytm::client::ytm_auth_usable(Some(&ytm_spec));
