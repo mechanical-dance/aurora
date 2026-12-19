@@ -50,6 +50,11 @@ pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64) -> Vec<f32> {
                 .clamp(0.0, 1.0)
                 .powf(1.35);
             let mut intensity = 0.0f64;
+            // Curtain layers breathe: thickness shrinks and expands over a
+            // slow cycle so the field is always evolving, not just sliding.
+            let breathe = 0.75 + 0.35 * (t * 0.21).sin();
+            // Curtain tilt itself slowly oscillates between leaning left and right.
+            let tilt_amp = 0.14 + 0.14 * (t * 0.07 + 1.0).sin();
             for layer in 0..4i32 {
                 let li = layer as f64;
                 let speed = 0.13 + li * 0.09;
@@ -59,28 +64,36 @@ pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64) -> Vec<f32> {
                 // Horizontal sweep: the whole curtain field slides slowly in x.
                 let sweep = (t * (0.05 + li * 0.02) + li * 1.1).sin() * cols as f64 * 0.10;
                 // Diagonal tilt: curtains lean sideways, steep toward the bottom.
-                let tilt = (prows as f64 - y as f64 - 0.4 * prows as f64) * (0.14 + li * 0.05);
+                let tilt = (prows as f64 - y as f64 - 0.4 * prows as f64) * (tilt_amp + li * 0.05);
                 let center = cols as f64 * (0.18 + li * 0.21) + drift + wobble + sweep + tilt;
                 let d = x as f64 - center;
-                let sigma = cols as f64 * (0.045 + li * 0.012) + 1.6;
+                let sigma = cols as f64 * (0.045 + li * 0.012) * breathe + 1.6;
                 intensity += (-(d * d) / (2.0 * sigma * sigma)).exp();
             }
-            // Broad arc curtain: a wide, curved band sweeping slowly across the sky.
-            let arc_y = prows as f64 * (0.38 + 0.20 * (x as f64 * 0.018 + t * 0.08).sin());
-            let arc_d = (y as f64 - arc_y) / (prows as f64 * 0.30);
-            let arc = (-(arc_d * arc_d) / 2.0).exp();
-            intensity += arc * 0.55;
-            // Pillars: narrow bright columns that wander horizontally and
-            // fade in and out.
+            // Broad arc curtains: wide, curved bands whose curve and height
+            // drift slowly — evolving, not just sliding.
+            for arc in 0..2i32 {
+                let ai = arc as f64;
+                let curvature = (t * 0.09 + ai * 2.1).sin().abs() * 0.28 + 0.10;
+                let arc_x = x as f64 / cols.max(1) as f64;
+                let arc_y = prows as f64
+                    * (0.34 + ai * 0.22 + curvature * (arc_x * 2.0 - 1.0).abs()
+                        + 0.10 * (x as f64 * 0.02 + t * 0.11).sin());
+                let arc_d = (y as f64 - arc_y) / (prows as f64 * (0.26 + ai * 0.08));
+                let band = (-(arc_d * arc_d) / 2.0).exp();
+                let breathe = 0.75 + 0.35 * (t * 0.17 + ai * 1.9).sin();
+                intensity += band * (0.42 + ai * 0.16) * breathe;
+            }
+            // Pillars: narrow bright columns that wander, breathe and fade in and out.
             for p in 0..3i32 {
                 let pi = p as f64;
                 let wander = (t * (0.21 + pi * 0.07) + pi * 2.4).sin();
                 // Pillars lean diagonally like the reference photos.
-                let lean = (prows as f64 - y as f64 - 0.5 * prows as f64) * (0.22 + pi * 0.06);
-                let center = cols as f64 * (0.22 + pi * 0.27) + wander * cols as f64 * 0.13 + lean;
-                let sigma = cols as f64 * 0.018 + 1.1;
+                let lean = (prows as f64 - y as f64 - 0.5 * prows as f64) * (0.18 + pi * 0.10);
+                let center = cols as f64 * (0.22 + pi * 0.27) + wander * cols as f64 * 0.16 + lean;
+                let sigma = cols as f64 * (0.014 + 0.008 * (t * 0.3 + pi).sin().abs()) + 1.1;
                 let d = x as f64 - center;
-                let pulse = 0.35 + 0.65 * (t * (0.55 + pi * 0.18) + pi * 1.7).sin().abs();
+                let pulse = 0.30 + 0.70 * (t * (0.50 + pi * 0.19) + pi * 1.7).sin().abs();
                 intensity += (-(d * d) / (2.0 * sigma * sigma)).exp() * pulse;
             }
             // Horizontal wavefronts sweeping across the field.
@@ -350,34 +363,44 @@ pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64) -> image
                 / (1.0 - top_frac).max(0.05);
             let height_fade = height_fade.clamp(0.0, 1.0).powf(1.35);
             let mut intensity = 0.0f64;
+            let breathe = 0.75 + 0.35 * (t * 0.21).sin();
+            let tilt_amp = 0.14 + 0.14 * (t * 0.07 + 1.0).sin();
             for layer in 0..4i32 {
                 let li = layer as f64;
                 let speed = 0.13 + li * 0.09;
                 let drift = (t * speed * 0.6 + li * 1.9).sin() * w as f64 * 0.14;
                 let wobble = (y as f64 * 0.012 + t * 0.45 + li * 2.0).sin() * w as f64 * 0.045;
                 let sweep = (t * (0.05 + li * 0.02) + li * 1.1).sin() * w as f64 * 0.10;
-                let tilt = (h as f64 - y as f64 - 0.4 * h as f64) * (0.14 + li * 0.05);
+                let tilt = (h as f64 - y as f64 - 0.4 * h as f64) * (tilt_amp + li * 0.05);
                 let center = w as f64 * (0.18 + li * 0.21) + drift + wobble + sweep + tilt;
                 let d = x as f64 - center;
                 // Sigma scales with image size so curtains look the same at
                 // any resolution (half-block grid used cols*0.045+1.6).
-                let sigma = w as f64 * (0.045 + li * 0.012) + 1.6 * (w as f64 / 50.0);
+                let sigma = w as f64 * (0.045 + li * 0.012) * breathe + 1.6 * (w as f64 / 50.0);
                 intensity += (-(d * d) / (2.0 * sigma * sigma)).exp();
             }
-            // Broad arc curtain.
-            let arc_y = h as f64 * (0.38 + 0.20 * (x as f64 * 0.0045 + t * 0.08).sin());
-            let arc_d = (y as f64 - arc_y) / (h as f64 * 0.30);
-            let arc = (-(arc_d * arc_d) / 2.0).exp();
-            intensity += arc * 0.55;
+            // Broad arc curtains.
+            for arc in 0..2i32 {
+                let ai = arc as f64;
+                let curvature = (t * 0.09 + ai * 2.1).sin().abs() * 0.28 + 0.10;
+                let arc_x = x as f64 / w.max(1) as f64;
+                let arc_y = h as f64
+                    * (0.34 + ai * 0.22 + curvature * (arc_x * 2.0 - 1.0).abs()
+                        + 0.10 * (x as f64 * 0.005 + t * 0.11).sin());
+                let arc_d = (y as f64 - arc_y) / (h as f64 * (0.26 + ai * 0.08));
+                let band = (-(arc_d * arc_d) / 2.0).exp();
+                let breathe = 0.75 + 0.35 * (t * 0.17 + ai * 1.9).sin();
+                intensity += band * (0.42 + ai * 0.16) * breathe;
+            }
             // Pillars: narrow bright columns wandering horizontally.
             for p in 0..3i32 {
                 let pi = p as f64;
                 let wander = (t * (0.21 + pi * 0.07) + pi * 2.4).sin();
-                let lean = (h as f64 - y as f64 - 0.5 * h as f64) * (0.22 + pi * 0.06);
-                let center = w as f64 * (0.22 + pi * 0.27) + wander * w as f64 * 0.13 + lean;
-                let sigma = w as f64 * 0.018 + 1.1;
+                let lean = (h as f64 - y as f64 - 0.5 * h as f64) * (0.18 + pi * 0.10);
+                let center = w as f64 * (0.22 + pi * 0.27) + wander * w as f64 * 0.16 + lean;
+                let sigma = w as f64 * (0.014 + 0.008 * (t * 0.3 + pi).sin().abs()) + 1.1;
                 let d = x as f64 - center;
-                let pulse = 0.35 + 0.65 * (t * (0.55 + pi * 0.18) + pi * 1.7).sin().abs();
+                let pulse = 0.30 + 0.70 * (t * (0.50 + pi * 0.19) + pi * 1.7).sin().abs();
                 intensity += (-(d * d) / (2.0 * sigma * sigma)).exp() * pulse;
             }
             let wavefront = (x as f64 * 0.012 - t * 1.05).sin() * 0.5 + 0.5;
