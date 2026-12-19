@@ -1,5 +1,13 @@
 # aurora — release notes
 
+## 0.9.62 — seek-in-place rung-1 recovery
+
+When rung 1 of the loss ladder fired for a track already playing, it
+re-loaded the track from 0 and then sought back. Rung 1 now re-mirrors
+with a QueueSync and seeks in place (confirmed position, then the restored
+resume point, then the clock estimate). Fresh telemetry: a `mirror-protocol`
+line when the persistent JXA helper is stale (`Message not understood`).
+
 ## 0.9.34 — clippy clean (release gate)
 
 - `src/app/draw.rs`: drop an unnecessary `.clone()` on the `Copy` RowKind
