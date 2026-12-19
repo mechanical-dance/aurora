@@ -1268,7 +1268,11 @@ fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App
     // animates smoothly; 250 ms otherwise.
     let heartbeat = |app: &App| {
         let playing = app.current.as_ref().is_some_and(|c| !c.paused);
-        if playing {
+        // Snappier redraws while a search box is open so results paint
+        // promptly as they land.
+        let search_open = matches!(app.overlay, crate::overlay::Overlay::CatalogSearch { .. })
+            || app.search_mode;
+        if playing || search_open {
             Duration::from_millis(66)
         } else {
             Duration::from_millis(250)

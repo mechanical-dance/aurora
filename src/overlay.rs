@@ -413,8 +413,15 @@ pub fn palette_matches(_app: &App, query: &str, max_rows: usize) -> Vec<(Action,
     let mut buf: Vec<char> = Vec::new();
     let mut out: Vec<(Action, u32)> = Vec::new();
     for a in crate::action::ALL {
-        let hay = format!("{} {} {}", a.label(), a.name(), a.describe());
-        if let Some(score) = p.score(nucleo_matcher::Utf32Str::new(&hay, &mut buf), &mut m) {
+        let name = format!("{} {}", a.label(), a.name());
+        let name_score = p.score(nucleo_matcher::Utf32Str::new(&name, &mut buf), &mut m);
+        let desc = a.describe();
+        let desc_score = p.score(nucleo_matcher::Utf32Str::new(desc, &mut buf), &mut m);
+        // Name matches always outrank description matches: description hits
+        // get a plain score, name hits get a large bonus.
+        if let Some(score) = name_score {
+            out.push((*a, score + 1_000_000));
+        } else if let Some(score) = desc_score {
             out.push((*a, score));
         }
     }
