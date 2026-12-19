@@ -539,9 +539,13 @@ impl App {
         match a {
             Action::Quit => { self.overlay = Overlay::Quit; }
             Action::Tab => {
-                // Tab on a content-section row opens the shuffle context
-                // menu; control rows keep the sidebar-toggle behavior.
-                if crate::shuffle::ShuffleCategory::from_app(self).is_some() {
+                // Tab on a content-section row opens the section menu;
+                // the queue row gets its own queue menu (clear queue),
+                // other content rows get the shuffle menu; control rows
+                // keep the sidebar-toggle behavior.
+                if matches!(self.sidebar_cursor, crate::nav::SidebarCursor::Section(crate::nav::Section::Queue)) {
+                    self.open_queue_menu();
+                } else if crate::shuffle::ShuffleCategory::from_app(self).is_some() {
                     self.open_shuffle_menu();
                 } else {
                     self.sidebar_toggle();

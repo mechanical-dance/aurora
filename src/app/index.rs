@@ -686,6 +686,11 @@ impl App {
         }
         let Some(item) = self.row_item(&row) else { return };
         let id = item.id.clone();
+        self.toggle_favorite_id(&id);
+    }
+
+    pub(super) fn toggle_favorite_id(&mut self, id: &str) {
+        let id = id.to_string();
         let now_fav = !self.favorites.contains(&id);
         if let Err(e) = self.db.set_favorite(&id, now_fav) {
             self.status = format!("favorite: {}", e);
