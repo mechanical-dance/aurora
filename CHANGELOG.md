@@ -1,5 +1,9 @@
 # aurora — release notes
 
+## 0.9.76 — valid histogram scrape
+
+Histogram buckets render as a single label group (`name{source=…,le=…}`) with cumulative counts, fixing broken Grafana latency panels.
+
 ## 0.9.71 — media-key tap drop fix
 
 Dropping a dead media-key tap (e.g. after an Accessibility failure) no longer waits the full 2s run-loop poll before joining; the earlier 1ms loop could also stall poll_messages for seconds and froze the UI.
