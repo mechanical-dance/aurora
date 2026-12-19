@@ -55,7 +55,7 @@ pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64, seed: u64) -> Vec<f
             // Orientation: band normal angle sweeps 0 (vertical) -> 90°
             // (horizontal) -> back, so the field morphs through diagonals and
             // arcs along the way. Circular rings appear near the diagonal.
-            let angle = (0.5 + 0.5 * (t * 0.045 - 0.7 + s * 0.23).sin()) * std::f64::consts::FRAC_PI_2 * 0.9;
+            let angle = (0.17 + 0.66 * (0.5 + 0.5 * (t * 0.045 - 0.7 + s * 0.23).sin())) * std::f64::consts::FRAC_PI_2;
             let vert_w = (1.0 - angle / (std::f64::consts::FRAC_PI_2)).clamp(0.0, 1.0);
             let height_fade = ((y as f64 - top_y) / (prows as f64 - top_y).max(1.0))
                 .clamp(0.0, 1.0)
@@ -82,7 +82,7 @@ pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64, seed: u64) -> Vec<f
                 let center = norm * (0.10 + li * 0.30) + drift + sweep
                     + curvature * (v_i - v_center).powi(2) / norm;
                 let d = u_i - center;
-                let sigma = norm * (0.075 + li * 0.018) * breathe + 2.4;
+                let sigma = norm * (0.085 + li * 0.018) * breathe + 2.4 * (1.0 + (1.0 - angle / (std::f64::consts::FRAC_PI_2 * 0.9)).clamp(0.0, 1.0) * 1.5);
                 intensity += (-(d * d) / (2.0 * sigma * sigma)).exp();
             }
             // Circular ring bursts near the diagonal, drifting over time.
@@ -385,7 +385,7 @@ pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64, seed: u6
             let top_frac = 0.06
                 + 0.30 * (0.5 + 0.5 * (x as f64 * 0.0022 + t * 0.13).sin())
                 + 0.14 * (x as f64 * 0.0056 - t * 0.19).sin().abs();
-            let angle = (0.5 + 0.5 * (t * 0.045 - 0.7 + s * 0.23).sin()) * std::f64::consts::FRAC_PI_2 * 0.9;
+            let angle = (0.17 + 0.66 * (0.5 + 0.5 * (t * 0.045 - 0.7 + s * 0.23).sin())) * std::f64::consts::FRAC_PI_2;
             let vert_w = (1.0 - angle / std::f64::consts::FRAC_PI_2).clamp(0.0, 1.0);
             let height_fade = ((y as f64 / h as f64) - top_frac)
                 / (1.0 - top_frac).max(0.05);
@@ -411,7 +411,7 @@ pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64, seed: u6
                 let d = u_i - center;
                 // Sigma scales with image size so curtains look the same at
                 // any resolution.
-                let sigma = norm * (0.075 + li * 0.018) * breathe + 2.4 * (norm / 50.0);
+                let sigma = norm * (0.085 + li * 0.018) * breathe + 2.4 * (norm / 50.0) * (1.0 + (1.0 - angle / (std::f64::consts::FRAC_PI_2 * 0.9)).clamp(0.0, 1.0) * 1.5);
                 intensity += (-(d * d) / (2.0 * sigma * sigma)).exp();
             }
             // Circular ring bursts near the diagonal.
@@ -512,6 +512,7 @@ fn pixel_color(v: f64, py: usize, prows: usize, x: usize, t: f64, dim: f64, seed
     star_color(x, py, t, seed)
 }
 
+#[cfg(test)]
 #[cfg(test)]
 mod tests {
     use super::*;
