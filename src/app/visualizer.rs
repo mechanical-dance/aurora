@@ -52,49 +52,49 @@ pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64, seed: u64) -> Vec<f
             let top_y = prows as f64
                 * (0.06 + 0.30 * (0.5 + 0.5 * (x as f64 * 0.09 + t * 0.13 + s * 0.31).sin())
                     + 0.14 * (x as f64 * 0.23 - t * 0.19 + s * 0.17).sin().abs());
-            // Slow orientation phase: 0 = mostly vertical curtains,
-            // 1 = mostly horizontal veils. Eased so it swings over ~30s.
-            let orient = 0.5 + 0.5 * (t * 0.20 - 0.4 + s * 0.23).sin();
-            let vertical_w = 1.0 - 0.85 * orient;
-            let horizontal_w = 0.15 + 0.85 * orient;
-            // Vertical mode: curtains fall off toward the top, with a
-            // per-column top. Horizontal mode: veils need no vertical fade.
+            // Orientation: band normal angle sweeps 0 (vertical) -> 90°
+            // (horizontal) -> back, so the field morphs through diagonals and
+            // arcs along the way. Circular rings appear near the diagonal.
+            let angle = (0.5 + 0.5 * (t * 0.045 - 0.7 + s * 0.23).sin()) * std::f64::consts::FRAC_PI_2 * 0.9;
+            let vert_w = (1.0 - angle / (std::f64::consts::FRAC_PI_2)).clamp(0.0, 1.0);
             let height_fade = ((y as f64 - top_y) / (prows as f64 - top_y).max(1.0))
                 .clamp(0.0, 1.0)
                 .powf(1.35);
-            let height_fade = height_fade * vertical_w + (1.0 - vertical_w);
+            let height_fade = height_fade * vert_w + (1.0 - vert_w);
             let mut intensity = 0.0f64;
-            // Curtain layers breathe: thickness shrinks and expands over a
-            // slow cycle so the field is always evolving, not just sliding.
+            let norm = (cols as f64).max(prows as f64);
+            // Bands breathe: thickness shrinks and expands over a slow cycle.
             let breathe = 0.75 + 0.35 * (t * 0.21 + s * 0.11).sin();
-            // Curtain tilt itself slowly oscillates between leaning left and right.
             for layer in 0..4i32 {
                 let li = layer as f64;
+                let th_i = angle + (li - 1.5) * 0.08;
+                let ct_i = th_i.cos();
+                let st_i = th_i.sin();
+                let u_i = x as f64 * ct_i + y as f64 * st_i;
+                let v_i = (-(x as f64)) * st_i + y as f64 * ct_i;
                 let speed = 0.13 + li * 0.09;
-                let drift = (t * speed * 0.6 + li * 1.9 + s * 0.37).sin() * cols as f64 * 0.14;
-                // Curtain edge sways more as you go up.
-                let wobble = (y as f64 * 0.22 + t * 0.45 + li * 2.0 + s * 0.19).sin() * cols as f64 * 0.045;
-                // Horizontal sweep: the whole curtain field slides slowly in x.
-                let sweep = (t * (0.05 + li * 0.02) + li * 1.1 + s * 0.13).sin() * cols as f64 * 0.10;
-                let center = cols as f64 * (0.18 + li * 0.21) + drift + wobble + sweep;
-                let d = x as f64 - center;
-                let sigma = cols as f64 * (0.075 + li * 0.018) * breathe + 2.4;
-                intensity += (-(d * d) / (2.0 * sigma * sigma)).exp() * vertical_w;
+                let drift = (t * speed * 0.6 + li * 1.9 + s * 0.37).sin() * norm * 0.14;
+                let sweep = (t * (0.05 + li * 0.02) + li * 1.1 + s * 0.13).sin() * norm * 0.10;
+                // Bands bow along their length; bowing is small near-vertical
+                // (columns) and strong near-horizontal (veil arcs).
+                let curvature = (0.15 + (t * 0.05 + li * 2.3 + s * 0.41).sin().abs() * 1.0) * angle.min(std::f64::consts::FRAC_PI_2) / std::f64::consts::FRAC_PI_2;
+                let v_center = norm * 0.5;
+                let center = norm * (0.10 + li * 0.30) + drift + sweep
+                    + curvature * (v_i - v_center).powi(2) / norm;
+                let d = u_i - center;
+                let sigma = norm * (0.075 + li * 0.018) * breathe + 2.4;
+                intensity += (-(d * d) / (2.0 * sigma * sigma)).exp();
             }
-            // Broad arc curtains: wide, curved bands whose curve and height
-            // drift slowly — evolving, not just sliding.
-            for arc in 0..2i32 {
-                let ai = arc as f64;
-                // Curve slowly morphs: near-horizontal for stretches of time,
-                // more arched at others — the field can go mostly horizontal.
-                let curvature = ((t * 0.05 + ai * 2.3 + s * 0.41).sin().abs() * 0.30 + 0.04) * vertical_w;
-                let arc_x = x as f64 / cols.max(1) as f64;
-                let arc_y = prows as f64
-                    * (0.34 + ai * 0.20 + curvature * ((arc_x * 2.0 - 1.0) - 0.5 * (t * 0.07 + ai + s * 0.29).sin()).abs());
-                let arc_d = (y as f64 - arc_y) / (prows as f64 * (0.24 + ai * 0.10));
-                let band = (-(arc_d * arc_d) / 2.0).exp();
-                let breathe = 0.75 + 0.35 * (t * 0.17 + ai * 1.9 + s * 0.23).sin();
-                intensity += band * (0.46 + ai * 0.20) * breathe * horizontal_w;
+            // Circular ring bursts near the diagonal, drifting over time.
+            let ring_w = 0.38 * (angle * 2.0 / std::f64::consts::FRAC_PI_2).sin().clamp(0.0, 1.0);
+            if ring_w > 0.02 {
+                let cxr = cols as f64 * (0.5 + 0.30 * (t * 0.06 + s * 0.31).sin());
+                let cyr = prows as f64 * (0.42 + 0.30 * (t * 0.08 + s * 0.19).cos());
+                let r_ring = norm * (0.30 + 0.12 * (t * 0.11 + s * 0.13).sin());
+                let dist = ((x as f64 - cxr).powi(2) + (y as f64 - cyr).powi(2)).sqrt();
+                let sigma_ring = norm * 0.10;
+                let band = (-((dist - r_ring) * (dist - r_ring)) / (2.0 * sigma_ring * sigma_ring)).exp();
+                intensity += band * ring_w;
             }
             // Horizontal wavefronts sweeping across the field.
             let wavefront = (x as f64 * 0.045 - t * 1.05 + s * 0.17).sin() * 0.5 + 0.5;
@@ -385,39 +385,45 @@ pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64, seed: u6
             let top_frac = 0.06
                 + 0.30 * (0.5 + 0.5 * (x as f64 * 0.0022 + t * 0.13).sin())
                 + 0.14 * (x as f64 * 0.0056 - t * 0.19).sin().abs();
-            let orient = 0.5 + 0.5 * (t * 0.20 - 0.4 + s * 0.23).sin();
-            let vertical_w = 1.0 - 0.85 * orient;
-            let horizontal_w = 0.15 + 0.85 * orient;
+            let angle = (0.5 + 0.5 * (t * 0.045 - 0.7 + s * 0.23).sin()) * std::f64::consts::FRAC_PI_2 * 0.9;
+            let vert_w = (1.0 - angle / std::f64::consts::FRAC_PI_2).clamp(0.0, 1.0);
             let height_fade = ((y as f64 / h as f64) - top_frac)
                 / (1.0 - top_frac).max(0.05);
             let height_fade = height_fade.clamp(0.0, 1.0).powf(1.35);
-            let height_fade = height_fade * vertical_w + (1.0 - vertical_w);
+            let height_fade = height_fade * vert_w + (1.0 - vert_w);
             let mut intensity = 0.0f64;
+            let norm = (w as f64).max(h as f64);
             let breathe = 0.75 + 0.35 * (t * 0.21 + s * 0.11).sin();
             for layer in 0..4i32 {
                 let li = layer as f64;
+                let th_i = angle + (li - 1.5) * 0.08;
+                let ct_i = th_i.cos();
+                let st_i = th_i.sin();
+                let u_i = x as f64 * ct_i + y as f64 * st_i;
+                let v_i = (-(x as f64)) * st_i + y as f64 * ct_i;
                 let speed = 0.13 + li * 0.09;
-                let drift = (t * speed * 0.6 + li * 1.9 + s * 0.37).sin() * w as f64 * 0.14;
-                let wobble = (y as f64 * 0.012 + t * 0.45 + li * 2.0 + s * 0.19).sin() * w as f64 * 0.045;
-                let sweep = (t * (0.05 + li * 0.02) + li * 1.1 + s * 0.13).sin() * w as f64 * 0.10;
-                let center = w as f64 * (0.18 + li * 0.21) + drift + wobble + sweep;
-                let d = x as f64 - center;
+                let drift = (t * speed * 0.6 + li * 1.9 + s * 0.37).sin() * norm * 0.14;
+                let sweep = (t * (0.05 + li * 0.02) + li * 1.1 + s * 0.13).sin() * norm * 0.10;
+                let curvature = (0.15 + (t * 0.05 + li * 2.3 + s * 0.41).sin().abs() * 1.0) * angle.min(std::f64::consts::FRAC_PI_2) / std::f64::consts::FRAC_PI_2;
+                let v_center = norm * 0.5;
+                let center = norm * (0.10 + li * 0.30) + drift + sweep
+                    + curvature * (v_i - v_center).powi(2) / norm;
+                let d = u_i - center;
                 // Sigma scales with image size so curtains look the same at
-                // any resolution (half-block grid used cols*0.045+1.6).
-                let sigma = w as f64 * (0.075 + li * 0.018) * breathe + 2.4 * (w as f64 / 50.0);
-                intensity += (-(d * d) / (2.0 * sigma * sigma)).exp() * vertical_w;
+                // any resolution.
+                let sigma = norm * (0.075 + li * 0.018) * breathe + 2.4 * (norm / 50.0);
+                intensity += (-(d * d) / (2.0 * sigma * sigma)).exp();
             }
-            // Broad arc curtains.
-            for arc in 0..2i32 {
-                let ai = arc as f64;
-                let curvature = ((t * 0.05 + ai * 2.3 + s * 0.41).sin().abs() * 0.30 + 0.04) * vertical_w;
-                let arc_x = x as f64 / w.max(1) as f64;
-                let arc_y = h as f64
-                    * (0.34 + ai * 0.20 + curvature * ((arc_x * 2.0 - 1.0) - 0.5 * (t * 0.07 + ai + s * 0.29).sin()).abs());
-                let arc_d = (y as f64 - arc_y) / (h as f64 * (0.24 + ai * 0.10));
-                let band = (-(arc_d * arc_d) / 2.0).exp();
-                let breathe = 0.75 + 0.35 * (t * 0.17 + ai * 1.9 + s * 0.23).sin();
-                intensity += band * (0.46 + ai * 0.20) * breathe * horizontal_w;
+            // Circular ring bursts near the diagonal.
+            let ring_w = 0.38 * (angle * 2.0 / std::f64::consts::FRAC_PI_2).sin().clamp(0.0, 1.0);
+            if ring_w > 0.02 {
+                let cxr = w as f64 * (0.5 + 0.30 * (t * 0.06 + s * 0.31).sin());
+                let cyr = h as f64 * (0.42 + 0.30 * (t * 0.08 + s * 0.19).cos());
+                let r_ring = norm * (0.30 + 0.12 * (t * 0.11 + s * 0.13).sin());
+                let dist = ((x as f64 - cxr).powi(2) + (y as f64 - cyr).powi(2)).sqrt();
+                let sigma_ring = norm * 0.10;
+                let band = (-((dist - r_ring) * (dist - r_ring)) / (2.0 * sigma_ring * sigma_ring)).exp();
+                intensity += band * ring_w;
             }
             let wavefront = (x as f64 * 0.012 - t * 1.05 + s * 0.17).sin() * 0.5 + 0.5;
             let ray = (x as f64 * 0.045 + y as f64 * 0.035 + t * 0.7 + s * 0.21).sin() * 0.5 + 0.5;
