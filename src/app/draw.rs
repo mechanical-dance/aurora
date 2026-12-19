@@ -2,6 +2,33 @@
 use super::*;
 use unicode_segmentation::UnicodeSegmentation;
 
+/// Fractional block for the cell containing the exact fill boundary, so the
+/// bar visibly moves every frame instead of only stepping a whole cell.
+fn frac_cell(frac: f64) -> char {
+    match frac {
+        f if f < 0.125 => '▁',
+        f if f < 0.25 => '▂',
+        f if f < 0.375 => '▃',
+        f if f < 0.5 => '▄',
+        f if f < 0.625 => '▅',
+        f if f < 0.75 => '▆',
+        f if f < 0.875 => '▇',
+        _ => '█',
+    }
+}
+
+/// Pick the glyph for bar cell `i` with continuous fill `filled_f` cells.
+fn partial_bar_cell(i: usize, filled_f: f64) -> char {
+    if i < filled_f.floor() as usize {
+        '█'
+    } else if i == filled_f.floor() as usize {
+        let frac = filled_f - filled_f.floor() as f64;
+        if frac < 0.05 { '░' } else { frac_cell(frac) }
+    } else {
+        '░'
+    }
+}
+
 impl App {
     /// btop-style pane title: a superscript digit (¹ ² ³) in the key style for the
     /// pane's toggle key, then the word (bold when the pane is focused), then
@@ -1484,7 +1511,7 @@ impl App {
         let title_w_used = UnicodeWidthStr::width(title_text.as_str());
         let bar_w = total.saturating_sub(icon_w + icon_gap + title_w_used + 1 + times_gap + times_w);
         let ratio = if dur > 0.0 { (self.clock.estimated_position() / dur).clamp(0.0, 1.0) } else { 0.0 };
-        let filled = (bar_w as f64 * ratio).round() as u16;
+        let filled_f = bar_w as f64 * ratio;
         let mut spans: Vec<Span> = Vec::new();
         spans.push(Span::styled(icon.to_string(), Style::default().fg(fg)));
         spans.push(Span::raw(" "));
@@ -1497,7 +1524,7 @@ impl App {
             for idx in 0..bar_w {
                 let c = crate::theme::aurora_gradient(idx as f32 / bar_w.max(1) as f32);
                 spans.push(Span::styled(
-                    if idx < filled as usize { '█' } else { '░' }.to_string(),
+                    partial_bar_cell(idx as usize, filled_f).to_string(),
                     Style::default().fg(c),
                 ));
             }
@@ -1651,12 +1678,12 @@ impl App {
             let icon_w = unicode_width::UnicodeWidthStr::width(icon) as u16;
             let bar_w = details_w.saturating_sub(icon_w + 1 + times_w);
             let ratio = if dur > 0.0 { (pos / dur).clamp(0.0, 1.0) } else { 0.0 };
-            let filled = (bar_w as f64 * ratio).round() as u16;
+            let filled_f = bar_w as f64 * ratio;
             let mut spans: Vec<Span> = Vec::new();
             spans.push(Span::styled(icon.to_string(), Style::default().fg(fg)));
             spans.push(Span::raw(" "));
             for idx in 0..bar_w {
-                let cell = if idx < filled { '█' } else { '░' };
+                let cell = partial_bar_cell(idx as usize, filled_f);
                 let c = crate::theme::aurora_gradient(idx as f32 / bar_w.max(1) as f32);
                 spans.push(Span::styled(cell.to_string(), Style::default().fg(c)));
             }
@@ -1992,7 +2019,7 @@ impl App {
         let times = format!(" {} / {}", fmt_secs(pos), fmt_secs(dur));
         let tw = unicode_width::UnicodeWidthStr::width(times.as_str());
         let bar_w = (inner.width as usize).saturating_sub(tw);
-        let filled = ((bar_w as f64) * ratio).round() as usize;
+        let filled_f = bar_w as f64 * ratio;
 
         // Gradient fill: cells are coloured by their position along the
         // bar, violet → cyan → green through the filled portion.
@@ -2000,7 +2027,7 @@ impl App {
         for i in 0..bar_w {
             let fg = crate::theme::aurora_gradient(i as f32 / bar_w.max(1) as f32);
             spans.push(Span::styled(
-                if i < filled { '█' } else { '░' }.to_string(),
+                partial_bar_cell(i, filled_f).to_string(),
                 Style::default().fg(fg),
             ));
         }
