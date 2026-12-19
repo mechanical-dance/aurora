@@ -1031,6 +1031,12 @@ impl Db {
         Ok(n as usize)
     }
 
+    pub fn count_distinct_artists(&self) -> Result<usize> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(DISTINCT artist) FROM media_items", [], |r| r.get(0))?;
+        Ok(n as usize)
+    }
+
     pub fn count_apple(&self) -> Result<usize> {
         let n: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM media_items WHERE source_type='apple_music'", [], |r| r.get(0))?;

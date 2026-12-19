@@ -339,7 +339,7 @@ fn publish_library_stats(cfg: &Config) {
     crate::metrics::gauge_set(
         "aurora_library_artists",
         &[],
-        db.list_artists().map(|a| a.len()).unwrap_or(0) as f64,
+        db.count_distinct_artists().unwrap_or(0) as f64,
     );
     if let Ok(per_source) = db.count_by_source() {
         for (source, n) in per_source {
