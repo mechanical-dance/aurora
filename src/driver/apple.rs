@@ -434,7 +434,7 @@ impl AppleDriver {
             self.spawn_helper()?;
         }
         let res = { let p = self.persistent.as_mut().unwrap(); p.send(cmd, extra.clone()) };
-        crate::metrics::histogram_observe("aurora_apple_call_seconds", &[("source", "apple_music")], t0.elapsed().as_secs_f64(), &[0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0]);
+        crate::metrics::histogram_observe("aurora_request_seconds", &[("source", "apple_music")], t0.elapsed().as_secs_f64(), &[0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0]);
         match res {
             Ok(v) => Ok(v),
             Err(e) => {
