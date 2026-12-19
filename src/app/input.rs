@@ -81,6 +81,17 @@ impl App {
                         match key.code {
                             crossterm::event::KeyCode::Esc => { self.overlay = Overlay::None; return; }
                             crossterm::event::KeyCode::Enter => {
+                                if tabs[tab_idx].name == "Themes" {
+                                    if let Some(crate::overlay::FlatItem::Help { keys, .. }) = flat.get(cur) {
+                                        if !keys.is_empty() { self.apply_theme_choice(keys); return; }
+                                    }
+                                }
+                                if tabs[tab_idx].name == "Info" {
+                                    if let Some(crate::overlay::FlatItem::Help { keys, .. }) = flat.get(cur) {
+                                        if keys == "auth" { self.kick_auth_flow(); return; }
+                                        if keys == "accessibility" { self.open_accessibility_from_menu(); return; }
+                                    }
+                                }
                                 if let Some(idx) = flat.get(cur).and_then(|i| match i {
                                     crate::overlay::FlatItem::Setting(i) => Some(*i),
                                     _ => None,

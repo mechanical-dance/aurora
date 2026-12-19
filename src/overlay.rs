@@ -312,11 +312,19 @@ pub fn help_flat(app: &App) -> Vec<FlatItem> {
     let config_path = std::env::var("HOME").map(|h| format!("{}/.config/aurora/config.toml", h)).unwrap_or_else(|_| ".config/aurora/config.toml".into());
     let telemetry_path = app.telemetry_path.to_string_lossy().into_owned();
     let auth = if app.ytm_auth.is_some() { "set" } else { "missing" };
+    // Themes section: every available theme; Enter applies it.
+    let themes = crate::config::available_theme_names();
+    out.push(FlatItem::Section("Themes"));
+    for name in themes {
+        let desc = if name == app.theme_name { "active".into() } else { "".into() };
+        out.push(FlatItem::Help { keys: name, desc, sec: 0 });
+    }
     out.push(FlatItem::Section("Info"));
     out.push(FlatItem::Help { keys: "version".into(), desc: format!("aurora {version}"), sec: 0 });
     out.push(FlatItem::Help { keys: "config".into(), desc: config_path, sec: 0 });
     out.push(FlatItem::Help { keys: "telemetry".into(), desc: telemetry_path, sec: 0 });
-    out.push(FlatItem::Help { keys: "auth".into(), desc: format!("YouTube Music auth: {auth}"), sec: 0 });
+    out.push(FlatItem::Help { keys: "auth".into(), desc: format!("kick off auth — Apple set locally, YTM spec: {auth}"), sec: 0 });
+    out.push(FlatItem::Help { keys: "accessibility".into(), desc: "open Accessibility settings".into(), sec: 0 });
     out.push(FlatItem::Help { keys: "thanks".into(), desc: "Developed with love by mechanical-dance and inkling 2 mini.".into(), sec: 0 });
     let mut groups: Vec<(&'static str, Vec<(String, String)>)> = Vec::new();
     for a in crate::action::ALL {
@@ -440,7 +448,7 @@ pub fn draw_help(f: &mut Frame, area: Rect, app: &App) -> usize {
     let tabs_width = inner.width.saturating_sub(2) as usize;
     let mut tab_spans: Vec<Span> = Vec::new();
     for (i, t) in tabs.iter().enumerate() {
-        let name = if t.name == "Settings" || t.name == "Info" { format!(" {} ", t.name) } else { format!(" keys:{} ", t.name) };
+        let name = if t.name == "Settings" || t.name == "Info" || t.name == "Themes" { format!(" {} ", t.name) } else { format!(" keys:{} ", t.name) };
         let active = i == tab_idx;
         let style = if active {
             Style::default().fg(crate::theme::color(app.theme.overlay_selected)).add_modifier(ratatui::style::Modifier::BOLD)

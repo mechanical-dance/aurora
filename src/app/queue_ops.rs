@@ -344,6 +344,26 @@ impl App {
         self.save_session("autosave (clear)");
     }
 
+    /// Kick off the auth flow from the help menu: Apple token prompt when
+    /// missing (YTM needs config/CLI), otherwise the auth-gate popup.
+    pub(crate) fn kick_auth_flow(&mut self) {
+        self.overlay = Overlay::None;
+        if crate::catalog::apple_token().is_none() {
+            self.open_prompt_set_apple_token();
+            return;
+        }
+        let ytm = self.ytm_auth.as_deref().is_some_and(|spec| !spec.trim().is_empty() && crate::ytm::client::ytm_auth_usable(Some(spec)));
+        self.overlay = Overlay::AuthGate { apple: false, ytm: !ytm };
+    }
+
+    /// Open the Accessibility settings pane from the help menu.
+    pub(crate) fn open_accessibility_from_menu(&mut self) {
+        self.overlay = Overlay::None;
+        crate::media_keys::open_accessibility_settings();
+        self.accessibility_prompt_marker_write();
+        self.record("accessibility", "opened Accessibility settings from the help menu");
+    }
+
     /// Open the masked "apple token:" prompt (palette-only).
     pub(super) fn open_prompt_set_apple_token(&mut self) {
         self.overlay = crate::overlay::Overlay::Prompt {
