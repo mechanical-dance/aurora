@@ -1,5 +1,9 @@
 # aurora — release notes
 
+## 0.9.87 — clock resumes when a loss episode ends
+
+`end_loss_episode` resumes the clock and restores the playing status; the status was frozen/stale after a loss episode.
+
 ## 0.9.86 — publish/apple-latency gaps
 
 Library gauges re-publish after any index (TUI and headless). New `aurora_apple_call_seconds` histogram (JXA helper calls, by source). Dropped legacy `count_apple`.
