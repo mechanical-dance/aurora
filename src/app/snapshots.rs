@@ -213,7 +213,7 @@ fn snap_hit_menu() {
 #[test]
 fn snap_help_overlay() {
     let mut app = snap_app(items());
-    app.overlay = Overlay::Help { scroll: 0 };
+    app.overlay = Overlay::Help { scroll: 0, cursor: 0 };
     let s = render(&mut app, 100, 30);
     check("help_overlay", &s);
 }
@@ -476,11 +476,11 @@ fn now_playing_title_marquee_scrolls() {
 }
 
 #[test]
-fn help_lists_palette_only_actions_with_their_palette_name() {
+fn help_lists_palette_and_hides_palette_only_actions() {
     let mut app = snap_app(items());
-    app.overlay = Overlay::Help { scroll: 0 };
+    app.overlay = Overlay::Help { scroll: 0, cursor: 0 };
     let s = render(&mut app, 100, 30);
-    assert!(s.contains(": set-apple-token"), "help should list a palette-only action with its palette name:\n{s}");
+    assert!(!s.contains(": set-apple-token"), "palette-only actions stay out of the help list:\n{s}");
     assert!(s.contains("command palette (all actions)"), "help should list the palette itself:\n{s}");
 }
 
@@ -704,7 +704,7 @@ fn snap_visualizer_half_blocks() {
 #[test]
 fn help_shows_more_indicator_at_100x30() {
     let mut app = snap_app(items());
-    app.overlay = Overlay::Help { scroll: 0 };
+    app.overlay = Overlay::Help { scroll: 0, cursor: 0 };
     let s = render(&mut app, 100, 30);
     assert!(s.contains("↓ more (j/k)"), "small help should show the more indicator:\n{s}");
 }
@@ -712,10 +712,10 @@ fn help_shows_more_indicator_at_100x30() {
 #[test]
 fn help_shows_everything_at_200x60() {
     let mut app = snap_app(items());
-    app.overlay = Overlay::Help { scroll: 0 };
+    app.overlay = Overlay::Help { scroll: 0, cursor: 0 };
     let s = render(&mut app, 200, 60);
     assert!(s.contains("quit dialog"), "large help should show the quit dialog group:\n{s}");
-    assert!(s.contains(": set-apple-token"), "large help should show the palette-only action:\n{s}");
+    assert!(!s.contains(": set-apple-token"), "palette-only actions stay out of the help list:\n{s}");
     assert!(!s.contains("↓ more"), "large help should not show the more indicator:\n{s}");
 }
 
@@ -731,7 +731,7 @@ fn highres_visualizer_stays_hidden_behind_help_and_returns_on_close() {
     // Open Help while the visualizer is playing: the media space must be
     // hidden (no aurora placement, no image re-request) and the frame must
     // still redraw without panicking.
-    app.overlay = Overlay::Help { scroll: 0 };
+    app.overlay = Overlay::Help { scroll: 0, cursor: 0 };
     terminal.draw(|f| app.draw(f, "")).unwrap();
     assert_eq!(app.aurora_want, None, "highres visualizer must be hidden while Help is open");
     assert_eq!(app.kitty_want, None, "no kitty placement while Help is open");
@@ -758,7 +758,7 @@ fn cell_visualizer_is_hidden_behind_help_and_returns_on_close() {
     app.show_visualizer = true;
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: false, resume_from: None });
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
-    app.overlay = Overlay::Help { scroll: 0 };
+    app.overlay = Overlay::Help { scroll: 0, cursor: 0 };
     terminal.draw(|f| app.draw(f, "")).unwrap();
     let buf = terminal.backend().buffer().clone();
     let mut halves = 0;
@@ -1115,7 +1115,7 @@ fn menu_title_takes_over_the_marquee_and_the_row_is_frozen() {
 #[test]
 fn help_lists_song_menu_and_track_info_groups() {
     let mut app = snap_app(items());
-    app.overlay = Overlay::Help { scroll: 0 };
+    app.overlay = Overlay::Help { scroll: 0, cursor: 0 };
     let s = render(&mut app, 200, 60);
     assert!(s.contains("song menu"), "help should list the song menu group:\n{s}");
     assert!(s.contains("track info"), "help should list the track info group:\n{s}");
@@ -2381,7 +2381,7 @@ fn overlay_box_paints_theme_background() {
     let mut app = snap_app(items());
     app.theme = crate::theme::presets().into_iter()
         .find(|(n, _)| n.as_str() == "dracula").unwrap().1;
-    app.overlay = Overlay::Help { scroll: 0 };
+    app.overlay = Overlay::Help { scroll: 0, cursor: 0 };
     let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
     term.draw(|f| app.draw(f, "")).unwrap();
     let buf = term.backend().buffer().clone();
@@ -2393,7 +2393,7 @@ fn overlay_box_paints_theme_background() {
     let mut app2 = snap_app(items());
     app2.theme = crate::theme::presets().into_iter()
         .find(|(n, _)| n.as_str() == "dracula_transparent").unwrap().1;
-    app2.overlay = Overlay::Help { scroll: 0 };
+    app2.overlay = Overlay::Help { scroll: 0, cursor: 0 };
     let mut term2 = Terminal::new(TestBackend::new(100, 30)).unwrap();
     term2.draw(|f| app2.draw(f, "")).unwrap();
     let buf2 = term2.backend().buffer().clone();

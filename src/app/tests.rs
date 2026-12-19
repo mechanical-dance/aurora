@@ -663,7 +663,7 @@ fn context_menu_keeps_the_cover_visible_while_modals_hide_it() {
     };
     assert!(!app.overlay_hides_art(), "the context menu must not hide the cover: {:?}", app.overlay);
     for overlay in [
-        crate::overlay::Overlay::Help { scroll: 0 },
+        crate::overlay::Overlay::Help { scroll: 0, cursor: 0 },
         crate::overlay::Overlay::Palette { query: String::new(), selected: 0 },
         crate::overlay::Overlay::Quit,
         crate::overlay::Overlay::ClearQueueConfirm,
@@ -754,7 +754,7 @@ fn auth_probe_dead_side_never_stomps_an_open_menu() {
     let (db, path) = test_db();
     let item = local_item("song", 100);
     let mut app = test_app(db, path, item);
-    app.overlay = crate::overlay::Overlay::Help { scroll: 0 };
+    app.overlay = crate::overlay::Overlay::Help { scroll: 0, cursor: 0 };
     app.apply_auth_probe(crate::auth_probe::AuthProbeMsg {
         apple: Some(crate::auth_probe::Verdict::Dead),
         ytm: None,

@@ -24,7 +24,7 @@ pub fn clear_themed(f: &mut Frame, area: Rect, theme: &crate::theme::Theme) {
 #[derive(Debug, Clone)]
 pub enum Overlay {
     None,
-    Help { scroll: usize },
+    Help { scroll: usize, cursor: usize },
     /// Command palette state (kept for D1; unused until then).
     Palette { query: String, selected: usize },
     /// Yes/no confirmation before tearing the app down.
@@ -191,7 +191,7 @@ impl Overlay {
     }
 }
 
-/// Mode-key groups shown in the help overlay after the action groups.
+/// Mode-key groups shown in the help overlay after the settings section.
 /// Labels come from the effective keymap, so the help shows the same bindings
 /// that actually work.
 fn mode_keys(app: &App) -> Vec<(&'static str, Vec<(String, String)>)> {
@@ -242,40 +242,71 @@ fn mode_keys(app: &App) -> Vec<(&'static str, Vec<(String, String)>)> {
             ("other keys".to_string(), "stay".to_string()),
         ]),
         ("help", vec![
-            (format!("{} {} {}", first(crate::action::Action::MoveDown), first(crate::action::Action::MoveUp), first(crate::action::Action::PageUp)), "scroll".to_string()),
+            (format!("{} {}", first(crate::action::Action::MoveDown), first(crate::action::Action::MoveUp)), "move".to_string()),
             (format!("{} {}", first(crate::action::Action::PageUp), first(crate::action::Action::PageDown)), "scroll a page".to_string()),
+            ("enter".to_string(), "toggle a setting".to_string()),
             (format!("esc {}", labels(crate::action::Action::Help)), "close".to_string()),
         ]),
     ]
 }
 
-/// The help layout: a group per action group + each mode group, with a
-/// fixed-width key column (widest key in the group, max 14) and a truncated
-/// description (max 40 chars).
-pub struct HelpSection {
-    pub name: &'static str,
-    pub rows: Vec<(String, String)>,
+/// One row in the help body.
+pub enum FlatItem {
+    Section(&'static str),
+    Setting(usize),
+    Help { keys: String, desc: String, sec: usize },
 }
 
-/// The help body grouped by [`Action::group`].
-pub fn help_sections(app: &App) -> Vec<HelpSection> {
+/// Toggleable settings shown at the top of the help overlay. The booleans are
+/// surfaced from the app's effective config; the index toggles are stored on
+/// the config and mirrored to the app as `no_apple` / `index_youtube_music`.
+pub struct Setting {
+    pub key: &'static str,
+    pub desc: &'static str,
+    pub on: bool,
+}
+
+pub fn settings_rows(app: &App) -> Vec<Setting> {
+    vec![
+        Setting { key: "index_apple_music", desc: "Apple Music index", on: !app.no_apple },
+        Setting { key: "index_youtube_music", desc: "YouTube Music index", on: app.index_youtube_music },
+        Setting { key: "media_keys_enabled", desc: "System media keys", on: app.media_key_enabled },
+        Setting { key: "reclaim_auto", desc: "Auto-reclaim Music on loss", on: app.reclaim_auto },
+        Setting { key: "radio_autoplay", desc: "Radio autoplay when queue ends", on: app.radio_autoplay },
+    ]
+}
+
+/// Actions hidden from the help list: palette-only commands, fallback
+/// bindings and self-referential/obscure keys — all still reachable via the
+/// command palette (`:`), whose own row stays in the help.
+const HIDDEN_HELP: &[crate::action::Action] = &[
+    crate::action::Action::SetAppleToken,
+    crate::action::Action::Theme,
+    crate::action::Action::RangeMarkUp,
+    crate::action::Action::RangeMarkDown,
+    crate::action::Action::JumpToLetter,
+    crate::action::Action::Help,
+];
+
+/// The help body as a flat list: the Settings section first, then one section
+/// per action group + the mode groups.
+pub fn help_flat(app: &App) -> Vec<FlatItem> {
+    let mut out: Vec<FlatItem> = Vec::new();
+    let settings = settings_rows(app);
+    if !settings.is_empty() {
+        out.push(FlatItem::Section("Settings"));
+        for (i, _) in settings.iter().enumerate() {
+            out.push(FlatItem::Setting(i));
+        }
+    }
     let mut groups: Vec<(&'static str, Vec<(String, String)>)> = Vec::new();
     for a in crate::action::ALL {
+        if HIDDEN_HELP.contains(a) { continue; }
         let g = a.group();
         if !groups.iter().any(|(name, _)| *name == g) {
             groups.push((g, Vec::new()));
         }
-        let keys: String = if *a == crate::action::Action::JumpToLetter {
-            match app.jump_modifier {
-                Some(jm) => format!("{}+letter", jm.describe()),
-                None => String::new(),
-            }
-        } else {
-            crate::action::key_labels(&app.keymap, *a).join(" ")
-        };
-        // Palette-only actions have no key binding: show them as `: <name>`
-        // so the help doesn't render a keyless row. `:` itself is listed
-        // first as the command palette.
+        let keys: String = crate::action::key_labels(&app.keymap, *a).join(" ");
         let (keys, desc) = if keys.is_empty() {
             (format!(": {}", a.name()), a.describe().to_string())
         } else if *a == crate::action::Action::Palette {
@@ -285,26 +316,28 @@ pub fn help_sections(app: &App) -> Vec<HelpSection> {
         };
         groups.iter_mut().find(|(name, _)| *name == g).unwrap().1.push((keys, desc));
     }
-    let mut out: Vec<HelpSection> = Vec::new();
-    for (g, mut actions) in groups {
-        actions.sort_by(|a, b| a.1.cmp(&b.1));
-        out.push(HelpSection { name: g, rows: actions });
+    let mut sec = 0usize;
+    for (g, mut rows) in groups {
+        rows.sort_by(|a, b| a.1.cmp(&b.1));
+        out.push(FlatItem::Section(g));
+        for (keys, desc) in rows {
+            out.push(FlatItem::Help { keys, desc, sec });
+        }
+        sec += 1;
     }
     for (name, mode_rows) in mode_keys(app) {
-        out.push(HelpSection { name, rows: mode_rows });
+        out.push(FlatItem::Section(name));
+        for (keys, desc) in mode_rows {
+            out.push(FlatItem::Help { keys, desc, sec });
+        }
+        sec += 1;
     }
     out
 }
 
-/// Flattened rows (header rows first, one per group). Kept for the
-/// page-size math in input.
-pub fn help_lines(app: &App) -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = Vec::new();
-    for s in help_sections(app) {
-        out.push(("".to_string(), s.name.to_string()));
-        out.extend(s.rows);
-    }
-    out
+/// Flattened help body (section headers + rows), kept for the page size in input.
+pub fn help_lines(app: &App) -> Vec<FlatItem> {
+    help_flat(app)
 }
 
 /// Draw the help overlay (the whole screen minus a 2-column / 1-row margin, laid out in columns). Returns the page size in lines, which input uses to clamp scrolling.
@@ -331,30 +364,27 @@ pub fn draw_help(f: &mut Frame, area: Rect, app: &App) -> usize {
     );
     let body_h = inner.height as usize;
 
-    let sections = help_sections(app);
-    let mut flat: Vec<(String, String, usize)> = Vec::new();
-    for (i, s) in sections.iter().enumerate() {
-        flat.push(("".to_string(), s.name.to_string(), i));
-        for (k, d) in &s.rows {
-            flat.push((k.clone(), d.clone(), i));
+    let flat = help_flat(app);
+    let settings = settings_rows(app);
+    let total = flat.len();
+    // Per-section key column: widest key in the section, max 14.
+    let mut key_w: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    for item in &flat {
+        if let FlatItem::Help { keys, sec, .. } = item {
+            let entry = key_w.entry(*sec).or_insert(0);
+            *entry = (*entry).max(UnicodeWidthStr::width(keys.as_str()).min(14));
         }
     }
-    let total = flat.len();
-    // Per-group key column: widest key in the group, max 14.
-    let key_w: Vec<usize> = sections.iter()
-        .map(|s| s.rows.iter()
-            .map(|(k, _)| UnicodeWidthStr::width(k.as_str()).min(14))
-            .max().unwrap_or(0))
-        .collect();
     let ncols = if inner.width as usize >= 140 { 3 } else if inner.width as usize >= 60 { 2 } else { 1 };
     let col_w = (inner.width as usize / ncols).max(1);
     let page = ncols * body_h;
 
-    let mut scroll = 0usize;
-    if let Overlay::Help { scroll: s } = &app.overlay {
-        scroll = *s;
-    }
+    let (mut scroll, cursor) = match &app.overlay {
+        Overlay::Help { scroll, cursor } => (*scroll, *cursor),
+        _ => (0usize, 0usize),
+    };
     scroll = scroll.min(total.saturating_sub(page));
+    let cursor = cursor.min(total.saturating_sub(1));
 
     for n in 0..ncols {
         let start = scroll + n * body_h;
@@ -367,36 +397,57 @@ pub fn draw_help(f: &mut Frame, area: Rect, app: &App) -> usize {
             col_w as u16
         };
         let mut col_lines: Vec<Line> = Vec::new();
-        for (keys, desc, sec) in flat.iter().enumerate().skip(start).take(body_h).map(|(_, item)| item) {
-            if keys.is_empty() {
-                col_lines.push(Line::from(Span::styled(
-                    truncate_to_width(&format!("  {}", desc), col_width as usize),
-                    Style::default().fg(crate::theme::color(app.theme.section_header)).add_modifier(ratatui::style::Modifier::BOLD),
-                )));
-            } else {
-                let w = key_w[*sec];
-                let keys_str = format!("  {:<w$} ", keys, w = w);
-                let avail = col_width.saturating_sub(UnicodeWidthStr::width(keys_str.as_str()) as u16) as usize;
-                let desc_trunc = truncate_to_width(desc, avail.min(40));
-                col_lines.push(Line::from(vec![
-                    Span::styled(keys_str, Style::default().fg(crate::theme::color(app.theme.overlay_key))),
-                    Span::styled(desc_trunc, Style::default().fg(crate::theme::color(app.theme.dim))),
-                ]));
+        for (actual_idx, item) in flat.iter().enumerate().skip(start).take(body_h) {
+            let is_cursor = actual_idx == cursor;
+            let sel = Style::default().fg(crate::theme::color(app.theme.overlay_selected)).add_modifier(ratatui::style::Modifier::BOLD);
+            match item {
+                FlatItem::Section(name) => {
+                    let style = if is_cursor { sel } else { Style::default().fg(crate::theme::color(app.theme.section_header)).add_modifier(ratatui::style::Modifier::BOLD) };
+                    col_lines.push(Line::from(Span::styled(
+                        truncate_to_width(&format!("  {}", name), col_width as usize),
+                        style,
+                    )));
+                }
+                FlatItem::Setting(i) => {
+                    let s = &settings[*i];
+                    let mark = if s.on { "[x]" } else { "[ ]" };
+                    let line = format!("  {}  {}", mark, s.desc);
+                    let span = truncate_to_width(&line, col_width as usize);
+                    let style = if is_cursor { sel } else if s.on {
+                        Style::default().fg(crate::theme::color(app.theme.overlay_playing))
+                    } else {
+                        Style::default().fg(crate::theme::color(app.theme.dim))
+                    };
+                    col_lines.push(Line::from(Span::styled(span, style)));
+                }
+                FlatItem::Help { keys, desc, sec } => {
+                    let w = key_w.get(sec).copied().unwrap_or(0);
+                    let keys_str = format!("  {:<w$} ", keys, w = w);
+                    let avail = col_width.saturating_sub(UnicodeWidthStr::width(keys_str.as_str()) as u16) as usize;
+                    let desc_trunc = truncate_to_width(desc, avail.min(40));
+                    if is_cursor {
+                        col_lines.push(Line::from(Span::styled(truncate_to_width(&format!("  {keys_str}{desc_trunc}", keys_str = keys_str), col_width as usize), sel)));
+                    } else {
+                        col_lines.push(Line::from(vec![
+                            Span::styled(keys_str, Style::default().fg(crate::theme::color(app.theme.overlay_key))),
+                            Span::styled(desc_trunc, Style::default().fg(crate::theme::color(app.theme.dim))),
+                        ]));
+                    }
+                }
             }
         }
-
         let para = Paragraph::new(col_lines);
         f.render_widget(para, Rect::new(col_x, inner.y, col_width, body_h as u16));
     }
 
-    // Footer — shows the effective bindings so the user sees what works.
+    // Footer — shows whether the view scrolls, and what Enter does.
     let more = scroll < total.saturating_sub(page);
     let footer_y = box_area.y + box_area.height.saturating_sub(1);
     let first = |a: crate::action::Action| crate::action::key_labels(&app.keymap, a).first().cloned().unwrap_or_else(|| "?".to_string());
     let footer_text = if more {
-        format!("↓ more ({}/{}) · esc close", first(crate::action::Action::MoveDown), first(crate::action::Action::MoveUp))
+        format!("↓ more ({}/{}) · enter toggle · esc close", first(crate::action::Action::MoveDown), first(crate::action::Action::MoveUp))
     } else {
-        "esc close".to_string()
+        "enter toggle · esc close".to_string()
     };
     let footer = Line::from(Span::styled(
         truncate_to_width(&footer_text, box_area.width as usize),

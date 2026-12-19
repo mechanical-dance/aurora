@@ -873,3 +873,40 @@ mod keys_tests {
         assert_eq!(cfg.jump_modifier.unwrap().describe(), "shift");
     }
 }
+
+/// Persist one boolean setting to the user's config.toml, preserving every
+/// other key (and any unknown sections). Returns an error if the file is
+/// not parseable TOML.
+pub fn save_bool(key: &str, value: bool) -> Result<()> {
+    let path = home().join(".config/aurora/config.toml");
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut doc: toml::Value = if text.trim().is_empty() {
+        toml::Value::Table(toml::map::Map::new())
+    } else {
+        toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?
+    };
+    let root = doc
+        .as_table_mut()
+        .context("config.toml root is not a table")?;
+    match key {
+        "index_apple_music" | "index_youtube_music" | "radio_autoplay" => {
+            root.insert(key.to_string(), toml::Value::Boolean(value));
+        }
+        "media_keys_enabled" => {
+            let t = root.entry("media_keys").or_insert_with(|| toml::Value::Table(toml::map::Map::new()));
+            let t = t.as_table_mut().context("[media_keys] is not a table")?;
+            t.insert("enabled".to_string(), toml::Value::Boolean(value));
+        }
+        "reclaim_auto" => {
+            let t = root.entry("apple").or_insert_with(|| toml::Value::Table(toml::map::Map::new()));
+            let t = t.as_table_mut().context("[apple] is not a table")?;
+            t.insert("reclaim".to_string(), toml::Value::String(if value { "auto" } else { "manual" }.to_string()));
+        }
+        _ => anyhow::bail!("unknown setting: {key}"),
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&path, toml::to_string_pretty(&doc)?)
+        .with_context(|| format!("writing {}", path.display()))
+}

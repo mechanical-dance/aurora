@@ -41,26 +41,55 @@ impl App {
         let merge_rows = if let Some(arg) = merge_cmd.as_deref() { overlay::artist_matches(self, arg, 10) } else { Vec::new() };
         let rows = if is_palette && theme_cmd.is_none() && apple_cmd.is_none() && merge_cmd.is_none() && search_cmd.is_none() { overlay::palette_matches(self, &query, 10) } else { Vec::new() };
         let theme_names = if let Some(arg) = theme_cmd.as_deref() { overlay::theme_rows(arg) } else { Vec::new() };
-        let total = if is_help { overlay::help_lines(self).len() } else { 0usize };
-        let max_scroll = total.saturating_sub(self.help_page.max(1));
+        let help_flat = if is_help { Some(overlay::help_lines(self)) } else { None };
+        let help_settings = if is_help { Some(overlay::settings_rows(self)) } else { None };
         let mut needs_theme_restore = false;
+        let mut help_toggle: Option<String> = None;
         match &mut self.overlay {
-            Overlay::Help { scroll } => {
+            Overlay::Help { scroll, cursor } => {
                 // Help navigation runs through the same actions as the library,
                 // so Vim/Emacs style remaps apply inside the help too.
+                let flat = help_flat.as_ref().unwrap();
+                let settings = help_settings.as_ref().unwrap();
+                let total = flat.len();
+                let page = self.help_page.max(1);
+                let mut cur = (*cursor).min(total.saturating_sub(1));
                 let action = self.keymap.get(&crate::action::combo_from_event(key.code, key.modifiers)).copied();
+                let toggle_key = &mut help_toggle;
                 match action {
-                    Some(Action::MoveDown) => { *scroll = (*scroll + 1).min(max_scroll); }
-                    Some(Action::MoveUp) => { *scroll = scroll.saturating_sub(1); }
-                    Some(Action::PageDown) => { *scroll = (*scroll + 8).min(max_scroll); }
-                    Some(Action::PageUp) => { *scroll = scroll.saturating_sub(8); }
-                    Some(Action::Help) => { self.overlay = Overlay::None; }
+                    Some(Action::MoveDown) => cur = (cur + 1).min(total.saturating_sub(1)),
+                    Some(Action::MoveUp) => cur = cur.saturating_sub(1),
+                    Some(Action::PageDown) => cur = (cur + page).min(total.saturating_sub(1)),
+                    Some(Action::PageUp) => cur = cur.saturating_sub(page),
+                    Some(Action::Help) => { self.overlay = Overlay::None; return; }
                     _ => {
-                        if key.code == crossterm::event::KeyCode::Esc {
-                            self.overlay = Overlay::None;
+                        match key.code {
+                            crossterm::event::KeyCode::Esc => { self.overlay = Overlay::None; return; }
+                            crossterm::event::KeyCode::Enter => {
+                                if let Some(idx) = flat.get(cur).and_then(|i| match i {
+                                    crate::overlay::FlatItem::Setting(i) => Some(*i),
+                                    _ => None,
+                                }) {
+                                    *toggle_key = Some(settings[idx].key.to_string());
+                                }
+                                // leave the help open either way
+                            }
+                            crossterm::event::KeyCode::Char(' ') => {
+                                if let Some(idx) = flat.get(cur).and_then(|i| match i {
+                                    crate::overlay::FlatItem::Setting(i) => Some(*i),
+                                    _ => None,
+                                }) {
+                                    *toggle_key = Some(settings[idx].key.to_string());
+                                }
+                            }
+                            _ => {}
                         }
                     }
                 }
+                // keep the cursor visible
+                if cur >= *scroll + page { *scroll = cur - page + 1; }
+                if cur < *scroll { *scroll = cur; }
+                *cursor = cur;
             }
             Overlay::Palette { .. } => {
                 // Local copies: the overlay borrow ends immediately so the
@@ -323,6 +352,7 @@ impl App {
                 }
             }
         }
+        if let Some(k) = help_toggle { self.toggle_help_setting(&k); }
         if needs_theme_restore {
             self.restore_theme_preview();
         }
@@ -830,7 +860,7 @@ impl App {
                 self.status = "refreshing library".to_string();
                 self.refresh_list();
             }
-            Action::Help => { self.overlay = Overlay::Help { scroll: 0 }; }
+            Action::Help => { self.overlay = Overlay::Help { scroll: 0, cursor: 0 }; }
             Action::Palette => { self.palette_merge_first = None; self.overlay = Overlay::Palette { query: String::new(), selected: 0 }; }
             Action::ContextMenu => self.open_context_menu(),
             Action::ToggleFavorite => self.toggle_favorite(),

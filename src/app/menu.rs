@@ -305,6 +305,28 @@ impl App {
         });
     }
 
+    /// Toggle a help-overlay setting: persist it to config.toml and apply it
+    /// immediately to the app state.
+    pub(crate) fn toggle_help_setting(&mut self, key: &str) {
+        let settings = crate::overlay::settings_rows(self);
+        let Some(row) = settings.iter().find(|s| s.key == key) else { return; };
+        let next = !row.on;
+        if let Err(e) = crate::config::save_bool(key, next) {
+            self.status = format!("config save failed: {e}");
+            return;
+        }
+        match key {
+            "index_apple_music" => self.no_apple = !next,
+            "index_youtube_music" => self.index_youtube_music = next,
+            "media_keys_enabled" => self.media_key_enabled = next,
+            "reclaim_auto" => self.reclaim_auto = next,
+            "radio_autoplay" => self.radio_autoplay = next,
+            _ => {}
+        }
+        let desc = row.desc.to_string();
+        self.status = format!("{}: {}", desc, if next { "on" } else { "off" });
+    }
+
     /// Track info overlay for the given item (M3c).
     pub(super) fn open_track_info(&mut self, item: MediaItem) {
         let cached = self.credits_cache.contains_key(&item.id);
