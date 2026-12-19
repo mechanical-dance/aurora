@@ -1,13 +1,13 @@
 aurora                     3 tracks, 2 artists, 2 albums, 0 art   vol 100                       idle
 ┌ ┌ help ────────────────────────────────────────────────────────────────────────────────────────┐─┐
-│·│ Settings  app  playback  navigation  library  view  Modes                                    │ │
+│·│ Settings  keys:app  keys:playback  keys:library  keys:Modes                                  │ │
 │▶│  [x]  Apple Music index                                                                      │ │
 │·│  [x]  YouTube Music index                                                                    │ │
 │·│  [ ]  System media keys                                                                      │ │
 │·│  [x]  Auto-reclaim Music on loss                                                             │ │
 │·│  [ ]  Radio autoplay when queue ends                                                         │ │
-│·│                                                                                              │ │
-│ │                                                                                              │ │
+│·│  ·  YouTube Music auth — missing                                                             │ │
+│ │  ·  Telemetry log — /dev/null                                                                │ │
 │ │                                                                                              │ │
 │ │                                                                                              │ │
 │ │                                                                                              │ │

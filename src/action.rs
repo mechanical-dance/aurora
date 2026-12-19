@@ -263,10 +263,10 @@ impl Action {
         match self {
             Action::Quit | Action::Help | Action::Palette | Action::ToggleLock | Action::SetAppleToken | Action::Theme => "app",
             Action::VolumeUp | Action::VolumeDown | Action::ToggleMute | Action::AddToQueue | Action::PlayNext | Action::QueueRemove | Action::QueueMoveUp | Action::QueueMoveDown | Action::SaveQueue | Action::ClearQueue => "playback",
-            Action::MoveUp | Action::MoveDown | Action::PageUp | Action::PageDown | Action::Top | Action::Bottom | Action::Left | Action::Right => "navigation",
+            Action::MoveUp | Action::MoveDown | Action::PageUp | Action::PageDown | Action::Top | Action::Bottom | Action::Left | Action::Right => "playback",
             Action::Play | Action::TogglePause | Action::Next | Action::Prev | Action::SeekBack | Action::SeekForward | Action::ToggleShuffle | Action::CycleRepeat | Action::ToggleVisualizer | Action::ToggleLyrics => "playback",
             Action::CycleSort | Action::Search | Action::Index | Action::ForceIndex | Action::Refresh | Action::ContextMenu | Action::Mark | Action::RangeMarkUp | Action::RangeMarkDown | Action::CopyTracks | Action::ClearMarks | Action::AddToPlaylist | Action::PasteCopy | Action::JumpToLetter | Action::Tab | Action::ToggleFavorite => "library",
-            Action::ToggleSidebar | Action::ToggleLibrary | Action::ToggleNowPlaying => "view",
+            Action::ToggleSidebar | Action::ToggleLibrary | Action::ToggleNowPlaying => "app",
         }
     }
 }

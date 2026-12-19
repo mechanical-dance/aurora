@@ -85,7 +85,10 @@ impl App {
                                     crate::overlay::FlatItem::Setting(i) => Some(*i),
                                     _ => None,
                                 }) {
-                                    *toggle_key = Some(settings[idx].key.to_string());
+                                    let s = &settings[idx];
+                                    if s.toggleable && !s.key.is_empty() {
+                                        *toggle_key = Some(s.key.to_string());
+                                    }
                                 }
                                 // leave the help open either way
                             }
@@ -94,7 +97,10 @@ impl App {
                                     crate::overlay::FlatItem::Setting(i) => Some(*i),
                                     _ => None,
                                 }) {
-                                    *toggle_key = Some(settings[idx].key.to_string());
+                                    let s = &settings[idx];
+                                    if s.toggleable && !s.key.is_empty() {
+                                        *toggle_key = Some(s.key.to_string());
+                                    }
                                 }
                             }
                             _ => {}

@@ -264,17 +264,23 @@ pub enum FlatItem {
 /// the config and mirrored to the app as `no_apple` / `index_youtube_music`.
 pub struct Setting {
     pub key: &'static str,
-    pub desc: &'static str,
+    pub desc: String,
     pub on: bool,
+    /// Read-only rows (e.g. auth presence) are not toggleable with Enter.
+    pub toggleable: bool,
 }
 
 pub fn settings_rows(app: &App) -> Vec<Setting> {
+    let auth = if app.ytm_auth.is_some() { "set" } else { "missing" };
+    let telemetry = app.telemetry_path.to_string_lossy().into_owned();
     vec![
-        Setting { key: "index_apple_music", desc: "Apple Music index", on: !app.no_apple },
-        Setting { key: "index_youtube_music", desc: "YouTube Music index", on: app.index_youtube_music },
-        Setting { key: "media_keys_enabled", desc: "System media keys", on: app.media_key_enabled },
-        Setting { key: "reclaim_auto", desc: "Auto-reclaim Music on loss", on: app.reclaim_auto },
-        Setting { key: "radio_autoplay", desc: "Radio autoplay when queue ends", on: app.radio_autoplay },
+        Setting { key: "index_apple_music", desc: "Apple Music index".into(), on: !app.no_apple, toggleable: true },
+        Setting { key: "index_youtube_music", desc: "YouTube Music index".into(), on: app.index_youtube_music, toggleable: true },
+        Setting { key: "media_keys_enabled", desc: "System media keys".into(), on: app.media_key_enabled, toggleable: true },
+        Setting { key: "reclaim_auto", desc: "Auto-reclaim Music on loss".into(), on: app.reclaim_auto, toggleable: true },
+        Setting { key: "radio_autoplay", desc: "Radio autoplay when queue ends".into(), on: app.radio_autoplay, toggleable: true },
+        Setting { key: "", desc: format!("YouTube Music auth — {auth}"), on: false, toggleable: false },
+        Setting { key: "", desc: format!("Telemetry log — {telemetry}"), on: false, toggleable: false },
     ]
 }
 
@@ -423,7 +429,7 @@ pub fn draw_help(f: &mut Frame, area: Rect, app: &App) -> usize {
     let tabs_width = inner.width.saturating_sub(2) as usize;
     let mut tab_spans: Vec<Span> = Vec::new();
     for (i, t) in tabs.iter().enumerate() {
-        let name = if i == tab_idx { format!(" {} ", t.name) } else { format!(" {} ", t.name) };
+        let name = if t.name == "Settings" { format!(" {} ", t.name) } else { format!(" keys:{} ", t.name) };
         let active = i == tab_idx;
         let style = if active {
             Style::default().fg(crate::theme::color(app.theme.overlay_selected)).add_modifier(ratatui::style::Modifier::BOLD)
@@ -470,7 +476,7 @@ pub fn draw_help(f: &mut Frame, area: Rect, app: &App) -> usize {
             FlatItem::Setting(i) => {
                 let s = &settings[*i];
                 let mark = if s.on { "[x]" } else { "[ ]" };
-                let line = format!("  {}  {}", mark, s.desc);
+                let line = if s.toggleable { format!("  {}  {}", mark, s.desc) } else { format!("  ·  {}", s.desc) };
                 let span = truncate_to_width(&line, inner.width as usize);
                 let style = if is_cursor { sel } else if s.on {
                     Style::default().fg(crate::theme::color(app.theme.overlay_playing))
