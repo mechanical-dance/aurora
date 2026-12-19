@@ -1,5 +1,9 @@
 # aurora — release notes
 
+## 0.9.92 - Info tab & keybind-tab labels
+
+`?` now prefixes keybind tabs with `keys:`, adds an Info tab (version, config path, telemetry path, YouTube Music auth state, thanks line), and shows auth/telemetry as read-only rows in Settings.
+
 ## 0.9.91 — clock survives unknown watcher ticks
 
 - Watcher ticks reporting state `unknown` (Music.app busy) no longer freeze the clock / block end-of-track advance; new tick/freeze/resume metrics.
