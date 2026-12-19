@@ -81,12 +81,19 @@ impl MpvDriver {
         self.generation += 1;
         let _ = std::fs::remove_file(&self.sock_path);
         let args = argument_list(&self.sock_path, self.ytdl_raw_options.as_deref());
-        let child = Command::new("mpv")
-            .args(&args)
+        let mut cmd = Command::new("mpv");
+        cmd.args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
+            .stderr(Stdio::null());
+        // mpv shells out to yt-dlp, which invokes the system JS runtime
+        // (deno/node). Agent-wrapper env hooks (PI_TOUCH_SOCK, BUN_OPTIONS,
+        // NODE_OPTIONS, PYTHONPATH) break that child, so strip them before
+        // spawning — otherwise every YouTube URL fails to load.
+        for key in ["PI_TOUCH_SOCK", "PI_TOUCH_ID", "BUN_OPTIONS", "NODE_OPTIONS"] {
+            cmd.env_remove(key);
+        }
+        let child = cmd.spawn()
             .context("spawning mpv")?;
         self.child = Some(child);
 

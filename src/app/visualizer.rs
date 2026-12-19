@@ -11,8 +11,6 @@ const SKY: (u8, u8, u8) = (7, 11, 26);
 const GREEN: (u8, u8, u8) = (74, 236, 138);
 /// Cool violet at the top of a curtain.
 const VIOLET: (u8, u8, u8) = (152, 92, 224);
-/// Teal-cyan through the middle band of a curtain.
-const CYAN: (u8, u8, u8) = (70, 214, 200);
 /// Magenta streaks drifting slowly across the width.
 const MAGENTA: (u8, u8, u8) = (226, 96, 240);
 /// Warm yellow-green accent glowing through the green base.

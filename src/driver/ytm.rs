@@ -15,9 +15,12 @@ use crate::models::MediaItem;
 /// YouTube Music driver backed by the shared mpv instance.
 pub struct YtmDriver {
     mpv: MpvDriver,
-    /// Temp cookies.txt written from the auth spec at construction —
-    /// kept alive so the path stays valid for mpv's yt-dlp calls and
-    /// removed on drop.
+    /// The auth spec (JSON string or header-file path) — kept so the
+    /// cookies file can be refreshed before every load (yt-dlp reads the
+    /// file fresh per load, so a re-auth is picked up without a restart).
+    auth: Option<String>,
+    /// Temp cookies.txt written from the auth spec — kept alive so the
+    /// path stays valid for mpv's yt-dlp calls and removed on drop.
     cookies_path: Option<std::path::PathBuf>,
 }
 
@@ -33,30 +36,40 @@ impl YtmDriver {
     /// tracks can play. Auth that yields no usable cookie (e.g. a
     /// bearer token) leaves the driver unauthenticated, same as before.
     pub fn with_auth(auth: Option<String>) -> YtmDriver {
-        let raw_options = auth.as_deref().and_then(|spec| {
-            let path = std::env::temp_dir().join(format!("aurora-{}-ytm-cookies.txt", std::process::id()));
-            match crate::ytm::auth::write_cookies_file(spec, &path) {
-                Ok(0) => None,
-                Ok(_) => Some(path),
-                Err(e) => {
-                    eprintln!("ytm driver: cookies not written ({e}) — yt-dlp will be unauthenticated");
-                    let _ = std::fs::remove_file(&path);
-                    None
-                }
-            }
-        });
+        let cookies_path = Self::write_cookies(auth.as_deref());
         let mut mpv = MpvDriver::with_socket_path(
             std::env::temp_dir().join(format!("aurora-{}-ytm.sock", std::process::id())),
         );
-        if let Some(ref path) = raw_options {
+        if let Some(ref path) = cookies_path {
             mpv = mpv.with_ytdl_raw_options(&format!("cookies={}", path.display()));
         }
-        YtmDriver {
-            mpv,
-            // On a failed write the file may exist but be empty/invalid —
-            // don't keep tracking it as ours.
-            cookies_path: raw_options,
+        YtmDriver { mpv, auth, cookies_path }
+    }
+
+    /// Re-write the cookies file from the auth spec. yt-dlp reads the file
+    /// fresh on each load, so a re-auth is picked up without a restart.
+    /// Returns the cookies path if a valid file was written.
+    fn write_cookies(spec: Option<&str>) -> Option<std::path::PathBuf> {
+        let spec = spec?;
+        let path = std::env::temp_dir().join(format!("aurora-{}-ytm-cookies.txt", std::process::id()));
+        match crate::ytm::auth::write_cookies_file(spec, &path) {
+            Ok(0) => { let _ = std::fs::remove_file(&path); None }
+            Ok(_) => Some(path),
+            Err(e) => {
+                eprintln!("ytm driver: cookies not written ({e}) — yt-dlp will be unauthenticated");
+                let _ = std::fs::remove_file(&path);
+                None
+            }
         }
+    }
+
+    /// Refresh the cookies file (cheap) so updated credentials are used
+    /// on the next load, without requiring an app restart.
+    fn refresh_cookies(&mut self) {
+        if let Some(ref path) = self.cookies_path.take() {
+            let _ = std::fs::remove_file(path);
+        }
+        self.cookies_path = Self::write_cookies(self.auth.as_deref());
     }
 
     /// The playable URL for a YouTube Music item.
@@ -83,6 +96,9 @@ impl Driver for YtmDriver {
     fn name(&self) -> &'static str { "youtube music (mpv)" }
 
     fn load_and_play(&mut self, item: &MediaItem) -> Result<()> {
+        // Re-write the cookies file so a re-auth (keychain or file) lands
+        // on the next load without a restart.
+        self.refresh_cookies();
         let url = Self::url_for(item)?;
         self.mpv.loadfile_url(&url)?;
         Ok(())
