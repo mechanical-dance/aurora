@@ -15,6 +15,10 @@ const VIOLET: (u8, u8, u8) = (152, 92, 224);
 const CYAN: (u8, u8, u8) = (70, 214, 200);
 /// Magenta streaks drifting slowly across the width.
 const MAGENTA: (u8, u8, u8) = (226, 96, 240);
+/// Warm yellow-green accent glowing through the green base.
+const LIME: (u8, u8, u8) = (190, 240, 110);
+/// Deep blue accent for the mid-sky band.
+const DEEP_BLUE: (u8, u8, u8) = (70, 110, 255);
 /// Extra bright core mixed into the middle of a curtain.
 const CORE: (u8, u8, u8) = (170, 255, 200);
 
@@ -46,14 +50,29 @@ pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64) -> Vec<f32> {
                 let drift = (t * speed * 0.6 + li * 1.9).sin() * cols as f64 * 0.14;
                 // Curtain edge sways more as you go up.
                 let wobble = (y as f64 * 0.22 + t * 0.45 + li * 2.0).sin() * cols as f64 * 0.045;
-                let center = cols as f64 * (0.18 + li * 0.21) + drift + wobble;
+                // Horizontal sweep: the whole curtain field slides slowly in x.
+                let sweep = (t * (0.05 + li * 0.02) + li * 1.1).sin() * cols as f64 * 0.10;
+                let center = cols as f64 * (0.18 + li * 0.21) + drift + wobble + sweep;
                 let d = x as f64 - center;
                 let sigma = cols as f64 * (0.045 + li * 0.012) + 1.6;
                 intensity += (-(d * d) / (2.0 * sigma * sigma)).exp();
             }
+            // Pillars: narrow bright columns that wander horizontally and
+            // fade in and out.
+            for p in 0..3i32 {
+                let pi = p as f64;
+                let wander = (t * (0.21 + pi * 0.07) + pi * 2.4).sin();
+                let center = cols as f64 * (0.22 + pi * 0.27) + wander * cols as f64 * 0.13;
+                let sigma = cols as f64 * 0.018 + 1.1;
+                let d = x as f64 - center;
+                let pulse = 0.35 + 0.65 * (t * (0.55 + pi * 0.18) + pi * 1.7).sin().abs();
+                intensity += (-(d * d) / (2.0 * sigma * sigma)).exp() * pulse;
+            }
+            // Horizontal wavefronts sweeping across the field.
+            let wavefront = (x as f64 * 0.045 - t * 1.05).sin() * 0.5 + 0.5;
             // Vertical rays inside the curtains — thin bright streaks.
             let ray = (x as f64 * 0.85 + t * 0.7).sin() * 0.5 + 0.5;
-            intensity *= 0.72 + 0.28 * ray;
+            intensity *= (0.72 + 0.28 * ray) * (0.82 + 0.30 * wavefront);
             let v = (intensity * height_fade).clamp(0.0, 1.0);
             out.push(v as f32);
         }
@@ -317,15 +336,27 @@ pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64) -> image
                 let speed = 0.13 + li * 0.09;
                 let drift = (t * speed * 0.6 + li * 1.9).sin() * w as f64 * 0.14;
                 let wobble = (y as f64 * 0.012 + t * 0.45 + li * 2.0).sin() * w as f64 * 0.045;
-                let center = w as f64 * (0.18 + li * 0.21) + drift + wobble;
+                let sweep = (t * (0.05 + li * 0.02) + li * 1.1).sin() * w as f64 * 0.10;
+                let center = w as f64 * (0.18 + li * 0.21) + drift + wobble + sweep;
                 let d = x as f64 - center;
                 // Sigma scales with image size so curtains look the same at
                 // any resolution (half-block grid used cols*0.045+1.6).
                 let sigma = w as f64 * (0.045 + li * 0.012) + 1.6 * (w as f64 / 50.0);
                 intensity += (-(d * d) / (2.0 * sigma * sigma)).exp();
             }
+            // Pillars: narrow bright columns wandering horizontally.
+            for p in 0..3i32 {
+                let pi = p as f64;
+                let wander = (t * (0.21 + pi * 0.07) + pi * 2.4).sin();
+                let center = w as f64 * (0.22 + pi * 0.27) + wander * w as f64 * 0.13;
+                let sigma = w as f64 * 0.018 + 1.1;
+                let d = x as f64 - center;
+                let pulse = 0.35 + 0.65 * (t * (0.55 + pi * 0.18) + pi * 1.7).sin().abs();
+                intensity += (-(d * d) / (2.0 * sigma * sigma)).exp() * pulse;
+            }
+            let wavefront = (x as f64 * 0.012 - t * 1.05).sin() * 0.5 + 0.5;
             let ray = (x as f64 * 0.05 + t * 0.7).sin() * 0.5 + 0.5;
-            intensity *= 0.72 + 0.28 * ray;
+            intensity *= (0.72 + 0.28 * ray) * (0.82 + 0.30 * wavefront);
             let v = (intensity * height_fade).clamp(0.0, 1.0) * dim;
             let col = if v > 0.05 {
                 let h_ratio = y as f64 / h.max(1) as f64;
@@ -336,7 +367,12 @@ pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64) -> image
                     mix_rgb(CYAN, GREEN, (h_ratio - 0.5) * 2.0)
                 };
                 let wave = (x as f64 * 0.012 + t * 0.22).sin().abs();
-                let mut c = mix_rgb(base, MAGENTA, wave * 0.30 * (1.0 - h_ratio * 0.6));
+                let accent = (x as f64 * 0.004 - t * 0.31).sin() * 0.5 + 0.5;
+                let accent_col = if accent > 0.66 { MAGENTA } else if accent > 0.33 { DEEP_BLUE } else { LIME };
+                let mut c = mix_rgb(base, MAGENTA, wave * 0.22 * (1.0 - h_ratio * 0.6));
+                c = mix_rgb(c, accent_col, accent * 0.28);
+                let lime = h_ratio * 0.5;
+                c = mix_rgb(c, LIME, lime * (0.4 + 0.6 * wave) * 0.35);
                 c = mix_rgb(c, CORE, v.min(1.0) * 0.40);
                 mix_rgb(SKY, c, v.min(1.0))
             } else {
@@ -380,9 +416,15 @@ fn pixel_color(v: f64, py: usize, prows: usize, x: usize, t: f64, dim: f64) -> O
         } else {
             mix_rgb(CYAN, GREEN, (h - 0.5) * 2.0)
         };
-        // Magenta wave slowly drifting across the width (stronger near the top).
+        // Cyan-magenta-lime accent wave sweeping horizontally (stronger near the top).
         let wave = (x as f64 * 0.09 + t * 0.22).sin().abs();
-        let col = mix_rgb(base, MAGENTA, wave * 0.30 * (1.0 - h * 0.6));
+        let accent = (x as f64 * 0.031 - t * 0.31).sin() * 0.5 + 0.5;
+        let accent_col = if accent > 0.66 { MAGENTA } else if accent > 0.33 { DEEP_BLUE } else { LIME };
+        let col = mix_rgb(base, MAGENTA, wave * 0.22 * (1.0 - h * 0.6));
+        let col = mix_rgb(col, accent_col, accent * 0.28);
+        // Warm lime glowing at the bottom of the curtain.
+        let lime = h.max(0.0) * 0.5;
+        let col = mix_rgb(col, LIME, lime * (0.4 + 0.6 * wave) * 0.35);
         // Core of the curtain gets brighter and whiter.
         let col = mix_rgb(col, CORE, v.min(1.0) * 0.40);
         return Some(mix_rgb(SKY, col, v.min(1.0)));
