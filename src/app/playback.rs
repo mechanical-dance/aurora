@@ -274,6 +274,7 @@ impl App {
                     // Superseded event — the load it belongs to is older than
                     // the newest in-flight load (or no longer current).
                     if self.pending_load_seq != Some(seq) && self.current_load_seq != Some(seq) {
+                        self.record("track-end-skipped", &format!("superseded seq={} reason={}", seq, reason));
                         continue;
                     }
                     // A sub-second local file can hit end-file before the
@@ -283,8 +284,14 @@ impl App {
                         self.pending_eof = Some(seq);
                         continue;
                     }
-                    if self.pending_load.is_some() { continue; }
-                    if self.current.is_none() { continue; }
+                    if self.pending_load.is_some() {
+                        self.record("track-end-skipped", &format!("pending load seq={} reason={}", seq, reason));
+                        continue;
+                    }
+                    if self.current.is_none() {
+                        self.record("track-end-skipped", &format!("no current track seq={} reason={}", seq, reason));
+                        continue;
+                    }
                     self.needs_draw = true;
                     match reason.as_str() {
                         "eof" => {
@@ -298,7 +305,9 @@ impl App {
                             self.set_error("play", &audio_error);
                             self.auto_next();
                         }
-                        _ => {}
+                        _ => {
+                            self.record("track-end-skipped", &format!("unknown reason={:?} seq={}", reason, seq));
+                        }
                     }
                 }
                 crate::player::Event::MediaKey(key) => self.handle_media_key(key),
