@@ -1037,6 +1037,18 @@ impl Db {
         Ok(n as usize)
     }
 
+    pub fn count_by_source(&self) -> Result<Vec<(String, usize)>> {
+        let mut stmt = self.conn.prepare("SELECT source_type, COUNT(*) FROM media_items GROUP BY source_type")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (source, n) = row?;
+            out.push((source, n as usize));
+        }
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(out)
+    }
+
     pub fn count_art(&self) -> Result<usize> {
         let n: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM media_items WHERE art_path IS NOT NULL AND art_path != ''",

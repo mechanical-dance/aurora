@@ -390,7 +390,7 @@ impl Transport for UreqTransport {
         let r = self.post_inner(endpoint, body, params);
         crate::metrics::histogram_observe(
             "aurora_request_seconds",
-            &[("service", "youtube_music")],
+            &[("source", "youtube_music")],
             t0.elapsed().as_secs_f64(),
             &[0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0],
         );
@@ -404,7 +404,7 @@ impl Transport for UreqTransport {
         let r = self.get_inner(url, params);
         crate::metrics::histogram_observe(
             "aurora_request_seconds",
-            &[("service", "youtube_music")],
+            &[("source", "youtube_music")],
             t0.elapsed().as_secs_f64(),
             &[0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0],
         );

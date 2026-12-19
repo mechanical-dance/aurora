@@ -341,9 +341,11 @@ fn publish_library_stats(cfg: &Config) {
         &[],
         db.list_artists().map(|a| a.len()).unwrap_or(0) as f64,
     );
-    let apple = db.count_apple().unwrap_or(0) as f64;
-    crate::metrics::gauge_set("aurora_library_tracks_by_source", &[("source", "apple_music")], apple);
-    crate::metrics::gauge_set("aurora_library_tracks_by_source", &[("source", "other")], tracks - apple);
+    if let Ok(per_source) = db.count_by_source() {
+        for (source, n) in per_source {
+            crate::metrics::gauge_set("aurora_library_tracks_by_source", &[("source", source.as_str())], n as f64);
+        }
+    }
     if let Ok(meta) = std::fs::metadata(&cfg.db_path) {
         crate::metrics::gauge_set("aurora_library_db_bytes", &[], meta.len() as f64);
     }
