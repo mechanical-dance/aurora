@@ -393,11 +393,25 @@ impl App {
         intent.paused
     }
 
+    /// Re-create the media-key tap after a failure once the retry instant passes.
+    fn retry_media_key_tap(&mut self) {
+        if !self.media_key_enabled { return; }
+        if self.media_key_rx.is_some() { return; }
+        let due = self.media_key_retry_at.map(|at| std::time::Instant::now() >= at).unwrap_or(false);
+        if !due { return; }
+        self.media_key_retry_at = None;
+        let (tap, rx) = crate::media_keys::MediaKeyTap::start();
+        self.media_key_tap = Some(tap);
+        self.media_key_rx = Some(rx);
+        self.record("media-keys", "re-trying tap");
+    }
+
     // ---------- shared messages ----------
 
     pub fn poll_messages(&mut self) {
         // System media-key tap: drain key events; a tap that can no longer
         // deliver (died, or failed to start) is dropped and reported once.
+        self.retry_media_key_tap();
         let mut key_msgs = Vec::new();
         let mut failed_reason: Option<String> = None;
         if let Some(rx) = self.media_key_rx.as_ref() {
@@ -419,9 +433,18 @@ impl App {
         }
         if let Some(reason) = failed_reason {
             self.media_key_rx = None;
+            self.media_key_tap = None;
+            self.media_key_retry_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
             self.record("media-keys", &reason);
             self.status = format!("media keys unavailable: {reason}");
+            if !self.media_key_settings_opened {
+                self.media_key_settings_opened = true;
+                crate::media_keys::open_accessibility_settings();
+            }
             self.needs_draw = true;
+        }
+        if !key_msgs.is_empty() {
+            self.media_key_settings_opened = false;
         }
         for key in key_msgs {
             self.handle_media_key(key);

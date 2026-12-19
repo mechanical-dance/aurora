@@ -102,7 +102,7 @@
     }
 
     fn test_app(db: Db, db_path: std::path::PathBuf, item: MediaItem) -> App {
-        App::new(db, vec![item], db_path, None)
+        App::new(db, vec![item], db_path, None, None)
     }
 
     #[test]
@@ -111,7 +111,7 @@
         let items = vec![
             MediaItem::new("one".to_string(), "Artist A".to_string(), "al".to_string(), 10, SourceType::Local, None),
         ];
-        let mut app = App::new(db, items, dbf, None);
+        let mut app = App::new(db, items, dbf, None, None);
         app.rebuild_view();
         assert_eq!(app.cached_artist_count, 1);
         // A plain rebuild (search keystroke, cursor move) must NOT touch counts.
@@ -137,7 +137,7 @@
             MediaItem::new("a".to_string(), "Ada Artist".to_string(), "Live".to_string(), 10, SourceType::Local, None),
             MediaItem::new("b".to_string(), "Bo Band".to_string(), "Live".to_string(), 10, SourceType::Local, None),
         ];
-        let mut app = App::new(db, items, dbf, None);
+        let mut app = App::new(db, items, dbf, None, None);
         app.rebuild_view();
         assert_eq!(app.cached_album_count, 2, "same album name under two artists is two albums");
     }
@@ -158,7 +158,7 @@
             mk("c", "Artist C", Some("Various Artists")),
             mk("d", "Artist D", None),
         ];
-        let mut app = App::new(db, items, dbf, None);
+        let mut app = App::new(db, items, dbf, None, None);
         app.recompute_counts();
         assert_eq!(app.cached_artist_count, 3, "expected 3 artist groups, got {}", app.cached_artist_count);
     }
@@ -1046,7 +1046,7 @@ fn album_done_lands_in_items_and_db() {
         }
         // Same db file, reopened: the collapsed state persists.
         let db3 = Db::open(&dbf).unwrap();
-        let app = App::new(db3, vec![item], dbf, None);
+        let app = App::new(db3, vec![item], dbf, None, None);
         assert!(app.collapsed.sidebar, "collapsed sidebar should survive a restart");
     }
 
@@ -1122,7 +1122,7 @@ fn album_done_lands_in_items_and_db() {
         let path = dir.join("t.db");
         let _ = std::fs::remove_file(&path);
         let db = Db::open(&path).unwrap();
-        let mut app = App::new(db, items, path, None);
+        let mut app = App::new(db, items, path, None, None);
         let (cmd_tx, _cmd_rx) = std::sync::mpsc::channel();
         let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -1685,7 +1685,7 @@ fn album_done_lands_in_items_and_db() {
     fn restore_session_preserves_saved_queue() {
         let items = alpha_items();
         let (db, dbf) = test_db();
-        let mut app = App::new(db, items.clone(), dbf, None);
+        let mut app = App::new(db, items.clone(), dbf, None, None);
         let state = crate::session::SessionState {
             item_id: items[1].id.clone(),
             position: 42.0,
@@ -1716,7 +1716,7 @@ fn album_done_lands_in_items_and_db() {
         // [A, B, A, C] — second A playing — with B vanished from the library.
         let items = alpha_items();
         let (db, dbf) = test_db();
-        let mut app = App::new(db, items.clone(), dbf, None);
+        let mut app = App::new(db, items.clone(), dbf, None, None);
         let state = crate::session::SessionState {
             item_id: items[0].id.clone(),
             position: 42.0,
@@ -1799,7 +1799,7 @@ fn album_done_lands_in_items_and_db() {
             selected_item_id: None,
         };
         crate::session::save(&mut db, &state).unwrap();
-        let mut app = App::new(db, display, path, None);
+        let mut app = App::new(db, display, path, None, None);
         let (cmd_tx, _cmd_rx) = std::sync::mpsc::channel();
         let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -1819,7 +1819,7 @@ fn album_done_lands_in_items_and_db() {
         // order is [A, bravo, A, charlie].
         let items = alpha_items();
         let (db, dbf) = test_db();
-        let mut app = App::new(db, items.clone(), dbf, None);
+        let mut app = App::new(db, items.clone(), dbf, None, None);
         let state = crate::session::SessionState {
             item_id: items[0].id.clone(),
             position: 42.0,
@@ -2317,7 +2317,7 @@ fn album_done_lands_in_items_and_db() {
     fn clear_queue_sends_empty_mirror_sync_once_playback_started() {
         let item = apple_item();
         let (db, dbf) = test_db();
-        let mut app = App::new(db, vec![item.clone()], dbf, None);
+        let mut app = App::new(db, vec![item.clone()], dbf, None, None);
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
         let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -2502,7 +2502,7 @@ fn album_done_lands_in_items_and_db() {
             it
         }).collect();
         let (db, dbf) = test_db();
-        let mut app = App::new(db, items.clone(), dbf, None);
+        let mut app = App::new(db, items.clone(), dbf, None, None);
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
         let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -2700,7 +2700,7 @@ fn album_done_lands_in_items_and_db() {
             it
         }).collect();
         let (db, dbf) = test_db();
-        let mut app = App::new(db, items.clone(), dbf, None);
+        let mut app = App::new(db, items.clone(), dbf, None, None);
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
         let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -2856,7 +2856,7 @@ fn album_done_lands_in_items_and_db() {
 
     fn q4_app(items: Vec<MediaItem>, pos: usize) -> (App, std::sync::mpsc::Sender<crate::player::Event>, std::sync::mpsc::Receiver<crate::player::Command>) {
         let (db, dbf) = test_db();
-        let mut app = App::new(db, items.clone(), dbf, None);
+        let mut app = App::new(db, items.clone(), dbf, None, None);
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
         let (evt_tx, evt_rx) = std::sync::mpsc::channel();
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -2899,7 +2899,7 @@ fn album_done_lands_in_items_and_db() {
     fn clear_queue_during_pending_load_cancels_pending_and_keeps_current() {
         let items = alpha_items();
         let (db, dbf) = test_db();
-        let mut app = App::new(db, items.clone(), dbf, None);
+        let mut app = App::new(db, items.clone(), dbf, None, None);
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
         let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -2922,7 +2922,7 @@ fn album_done_lands_in_items_and_db() {
     fn clear_queue_then_quit_restore_does_not_resurrect() {
         let items = alpha_items();
         let (db, dbf) = test_db();
-        let mut app = App::new(db, items.clone(), dbf, None);
+        let mut app = App::new(db, items.clone(), dbf, None, None);
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
         let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -2943,7 +2943,7 @@ fn album_done_lands_in_items_and_db() {
     fn add_to_queue_after_clear_starts_new_queue() {
         let items = alpha_items();
         let (db, dbf) = test_db();
-        let mut app = App::new(db, items.clone(), dbf, None);
+        let mut app = App::new(db, items.clone(), dbf, None, None);
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
         let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -2967,7 +2967,7 @@ fn album_done_lands_in_items_and_db() {
         let item = apple_item();
         let items = vec![item.clone()];
         let (db, dbf) = test_db();
-        let mut app = App::new(db, items.clone(), dbf, None);
+        let mut app = App::new(db, items.clone(), dbf, None, None);
         let (cmd_tx, _cmd_rx) = std::sync::mpsc::channel();
         let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -2990,7 +2990,7 @@ fn album_done_lands_in_items_and_db() {
         item.music_id = Some("5818CD3F0E2640D4".to_string());
         let items = vec![item.clone()];
         let (db, dbf) = test_db();
-        let mut app = App::new(db, items.clone(), dbf, None);
+        let mut app = App::new(db, items.clone(), dbf, None, None);
         let (cmd_tx, _cmd_rx) = std::sync::mpsc::channel();
         let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -3036,7 +3036,7 @@ fn album_done_lands_in_items_and_db() {
     fn restore_session_puts_cursor_back_on_saved_row() {
         let items = alpha_items();
         let (db, dbf) = test_db();
-        let mut app = App::new(db, items.clone(), dbf, None);
+        let mut app = App::new(db, items.clone(), dbf, None, None);
         let (cmd_tx, _cmd_rx) = std::sync::mpsc::channel();
         let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -3075,7 +3075,7 @@ fn album_done_lands_in_items_and_db() {
         let path = dir.join("t.db");
         let _ = std::fs::remove_file(&path);
         let db = Db::open(&path).unwrap();
-        let mut app = App::new(db, items, path, None);
+        let mut app = App::new(db, items, path, None, None);
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
         let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
         app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -3379,6 +3379,23 @@ fn rung_1_remirrors_and_plays_on_lost_mirror() {
 }
 
 #[test]
+fn rung_1_seeks_in_place_when_same_track_has_a_position() {
+    let (mut app, cmd_rx) = apple_queue_app();
+    app.mirror_failure = Some("no answer".to_string());
+    app.loss = Some(held_episode(10, 0, None));
+    app.confirmed_position = Some(42.0);
+    app.maybe_check_loss();
+    let cmds: Vec<_> = cmd_rx.try_iter().collect();
+    assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::QueueSync(..))),
+        "rung 1 must re-mirror without reloading: {:?}", cmds);
+    assert!(cmds.iter().any(|c| matches!(c, crate::player::Command::Seek(p) if (*p - 42.0).abs() < 0.1)),
+        "rung 1 must seek to the confirmed position: {:?}", cmds);
+    assert!(!cmds.iter().any(|c| matches!(c, crate::player::Command::LoadInQueue(..))),
+        "same-track rung 1 must not reload the song: {:?}", cmds);
+    assert!(app.pending_load.is_none());
+}
+
+#[test]
 fn watcher_silent_freezes_the_clock_and_status() {
     let (mut app, _cmd_rx) = apple_queue_app();
     app.clock.on_load(10.0, 180.0);
@@ -3459,7 +3476,7 @@ fn apple_queue_app_with_events() -> (App, std::sync::mpsc::Sender<crate::player:
     let path = dir.join("t.db");
     let _ = std::fs::remove_file(&path);
     let db = Db::open(&path).unwrap();
-    let mut app = App::new(db, items.clone(), path, None);
+    let mut app = App::new(db, items.clone(), path, None, None);
     let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
     let (evt_tx, evt_rx) = std::sync::mpsc::channel();
     app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -4085,7 +4102,7 @@ mod song_art_fallback_tests {
         let a = local_item("alpha", 100);
         let b = local_item("beta", 100);
         let items = vec![a.clone(), b.clone()];
-        let mut app = App::new(db, items, path, None);
+        let mut app = App::new(db, items, path, None, None);
         app.current = Some(CurrentPlay { item: a.clone(), paused: true, resume_from: None });
         app.lyrics = Some(crate::lyrics::Lyrics::Synced(vec![(0.0, "line a".to_string())]));
         app.lyrics_last_id = Some(a.id.clone());
@@ -4104,7 +4121,7 @@ mod song_art_fallback_tests {
         let a = local_item("alpha", 100);
         let b = local_item("beta", 100);
         let items = vec![a.clone(), b.clone()];
-        let mut app = App::new(db, items, path, None);
+        let mut app = App::new(db, items, path, None, None);
         app.lyrics_cache.insert(b.id.clone(), Some(crate::lyrics::Lyrics::Synced(vec![(0.0, "line b".to_string())])));
         app.current = Some(CurrentPlay { item: a.clone(), paused: true, resume_from: None });
         app.lyrics_last_id = Some(a.id.clone());
@@ -4121,7 +4138,7 @@ mod song_art_fallback_tests {
     fn manual_scroll_marks_manual_and_disables_auto_center() {
         let (db, path) = test_db();
         let item = local_item("song", 100);
-        let mut app = App::new(db, vec![item.clone()], path, None);
+        let mut app = App::new(db, vec![item.clone()], path, None, None);
         let lines: Vec<(f64, String)> = (0..80).map(|i| (i as f64, format!("line {i}"))).collect();
         app.lyrics = Some(crate::lyrics::Lyrics::Synced(lines));
         app.lyrics_last_id = Some(item.id.clone());
@@ -4146,7 +4163,7 @@ mod song_art_fallback_tests {
     fn full_lyrics_pane_draws_scrollbar_when_content_overflows() {
         let (db, path) = test_db();
         let item = local_item("song", 100);
-        let mut app = App::new(db, vec![item.clone()], path, None);
+        let mut app = App::new(db, vec![item.clone()], path, None, None);
         let lines: Vec<(f64, String)> = (0..200).map(|i| (i as f64, format!("line {i}"))).collect();
         app.lyrics = Some(crate::lyrics::Lyrics::Synced(lines));
         app.lyrics_last_id = Some(item.id.clone());
@@ -4171,7 +4188,7 @@ mod song_art_fallback_tests {
         let (db, path) = test_db();
         let item = local_item("song", 100);
         let id = item.id.clone();
-        let mut app = App::new(db, vec![item.clone()], path, None);
+        let mut app = App::new(db, vec![item.clone()], path, None, None);
         app.current = Some(CurrentPlay { item: item.clone(), paused: true, resume_from: None });
         app.lyrics_mode = crate::app::LyricsMode::Full;
         app.lyrics_detached = true;
@@ -4215,12 +4232,62 @@ mod shuffle_menu_tests {
 
     /// Tab on the queue row is a no-op (no expansion toggle, no shuffle menu).
     #[test]
-    fn tab_on_queue_row_is_a_noop() {
+    fn tab_on_queue_row_opens_the_queue_menu() {
         let mut app = multi_app(alpha_items());
         app.queue = Some(crate::queue::Queue::new(alpha_items(), 0));
         app.sidebar_cursor = crate::nav::SidebarCursor::Section(Section::Queue);
         app.handle_key(plain_key(crossterm::event::KeyCode::Tab));
-        assert!(matches!(app.overlay, Overlay::None), "queue row must not open the menu");
+        match &app.overlay {
+            Overlay::Menu { level, item_id, .. } => {
+                assert!(matches!(level, crate::overlay::MenuLevel::Queue), "queue row must open the queue menu");
+                assert!(item_id.is_empty());
+            }
+            other => panic!("queue row must open the queue menu, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn queue_menu_shows_only_clear_queue_and_runs_it() {
+        let mut app = multi_app(alpha_items());
+        app.queue = Some(crate::queue::Queue::new(alpha_items(), 0));
+        app.sidebar_cursor = crate::nav::SidebarCursor::Section(Section::Queue);
+        app.handle_key(plain_key(crossterm::event::KeyCode::Tab));
+        let entries = crate::overlay::menu_entries(&app, "", crate::overlay::MenuLevel::Queue);
+        assert_eq!(entries.len(), 1);
+        assert!(matches!(entries[0].0, crate::overlay::MenuEntry::ClearQueue));
+        app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+        assert!(matches!(app.overlay, Overlay::ClearQueueConfirm), "clear queue must open the confirmation");
+    }
+
+    #[test]
+    fn root_menu_has_favorite_not_clear_queue() {
+        let mut app = multi_app(alpha_items());
+        let items = alpha_items();
+        let it = &items[0];
+        app.sidebar_cursor = crate::nav::SidebarCursor::Section(Section::Songs);
+        let entries = crate::overlay::menu_entries(&app, &it.id, crate::overlay::MenuLevel::Root);
+        assert!(entries.iter().any(|(e, _)| matches!(e, crate::overlay::MenuEntry::Favorite)), "root menu must offer favorite");
+        assert!(!entries.iter().any(|(e, _)| matches!(e, crate::overlay::MenuEntry::ClearQueue)), "clear queue must not be in the root menu");
+    }
+
+    #[test]
+    fn root_menu_favorite_toggles_the_song() {
+        let mut app = multi_app(alpha_items());
+        let items = alpha_items();
+        let it = &items[0];
+        for item in &app.items.clone() { app.db.upsert_media(item).unwrap(); }
+        app.selected = 0;
+        let entries = crate::overlay::menu_entries(&app, &it.id, crate::overlay::MenuLevel::Root);
+        let idx = entries.iter().position(|(e, _)| matches!(e, crate::overlay::MenuEntry::Favorite)).unwrap();
+        app.overlay = Overlay::Menu {
+            item_id: it.id.clone(),
+            level: crate::overlay::MenuLevel::Root,
+            selected: idx,
+            parent_selected: 0,
+            batch: None,
+        };
+        app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+        assert!(app.favorites.contains(&it.id), "menu favorite must toggle the song");
     }
 
     /// Tab on a playlist child row is a no-op (no shuffle menu from children).
@@ -4330,7 +4397,7 @@ mod catalog_search_tests {
 
     fn catalog_search_app(item: MediaItem, hits: Vec<CatalogHit>) -> App {
         let (db, dbf) = test_db();
-        let mut app = App::new(db, vec![item], dbf, None);
+        let mut app = App::new(db, vec![item], dbf, None, None);
         app.overlay = Overlay::CatalogSearch {
             query: "test".to_string(),
             hits,
@@ -4571,7 +4638,7 @@ mod catalog_search_tests {
     #[test]
     fn catalog_add_worker_items_are_applied() {
         let (db, dbf) = test_db();
-        let mut app = App::new(db, vec![local_item("existing", 10)], dbf, None);
+        let mut app = App::new(db, vec![local_item("existing", 10)], dbf, None, None);
         app.overlay = Overlay::CatalogSearch {
             query: "album".to_string(),
             hits: vec![],
@@ -4598,7 +4665,7 @@ mod catalog_search_tests {
     #[test]
     fn stale_catalog_search_result_is_dropped() {
         let (db, dbf) = test_db();
-        let mut app = App::new(db, vec![], dbf, None);
+        let mut app = App::new(db, vec![], dbf, None, None);
         app.catalog_search_seq = 5;
         app.overlay = Overlay::CatalogSearch {
             query: "test".to_string(),
@@ -4630,7 +4697,7 @@ mod catalog_search_tests {
     fn current_search_result_is_applied_and_marked_in_library() {
         let (db, dbf) = test_db();
         let mut items = vec![ytm_item("vid-keep")];
-        let mut app = App::new(db, items.clone(), dbf, None);
+        let mut app = App::new(db, items.clone(), dbf, None, None);
         app.catalog_search_seq = 5;
         app.overlay = Overlay::CatalogSearch {
             query: "test".to_string(),
@@ -4686,7 +4753,7 @@ mod catalog_search_tests {
     #[test]
     fn search_results_are_filtered_by_the_kind_flag() {
         let (db, dbf) = test_db();
-        let mut app = App::new(db, vec![], dbf, None);
+        let mut app = App::new(db, vec![], dbf, None, None);
         app.catalog_search_seq = 5;
         app.overlay = Overlay::CatalogSearch {
             query: "iron".to_string(),
@@ -4820,7 +4887,7 @@ mod catalog_search_tests {
     #[test]
     fn shift_enter_with_no_hits_is_a_noop() {
         let (db, dbf) = test_db();
-        let mut app = App::new(db, vec![], dbf, None);
+        let mut app = App::new(db, vec![], dbf, None, None);
         app.overlay = Overlay::CatalogSearch {
             query: "zzz".to_string(),
             hits: vec![],
@@ -4925,7 +4992,7 @@ mod catalog_search_tests {
     #[test]
     fn apple_album_add_resolves_found_tracks_and_skips_absent_ones() {
         let (db, dbf) = test_db();
-        let mut app = App::new(db, vec![local_item("existing", 10)], dbf, None);
+        let mut app = App::new(db, vec![local_item("existing", 10)], dbf, None, None);
         app.overlay = Overlay::CatalogSearch { query: "Diamond Life".to_string(), hits: vec![], selected: 0, searching: false, notes: vec![], filter: None };
         app.apple_lookup_stub = Some(Ok(vec![Some("PID-A".to_string()), None]));
         let (tx, rx) = std::sync::mpsc::channel();
@@ -4955,7 +5022,7 @@ mod catalog_search_tests {
     #[test]
     fn apple_album_add_all_absent_adds_nothing_and_does_not_open_the_album() {
         let (db, dbf) = test_db();
-        let mut app = App::new(db, vec![local_item("existing", 10)], dbf, None);
+        let mut app = App::new(db, vec![local_item("existing", 10)], dbf, None, None);
         app.overlay = Overlay::CatalogSearch { query: "Diamond Life".to_string(), hits: vec![], selected: 0, searching: false, notes: vec![], filter: None };
         app.apple_lookup_stub = Some(Ok(vec![None, None]));
         let (tx, rx) = std::sync::mpsc::channel();
@@ -5008,7 +5075,7 @@ mod catalog_search_tests {
     fn library_add_album_fires_for_apple_album_add() {
         use crate::library_add::{AddKind, ExternalLibrary};
         let (db, dbf) = test_db();
-        let mut app = App::new(db, vec![local_item("existing", 10)], dbf, None);
+        let mut app = App::new(db, vec![local_item("existing", 10)], dbf, None, None);
         app.overlay = Overlay::CatalogSearch { query: "Diamond Life".to_string(), hits: vec![], selected: 0, searching: false, notes: vec![], filter: None };
         app.apple_lookup_stub = Some(Ok(vec![Some("PID-A".to_string()), None]));
         let (tx, rx) = std::sync::mpsc::channel();
@@ -5036,7 +5103,7 @@ mod catalog_search_tests {
     #[test]
     fn library_add_album_does_not_fire_for_ytm_album() {
         let (db, dbf) = test_db();
-        let mut app = App::new(db, vec![local_item("existing", 10)], dbf, None);
+        let mut app = App::new(db, vec![local_item("existing", 10)], dbf, None, None);
         app.overlay = Overlay::CatalogSearch { query: "Hits".to_string(), hits: vec![], selected: 0, searching: false, notes: vec![], filter: None };
         let (tx, rx) = std::sync::mpsc::channel();
         app.catalog_add_rx = Some(rx);
@@ -5177,7 +5244,7 @@ mod catalog_search_tests {
         existing.id = "apple:PID-1".to_string();
         existing.music_id = Some("PID-1".to_string());
         let (db, dbf) = test_db();
-        let mut app = App::new(db, vec![existing], dbf, None);
+        let mut app = App::new(db, vec![existing], dbf, None, None);
         app.overlay = Overlay::CatalogSearch { query: "Diamond Life".to_string(), hits: vec![], selected: 0, searching: false, notes: vec![], filter: None };
         app.apple_lookup_stub = Some(Ok(vec![Some("PID-1".to_string())]));
         let (tx, rx) = std::sync::mpsc::channel();
@@ -5207,5 +5274,22 @@ mod catalog_search_tests {
         let selected_row = app.view.get(app.selected);
         assert_eq!(selected_row.and_then(|r| app.row_item_id(r)), Some(item.id.as_str()),
             "must jump the library cursor to the song");
+    }
+
+
+    #[test]
+    fn driver_warning_event_sets_status_line() {
+        let item = MediaItem::new(
+            "T".to_string(), "A".to_string(), "B".to_string(), 30,
+            SourceType::YouTubeMusic, None,
+        );
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, item.clone());
+        let (cmd_tx, _cmd_rx) = std::sync::mpsc::channel();
+        let (evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        let _ = evt_tx.send(crate::player::Event::Warning { message: "YTM session cookies rotated".to_string() });
+        app.poll_player_events();
+        assert_eq!(app.status, "YTM session cookies rotated");
     }
 }

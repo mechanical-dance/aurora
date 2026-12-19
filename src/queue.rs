@@ -174,6 +174,32 @@ impl Queue {
     /// list (the current track is replayed, so there is no "up next").
     /// Like `upcoming_items_skipping` but stops after `limit` entries —
     /// the Up Next section only shows a few rows.
+    pub fn upcoming_refs_skipping_capped(&self, is_excluded: impl Fn(&MediaItem) -> bool, limit: usize) -> Vec<&MediaItem> {
+        if self.items.is_empty() { return Vec::new(); }
+        if self.repeat == RepeatMode::One { return Vec::new(); }
+        if limit == 0 { return Vec::new(); }
+        let n = self.items.len();
+        let mut out = Vec::with_capacity(limit.min(n));
+        if self.repeat == RepeatMode::All {
+            for k in 1..n {
+                let idx = (self.pos + k) % n;
+                if !is_excluded(&self.items[idx]) {
+                    out.push(&self.items[idx]);
+                    if out.len() >= limit { return out; }
+                }
+            }
+        } else {
+            for it in self.items[self.pos + 1..].iter() {
+                if !is_excluded(it) {
+                    out.push(it);
+                    if out.len() >= limit { return out; }
+                }
+            }
+        }
+        out
+    }
+
+    #[allow(dead_code)] // used by tests
     pub fn upcoming_items_skipping_capped(&self, is_excluded: impl Fn(&MediaItem) -> bool, limit: usize) -> Vec<MediaItem> {
         if self.items.is_empty() { return Vec::new(); }
         if self.repeat == RepeatMode::One { return Vec::new(); }

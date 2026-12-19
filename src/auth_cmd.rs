@@ -12,7 +12,7 @@
 use anyhow::{bail, Context, Result};
 use std::io::{self, BufRead, Write};
 
-fn keychain_write(account: &str, value: &str) -> Result<()> {
+pub(crate) fn keychain_write(account: &str, value: &str) -> Result<()> {
     let out = std::process::Command::new("security")
         .args([
             "add-generic-password",

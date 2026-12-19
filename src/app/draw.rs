@@ -2,6 +2,25 @@
 use super::*;
 use unicode_segmentation::UnicodeSegmentation;
 
+/// Bar cell for fractional fill `filled_f` cells across `bar_w` cells: a solid
+/// block in the gradient color for filled cells; the exact boundary cell is a
+/// block dimmed by the unfilled remainder (no glyph hard-edge, no black block);
+/// empty cells stay dotted.
+fn bar_cell(i: usize, bar_w: usize, filled_f: f64) -> (char, Color) {
+    let base = crate::theme::aurora_gradient(i as f32 / bar_w.max(1) as f32);
+    if (i as f64) < filled_f {
+        let frac = (filled_f - i as f64).clamp(0.0, 1.0);
+        let dim = (1.0 - frac).clamp(0.0, 0.85);
+        let fg = match base {
+            Color::Rgb(r, g, b) => crate::theme::mix((r, g, b), (0x1a, 0x1a, 0x1e), dim as f32),
+            _ => base,
+        };
+        ('█', fg)
+    } else {
+        ('░', base)
+    }
+}
+
 impl App {
     /// btop-style pane title: a superscript digit (¹ ² ³) in the key style for the
     /// pane's toggle key, then the word (bold when the pane is focused), then
@@ -75,6 +94,8 @@ impl App {
         }
 
         self.frame_h = area.height;
+        self.frame_counts.borrow_mut().clear();
+        *self.frame_cache.borrow_mut() = crate::app::FrameCounts::default();
 
         self.ensure_marquee();
 
@@ -431,6 +452,7 @@ impl App {
             Section::Artists => self.nav.artists_sort.label().to_string(),
             Section::Albums => self.nav.albums_sort.label().to_string(),
             Section::Playlists | Section::Queue => "queue".to_string(),
+            Section::Favorites => self.nav.song_sort.label().to_string(),
         }
     }
 
@@ -554,11 +576,12 @@ impl App {
                 SidebarCursor::Section(section) => {
                     let active = self.nav.search.is_empty() && self.nav.section == *section && matches!(self.sidebar_cursor, crate::nav::SidebarCursor::Section(s) if s == *section);
                     let (label, count) = match section {
-                        Section::Songs => (section.label(), self.filtered_items().len()),
-                        Section::Artists => (section.label(), self.distinct_artists()),
-                        Section::Albums => (section.label(), self.distinct_albums()),
+                        Section::Songs => (section.label(), self.filtered_count()),
+                        Section::Artists => (section.label(), self.cached_artist_count),
+                        Section::Albums => (section.label(), self.cached_album_count),
                         Section::Playlists => (section.label(), self.visible_playlists_count()),
-                        Section::Queue => (section.label(), self.filtered_queue_items().len()),
+                        Section::Queue => (section.label(), self.queue_count()),
+                        Section::Favorites => (section.label(), self.favorites_count()),
                     };
                     let marker = if active { "▶" } else { "·" };
                     let count_str = if count < 100_000 { count.to_string() } else { compact(count) };
@@ -620,28 +643,6 @@ impl App {
         f.render_widget(widget, area);
     }
 
-    pub(super) fn distinct_artists(&self) -> usize {
-        let g = crate::nav::Grouping::new(self.view_items());
-        let mut s = std::collections::HashSet::new();
-        for it in self.view_items() {
-            if !self.library_sources.contains_item(it) { continue; }
-            let key = g.artist_key(it);
-            if !key.is_empty() { s.insert(key); }
-        }
-        s.len()
-    }
-
-    pub(super) fn distinct_albums(&self) -> usize {
-        let g = crate::nav::Grouping::new(self.view_items());
-        let mut s = std::collections::HashSet::new();
-        for it in self.view_items() {
-            if !self.library_sources.contains_item(it) { continue; }
-            let canon = g.album_key(it);
-            if !canon.is_empty() { s.insert(canon); }
-        }
-        s.len()
-    }
-
     /// Number of playlists that are visible (not hidden by the source
     /// filter). Local playlists always count.
     pub(super) fn visible_playlists_count(&self) -> usize {
@@ -651,29 +652,44 @@ impl App {
     /// "n/N" tag for the library row — how many ticked libraries have
     /// items in the list, over the total number of libraries.
     pub(super) fn library_loaded_tag(&self) -> String {
+        let mut c = self.frame_cache.borrow_mut();
+        if let Some(t) = c.loaded_tag.as_ref() { return t.clone(); }
+        let mut per_source: std::collections::HashSet<crate::source_set::SourceId> = std::collections::HashSet::new();
+        for it in self.items.iter() {
+            if let Some(id) = crate::source_set::SourceId::from_source_type(&it.source_type.to_string()) {
+                per_source.insert(id);
+            }
+        }
         let loaded = crate::source_set::SourceId::ALL.iter()
             .filter(|id| self.library_sources.contains(**id))
-            .filter(|id| self.items.iter().any(|it| crate::source_set::SourceId::from_source_type(&it.source_type.to_string()) == Some(**id)))
+            .filter(|id| per_source.contains(*id))
             .count();
-        if loaded == 0 { return String::new(); }
-        format!("{}/{}", loaded, crate::source_set::SourceId::ALL.len())
+        let tag = if loaded == 0 { String::new() } else { format!("{}/{}", loaded, crate::source_set::SourceId::ALL.len()) };
+        c.loaded_tag = Some(tag.clone());
+        tag
     }
 
     /// Tracks in the library per source, for the library-row children.
     pub(super) fn source_count(&self, id: crate::source_set::SourceId) -> usize {
-        self.items.iter().filter(|it| {
+        let mut memo = self.frame_counts.borrow_mut();
+        if let Some(&n) = memo.get(&id) { return n; }
+        let n = self.items.iter().filter(|it| {
             crate::source_set::SourceId::from_source_type(&it.source_type.to_string()) == Some(id)
-        }).count()
+        }).count();
+        memo.insert(id, n);
+        n
     }
 
     /// Reset the marquee clock when the selected row, the current track or
     /// the context menu opens/closes. Called at the top of `draw`.
     pub(super) fn ensure_marquee(&mut self) {
-        let track = self.current.as_ref().map(|c| c.item.id.clone());
+        let track = self.current.as_ref().map(|c| c.item.id.as_str());
         let menu_open = matches!(self.overlay, Overlay::Menu { .. });
-        let key = (self.selected, track, menu_open);
-        if self.marquee_key.as_ref() != Some(&key) {
-            self.marquee_key = Some(key);
+        let same = self.marquee_key.as_ref().is_some_and(|k| {
+            k.0 == self.selected && k.1.as_deref() == track && k.2 == menu_open
+        });
+        if !same {
+            self.marquee_key = Some((self.selected, track.map(str::to_owned), menu_open));
             self.marquee_since = std::time::Instant::now();
         }
     }
@@ -809,6 +825,10 @@ impl App {
                         }
                         None => (truncate_chars(&row.label, cols.title as usize), String::new(), String::new(), String::new()),
                     };
+                    let heart = item.as_ref()
+                        .map(|it| if self.favorites.contains(&it.id) { "♥" } else { " " })
+                        .unwrap_or(" ");
+                    let gutter = format!("{}{}", marker, heart);
                     let pad = |s: &str, w: u16| -> String {
                         let mut t = s.to_string();
                         let cur = unicode_width::UnicodeWidthStr::width(t.as_str());
@@ -817,19 +837,19 @@ impl App {
                     };
                     let (mut text, _) = if cols.artist > 0 && cols.album > 0 {
                         (
-                            format!("{} {}  {}  {}  {}", marker, pad(&title, cols.title), pad(&artist, cols.artist), pad(&album, cols.album), dur),
+                            format!("{} {}  {}  {}  {}", gutter, pad(&title, cols.title), pad(&artist, cols.artist), pad(&album, cols.album), dur),
                             (),
                         )
                     } else if cols.artist > 0 {
                         // Narrow layout: no album/duration column — the title
                         // and the artist share the width (artist over length).
                         (
-                            format!("{} {}  {}", marker, pad(&title, cols.title), pad(&artist, cols.artist)),
+                            format!("{} {}  {}", gutter, pad(&title, cols.title), pad(&artist, cols.artist)),
                             (),
                         )
                     } else {
                         (
-                            format!("{} {}", marker, pad(&title, cols.title)),
+                            format!("{} {}", gutter, pad(&title, cols.title)),
                             (),
                         )
                     };
@@ -882,6 +902,7 @@ impl App {
             None => ("library".to_string(), match self.nav.section {
                 Section::Queue => format!(" — queue, {} tracks", self.queue.as_ref().map(|q| q.items.len()).unwrap_or(0)),
                 Section::Playlists => " — playlists".to_string(),
+                Section::Favorites => format!(" — {} favorites", self.favorites_count()),
                 _ => format!(" — {} tracks", self.items.len()),
             }),
         };
@@ -914,15 +935,18 @@ impl App {
     /// The queue's Up Next section: `(repeat_one, upcoming)`. In Repeat One
     /// the section signals that the current track will replay — never a
     /// different song. The upcoming list previews the wrap for Repeat All.
-    pub(super) fn up_next_section(&self) -> (bool, Vec<crate::models::MediaItem>) {
-        let Some(q) = self.queue.as_ref() else { return (false, Vec::new()) };
+    /// Borrowed view of the upcoming queue items (≤64, repeat-one → none).
+    pub(super) fn upcoming_refs(&self) -> Vec<&crate::models::MediaItem> {
+        let Some(q) = self.queue.as_ref() else { return Vec::new() };
         if q.repeat == crate::queue::RepeatMode::One {
-            return (true, Vec::new());
+            return Vec::new();
         }
-        // The section shows at most a handful of rows (≤6 for the reserve,
-        // and as many as fit the pane), so cap the build instead of
-        // cloning the whole remaining queue every frame.
-        (false, q.upcoming_items_skipping_capped(|it| !self.library_sources.contains_item(it), 64))
+        q.upcoming_refs_skipping_capped(|it| !self.library_sources.contains_item(it), 64)
+    }
+
+    /// Number of upcoming rows the reservation should account for (≤6).
+    pub(super) fn upcoming_count(&self) -> usize {
+        self.upcoming_refs().len()
     }
 
     pub(super) fn draw_right(&mut self, f: &mut Frame, area: Rect) {
@@ -942,9 +966,9 @@ impl App {
             && !self.collapsed.now_playing
             && self.lyrics_view() != crate::app::LyricsMode::Full;
         let lyrics_shown = self.lyrics_view() != crate::app::LyricsMode::Off;
-        let (is_replay, upcoming) = self.up_next_section();
+        let is_replay = self.queue.as_ref().map(|q| q.repeat) == Some(crate::queue::RepeatMode::One);
         // In fullscreen Now Playing the queue is replaced by the lyrics.
-        let has_upcoming = !(fullscreen && lyrics_shown) && (is_replay || !upcoming.is_empty());
+        let has_upcoming = !(fullscreen && lyrics_shown) && (is_replay || self.upcoming_count() > 0);
         // Wide fullscreen with upcoming tracks: two columns — cover and
         // visualizer with centered details on the left, Up Next on the
         // right, a subtle vertical line between them. Otherwise stack
@@ -971,7 +995,7 @@ impl App {
         let mut reserve = info_min;
         if fullscreen && !wide_fullscreen && has_upcoming {
             // Repeat-one draws one signal row even with an empty upcoming list.
-            let rows = if is_replay { 1 } else { upcoming.len().min(6) } as u16;
+            let rows = if is_replay { 1 } else { self.upcoming_count().min(6) } as u16;
             reserve += 2 + rows;
         }
         let want = (left_area.width as u32 * cw.max(1) as u32 / ch.max(1) as u32) as u16;
@@ -1065,13 +1089,13 @@ impl App {
             let title = truncate_to_width(&title, details_w);
             lines.push(Line::from(Span::styled(title, Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD))));
             lines.push(Line::from(Span::styled(truncate_to_width(&i.artist, details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
-            lines.push(Line::from(Span::styled(truncate_to_width(&format!("{} {}", i.album, source_label(i.source_type.clone())), details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
+            lines.push(Line::from(Span::styled(truncate_to_width(&i.album, details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
             let dur = self.clock.duration();
             if dur > 0.0 {
                 let pos = self.clock.estimated_position();
                 let icon = if cur.paused { "❚❚" } else { "▶" };
                 let fg = if cur.paused { crate::theme::color(self.theme.accent) } else { crate::theme::color(self.theme.playing) };
-                lines.push(Line::from(Span::styled(truncate_to_width(&format!("{} {} / {}", icon, fmt_secs(pos), fmt_secs(dur)), details_w), Style::default().fg(fg))));
+                lines.push(Line::from(Span::styled(truncate_to_width(&format!("{} {} / {} {}", icon, fmt_secs(pos), fmt_secs(dur), source_label(i.source_type.clone())), details_w), Style::default().fg(fg))));
             } else {
                 let icon = if cur.paused { "❚❚" } else { "▶" };
                 let fg = if cur.paused { crate::theme::color(self.theme.accent) } else { crate::theme::color(self.theme.playing) };
@@ -1083,6 +1107,7 @@ impl App {
             // --- up next (below details; in wide fullscreen the queue
             // lives in the right column instead) ---
             if !wide_fullscreen {
+                let upcoming = if is_replay { Vec::new() } else { self.upcoming_refs() };
                 // Heading only when it plus at least one row fit; otherwise
                 // the queue content takes priority — show it with no heading.
                 let room = (info_area.height as usize).saturating_sub(lines.len());
@@ -1121,6 +1146,7 @@ impl App {
 
         // --- wide fullscreen right column: Up Next ---
         if let Some(right) = right_area {
+            let upcoming = if is_replay { Vec::new() } else { self.upcoming_refs() };
             let mut qlines: Vec<Line> = Vec::new();
             let mut remaining = right.height as usize;
             let show_header = remaining >= 3;
@@ -1474,7 +1500,7 @@ impl App {
         let title_w_used = UnicodeWidthStr::width(title_text.as_str());
         let bar_w = total.saturating_sub(icon_w + icon_gap + title_w_used + 1 + times_gap + times_w);
         let ratio = if dur > 0.0 { (self.clock.estimated_position() / dur).clamp(0.0, 1.0) } else { 0.0 };
-        let filled = (bar_w as f64 * ratio).round() as u16;
+        let filled_f = bar_w as f64 * ratio;
         let mut spans: Vec<Span> = Vec::new();
         spans.push(Span::styled(icon.to_string(), Style::default().fg(fg)));
         spans.push(Span::raw(" "));
@@ -1485,11 +1511,8 @@ impl App {
         if bar_w > 0 {
             spans.push(Span::raw(" "));
             for idx in 0..bar_w {
-                let c = crate::theme::aurora_gradient(idx as f32 / bar_w.max(1) as f32);
-                spans.push(Span::styled(
-                    if idx < filled as usize { '█' } else { '░' }.to_string(),
-                    Style::default().fg(c),
-                ));
+                let (cell, fg) = bar_cell(idx, bar_w, filled_f);
+                spans.push(Span::styled(cell.to_string(), Style::default().fg(fg)));
             }
         }
         if !times.is_empty() {
@@ -1628,7 +1651,7 @@ impl App {
             Style::default().fg(crate::theme::color(self.theme.dim)),
         )));
         lines.push(Line::from(Span::styled(
-            truncate_to_width(&format!("{} {}", i.album, source_label(i.source_type.clone())), details_w),
+            truncate_to_width(&i.album, details_w),
             Style::default().fg(crate::theme::color(self.theme.dim)),
         )));
         if info_area.height >= 4 {
@@ -1636,19 +1659,18 @@ impl App {
             let pos = self.clock.estimated_position();
             let icon = if cur.paused { "❚❚" } else { "▶" };
             let fg = if cur.paused { crate::theme::color(self.theme.accent) } else { crate::theme::color(self.theme.playing) };
-            let times = if dur > 0.0 { format!(" {} / {}", fmt_secs(pos), fmt_secs(dur)) } else { String::new() };
+            let times = if dur > 0.0 { format!(" {} / {} {}", fmt_secs(pos), fmt_secs(dur), source_label(i.source_type.clone())) } else { String::new() };
             let times_w = unicode_width::UnicodeWidthStr::width(times.as_str()) as u16;
             let icon_w = unicode_width::UnicodeWidthStr::width(icon) as u16;
             let bar_w = details_w.saturating_sub(icon_w + 1 + times_w);
             let ratio = if dur > 0.0 { (pos / dur).clamp(0.0, 1.0) } else { 0.0 };
-            let filled = (bar_w as f64 * ratio).round() as u16;
+            let filled_f = bar_w as f64 * ratio;
             let mut spans: Vec<Span> = Vec::new();
             spans.push(Span::styled(icon.to_string(), Style::default().fg(fg)));
             spans.push(Span::raw(" "));
             for idx in 0..bar_w {
-                let cell = if idx < filled { '█' } else { '░' };
-                let c = crate::theme::aurora_gradient(idx as f32 / bar_w.max(1) as f32);
-                spans.push(Span::styled(cell.to_string(), Style::default().fg(c)));
+                let (cell, fg) = bar_cell(idx as usize, bar_w.into(), filled_f);
+                spans.push(Span::styled(cell.to_string(), Style::default().fg(fg)));
             }
             spans.push(Span::styled(times, Style::default().fg(crate::theme::color(self.theme.dim))));
             lines.push(Line::from(spans));
@@ -1744,36 +1766,39 @@ impl App {
         self.lyrics_scroll_max = max_scroll as u16;
 
         let mut scroll = self.lyrics_scroll as usize;
-        let mut out_lines: Vec<Line<'static>> = Vec::new();
+        let mut out_lines: Vec<Line<'_>> = Vec::new();
+        let lines: Vec<(f64, String)> = match lyrics {
+            Lyrics::Plain(_) => Vec::new(),
+            _ => lyrics.timed_lines(),
+        };
+        if !matches!(lyrics, Lyrics::Plain(_)) && lines.is_empty() { return; }
         match lyrics {
             Lyrics::Synced(_) | Lyrics::Words(_) => {
-                let lines = lyrics.timed_lines();
-                let lyrics_owned = lyrics.clone();
-                if lines.is_empty() { return; }
                 let pos = self.clock.estimated_position();
                 let idx = crate::lyrics::current_line(&lines, pos).unwrap_or(0);
                 if !self.lyrics_manual_scroll {
                     scroll = idx.saturating_sub(win / 2);
                 }
                 scroll = scroll.min(max_scroll);
+                self.lyrics_scroll = scroll as u16;
                 for (i, (_, text)) in lines.iter().enumerate() {
                     if i == idx {
-                        let line = self.letter_spaced_line(self.lyric_spans(&lyrics_owned, idx, pos));
+                        let line = self.letter_spaced_line(self.lyric_spans(lyrics, idx, pos));
                         out_lines.push(self.truncate_line(line, text_w as usize));
                     } else {
                         let style = Style::default().fg(crate::theme::color(self.theme.dim));
-                        out_lines.push(Line::from(Span::styled(text.clone(), style)));
+                        out_lines.push(Line::from(Span::styled(text, style)));
                     }
                 }
             }
             Lyrics::Plain(text) => {
                 scroll = scroll.min(max_scroll);
+                self.lyrics_scroll = scroll as u16;
                 out_lines = text.lines()
-                    .map(|l| Line::from(Span::styled(l.to_string(), Style::default().fg(crate::theme::color(self.theme.dim)))))
+                    .map(|l| Line::from(Span::styled(l, Style::default().fg(crate::theme::color(self.theme.dim)))))
                     .collect();
             }
         }
-        self.lyrics_scroll = scroll as u16;
         let para = Paragraph::new(out_lines)
             .wrap(ratatui::widgets::Wrap { trim: false })
             .scroll((scroll as u16, 0));
@@ -1982,17 +2007,14 @@ impl App {
         let times = format!(" {} / {}", fmt_secs(pos), fmt_secs(dur));
         let tw = unicode_width::UnicodeWidthStr::width(times.as_str());
         let bar_w = (inner.width as usize).saturating_sub(tw);
-        let filled = ((bar_w as f64) * ratio).round() as usize;
+        let filled_f = bar_w as f64 * ratio;
 
         // Gradient fill: cells are coloured by their position along the
         // bar, violet → cyan → green through the filled portion.
         let mut spans: Vec<Span> = Vec::new();
         for i in 0..bar_w {
-            let fg = crate::theme::aurora_gradient(i as f32 / bar_w.max(1) as f32);
-            spans.push(Span::styled(
-                if i < filled { '█' } else { '░' }.to_string(),
-                Style::default().fg(fg),
-            ));
+            let (cell, fg) = bar_cell(i, bar_w, filled_f);
+            spans.push(Span::styled(cell.to_string(), Style::default().fg(fg)));
         }
         spans.push(Span::styled(times, Style::default().fg(crate::theme::color(self.theme.dim))));
         let line = Line::from(spans);
@@ -2066,6 +2088,7 @@ impl App {
             Action::TogglePause,
             Action::Next,
             Action::Prev,
+            Action::ToggleFavorite,
             Action::Mark,
             Action::CopyTracks,
             Action::CycleSort,
@@ -2095,6 +2118,7 @@ impl App {
                     Action::TogglePause => "pause",
                     Action::Next => "next",
                     Action::Prev => "prev",
+                    Action::ToggleFavorite => "favorite",
                     Action::Mark => if self.selection.is_some() { "finish" } else { "select" },
                     Action::CopyTracks => "copy",
                     Action::CycleSort => "sort",

@@ -1,8 +1,8 @@
 aurora                   3 tracks, 2 artists, 2 albums, 0 art   vol 100                    ❚❚ paused
 ┌ ² library — 3 tracks ───────────────────────────────────────────┐┌ ³ now playing ────────────────┐
-│▶ Alpha Song            Ada Artist    First Album          3:05  ││▀        ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
-│  Bravo Tune            Bo Band       Second Album         4:02  ││        ▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
-│  Charlie Track         Ada Artist    First Album          1:01  ││     ▀ ▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│▶  Alpha Song            Ada Artist    First Album          3:05 ││▀        ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│   Bravo Tune            Bo Band       Second Album         4:02 ││        ▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+│   Charlie Track         Ada Artist    First Album          1:01 ││     ▀ ▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
 │                                                                 ││      ▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
 │                                                                 ││▄▄ ▄ ▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
 │                                                                 ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
@@ -17,14 +17,14 @@ aurora                   3 tracks, 2 artists, 2 albums, 0 art   vol 100         
 │                                                                 ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
 │                                                                 ││          Alpha Song           │
 │                                                                 ││          Ada Artist           │
-│                                                                 ││         First Album 󰆼         │
-│                                                                 ││        ❚❚ 1:01 / 3:05         │
+│                                                                 ││          First Album          │
+│                                                                 ││       ❚❚ 1:01 / 3:05 󰆼        │
 │                                                                 ││                               │
 │                                                                 ││ ────────── up next ────────── │
 │                                                                 ││     Bravo Tune · Bo Band      │
 │                                                                 ││  Charlie Track · Ada Artist   │
 └─────────────────────────────────────────────────────────────────┘└───────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
-│████████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ 1:01 / 3:05│
+│█████████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ 1:01 / 3:05│
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
-    enter play · / search · space pause · n next · N prev · t select · Y copy · s sort · ? help
+  enter play · / search · space pause · n next · N prev · f favorite · t select · Y copy · ? help

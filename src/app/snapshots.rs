@@ -18,7 +18,7 @@ fn snap_app(items: Vec<MediaItem>) -> App {
     let path = dir.join("t.db");
     let _ = std::fs::remove_file(&path);
     let db = Db::open(&path).unwrap();
-    let mut app = App::new(db, items, path, None);
+    let mut app = App::new(db, items, path, None, None);
     let (cmd_tx, _cmd_rx) = std::sync::mpsc::channel();
     let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
     app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
@@ -124,6 +124,7 @@ fn snap_catalog_view() {
         v.notes = vec![];
         v.rx = None;
     }
+    app.counts_dirty = true;
     app.rebuild_view();
     let s = render(&mut app, 100, 30);
     check("catalog_view", &s);
@@ -135,8 +136,7 @@ fn snap_paused_local() {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     let s = render(&mut app, 100, 30);
     check("paused_local", &s);
 }
@@ -147,8 +147,7 @@ fn snap_collapsed_sidebar() {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     app.collapsed.sidebar = true;
     let s = render(&mut app, 100, 30);
     check("collapsed_sidebar", &s);
@@ -160,8 +159,7 @@ fn snap_queue_section() {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 1));
     app.current = Some(CurrentPlay { item: its[1].clone(), paused: true, resume_from: None });
-    app.clock.on_load(0.0, 242.0);
-    app.clock.set_running(false);
+    app.clock.hold(0.0, 242.0);
     app.nav.section = Section::Queue;
     app.rebuild_view();
     let s = render(&mut app, 100, 30);
@@ -232,8 +230,7 @@ fn snap_narrow_np_40col() {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     let s = render(&mut app, 40, 22);
     check("narrow_np_40col", &s);
 }
@@ -244,8 +241,7 @@ fn snap_narrow_np_63col() {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     let s = render(&mut app, 63, 20);
     check("narrow_np_63col", &s);
 }
@@ -258,8 +254,7 @@ fn narrow_np_tight_layout_keeps_list_and_hints() {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     let s = render(&mut app, 40, 14);
     let lines: Vec<&str> = s.lines().collect();
     // The progress line is unique to the Now Playing pane.
@@ -294,8 +289,7 @@ fn snap_short_13rows_narrow() {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     let s = render(&mut app, 40, 13);
     check("short_13rows_narrow", &s);
 }
@@ -306,8 +300,7 @@ fn snap_short_13rows_wide() {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     let s = render(&mut app, 100, 13);
     check("short_13rows_wide", &s);
 }
@@ -318,8 +311,7 @@ fn snap_short_8rows_narrow() {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     let s = render(&mut app, 40, 8);
     check("short_8rows_narrow", &s);
 }
@@ -342,8 +334,7 @@ fn short_layout_status_line_sits_above_list() {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     let s = render(&mut app, 40, 13);
     let lines: Vec<&str> = s.lines().collect();
     let status = lines
@@ -365,8 +356,7 @@ fn short_layout_drops_cleanly_at_4_rows() {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     let s = render(&mut app, 40, 4);
     let lines: Vec<&str> = s.lines().collect();
     assert!(lines.iter().any(|l| l.contains("1:01 / 3:05")), "status line kept:\n{s}");
@@ -380,8 +370,7 @@ fn short_layout_drops_cleanly_at_2_rows() {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     let s = render(&mut app, 40, 2);
     let lines: Vec<&str> = s.lines().collect();
     assert!(lines.iter().any(|l| l.contains("1:01 / 3:05")), "status line kept at 2 rows:\n{s}");
@@ -410,8 +399,7 @@ fn short_layout_resize_boundaries() {
         let mut app = snap_app(its.clone());
         app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
         app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-        app.clock.on_load(61.0, 185.0);
-        app.clock.set_running(false);
+        app.clock.hold(61.0, 185.0);
         let s = render(&mut app, w, h);
         assert!(s.lines().count() >= 2, "render with content at {w}x{h}:\n{s}");
     }
@@ -420,16 +408,14 @@ fn short_layout_resize_boundaries() {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     let s = render(&mut app, 63, 14);
     assert!(s.contains("Alpha Song"), "narrow layout shows track title:\n{s}");
     // 63x13 is the short layout (status line, not the info block).
     let mut app = snap_app(items());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     let s = render(&mut app, 63, 13);
     assert!(s.contains("1:01 / 3:05"), "short layout shows the progress line:\n{s}");
 }
@@ -442,8 +428,7 @@ fn snap_narrow_widths_never_panics() {
             let mut app = snap_app(its.clone());
             app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
             app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-            app.clock.on_load(61.0, 185.0);
-            app.clock.set_running(false);
+            app.clock.hold(61.0, 185.0);
             app.lyrics = Some(crate::lyrics::Lyrics::Synced(vec![
                 (0.0, "first line".to_string()),
                 (100.0, "second line".to_string()),
@@ -461,8 +446,7 @@ fn lyrics_mini_compact_shows_current_line() {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     app.lyrics = Some(crate::lyrics::Lyrics::Synced(vec![
         (0.0, "first line".to_string()),
         (100.0, "second line".to_string()),
@@ -643,8 +627,8 @@ fn highres_visualizer_replaces_placement_after_re_transmit() {
     let mut out = Vec::new();
     app.flush_kitty(&mut out).unwrap();
     assert!(!app.aurora_dirty, "first frame should flush");
-    // Force the next frame past the 90 ms cadence window.
-    app.aurora_last_render = Some(std::time::Instant::now() - std::time::Duration::from_millis(120));
+    // Force the next frame past the 130 ms cadence window.
+    app.aurora_last_render = Some(std::time::Instant::now() - std::time::Duration::from_millis(140));
     terminal.draw(|f| app.draw(f, "")).unwrap();
     assert!(app.aurora_dirty, "re-render should be dirty");
     let mut out = Vec::new();
@@ -699,7 +683,7 @@ fn highres_visualizer_falls_back_to_half_block_when_not_kitty() {
 
 #[test]
 fn snap_visualizer_half_blocks() {
-    let app = snap_app(items());
+    let mut app = snap_app(items());
     let mut term = Terminal::new(TestBackend::new(30, 12)).unwrap();
     term.draw(|f| app.draw_visualizer(f, f.area(), true)).unwrap();
     let buf = term.backend().buffer().clone();
@@ -1577,8 +1561,7 @@ fn lyrics_scene(lines: Vec<(f64, String)>, mode: crate::app::LyricsMode) -> App 
 #[test]
 fn lyrics_full_shows_current_and_neighbors() {
     let mut app = lyrics_scene((0..10).map(|i| (i as f64 * 10.0, format!("line {}", i))).collect(), crate::app::LyricsMode::Full);
-    app.clock.on_load(45.0, 200.0);
-    app.clock.set_running(false);
+    app.clock.hold(45.0, 200.0);
     let s = render(&mut app, 100, 30);
     // The current line (letter-spaced) and the lines around it are drawn.
     assert!(s.contains("l i n e   4"), "current line should be drawn letter-spaced:\n{s}");
@@ -1625,8 +1608,7 @@ fn snap_lyrics_mini() {
 #[test]
 fn lyrics_full_centers_current_line_in_pane() {
     let mut app = lyrics_scene((0..400).map(|i| (i as f64 * 2.0, format!("line {}", i))).collect(), crate::app::LyricsMode::Full);
-    app.clock.on_load(399.0, 900.0);
-    app.clock.set_running(false);
+    app.clock.hold(399.0, 900.0);
     let s = render(&mut app, 100, 30);
     assert!(s.contains(" lyrics "), "full mode should draw the lyrics box:\n{s}");
     assert!(s.contains("browse"), "the sidebar should still be drawn:\n{s}");
@@ -1644,8 +1626,7 @@ fn lyrics_full_centers_current_line_in_pane() {
 fn lyrics_full_truncates_long_line() {
     let long = "x".repeat(200);
     let mut app = lyrics_scene(vec![(0.0, long)], crate::app::LyricsMode::Full);
-    app.clock.on_load(0.0, 100.0);
-    app.clock.set_running(false);
+    app.clock.hold(0.0, 100.0);
     let s = render(&mut app, 60, 20);
     let rows: Vec<&str> = s.lines().collect();
     for row in &rows {
@@ -1659,8 +1640,7 @@ fn lyrics_full_truncates_long_line() {
 #[test]
 fn snap_lyrics_full() {
     let mut app = lyrics_scene((0..10).map(|i| (i as f64 * 10.0, format!("line {}", i))).collect(), crate::app::LyricsMode::Full);
-    app.clock.on_load(45.0, 200.0);
-    app.clock.set_running(false);
+    app.clock.hold(45.0, 200.0);
     let s = render(&mut app, 100, 30);
     check("lyrics_full", &s);
 }
@@ -1855,8 +1835,7 @@ fn art_takes_priority_over_up_next() {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     // 200x40: right column inner width 57 → art wants 28 rows (8x16 cells).
     // The old cap (half the pane) put the progress line at row 21.
     let s = render(&mut app, 200, 40);
@@ -1877,8 +1856,7 @@ fn art_states_keep_details_and_up_next_rows_stable() {
     app.show_visualizer = false;
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
 
     let row_of = |s: &str, needle: &str| {
         s.lines().position(|l| l.contains(needle))
@@ -1954,8 +1932,7 @@ fn art_updates_on_track_change_without_resize() {
     app.show_visualizer = false;
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
     // Frame 1: A's load starts.
     term.draw(|f| app.draw(f, "")).unwrap();
@@ -2029,8 +2006,7 @@ fn track_with_no_cover_shows_visualizer_fallback() {
     let (mut app, _evt_tx) = snap_app_live(its.clone());
     app.show_visualizer = false;
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
     term.draw(|f| app.draw(f, "")).unwrap();
     assert_eq!(app.art_key.as_deref(), Some("_none_"), "no cover → art-less sentinel key");
@@ -2054,8 +2030,7 @@ fn track_change_a_b_c_keeps_only_current_cover() {
     app.show_visualizer = false;
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
     // A lands.
     term.draw(|f| app.draw(f, "")).unwrap();
@@ -2092,8 +2067,7 @@ fn visualizer_fallback_survives_repeated_redraws() {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(1.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(1.0, 185.0);
     let f1 = render(&mut app, 100, 30);
     let f2 = render(&mut app, 100, 30);
     let f3 = render(&mut app, 100, 30);
@@ -2113,8 +2087,7 @@ fn line_timed_ttml_sweeps() {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: false, resume_from: None });
-    app.clock.on_load(0.5, 100.0);
-    app.clock.set_running(false);
+    app.clock.hold(0.5, 100.0);
     let line = crate::lyrics::Lyrics::Words(vec![crate::lyrics::WordLine {
         begin: 0.0,
         line_only: true,
@@ -2358,8 +2331,7 @@ fn top_bar_at_narrow_widths_has_no_orphan_separators() {
         let mut app = snap_app(items());
         app.queue = Some(crate::queue::Queue::new(items(), 0));
         app.current = Some(CurrentPlay { item: items()[0].clone(), paused: true, resume_from: None });
-        app.clock.on_load(61.0, 185.0);
-        app.clock.set_running(false);
+        app.clock.hold(61.0, 185.0);
         let s = render(&mut app, w, h);
         let top = s.lines().next().unwrap();
         assert!(!top.contains("library"), "narrow bar must not show the library location: {top:?}");
@@ -3534,8 +3506,7 @@ fn up_next_shows_rule_in_small_pane() {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     let s = render(&mut app, 100, 30);
     assert!(s.contains("up next"), "up-next rule should render:\n{s}");
     assert!(s.contains("─"), "rule should use dashes:\n{s}");
@@ -3547,8 +3518,7 @@ fn up_next_omitted_when_pane_too_small_for_heading() {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     let s = render(&mut app, 100, 14);
     assert!(!s.contains("up next"), "heading must be omitted when no room:\n{s}");
 }
@@ -3559,8 +3529,7 @@ fn up_next_omitted_at_end_of_queue() {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 2));
     app.current = Some(CurrentPlay { item: its[2].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 61.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 61.0);
     let s = render(&mut app, 100, 30);
     assert!(!s.contains("up next"), "no upcoming rows → no heading:\n{s}");
 }
@@ -3572,8 +3541,7 @@ fn up_next_omitted_when_details_fill_info_area() {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     // 100x22: the details render, but no room for heading + a row.
     let s = render(&mut app, 100, 22);
     assert!(s.contains("Alpha Song"), "details should render:\n{s}");
@@ -3589,8 +3557,7 @@ fn wide_fullscreen_layout_two_columns() {
     app.collapsed = crate::app::Collapsed { sidebar: true, library: true, now_playing: false };
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     let s = render(&mut app, 120, 30);
     // Right column: the rule + both upcoming rows, in queue order.
     assert!(s.contains("up next"), "right column should show the rule:\n{s}");
@@ -3612,8 +3579,7 @@ fn wide_fullscreen_hides_heading_and_divider_when_queue_is_empty() {
     app.collapsed = crate::app::Collapsed { sidebar: true, library: true, now_playing: false };
     app.queue = Some(crate::queue::Queue::new(its.clone(), 2)); // last item ⇒ nothing upcoming
     app.current = Some(CurrentPlay { item: its[2].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 61.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 61.0);
     let s = render(&mut app, 120, 30);
     assert!(!s.contains("up next"), "no upcoming rows → no heading:\n{s}");
     assert!(!s.contains("Alpha Song · Ada Artist") && !s.contains("Bravo Tune · Bo Band"), "no upcoming rows → no rows:\n{s}");
@@ -3633,8 +3599,7 @@ fn narrow_fullscreen_stacks_and_reserves_queue_space() {
     app.collapsed = crate::app::Collapsed { sidebar: true, library: true, now_playing: false };
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     let s = render(&mut app, 80, 30); // narrow fullscreen (< 96)
     // Still stacks: details and up-next rows render in the same column.
     assert!(s.contains("Alpha Song"), "narrow fullscreen keeps the playing track:\n{s}");
@@ -3648,8 +3613,7 @@ fn fullscreen_falls_back_to_regular_layout_when_library_visible() {
     let mut app = snap_app(its.clone()); // normal 3-column layout (library expanded)
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     let s = render(&mut app, 120, 30);
     assert!(s.contains("up next"), "regular layout shows the rule:\n{s}");
 }
@@ -3663,8 +3627,7 @@ fn up_next_repeat_one_signals_replay_never_a_different_song() {
     q.repeat = crate::queue::RepeatMode::One;
     app.queue = Some(q);
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     let s = render(&mut app, 100, 30);
     assert!(s.contains("up next"), "up-next heading must still render:\n{s}");
     assert!(s.contains("repeat one — replaying"), "repeat-one must signal a replay:\n{s}");
@@ -3683,8 +3646,7 @@ fn up_next_repeat_all_previews_wrap() {
     q.repeat = crate::queue::RepeatMode::All;
     app.queue = Some(q);
     app.current = Some(CurrentPlay { item: its[2].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 61.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 61.0);
     let s = render(&mut app, 100, 30);
     assert!(s.contains("up next"), "heading must render:\n{s}");
     assert!(s.contains("Alpha Song"), "Repeat All previews wrap to the top entries:\n{s}");
@@ -3698,8 +3660,7 @@ fn up_next_omitted_after_clear_queue_tombstone() {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     app.confirm_clear_queue();
     assert!(app.queue.is_none(), "queue must be cleared");
     assert!(app.queue_cleared, "clear must tombstone the queue");
@@ -3714,8 +3675,7 @@ fn compact_smoke_app() -> (Vec<MediaItem>, App) {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: false, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     (its, app)
 }
 
@@ -3861,14 +3821,13 @@ fn narrow_compact_collapsed_library_shows_fullscreen_now_playing() {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     app.collapsed.library = true;
     let s = render(&mut app, 60, 20);
     assert!(s.contains("Alpha Song"), "Now Playing stays visible:\n{s}");
     assert_eq!(app.panes.list, ratatui::layout::Rect::default(), "no list pane:\n{s}");
     assert!(app.panes.sidebar != ratatui::layout::Rect::default(), "tab strip stays:\n{s}");
-    assert!(s.contains("queue"), "queue tab visible:\n{s}");
+    assert!(s.contains("favorites"), "favorites tab visible:\n{s}");
     let last_line = s.lines().last().unwrap_or("");
     assert!(last_line.contains("enter"), "footer is the last row:\n{s}");
 }
@@ -3880,8 +3839,7 @@ fn narrow_compact_collapsed_now_playing_drops_the_now_playing_block() {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     app.collapsed.now_playing = true;
     let s = render(&mut app, 60, 20);
     assert!(s.contains("library —"), "library stays:\n{s}");
@@ -3893,8 +3851,7 @@ fn short_compact_reserve_a_media_strip() {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     app.show_visualizer = true;
     let s = render(&mut app, 50, 10);
     let lines: Vec<&str> = s.lines().collect();
@@ -3914,14 +3871,13 @@ fn short_compact_fullscreen_keeps_footer_at_bottom() {
     let mut app = snap_app(its.clone());
     app.queue = Some(crate::queue::Queue::new(its.clone(), 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: true, resume_from: None });
-    app.clock.on_load(61.0, 185.0);
-    app.clock.set_running(false);
+    app.clock.hold(61.0, 185.0);
     app.show_visualizer = true;
     app.collapsed.library = true;
     let s = render(&mut app, 50, 10);
     assert!(s.contains("Alpha Song"), "status line stays:\n{s}");
     assert!(app.panes.list == ratatui::layout::Rect::default(), "no list pane:\n{s}");
-    assert!(s.contains("queue"), "queue tab visible:\n{s}");
+    assert!(s.contains("favorites"), "favorites tab visible:\n{s}");
     let last_line = s.lines().last().unwrap_or("");
     assert!(last_line.contains("enter"), "footer is the last row:\n{s}");
 }
@@ -3968,4 +3924,32 @@ fn mark_key_on_selected_track_toggles_marks_off() {
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
     assert!(marks(&app).is_empty(), "re-pressing the mark key toggles a marked track off");
     assert!(app.selection.is_none());
+}
+
+#[test]
+fn favorite_toggle_shows_heart_in_list() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    for item in app.items.clone() { app.db.upsert_media(&item).unwrap(); }
+    app.handle_key(crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Char('f'), crossterm::event::KeyModifiers::NONE));
+    assert!(!app.favorites.is_empty(), "f must favorite the cursor song");
+    let s = render(&mut app, 100, 30);
+    assert!(s.lines().any(|l| l.contains('♥')), "list must show the heart:\n{s}");
+}
+
+#[test]
+fn favorites_section_lists_only_favorited_songs() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    for item in app.items.clone() { app.db.upsert_media(&item).unwrap(); }
+    app.handle_key(crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Char('f'), crossterm::event::KeyModifiers::NONE));
+    assert_eq!(app.favorites.len(), 1, "one favorite expected: {:?}", app.favorites);
+    app.set_sidebar_cursor(crate::nav::SidebarCursor::Section(crate::nav::Section::Favorites));
+    let titles: Vec<&str> = app.view.iter()
+        .filter(|r| r.kind == crate::nav::RowKind::Song)
+        .map(|r| r.label.as_str())
+        .collect();
+    assert_eq!(titles, vec![its[0].title.as_str()], "favorites list: {titles:?}");
+    let s = render(&mut app, 100, 30);
+    assert!(s.lines().skip(1).any(|l| l.contains("favorites")), "favorites row visible:\n{s}");
 }

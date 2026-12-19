@@ -1,5 +1,39 @@
 # aurora — release notes
 
+## 0.9.70 — light UI loop: sidebar counts
+
+Sidebar/top-bar artist/album/favorite counts now come from the counts recomputed once per view rebuild, instead of per-frame scans and grouping construction. Favorite toggles mark counts dirty so the cache stays fresh. Sidebar scroll cost drops materially with a large library.
+
+## 0.9.67 — light UI loop
+
+Per-frame UI-thread work cut: visualizer lines cached per tick, highres aurora capped at 420 px / 130 ms cadence, ensure_art early-outs once settled, source_count memoized per frame, lyrics/up-next/marquee no longer clone per frame.
+
+## 0.9.68 — Victoria push telemetry
+
+Aurora now pushes its event log (kind=play/track-end/loss-rung/...) to VictoriaLogs (source=aurora) and a counter sample per auto-advance (aurora_auto_advance{result=next|end}) to VictoriaMetrics. Best-effort, disabled via [telemetry] push = false, never breaks playback.
+
+## 0.9.66 — one-click Accessibility prompt
+
+Media-key tap failure now calls AXIsProcessTrustedWithOptions with the prompt option, showing macOS's one-click 'Turn on' dialog (pane-open fallback kept). Still needs a grant per rebuild under ad-hoc signing.
+
+## 0.9.65 — tap failure opens Accessibility
+
+When the media-key tap fails to install (e.g. Accessibility permission missing), the app now opens the Accessibility settings pane once per failure episode instead of only showing a status line.
+
+## 0.9.64 — media-key tap retry
+
+When the media-key tap could not be created at startup (e.g. missing
+Accessibility permission), aurora now drops the dead tap and re-installs it
+every 2s until it works, instead of running with keys dead for the whole session.
+
+## 0.9.62 — seek-in-place rung-1 recovery
+
+When rung 1 of the loss ladder fired for a track already playing, it
+re-loaded the track from 0 and then sought back. Rung 1 now re-mirrors
+with a QueueSync and seeks in place (confirmed position, then the restored
+resume point, then the clock estimate). Fresh telemetry: a `mirror-protocol`
+line when the persistent JXA helper is stale (`Message not understood`).
+
 ## 0.9.34 — clippy clean (release gate)
 
 - `src/app/draw.rs`: drop an unnecessary `.clone()` on the `Copy` RowKind

@@ -25,6 +25,10 @@ pub struct Config {
     /// a JSON file with them. When unset the YouTube Music index job is
     /// skipped.
     pub ytm_auth: Option<String>,
+    /// Raw `ytm_auth` string from the config file (before keychain
+    /// resolution) — so a rotated jar can be persisted back to the same
+    /// store it came from.
+    pub ytm_auth_raw: Option<String>,
     /// Local SQLite path (default ~/.local/share/aurora/aurora.db)
     pub db_path: PathBuf,
     /// Artwork cache dir (default ~/.cache/aurora/art)
@@ -56,6 +60,9 @@ pub struct Config {
     /// false — the queue ends at the end and no songs are fetched). Set
     /// `radio_autoplay = true` to opt in.
     pub radio_autoplay: bool,
+    /// Port for the local /metrics HTTP server (default 9464). Bound to
+    /// 127.0.0.1 only; scraped by vmagent. 0 = ephemeral.
+    pub metrics_port: u16,
 }
 
 fn home() -> PathBuf {
@@ -71,6 +78,7 @@ impl Default for Config {
             index_apple_music: true,
             index_youtube_music: true,
             ytm_auth: None,
+            ytm_auth_raw: None,
             db_path: h.join(".local/share/aurora/aurora.db"),
             art_cache_dir: h.join(".cache/aurora/art"),
             log_path: h.join(".local/share/aurora/error.log"),
@@ -82,6 +90,7 @@ impl Default for Config {
             reclaim_auto: true,
             media_keys_enabled: true,
             radio_autoplay: false,
+            metrics_port: 9464,
             keymap: action::default_keymap(),
             theme: crate::theme::Theme::default(),
             theme_overrides: PartialTheme::default(),
@@ -127,10 +136,11 @@ impl Config {
         }
         cfg.local_dirs = cfg.local_dirs.into_iter().map(expand_home).collect();
         cfg.exclude_dirs = cfg.exclude_dirs.into_iter().map(expand_home).collect();
-        cfg.ytm_auth = cfg
-            .ytm_auth
+        let raw = cfg.ytm_auth.clone()
             .map(|spec| expand_home(PathBuf::from(&spec)).to_string_lossy().into_owned())
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.is_empty());
+        cfg.ytm_auth_raw = raw.clone();
+        cfg.ytm_auth = raw
             .map(|spec| match_keychain_spec(&spec).unwrap_or(spec));
         Ok(cfg)
     }
@@ -186,6 +196,7 @@ struct Partial {
     #[serde(default)] visualizer: Option<String>,
     #[serde(default)] radio_autoplay: Option<bool>,
     #[serde(default)] media_keys_enabled: Option<bool>,
+    #[serde(default)] metrics_port: Option<u16>,
 }
 
 impl Partial {
@@ -216,6 +227,7 @@ impl Partial {
         }
         if let Some(v) = self.radio_autoplay { cfg.radio_autoplay = v; }
         if let Some(v) = self.media_keys_enabled { cfg.media_keys_enabled = v; }
+        if let Some(v) = self.metrics_port { cfg.metrics_port = v; }
     }
 }
 
@@ -239,6 +251,13 @@ struct PartialToml {
     #[serde(default)] theme: Option<PartialTheme>,
     #[serde(default)] apple: Option<PartialApple>,
     #[serde(default)] media_keys: Option<PartialMediaKeys>,
+    #[serde(default)] telemetry: Option<PartialTelemetry>,
+}
+
+/// `[telemetry]` table: metrics HTTP endpoint.
+#[derive(Debug, Default, Deserialize)]
+struct PartialTelemetry {
+    #[serde(default)] metrics_port: Option<u16>,
 }
 
 /// `[apple]` table: rung-3 reclaim behavior.
@@ -341,6 +360,9 @@ impl PartialToml {
         }
         if let Some(mk) = self.media_keys {
             if let Some(v) = mk.enabled { cfg.media_keys_enabled = v; }
+        }
+        if let Some(t) = self.telemetry.as_ref() {
+            if let Some(v) = t.metrics_port { cfg.metrics_port = v; }
         }
         if let Some(t) = self.theme {
             apply_theme(cfg, &t);

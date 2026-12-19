@@ -25,6 +25,8 @@ mod ytm;
 mod source_set;
 mod shuffle;
 mod linking;
+mod metrics;
+mod metrics_server;
 mod media_keys;
 mod library_add;
 mod auth_probe;
@@ -330,6 +332,23 @@ fn run_apple_cmd_bench(_cfg: &Config) -> Result<()> {
 /// One dedup/migration pass at startup (via a short-lived write connection)
 /// so the read-only handle below sees the same row ids the writer thread will
 /// operate on. Idempotent on an already-migrated cache.
+fn publish_library_stats(cfg: &Config) {
+    let Ok(db) = Db::open_read_only(&cfg.db_path) else { return };
+    let tracks = db.count().unwrap_or(0) as f64;
+    crate::metrics::gauge_set("aurora_library_tracks", &[], tracks);
+    crate::metrics::gauge_set(
+        "aurora_library_artists",
+        &[],
+        db.list_artists().map(|a| a.len()).unwrap_or(0) as f64,
+    );
+    let apple = db.count_apple().unwrap_or(0) as f64;
+    crate::metrics::gauge_set("aurora_library_tracks_by_source", &[("source", "apple_music")], apple);
+    crate::metrics::gauge_set("aurora_library_tracks_by_source", &[("source", "other")], tracks - apple);
+    if let Ok(meta) = std::fs::metadata(&cfg.db_path) {
+        crate::metrics::gauge_set("aurora_library_db_bytes", &[], meta.len() as f64);
+    }
+}
+
 fn startup_init(cfg: &Config) -> Result<()> {
     let mut db = Db::open(&cfg.db_path)?;
     // Persist the cross-source song grouping (songs + media_items.link_id)
@@ -344,7 +363,7 @@ fn run_shot(cfg: &Config) -> Result<()> {
     let db = Db::open_read_only(&cfg.db_path)?;
     let stored_theme = db.get_meta("theme");
     let items = db.list_songs("").unwrap_or_default();
-    let mut app = App::new(db, items, cfg.db_path.clone(), None);
+    let mut app = App::new(db, items, cfg.db_path.clone(), None, None);
     app.no_apple = !cfg.index_apple_music;
     app.art_cache_dir = cfg.art_cache_dir.clone();
     app.picker = ratatui_image::picker::Picker::from_fontsize((8, 16));
@@ -873,6 +892,8 @@ fn main() -> Result<()> {
         print_config(&cfg);
         return Ok(());
     }
+    std::thread::spawn(move || crate::metrics_server::serve(cfg.metrics_port));
+    publish_library_stats(&cfg);
     install_panic_hook(&cfg.log_path);
     cleanup_stale_mpv_sockets(&cfg);
     if args.selftest {
@@ -916,7 +937,7 @@ fn main() -> Result<()> {
         startup_init(&cfg)?;
         let db = Db::open_read_only(&cfg.db_path)?;
         let items = db.list_songs("").unwrap_or_default();
-        let mut app = App::new(db, items, cfg.db_path.clone(), None);
+        let mut app = App::new(db, items, cfg.db_path.clone(), None, None);
         app.no_apple = !cfg.index_apple_music;
         app.art_cache_dir = cfg.art_cache_dir.clone();
         app.picker = picker;
@@ -946,11 +967,15 @@ fn main() -> Result<()> {
     }
 
     startup_init(&cfg)?;
+    if let Ok(mut w) = Db::open_migrated(&cfg.db_path) {
+        let _ = w.migrate_favorites_playlist_name();
+    }
     let db = Db::open_read_only(&cfg.db_path)?;
     let stored_theme = db.get_meta("theme");
     let items = db.list_songs("").unwrap_or_default();
 
-    let mut app = App::new(db, items, cfg.db_path.clone(), cfg.ytm_auth.clone());
+    let ytm_source = crate::driver::ytm::AuthSource::from_spec(cfg.ytm_auth_raw.as_deref());
+    let mut app = App::new(db, items, cfg.db_path.clone(), cfg.ytm_auth.clone(), Some(ytm_source));
     app.no_apple = !cfg.index_apple_music;
     app.art_cache_dir = cfg.art_cache_dir.clone();
     app.log_path = cfg.log_path.clone();
@@ -1079,17 +1104,14 @@ fn main() -> Result<()> {
     // tap owns the hardware keys Aurora handles; every other key passes
     // through. On failure it sends `TapMsg::Failed` and Aurora runs with
     // the plain keybind path.
-    let mut media_key_tap = None;
     if cfg.media_keys_enabled {
         let (tap, rx) = media_keys::MediaKeyTap::start();
+        app.media_key_tap = Some(tap);
         app.media_key_rx = Some(rx);
-        media_key_tap = Some(tap);
+        app.media_key_enabled = true;
     }
     let result = run(&mut terminal, &mut app);
-    // Drop the tap while the terminal is still live — the tap is
-    // terminal-independent, but keeping it alive through run() and dropping
-    // it on the way out keeps shutdown order simple.
-    drop(media_key_tap);
+    // The tap is owned by the app and dropped with it (terminal already restored).
     let mut out = std::io::stdout();
     let _ = app.kitty_cleanup(&mut out);
     restore_terminal(&mut terminal)?;
@@ -1265,7 +1287,11 @@ fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App
     // animates smoothly; 250 ms otherwise.
     let heartbeat = |app: &App| {
         let playing = app.current.as_ref().is_some_and(|c| !c.paused);
-        if playing {
+        // Snappier redraws while a search box is open so results paint
+        // promptly as they land.
+        let search_open = matches!(app.overlay, crate::overlay::Overlay::CatalogSearch { .. })
+            || app.search_mode;
+        if playing || search_open {
             Duration::from_millis(66)
         } else {
             Duration::from_millis(250)

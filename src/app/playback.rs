@@ -95,6 +95,7 @@ impl App {
         }
         self.play_failed = false;
         self.pending_load = Some(item.clone());
+        self.pending_load_started = Some(std::time::Instant::now());
         self.pending_load_seq = Some(seq);
         self.pending_since = Some(std::time::Instant::now());
         self.seek_in_flight = None;
@@ -120,11 +121,16 @@ impl App {
             match &evt {
                 crate::player::Event::Loaded { .. } => self.record("event-loaded", ""),
                 crate::player::Event::TrackEnd { .. } => self.record("event-track-end", ""),
+                crate::player::Event::Warning { message } => self.record("driver-note", message),
                 crate::player::Event::Error { message, .. } => self.record("event-error", message),
                 crate::player::Event::QueueSyncFailed { message, .. } => self.record("event-error", message),
                 _ => {}
             }
             match evt {
+                crate::player::Event::Warning { message } => {
+                    self.status = message;
+                    self.needs_draw = true;
+                }
                 crate::player::Event::Loaded { seq, item, position, duration, mirror } => {
                     // Superseded load — the load is older than the newest
                     // in-flight one, so its Loaded event is discarded.
@@ -160,6 +166,16 @@ impl App {
                     self.pending_load = None;
                     self.pending_load_seq = None;
                     self.current_load_seq = Some(seq);
+                    if let Some(started) = self.pending_load_started.take() {
+                        let source = item.source_type.to_string();
+                        let label: [(&str, &str); 1] = [("source", source.as_str())];
+                        crate::metrics::histogram_observe(
+                            "aurora_load_seconds",
+                            &label,
+                            started.elapsed().as_secs_f64(),
+                            &[0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0],
+                        );
+                    }
                     // Local playback: trust the player's reported position.
                     let mut dur = item.duration_secs as f64;
                     if duration > 0.0 { dur = duration; }
@@ -269,6 +285,7 @@ impl App {
                     // Superseded event — the load it belongs to is older than
                     // the newest in-flight load (or no longer current).
                     if self.pending_load_seq != Some(seq) && self.current_load_seq != Some(seq) {
+                        self.record("track-end-skipped", &format!("superseded seq={} reason={}", seq, reason));
                         continue;
                     }
                     // A sub-second local file can hit end-file before the
@@ -278,8 +295,14 @@ impl App {
                         self.pending_eof = Some(seq);
                         continue;
                     }
-                    if self.pending_load.is_some() { continue; }
-                    if self.current.is_none() { continue; }
+                    if self.pending_load.is_some() {
+                        self.record("track-end-skipped", &format!("pending load seq={} reason={}", seq, reason));
+                        continue;
+                    }
+                    if self.current.is_none() {
+                        self.record("track-end-skipped", &format!("no current track seq={} reason={}", seq, reason));
+                        continue;
+                    }
                     self.needs_draw = true;
                     match reason.as_str() {
                         "eof" => {
@@ -293,7 +316,9 @@ impl App {
                             self.set_error("play", &audio_error);
                             self.auto_next();
                         }
-                        _ => {}
+                        _ => {
+                            self.record("track-end-skipped", &format!("unknown reason={:?} seq={}", reason, seq));
+                        }
                     }
                 }
                 crate::player::Event::MediaKey(key) => self.handle_media_key(key),
@@ -328,6 +353,9 @@ impl App {
                     self.mirror_failure = Some(message.clone());
                     if message.contains("JXA did not answer") {
                         self.consecutive_timeouts += 1;
+                    }
+                    if message.contains("Message not understood") {
+                        self.record("mirror-protocol", &format!("helper is stale or incompatible: {}", message));
                     }
                     self.record("mirror", &format!("failed: {}", message));
                     self.status = "queue mirror failed — playlist may not reflect the queue".to_string();
@@ -989,6 +1017,7 @@ impl App {
             Some(item) => {
                 // The mirrored-window skip is decided by the caller
                 // (auto_advance_if_needed); auto_next always plays the next.
+                crate::metrics::counter_inc("aurora_auto_advance_total", &[("result", "next")], 1.0);
                 self.play_item(&item, pos);
                 self.sync_selection_to_current();
             }
@@ -1007,6 +1036,7 @@ impl App {
                     self.sync_selection_to_current();
                     return;
                 }
+                crate::metrics::counter_inc("aurora_auto_advance_total", &[("result", "end")], 1.0);
                 let _ = self.players.tx.send(crate::player::Command::Detach);
                 self.clear_current_belief();
                 self.status = "end of queue".to_string();

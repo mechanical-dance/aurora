@@ -166,6 +166,14 @@ pub struct SelectionSession {
     pub owned: Vec<String>,
 }
 
+/// Per-frame memo for sidebar counts; cleared at the top of draw.
+#[derive(Default)]
+pub struct FrameCounts {
+    pub filtered_n: Option<usize>,
+    pub loaded_tag: Option<String>,
+    pub queue_n: Option<usize>,
+}
+
 /// In-flight or completed artist-explore state for the catalog view.
 /// While this is `Some`, `App::view_items` returns the catalog's track
 /// list instead of the library.
@@ -276,6 +284,8 @@ pub struct App {
     pub players: crate::player::PlayerHandle,
     /// Play command in flight: an event has not arrived yet.
     pub pending_load: Option<MediaItem>,
+    /// When the in-flight load was dispatched (for the load-time histogram).
+    pub pending_load_started: Option<std::time::Instant>,
     /// Supersession token for the in-flight load dispatched at play_item.
     /// Any Loaded/TrackEnd event whose seq is older is discarded — a late
     /// event from a superseded load must never apply or advance the queue.
@@ -325,6 +335,15 @@ pub struct App {
     /// the tap was not started (disabled, or unsupported platform) or has
     /// died; the drain in poll_messages drops it once the sender is gone.
     pub media_key_rx: Option<std::sync::mpsc::Receiver<crate::media_keys::TapMsg>>,
+    /// Owns the hardware media-key tap while it is live; dropped on retry/quit.
+    pub media_key_tap: Option<crate::media_keys::MediaKeyTap>,
+    /// Configured by main (media_keys_enabled). Retries only make sense if set.
+    pub media_key_enabled: bool,
+    /// When set, the tap failed and should be re-created once this instant passes.
+    pub media_key_retry_at: Option<std::time::Instant>,
+    /// True once the Accessibility pane has been opened for this failure
+    /// episode; reset when keys work again.
+    pub media_key_settings_opened: bool,
     pub art_key: Option<String>,
     /// Key of the last failed art decode: ensure_art must not retry it.
     pub art_failed_key: Option<String>,
@@ -470,6 +489,9 @@ pub struct App {
     pub queue: Option<crate::queue::Queue>,
     /// Playlists from the local cache (name-sorted). Loaded on entry to the Playlists section.
     pub playlists: Vec<crate::db::PlaylistSummary>,
+    /// Display-member media ids flagged favorited. Synced from the DB at
+    /// refresh time and re-synced on every toggle.
+    pub favorites: std::collections::HashSet<String>,
     /// Cached per-playlist media-id lists (id → ordered media ids). Refreshed
     /// alongside `playlists`, not on every rebuild_view.
     pub playlist_items: std::collections::HashMap<String, Vec<String>>,
@@ -537,6 +559,7 @@ pub struct App {
     /// Cached counts for the top bar — recomputed only when stale.
     pub cached_artist_count: usize,
     pub cached_album_count: usize,
+    pub cached_favorite_count: usize,
     pub cached_art_count: usize,
     /// True once the player thread is known to be dead. All send arms
     /// short-circuit while this is set.
@@ -578,6 +601,14 @@ pub struct App {
     marquee_since: std::time::Instant,
     /// (selected row, current track id, context menu open) the marquee was started for.
     marquee_key: Option<(usize, Option<String>, bool)>,
+    /// Item id whose art pipeline is already ensured (skips ensure_art's
+    /// per-frame checks once the track is stable).
+    art_ensured_track: Option<String>,
+    /// Cached half-block visualizer lines keyed by (cols, rows, playing, tick).
+    vis_cache: Option<(usize, usize, bool, u64, Vec<Line<'static>>)>,
+    /// Per-frame `source_count` memo (reset at the top of draw).
+    frame_counts: std::cell::RefCell<std::collections::HashMap<crate::source_set::SourceId, usize>>,
+    frame_cache: std::cell::RefCell<FrameCounts>,
     /// True while the Apple lyrics token is stored in the Keychain. Set at
     /// startup and after a successful `set-apple-token` save; the lyrics
     /// pane shows the no-token hint instead of an empty pane when it's
@@ -677,6 +708,7 @@ impl App {
         items: Vec<MediaItem>,
         db_path: std::path::PathBuf,
         ytm_auth: Option<String>,
+        ytm_source: Option<crate::driver::ytm::AuthSource>,
     ) -> App {
         let (rung3_last, rung3_history) = crate::app::recovery::load_restart_rate_limit(&db);
         let mut app = App {
@@ -713,8 +745,9 @@ impl App {
             selected: 0,
             current: None,
             clock: PredictiveClock::new(),
-            players: crate::player::spawn(ytm_auth),
+            players: crate::player::spawn(ytm_auth.clone(), ytm_source),
             pending_load: None,
+            pending_load_started: None,
             pending_load_seq: None,
             current_load_seq: None,
             queue_cleared: false,
@@ -737,6 +770,10 @@ impl App {
             art: None,
             art_rx: None,
             media_key_rx: None,
+            media_key_tap: None,
+            media_key_enabled: false,
+            media_key_retry_at: None,
+            media_key_settings_opened: false,
             art_key: None,
             art_failed_key: None,
             art_cache_dir: std::path::PathBuf::new(),
@@ -794,6 +831,7 @@ impl App {
             quit: false,
             queue: None,
             playlists: Vec::new(),
+            favorites: std::collections::HashSet::new(),
             playlist_items: std::collections::HashMap::new(),
             apple_import_rx: None,
             ytm_import_rx: None,
@@ -826,6 +864,7 @@ impl App {
             counts_dirty: true,
             cached_artist_count: 0,
             cached_album_count: 0,
+            cached_favorite_count: 0,
             cached_art_count: 0,
             anim_start: std::time::Instant::now(),
             player_dead: false,
@@ -842,6 +881,10 @@ impl App {
             auto_lock_secs: 0,
             marquee_since: std::time::Instant::now(),
             marquee_key: None,
+            art_ensured_track: None,
+            vis_cache: None,
+            frame_counts: std::cell::RefCell::new(std::collections::HashMap::new()),
+            frame_cache: std::cell::RefCell::new(FrameCounts::default()),
             has_apple_token: false,
             auth_missing_apple: false,
             auth_missing_ytm: false,
@@ -877,6 +920,7 @@ impl App {
             app.collapsed = Collapsed::from_meta(&v);
         }
         app.reload_playlists();
+        app.favorites = app.db.favorite_ids().unwrap_or_default().into_iter().collect();
         app.rebuild_view();
         app
     }
@@ -908,6 +952,9 @@ impl App {
         }
         self.cached_artist_count = artists.len();
         self.cached_album_count = albums.len();
+        self.cached_favorite_count = self.view_items().iter().filter(|it| {
+            self.favorites.contains(&it.id) && self.library_sources.contains_group(it)
+        }).count();
         self.cached_art_count = self.db.count_art().unwrap_or(0);
     }
 
@@ -921,6 +968,26 @@ impl App {
     /// The library views read this; the queue never does.
     pub fn filtered_items(&self) -> Vec<MediaItem> {
         self.view_items().iter().filter(|it| self.library_sources.contains_group(it)).cloned().collect()
+    }
+
+    /// Count of items passing the library source filter (cached per frame).
+    pub fn filtered_count(&self) -> usize {
+        let mut c = self.frame_cache.borrow_mut();
+        if let Some(n) = c.filtered_n { return n; }
+        let n = self.view_items().iter().filter(|it| self.library_sources.contains_group(it)).count();
+        c.filtered_n = Some(n);
+        n
+    }
+
+    /// Favorited items passing the library source filter.
+    pub fn favorited_items(&self) -> Vec<MediaItem> {
+        self.view_items().iter().filter(|it| {
+            self.favorites.contains(&it.id) && self.library_sources.contains_group(it)
+        }).cloned().collect()
+    }
+
+    pub fn favorites_count(&self) -> usize {
+        self.cached_favorite_count
     }
 
     /// Visible playlists (not hidden by the library filter), in the
@@ -1004,8 +1071,20 @@ impl App {
         }
     }
 
+    /// Count of queue entries currently included (cached per frame).
+    pub fn queue_count(&self) -> usize {
+        let mut c = self.frame_cache.borrow_mut();
+        if let Some(n) = c.queue_n { return n; }
+        let n = self.queue.as_ref().map(|q| {
+            q.items.iter().filter(|it| self.library_sources.contains_item(it)).count()
+        }).unwrap_or(0);
+        c.queue_n = Some(n);
+        n
+    }
+
     /// Queue entries that are currently included (the library filter —
     /// the library collapse menu is the single source-inclusion toggle).
+    #[allow(dead_code)]
     pub fn filtered_queue_items(&self) -> Vec<crate::models::MediaItem> {
         self.queue.as_ref().map(|q| {
             q.items.iter().filter(|it| self.library_sources.contains_item(it)).cloned().collect()
@@ -1036,7 +1115,7 @@ impl App {
     /// Recompute the section view from the items + nav state.
     pub fn rebuild_view(&mut self) {
         self.view_rebuilt = true;
-        self.view = nav::view(self.view_items(), &self.nav, self.queue.as_ref(), &self.playlists, &self.playlist_items, &self.library_sources);
+        self.view = nav::view(self.view_items(), &self.nav, self.queue.as_ref(), &self.playlists, &self.playlist_items, &self.library_sources, &self.favorites);
         if self.selected >= self.view.len() {
             self.selected = self.view.len().saturating_sub(1);
         }
@@ -1144,6 +1223,7 @@ impl App {
     /// Record a telemetry event. Never breaks playback.
     pub fn record(&self, kind: &str, msg: &str) {
         crate::log::write_log_line(&self.telemetry_path, kind, msg);
+        crate::metrics::counter_inc("aurora_events_total", &[("kind", kind)], 1.0);
     }
 
     /// Bump the mirror-window supersession token — the mirror now reflects

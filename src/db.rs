@@ -42,7 +42,8 @@ CREATE TABLE IF NOT EXISTS media_items (
     yt_video_id TEXT,
     thumbnail_url TEXT,
     ytm_playback_url TEXT,
-    year INTEGER
+    year INTEGER,
+    favorite INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS playlists (
     id TEXT PRIMARY KEY,
@@ -210,6 +211,9 @@ impl Db {
         }
         if !media_cols.contains(&"year".to_string()) {
             conn.execute("ALTER TABLE media_items ADD COLUMN year INTEGER", [])?;
+        }
+        if !media_cols.contains(&"favorite".to_string()) {
+            conn.execute("ALTER TABLE media_items ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0", [])?;
         }
         // Cross-library linking: songs table + media_items.first_seen/link_id.
         conn.execute_batch("CREATE TABLE IF NOT EXISTS songs (
@@ -1072,6 +1076,78 @@ pub struct YtmPlaylistImport {
 }
 
 impl Db {
+    /// Set the favorite flag on one media row.
+    pub fn set_favorite(&mut self, id: &str, favorite: bool) -> Result<()> {
+        self.count_write_op();
+        self.conn.execute(
+            "UPDATE media_items SET favorite=?1 WHERE id=?2",
+            params![favorite as i64, id],
+        )?;
+        Ok(())
+    }
+
+    /// Ids of rows flagged favorite (display-member ids included).
+    pub fn favorite_ids(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT id FROM media_items WHERE favorite=1")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Rebuild the maintained "Aurora Favorites" local playlist so it mirrors the
+    /// given display-member ids. An empty set deletes the playlist.
+    pub fn sync_favorites_playlist(&mut self, ids: &[String]) -> Result<()> {
+        self.count_write_op();
+        self.in_tx(|db| {
+            let existing: Option<String> = db.conn.query_row(
+                "SELECT id FROM playlists WHERE name='Aurora Favorites' AND source_type='local'",
+                [], |r| r.get(0),
+            ).ok();
+            if ids.is_empty() {
+                if let Some(id) = existing {
+                    db.conn.execute("DELETE FROM playlist_items WHERE playlist_id=?1", params![id])?;
+                    db.conn.execute("DELETE FROM playlists WHERE id=?1", params![id])?;
+                }
+                return Ok(());
+            }
+            let id = match existing {
+                Some(id) => id,
+                None => {
+                    let id = format!("local:{}", uuid::Uuid::new_v4());
+                    db.conn.execute(
+                        "INSERT INTO playlists (id, name, source_type, touched_seq) VALUES (?1, 'Aurora Favorites', 'local', (SELECT COALESCE(MAX(touched_seq), 0) + 1 FROM playlists))",
+                        params![id],
+                    )?;
+                    id
+                }
+            };
+            db.conn.execute("DELETE FROM playlist_items WHERE playlist_id=?1", params![id])?;
+            for (pos, mid) in ids.iter().enumerate() {
+                let exists: i64 = db.conn.query_row(
+                    "SELECT COUNT(*) FROM media_items WHERE id=?1", params![mid], |r| r.get(0),
+                )?;
+                if exists > 0 {
+                    db.conn.execute(
+                        "INSERT INTO playlist_items (playlist_id, media_id, position) VALUES (?1, ?2, ?3)",
+                        params![id, mid, pos as i64],
+                    )?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Rename a legacy "Favorites" playlist (created before the name was
+    /// changed to "Aurora Favorites") to the current name. Idempotent.
+    pub fn migrate_favorites_playlist_name(&mut self) -> Result<()> {
+        self.count_write_op();
+        self.conn.execute(
+            "UPDATE playlists SET name='Aurora Favorites' WHERE name='Favorites' AND source_type='local'",
+            [],
+        )?;
+        Ok(())
+    }
+
     pub fn list_playlists(&self) -> Result<Vec<PlaylistSummary>> {
         let mut stmt = self.conn.prepare(
             "SELECT p.id, p.name, p.source_type, COUNT(pi.media_id) AS c FROM playlists p LEFT JOIN playlist_items pi ON pi.playlist_id = p.id GROUP BY p.id ORDER BY p.name COLLATE NOCASE"
@@ -1894,6 +1970,34 @@ mod playlist_tests {
         year: None,
         group_sources: Vec::new(),
         }
+    }
+
+    #[test]
+    fn favorites_playlist_is_maintained() {
+        let tmp = std::env::temp_dir().join(format!("aurora-test-fav-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        let mut db = Db::open(&tmp).unwrap();
+        db.upsert_media(&mk("local:m1", "one")).unwrap();
+        db.upsert_media(&mk("local:m2", "two")).unwrap();
+        db.set_favorite("local:m1", true).unwrap();
+        db.set_favorite("local:m2", true).unwrap();
+        assert_eq!(db.favorite_ids().unwrap().len(), 2);
+        let ids = vec!["local:m1".to_string(), "local:m2".to_string()];
+        db.sync_favorites_playlist(&ids).unwrap();
+        let playlists = db.list_playlists().unwrap();
+        let fav = playlists.iter().find(|p| p.name == "Aurora Favorites").expect("Aurora Favorites playlist");
+        assert_eq!(db.playlist_items(&fav.id).unwrap(), ids);
+        // dropping one keeps the playlist with one item
+        db.set_favorite("local:m2", false).unwrap();
+        db.sync_favorites_playlist(&["local:m1".to_string()]).unwrap();
+        let playlists = db.list_playlists().unwrap();
+        let fav = playlists.iter().find(|p| p.name == "Aurora Favorites").expect("Aurora Favorites playlist");
+        assert_eq!(db.playlist_items(&fav.id).unwrap(), vec!["local:m1".to_string()]);
+        // empty set removes the playlist
+        db.set_favorite("local:m1", false).unwrap();
+        db.sync_favorites_playlist(&[]).unwrap();
+        assert!(db.list_playlists().unwrap().iter().all(|p| p.name != "Aurora Favorites"));
+        let _ = std::fs::remove_file(&tmp);
     }
 
     #[test]

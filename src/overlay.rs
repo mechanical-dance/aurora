@@ -88,12 +88,12 @@ pub enum HitMenuEntry {
 
 /// Levels of the song context menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MenuLevel { Root, GoTo, AddToPlaylist, Shuffle }
+pub enum MenuLevel { Root, GoTo, AddToPlaylist, Shuffle, Queue }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuEntry {
     GoTo, GoSong, GoArtist, GoAlbum,
-    PlayNext, AddToQueue, ClearQueue,
+    PlayNext, AddToQueue, ClearQueue, Favorite,
     AddToPlaylist, Playlist { id: String, name: String }, NewPlaylist,
     Lyrics, TrackInfo,
     Shuffle { category: crate::shuffle::ShuffleCategory },
@@ -135,7 +135,8 @@ pub fn menu_entries(app: &App, item_id: &str, level: MenuLevel) -> Vec<(MenuEntr
                 v.push(s(MenuEntry::Lyrics, "lyrics"));
             }
             v.push(s(MenuEntry::TrackInfo, "track info"));
-            v.push(s(MenuEntry::ClearQueue, "clear queue"));
+            let fav = app.favorites.contains(item_id);
+            v.push(s(MenuEntry::Favorite, if fav { "unfavorite" } else { "favorite" }));
             v
         }
         MenuLevel::GoTo => vec![
@@ -152,6 +153,9 @@ pub fn menu_entries(app: &App, item_id: &str, level: MenuLevel) -> Vec<(MenuEntr
             let category = crate::shuffle::ShuffleCategory::from_app(app).unwrap_or(crate::shuffle::ShuffleCategory::Songs);
             vec![(MenuEntry::Shuffle { category }, category.label().to_string())]
         }
+        MenuLevel::Queue => vec![
+            s(MenuEntry::ClearQueue, "clear queue"),
+        ],
         MenuLevel::AddToPlaylist => {
             // As many recent playlists as fit: frame minus box borders,
             // margins and the "new playlist…" row.
@@ -409,8 +413,15 @@ pub fn palette_matches(_app: &App, query: &str, max_rows: usize) -> Vec<(Action,
     let mut buf: Vec<char> = Vec::new();
     let mut out: Vec<(Action, u32)> = Vec::new();
     for a in crate::action::ALL {
-        let hay = format!("{} {} {}", a.label(), a.name(), a.describe());
-        if let Some(score) = p.score(nucleo_matcher::Utf32Str::new(&hay, &mut buf), &mut m) {
+        let name = format!("{} {}", a.label(), a.name());
+        let name_score = p.score(nucleo_matcher::Utf32Str::new(&name, &mut buf), &mut m);
+        let desc = a.describe();
+        let desc_score = p.score(nucleo_matcher::Utf32Str::new(desc, &mut buf), &mut m);
+        // Name matches always outrank description matches: description hits
+        // get a plain score, name hits get a large bonus.
+        if let Some(score) = name_score {
+            out.push((*a, score + 1_000_000));
+        } else if let Some(score) = desc_score {
             out.push((*a, score));
         }
     }
@@ -895,6 +906,7 @@ pub fn draw_menu(f: &mut Frame, area: Rect, app: &mut App) {
         MenuLevel::GoTo => " go to ".to_string(),
         MenuLevel::AddToPlaylist => add_to_playlist_title(app, batch),
         MenuLevel::Shuffle => " shuffle ".to_string(),
+        MenuLevel::Queue => " queue ".to_string(),
     };
     let w = entries.iter().map(|(e, l)| {
         // Marker (2) + label + room for a right-edge arrow on submenu rows.

@@ -16,13 +16,18 @@ impl App {
     }
 
     pub fn ensure_art(&mut self) {
-        let Some(current) = self.current.clone() else {
+        let Some(current) = self.current.as_ref() else {
             self.clear_art_pipeline();
             self.art_key = None;
             self.art_failed_key = None;
+            self.art_ensured_track = None;
             return;
         };
+        // Fast path: stable track, pipeline already ensured. The expensive
+        // parts (pgrep, db probes, spawns) are all skipped.
+        if self.art_ensured_track.as_deref() == Some(current.item.id.as_str()) { return; }
         let item = current.item.clone();
+        // Tracked once the pipeline is settled; see the early returns.
         let mut art_path = item.art_path.clone();
         // No local artwork? Fall back to Apple Music's cached artwork.
         let pid = if item.source_type == SourceType::AppleMusic { item.music_id.clone() } else { None };
@@ -39,12 +44,14 @@ impl App {
                     let pending = format!("ytm-pending:{video_id}");
                     let none = format!("ytm-none:{video_id}");
                     if matches!(self.art_key.as_deref(), Some(k) if k == pending || k == none) {
+                        self.art_ensured_track = Some(item.id.clone());
                         return;
                     }
                     let pending2 = pending.clone();
                     self.clear_art_pipeline();
                     self.art_rx = Some(crate::art::spawn_ytm_art(cache_file.clone(), url, pending2));
                     self.art_key = Some(pending);
+                    self.art_ensured_track = Some(item.id.clone());
                     return;
                 }
             }
@@ -76,6 +83,7 @@ impl App {
                     || song_none.as_deref() == Some(k)
                     || (catalog_id.is_none() && k == none))
                 {
+                    self.art_ensured_track = Some(item.id.clone());
                     return;
                 }
                 match crate::art::try_music_is_running() {
@@ -102,6 +110,7 @@ impl App {
                             self.clear_art_pipeline();
                             self.art_rx = Some(spawn_apple_art(album_file2.clone(), pid2, pending2));
                             self.art_key = Some(pending);
+                            self.art_ensured_track = Some(item.id.clone());
                             return;
                         }
                         // fall through to the song fallback below
@@ -116,29 +125,41 @@ impl App {
                 {
                     if song_file.exists() {
                         art_path = Some(song_file);
+                        self.art_ensured_track = Some(item.id.clone());
                     } else {
                         let token = self.db.get_meta("amp_token");
                         self.clear_art_pipeline();
                         self.art_rx = Some(spawn_song_art(song_file.clone(), cid, token, song_pending.clone()));
                         self.art_key = Some(song_pending);
+                        self.art_ensured_track = Some(item.id.clone());
                         return;
                     }
                 }
             }
         }
         let key = art_path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "_none_".into());
-        if self.art_key.as_deref() == Some(key.as_str()) && (self.art.is_some() || self.art_image.is_some()) { return; }
+        if self.art_key.as_deref() == Some(key.as_str()) && (self.art.is_some() || self.art_image.is_some()) {
+            self.art_ensured_track = Some(item.id.clone());
+            return;
+        }
         // An in-flight load for this key must not be replaced — the result
         // will land through poll_messages.
-        if self.art_key.as_deref() == Some(key.as_str()) && self.art_rx.is_some() { return; }
+        if self.art_key.as_deref() == Some(key.as_str()) && self.art_rx.is_some() {
+            self.art_ensured_track = Some(item.id.clone());
+            return;
+        }
         // A failed decode for this key must not be retried every frame.
-        if self.art_failed_key.as_deref() == Some(key.as_str()) { return; }
+        if self.art_failed_key.as_deref() == Some(key.as_str()) {
+            self.art_ensured_track = Some(item.id.clone());
+            return;
+        }
         // A different track (or a missing cover) means the old cover is
         // stale: drop it now so the visualizer fallback takes over, and any
         // recorded failure for the previous key is stale too.
         if self.art_key.as_deref() != Some(key.as_str()) { self.art_failed_key = None; }
         self.clear_art_pipeline();
         self.art_key = Some(key.clone());
+        self.art_ensured_track = Some(item.id.clone());
         match art_path {
             Some(p) => { self.art_rx = Some(spawn_load(p, key)); }
             None => { self.art_rx = None; }

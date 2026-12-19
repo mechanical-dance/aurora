@@ -35,6 +35,17 @@ impl App {
         };
     }
 
+    /// Tab on the queue row: open the queue menu (clear queue).
+    pub(super) fn open_queue_menu(&mut self) {
+        self.overlay = Overlay::Menu {
+            item_id: String::new(),
+            level: MenuLevel::Queue,
+            selected: 0,
+            parent_selected: 0,
+            batch: None,
+        };
+    }
+
     /// Tab on a content-section row: open the shuffle context menu for
     /// that category.
     pub(super) fn open_shuffle_menu(&mut self) {
@@ -53,7 +64,13 @@ impl App {
     /// random entry of it.
     pub(super) fn shuffle_by_category(&mut self, category: crate::shuffle::ShuffleCategory) {
         use rand::RngExt;
-        let items = self.filtered_items();
+        let items = if category == crate::shuffle::ShuffleCategory::Songs
+            && self.nav.section == crate::nav::Section::Favorites
+        {
+            self.favorited_items()
+        } else {
+            self.filtered_items()
+        };
         let visible: Vec<crate::db::PlaylistSummary> = self.playlists.iter()
             .filter(|p| self.library_sources.playlist_visible(&p.source_type))
             .cloned()
@@ -123,7 +140,7 @@ impl App {
                 self.run_menu_entry(&item_id, entry, selected.min(max), batch.clone());
             }
             Some(crate::action::Action::Left) => {
-                if level != MenuLevel::Root {
+                if level != MenuLevel::Root && level != MenuLevel::Shuffle && level != MenuLevel::Queue {
                     self.set_menu(item_id, MenuLevel::Root, parent_selected, 0, batch.clone());
                 } else {
                     self.overlay = Overlay::None;
@@ -139,7 +156,7 @@ impl App {
                     }
                     crossterm::event::KeyCode::Esc => {
                         // Shuffle is a leaf menu with no root parent.
-                        if level != MenuLevel::Root && level != MenuLevel::Shuffle {
+                        if level != MenuLevel::Root && level != MenuLevel::Shuffle && level != MenuLevel::Queue {
                             self.set_menu(item_id, MenuLevel::Root, parent_selected, 0, batch.clone());
                         } else {
                             self.overlay = Overlay::None;
@@ -167,6 +184,18 @@ impl App {
             MenuEntry::Shuffle { category } => {
                 self.overlay = Overlay::None;
                 self.shuffle_by_category(category);
+                return;
+            }
+            MenuEntry::Favorite => {
+                self.overlay = Overlay::None;
+                if !item_id.is_empty() {
+                    self.toggle_favorite_id(item_id);
+                }
+                return;
+            }
+            MenuEntry::ClearQueue => {
+                self.overlay = Overlay::None;
+                self.open_confirm_clear_queue();
                 return;
             }
             MenuEntry::CatalogSearch { query } => {
@@ -225,7 +254,6 @@ impl App {
             MenuEntry::GoAlbum => self.go_to(&item, MenuEntry::GoAlbum),
             MenuEntry::PlayNext => self.play_next_item(&item),
             MenuEntry::AddToQueue => self.add_to_queue_item(&item),
-            MenuEntry::ClearQueue => self.open_confirm_clear_queue(),
             MenuEntry::Lyrics => self.lyrics_mode = crate::app::LyricsMode::Full,
             MenuEntry::TrackInfo => self.open_track_info(item),
             _ => {}

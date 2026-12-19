@@ -43,7 +43,7 @@ impl ShuffleCategory {
         use crate::nav::{Section, SidebarCursor};
         let SidebarCursor::Section(section) = &app.sidebar_cursor else { return None; };
         match section {
-            Section::Songs => Some(ShuffleCategory::Songs),
+            Section::Songs | Section::Favorites => Some(ShuffleCategory::Songs),
             Section::Artists => Some(ShuffleCategory::Artists),
             Section::Albums => Some(ShuffleCategory::Albums),
             Section::Playlists => Some(ShuffleCategory::Playlists),

@@ -1,6 +1,23 @@
 //! Input: key handling, mouse, overlays, dispatch.
 use super::*;
 
+
+/// Delete the previous word (and trailing whitespace) from a single-line
+/// text buffer. Option+Backspace.
+pub(crate) fn delete_word_back(s: &mut String) {
+    let mut i = s.len();
+    while i > 0 {
+        let c = s[..i].chars().next_back().unwrap();
+        if c.is_whitespace() { i -= c.len_utf8(); } else { break; }
+    }
+    while i > 0 {
+        let c = s[..i].chars().next_back().unwrap();
+        if c.is_whitespace() { break; }
+        i -= c.len_utf8();
+    }
+    s.truncate(i);
+}
+
 impl App {
     /// Handle a single key press. Maps the key to an `Action` and dispatches.
     pub(super) fn handle_overlay_key(&mut self, key: crossterm::event::KeyEvent) {
@@ -83,6 +100,25 @@ impl App {
                     }
                     _ => {}
                 }
+                // Command+Up/Down scrolls the match list (lines) — plain and
+                // command-arrow navigation both move the selection.
+                if key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) {
+                    match key.code {
+                        crossterm::event::KeyCode::Up => {
+                            selected = selected.saturating_sub(1);
+                            if theme_active {
+                                if let Some(name) = theme_names.get(selected) { preview_name = Some(name.clone()); }
+                            }
+                        }
+                        crossterm::event::KeyCode::Down => {
+                            selected = (selected + 1).min(max);
+                            if theme_active {
+                                if let Some(name) = theme_names.get(selected) { preview_name = Some(name.clone()); }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
                 if let Some(name) = preview_name { self.preview_theme(&name); }
                 match key.code {
                     crossterm::event::KeyCode::Esc => {
@@ -158,6 +194,47 @@ impl App {
                             }
                         }
                     }
+                    crossterm::event::KeyCode::Tab => {
+                        // Autocomplete: the query completes to the selected
+                        // row's action name (or the active command word).
+                        if !rows.is_empty() {
+                            let a = rows[selected.min(rows.len() - 1)].0;
+                            query = a.name().to_string();
+                        } else if search_active {
+                            query = "search".to_string();
+                        } else if theme_active {
+                            query = "theme".to_string();
+                        } else if apple_active {
+                            query = "apple-restart".to_string();
+                        } else if merge_active {
+                            query = "merge".to_string();
+                        }
+                        selected = 0;
+                        if overlay::palette_command(&query).map(|(cmd, _)| cmd) != Some("merge") {
+                            self.palette_merge_first = None;
+                        }
+                        needs_theme_restore = overlay::palette_command(&query).is_none()
+                            && self.palette_preview_orig.is_some();
+                    }
+                    crossterm::event::KeyCode::Delete
+                        if key.modifiers.contains(crossterm::event::KeyModifiers::ALT) =>
+                    {
+                        delete_word_back(&mut query);
+                        selected = 0;
+                        needs_theme_restore = overlay::palette_command(&query).is_none()
+                            && self.palette_preview_orig.is_some();
+                    }
+                    crossterm::event::KeyCode::Backspace
+                        if key.modifiers.contains(crossterm::event::KeyModifiers::ALT) =>
+                    {
+                        delete_word_back(&mut query);
+                        selected = 0;
+                        if overlay::palette_command(&query).map(|(cmd, _)| cmd) != Some("merge") {
+                            self.palette_merge_first = None;
+                        }
+                        needs_theme_restore = overlay::palette_command(&query).is_none()
+                            && self.palette_preview_orig.is_some();
+                    }
                     crossterm::event::KeyCode::Backspace => {
                         query.pop();
                         selected = 0;
@@ -215,6 +292,12 @@ impl App {
             Overlay::Prompt { label: _, text, on_enter } => {
                 match key.code {
                     crossterm::event::KeyCode::Esc => { self.overlay = Overlay::None; }
+                    crossterm::event::KeyCode::Backspace
+                        if key.modifiers.contains(crossterm::event::KeyModifiers::ALT) =>
+                    { delete_word_back(text); }
+                    crossterm::event::KeyCode::Delete
+                        if key.modifiers.contains(crossterm::event::KeyModifiers::ALT) =>
+                    { delete_word_back(text); }
                     crossterm::event::KeyCode::Enter => {
                         let on_enter = on_enter.clone();
                         let text = text.clone();
@@ -456,6 +539,15 @@ impl App {
 
         if self.search_mode {
             self.exit_selection();
+            // Command+Up/Down scrolls the result list (nearest selectable row).
+            if key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL)
+                && matches!(key.code, crossterm::event::KeyCode::Up | crossterm::event::KeyCode::Down)
+            {
+                let delta: i32 = if key.code == crossterm::event::KeyCode::Down { 1 } else { -1 };
+                self.move_selection(delta);
+                self.view_rebuilt = false;
+                return;
+            }
             match key.code {
                 crossterm::event::KeyCode::Esc => {
                     self.search_mode = false;
@@ -468,6 +560,12 @@ impl App {
                     if self.search_scoped() && !self.nav.search.is_empty() { self.play_selected(); }
                 }
                 crossterm::event::KeyCode::Char('/') => { self.search_mode = false; }
+                crossterm::event::KeyCode::Backspace
+                    if key.modifiers.contains(crossterm::event::KeyModifiers::ALT) =>
+                { delete_word_back(&mut self.nav.search); self.rebuild_view(); }
+                crossterm::event::KeyCode::Delete
+                    if key.modifiers.contains(crossterm::event::KeyModifiers::ALT) =>
+                { delete_word_back(&mut self.nav.search); self.rebuild_view(); }
                 crossterm::event::KeyCode::Backspace => { self.nav.search.pop(); self.rebuild_view(); }
                 crossterm::event::KeyCode::Char(c) => {
                     self.nav.search.push(c);
@@ -539,9 +637,13 @@ impl App {
         match a {
             Action::Quit => { self.overlay = Overlay::Quit; }
             Action::Tab => {
-                // Tab on a content-section row opens the shuffle context
-                // menu; control rows keep the sidebar-toggle behavior.
-                if crate::shuffle::ShuffleCategory::from_app(self).is_some() {
+                // Tab on a content-section row opens the section menu;
+                // the queue row gets its own queue menu (clear queue),
+                // other content rows get the shuffle menu; control rows
+                // keep the sidebar-toggle behavior.
+                if matches!(self.sidebar_cursor, crate::nav::SidebarCursor::Section(crate::nav::Section::Queue)) {
+                    self.open_queue_menu();
+                } else if crate::shuffle::ShuffleCategory::from_app(self).is_some() {
                     self.open_shuffle_menu();
                 } else {
                     self.sidebar_toggle();
@@ -592,7 +694,7 @@ impl App {
                     self.nav.song_sort = self.nav.song_sort.next_in_drill();
                 } else {
                     match self.nav.section {
-                        Section::Songs => self.nav.song_sort = self.nav.song_sort.next(),
+                        Section::Songs | Section::Favorites => self.nav.song_sort = self.nav.song_sort.next(),
                         Section::Artists => self.nav.artists_sort = self.nav.artists_sort.next(),
                         Section::Albums => self.nav.albums_sort = self.nav.albums_sort.next(),
                         Section::Playlists | Section::Queue => {}
@@ -725,6 +827,7 @@ impl App {
             Action::Help => { self.overlay = Overlay::Help { scroll: 0 }; }
             Action::Palette => { self.palette_merge_first = None; self.overlay = Overlay::Palette { query: String::new(), selected: 0 }; }
             Action::ContextMenu => self.open_context_menu(),
+            Action::ToggleFavorite => self.toggle_favorite(),
             Action::Mark => {}
             Action::RangeMarkUp => self.range_mark_step(-1),
             Action::RangeMarkDown => self.range_mark_step(1),
