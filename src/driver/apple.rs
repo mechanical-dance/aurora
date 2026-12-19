@@ -240,6 +240,15 @@ while (true) {
           const t = step('load:findtrack', () => playlist.tracks.whose({ persistentID: String(pid) })()[0]);
           if (!t) throw new Error('load:findtrack: no track with persistent id ' + pid + ' in aurora queue');
           step('load:play', () => Music.play(playlist));
+          // The play is async — verify Music.app actually switched to the
+          // target track before reporting success, or the reply lies and the
+          // app keeps spinning on a stale track.
+          $.NSThread.sleepForTimeInterval(1.5);
+          let currentPid = '';
+          try { currentPid = String(Music.currentTrack().persistentID()); } catch (e) {}
+          if (currentPid !== '' && currentPid !== String(pid)) {
+            throw new Error('load:verify: Music.app is playing ' + currentPid + ' instead of ' + String(pid));
+          }
           reply(cmd.id, { name: t.name(), actual: r.actual, missing: r.missing });
           break;
         }
