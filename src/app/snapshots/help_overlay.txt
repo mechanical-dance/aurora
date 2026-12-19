@@ -1,6 +1,6 @@
 aurora                     3 tracks, 2 artists, 2 albums, 0 art   vol 100                       idle
 ┌ ┌ help ────────────────────────────────────────────────────────────────────────────────────────┐─┐
-│·│ Settings  app  playback  navigation  library  view  search box  palette  song menu  album …  │ │
+│·│ Settings  app  playback  navigation  library  view  Modes                                    │ │
 │▶│  [x]  Apple Music index                                                                      │ │
 │·│  [x]  YouTube Music index                                                                    │ │
 │·│  [ ]  System media keys                                                                      │ │

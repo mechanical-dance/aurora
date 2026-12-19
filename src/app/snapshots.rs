@@ -716,7 +716,9 @@ fn help_shows_more_indicator_at_100x30() {
 #[test]
 fn help_shows_everything_at_200x60() {
     let mut app = snap_app(items());
-    app.overlay = Overlay::Help { scroll: 0, cursor: 0 };
+    let tabs = crate::overlay::help_tabs(&app);
+    let modes = tabs.iter().find(|t| t.name == "Modes").unwrap();
+    app.overlay = Overlay::Help { scroll: 0, cursor: modes.start };
     let s = render(&mut app, 200, 60);
     assert!(s.contains("quit dialog"), "large help should show the quit dialog group:\n{s}");
     assert!(!s.contains(": set-apple-token"), "palette-only actions stay out of the help list:\n{s}");
@@ -1119,7 +1121,9 @@ fn menu_title_takes_over_the_marquee_and_the_row_is_frozen() {
 #[test]
 fn help_lists_song_menu_and_track_info_groups() {
     let mut app = snap_app(items());
-    app.overlay = Overlay::Help { scroll: 0, cursor: 0 };
+    let tabs = crate::overlay::help_tabs(&app);
+    let modes = tabs.iter().find(|t| t.name == "Modes").unwrap();
+    app.overlay = Overlay::Help { scroll: 0, cursor: modes.start };
     let s = render(&mut app, 200, 60);
     assert!(s.contains("song menu"), "help should list the song menu group:\n{s}");
     assert!(s.contains("track info"), "help should list the track info group:\n{s}");

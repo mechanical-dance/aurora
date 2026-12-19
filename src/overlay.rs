@@ -253,6 +253,8 @@ fn mode_keys(app: &App) -> Vec<(&'static str, Vec<(String, String)>)> {
 /// One row in the help body.
 pub enum FlatItem {
     Section(&'static str),
+    /// A non-tab sub-header inside a tab (e.g. a mode group within "Modes").
+    SubHeader(&'static str),
     Setting(usize),
     Help { keys: String, desc: String, sec: usize },
 }
@@ -325,12 +327,13 @@ pub fn help_flat(app: &App) -> Vec<FlatItem> {
         }
         sec += 1;
     }
-    for (name, mode_rows) in mode_keys(app) {
-        out.push(FlatItem::Section(name));
-        for (keys, desc) in mode_rows {
-            out.push(FlatItem::Help { keys, desc, sec });
+    // All mode-key groups in one "Modes" tab, sub-headed per group.
+    out.push(FlatItem::Section("Modes"));
+    for (name, rows) in mode_keys(app) {
+        out.push(FlatItem::SubHeader(name));
+        for (keys, desc) in rows {
+            out.push(FlatItem::Help { keys, desc, sec: sec });
         }
-        sec += 1;
     }
     out
 }
@@ -457,6 +460,12 @@ pub fn draw_help(f: &mut Frame, area: Rect, app: &App) -> usize {
             FlatItem::Section(name) => {
                 let style = if is_cursor { sel } else { Style::default().fg(crate::theme::color(app.theme.section_header)).add_modifier(ratatui::style::Modifier::BOLD) };
                 col_lines.push(Line::from(Span::styled(truncate_to_width(&format!("  {}", name), inner.width as usize), style)));
+            }
+            FlatItem::SubHeader(name) => {
+                col_lines.push(Line::from(Span::styled(
+                    truncate_to_width(&format!("  — {} —", name), inner.width as usize),
+                    Style::default().fg(crate::theme::color(app.theme.section_header)).add_modifier(ratatui::style::Modifier::BOLD | ratatui::style::Modifier::ITALIC),
+                )));
             }
             FlatItem::Setting(i) => {
                 let s = &settings[*i];
