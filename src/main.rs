@@ -1083,17 +1083,14 @@ fn main() -> Result<()> {
     // tap owns the hardware keys Aurora handles; every other key passes
     // through. On failure it sends `TapMsg::Failed` and Aurora runs with
     // the plain keybind path.
-    let mut media_key_tap = None;
     if cfg.media_keys_enabled {
         let (tap, rx) = media_keys::MediaKeyTap::start();
+        app.media_key_tap = Some(tap);
         app.media_key_rx = Some(rx);
-        media_key_tap = Some(tap);
+        app.media_key_enabled = true;
     }
     let result = run(&mut terminal, &mut app);
-    // Drop the tap while the terminal is still live — the tap is
-    // terminal-independent, but keeping it alive through run() and dropping
-    // it on the way out keeps shutdown order simple.
-    drop(media_key_tap);
+    // The tap is owned by the app and dropped with it (terminal already restored).
     let mut out = std::io::stdout();
     let _ = app.kitty_cleanup(&mut out);
     restore_terminal(&mut terminal)?;
