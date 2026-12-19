@@ -412,7 +412,8 @@ impl Default for Nav {
     }
 }
 
-struct Grouped { label: String, count: usize, canonical: String, artist: Option<String>, year: Option<i32> }
+#[derive(Clone)]
+pub(crate) struct Grouped { label: String, count: usize, canonical: String, artist: Option<String>, year: Option<i32> }
 
 /// Album display label with its year in parentheses, e.g. "Diamond Life (1984)".
 fn album_label(display: &str, year: Option<i32>) -> String {
@@ -475,7 +476,7 @@ fn name_match_strength(name: &str, needle: &str) -> Option<u8> {
 
 /// Score a display-name (artist/album) group name against the needle.
 /// Match songs against the needle: returns (index, score), best first.
-fn fuzzy_song_matches(items: &[MediaItem], needle: &str) -> Vec<(usize, u32)> {
+fn fuzzy_song_matches_cached(items: &[MediaItem], needle: &str, haystacks: &[String]) -> Vec<(usize, u32)> {
     if needle.is_empty() {
         return items.iter().enumerate().map(|(i, _)| (i, 0)).collect();
     }
@@ -483,9 +484,8 @@ fn fuzzy_song_matches(items: &[MediaItem], needle: &str) -> Vec<(usize, u32)> {
     let p = Pattern::parse(needle, CaseMatching::Ignore, Normalization::Smart);
     let mut buf: Vec<char> = Vec::new();
     let mut out = Vec::new();
-    for (i, it) in items.iter().enumerate() {
-        let hay = format!("{} {} {}", it.title, it.artist, it.album);
-        if let Some(score) = fuzzy_score(&mut m, &p, &hay, &mut buf) {
+    for (i, hay) in haystacks.iter().enumerate() {
+        if let Some(score) = fuzzy_score(&mut m, &p, hay, &mut buf) {
             out.push((i, score));
         }
     }
@@ -630,6 +630,46 @@ fn queue_view(queue: Option<&crate::queue::Queue>, source_filter: &SourceSet, ne
     rows
 }
 
+/// The library's visible items and the grouping over them, plus the
+/// mapping back to positions in the full item list. Cached across
+/// keystrokes by `App` — the content only changes when the library does,
+/// not when the needle moves.
+pub(crate) struct Prepared {
+    pub keep: Vec<usize>,
+    pub items: Vec<MediaItem>,
+    pub grouping: Grouping,
+    pub artists: Vec<Grouped>,
+    pub albums: Vec<Grouped>,
+    pub songs_haystack: Vec<String>,
+    pub source_filter: crate::source_set::SourceSet,
+    pub favorites_only: bool,
+    pub favorites: std::collections::HashSet<String>,
+}
+
+pub(crate) fn prepare(
+    items: &[MediaItem],
+    filter: &SourceSet,
+    favorites_only: bool,
+    favorites: &std::collections::HashSet<String>,
+) -> Prepared {
+    let keep: Vec<usize> = items.iter().enumerate()
+        .filter(|(_, it)| filter.contains_item(it))
+        .map(|(i, _)| i)
+        .collect();
+    let keep: Vec<usize> = if favorites_only {
+        keep.into_iter().filter(|&i| favorites.contains(&items[i].id)).collect()
+    } else { keep };
+    let keep = if filter.is_empty() { Vec::new() } else { keep };
+    let prepared_items: Vec<MediaItem> = keep.iter().map(|&i| items[i].clone()).collect();
+    let grouping = Grouping::new(&prepared_items);
+    let artists = group_by_artist(&prepared_items, &grouping, "");
+    let albums = group_by_album(&prepared_items, &grouping, "");
+    let songs_haystack = prepared_items.iter()
+        .map(|it| format!("{} {} {}", it.title, it.artist, it.album))
+        .collect();
+    Prepared { keep, items: prepared_items, grouping, artists, albums, songs_haystack, source_filter: *filter, favorites_only, favorites: favorites.clone() }
+}
+
 pub fn view(
     items: &[MediaItem],
     nav: &Nav,
@@ -639,24 +679,23 @@ pub fn view(
     filter: &SourceSet,
     favorites: &std::collections::HashSet<String>,
 ) -> Vec<ViewRow> {
-    // The queue is filtered by the library sources, never by its own —
-    // the library collapse menu is the single source-inclusion toggle.
-    // The search needle (title/artist/album) still applies, with queue_idx
-    // kept so Enter still acts on the queue occurrence.
+    let prep = prepare(items, filter, nav.section == Section::Favorites, favorites);
+    rows(&prep, items, nav, queue, playlists, playlist_items, filter)
+}
+
+pub(crate) fn rows(
+    prep: &Prepared,
+    full_items: &[MediaItem],
+    nav: &Nav,
+    queue: Option<&crate::queue::Queue>,
+    playlists: &[crate::db::PlaylistSummary],
+    playlist_items: &std::collections::HashMap<String, Vec<String>>,
+    filter: &SourceSet,
+) -> Vec<ViewRow> {
     if nav.section == Section::Queue {
         let needle = nav.search.trim().to_lowercase();
         return queue_view(queue, filter, &needle);
     }
-    // Library source filter — in-memory, over `self.items`. `keep` maps
-    // positions in `filtered` back to positions in `items`.
-    let keep: Vec<usize> = items.iter().enumerate()
-        .filter(|(_, it)| filter.contains_item(it))
-        .map(|(i, _)| i)
-        .collect();
-    // Favorites: the same library list, only favorited tracks.
-    let keep: Vec<usize> = if nav.section == Section::Favorites {
-        keep.into_iter().filter(|&i| favorites.contains(&items[i].id)).collect()
-    } else { keep };
     if filter.is_empty() {
         return vec![ViewRow {
             kind: RowKind::Header,
@@ -664,23 +703,17 @@ pub fn view(
             detail: String::new(), item_idx: None, queue_idx: None, drill: None,
         }];
     }
-    let filtered: Vec<MediaItem> = keep.iter().map(|&i| items[i].clone()).collect();
-    // An excluded-source playlist is hidden; a local playlist always is
-    // (it may hold tracks from any source). Drilled tracks resolve against
-    // the full item list so a local playlist keeps all its contents.
     let visible_playlists: Vec<crate::db::PlaylistSummary> = playlists.iter()
         .filter(|p| filter.playlist_visible(&p.source_type))
         .cloned()
         .collect();
     if nav.section == Section::Playlists && nav.search.trim().is_empty() {
-        return playlist_view(items, nav, &visible_playlists, playlist_items);
+        return playlist_view(full_items, nav, &visible_playlists, playlist_items);
     }
-    let grouping = Grouping::new(&filtered);
-    let mut rows = build_rows(&filtered, &grouping, nav, &visible_playlists);
-    // Map the filtered indices in the rows back to the original positions.
+    let mut rows = build_rows(prep, nav, &visible_playlists);
     for row in rows.iter_mut() {
         if let Some(i) = row.item_idx.take() {
-            row.item_idx = keep.get(i).copied();
+            row.item_idx = prep.keep.get(i).copied();
         }
     }
     rows
@@ -688,8 +721,7 @@ pub fn view(
 
 /// Build the non-queue rows for the given (filtered) items.
 fn build_rows(
-    items: &[MediaItem],
-    grouping: &Grouping,
+    prep: &Prepared,
     nav: &Nav,
     playlists: &[crate::db::PlaylistSummary],
 ) -> Vec<ViewRow> {
@@ -697,17 +729,17 @@ fn build_rows(
     // Search is global: every section shows every category, with the top
     // matches ranked artist/album first and songs included everywhere.
     if !needle.is_empty() {
-        return search_view(items, grouping, &needle, playlists);
+        return search_view(&prep.items, &prep.grouping, &needle, playlists, &prep.artists, &prep.albums, &prep.songs_haystack);
     }
     if matches!(nav.drill, Some(Drill::Artist(_)) | Some(Drill::Album(_))) {
-        return song_view(items, grouping, nav);
+        return song_view(&prep.items, &prep.grouping, nav);
     }
     match nav.section {
-        Section::Songs | Section::Favorites => song_view(items, grouping, nav),
+        Section::Songs | Section::Favorites => song_view(&prep.items, &prep.grouping, nav),
         Section::Queue => unreachable!("handled above"),
         Section::Playlists => unreachable!("handled above"),
         Section::Artists => {
-            let mut groups = group_by_artist(items, grouping, "");
+            let mut groups = prep.artists.clone();
             match nav.artists_sort {
                 NameOnlySort::Name => {}
                 NameOnlySort::TrackCount => groups.sort_by(|a, b| b.count.cmp(&a.count).then(a.label.to_lowercase().cmp(&b.label.to_lowercase()))),
@@ -725,7 +757,7 @@ fn build_rows(
             }).collect()
         }
         Section::Albums => {
-            let mut groups = group_by_album(items, grouping, "");
+            let mut groups = prep.albums.clone();
             match nav.albums_sort {
                 NameOnlySort::Name => {}
                 NameOnlySort::TrackCount => groups.sort_by(|a, b| b.count.cmp(&a.count).then(a.label.to_lowercase().cmp(&b.label.to_lowercase()))),
@@ -746,7 +778,7 @@ fn build_rows(
 }
 
 
-fn search_view(items: &[MediaItem], grouping: &Grouping, needle_raw: &str, playlists: &[crate::db::PlaylistSummary]) -> Vec<ViewRow> {
+fn search_view(items: &[MediaItem], _grouping: &Grouping, needle_raw: &str, playlists: &[crate::db::PlaylistSummary], artists_all: &[Grouped], albums_all: &[Grouped], songs_haystack: &[String]) -> Vec<ViewRow> {
     let needle = normalize_name(needle_raw);
     let mut rows: Vec<ViewRow> = Vec::new();
 
@@ -757,7 +789,7 @@ fn search_view(items: &[MediaItem], grouping: &Grouping, needle_raw: &str, playl
     let mut tops: Vec<(u8, u8, String, ViewRow)> = Vec::new(); // (strength, kind_order, tie_label, row)
     {
         // Artists
-        for g in group_by_artist(items, grouping, "") {
+        for g in artists_all {
             if let Some(s) = name_match_strength(&g.label, &needle) {
                 tops.push((s, 0, g.label.to_lowercase(), ViewRow {
                     kind: RowKind::Artist,
@@ -769,7 +801,7 @@ fn search_view(items: &[MediaItem], grouping: &Grouping, needle_raw: &str, playl
             }
         }
         // Albums
-        for g in group_by_album(items, grouping, "") {
+        for g in albums_all {
             if let Some(s) = name_match_strength(&g.label, &needle) {
                 tops.push((s, 1, g.label.to_lowercase(), ViewRow {
                     kind: RowKind::Album,
@@ -827,7 +859,7 @@ fn search_view(items: &[MediaItem], grouping: &Grouping, needle_raw: &str, playl
     let top_exists = top_count > 0;
 
     // Songs section (fuzzy matches not already in the top block).
-    let scored = fuzzy_song_matches(items, &needle);
+    let scored = fuzzy_song_matches_cached(items, &needle, songs_haystack);
     let song_title = |i: usize| items[i].title.to_lowercase();
     let mut scored: Vec<(usize, u32)> = scored;
     if !needle.is_empty() {
@@ -848,8 +880,16 @@ fn search_view(items: &[MediaItem], grouping: &Grouping, needle_raw: &str, playl
     }
 
     // Artists section (not already in the top block).
-    let artists: Vec<Grouped> = group_by_artist(items, grouping, &needle).into_iter()
-        .filter(|g| !top_artist_canons.contains(&g.canonical)).collect();
+    let mut artists: Vec<Grouped> = artists_all.iter()
+        .filter(|g| !top_artist_canons.contains(&g.canonical))
+        .filter(|g| needle.is_empty() || fuzzy_display_matches(&needle, &g.label, &g.canonical))
+        .cloned()
+        .collect();
+    artists.sort_by(|a, b| {
+        let sa = display_score(&needle, a.label.as_str(), a.canonical.as_str());
+        let sb = display_score(&needle, b.label.as_str(), b.canonical.as_str());
+        sb.cmp(&sa).then(a.label.to_lowercase().cmp(&b.label.to_lowercase()))
+    });
     if !(top_exists && artists.is_empty()) {
         rows.push(ViewRow { kind: RowKind::Header, label: format!("artists ({})", artists.len()), detail: String::new(), item_idx: None, queue_idx: None, drill: None });
         for g in artists {
@@ -865,8 +905,16 @@ fn search_view(items: &[MediaItem], grouping: &Grouping, needle_raw: &str, playl
     }
 
     // Albums section (not already in the top block).
-    let albums: Vec<Grouped> = group_by_album(items, grouping, &needle).into_iter()
-        .filter(|g| !top_album_canons.contains(&g.canonical)).collect();
+    let mut albums: Vec<Grouped> = albums_all.iter()
+        .filter(|g| !top_album_canons.contains(&g.canonical))
+        .filter(|g| needle.is_empty() || fuzzy_display_matches(&needle, &g.label, &g.label))
+        .cloned()
+        .collect();
+    albums.sort_by(|a, b| {
+        let sa = display_score(&needle, a.label.as_str(), a.label.as_str());
+        let sb = display_score(&needle, b.label.as_str(), b.label.as_str());
+        sb.cmp(&sa).then(a.label.to_lowercase().cmp(&b.label.to_lowercase()))
+    });
     if !(top_exists && albums.is_empty()) {
         rows.push(ViewRow { kind: RowKind::Header, label: format!("albums ({})", albums.len()), detail: String::new(), item_idx: None, queue_idx: None, drill: None });
         for g in albums {
