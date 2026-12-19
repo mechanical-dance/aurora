@@ -158,6 +158,7 @@ impl Drop for MediaKeyTap {
             // the not-yet-started case).
             let mut waited = std::time::Duration::ZERO;
             while self.run_loop.load(Ordering::SeqCst) == 0
+                && !self.thread.as_ref().is_some_and(|t| t.is_finished())
                 && waited < std::time::Duration::from_millis(2000)
             {
                 std::thread::sleep(std::time::Duration::from_millis(1));
