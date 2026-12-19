@@ -94,6 +94,7 @@ impl App {
         }
 
         self.frame_h = area.height;
+        self.frame_counts.borrow_mut().clear();
 
         self.ensure_marquee();
 
@@ -682,19 +683,25 @@ impl App {
 
     /// Tracks in the library per source, for the library-row children.
     pub(super) fn source_count(&self, id: crate::source_set::SourceId) -> usize {
-        self.items.iter().filter(|it| {
+        let mut memo = self.frame_counts.borrow_mut();
+        if let Some(&n) = memo.get(&id) { return n; }
+        let n = self.items.iter().filter(|it| {
             crate::source_set::SourceId::from_source_type(&it.source_type.to_string()) == Some(id)
-        }).count()
+        }).count();
+        memo.insert(id, n);
+        n
     }
 
     /// Reset the marquee clock when the selected row, the current track or
     /// the context menu opens/closes. Called at the top of `draw`.
     pub(super) fn ensure_marquee(&mut self) {
-        let track = self.current.as_ref().map(|c| c.item.id.clone());
+        let track = self.current.as_ref().map(|c| c.item.id.as_str());
         let menu_open = matches!(self.overlay, Overlay::Menu { .. });
-        let key = (self.selected, track, menu_open);
-        if self.marquee_key.as_ref() != Some(&key) {
-            self.marquee_key = Some(key);
+        let same = self.marquee_key.as_ref().is_some_and(|k| {
+            k.0 == self.selected && k.1.as_deref() == track && k.2 == menu_open
+        });
+        if !same {
+            self.marquee_key = Some((self.selected, track.map(str::to_owned), menu_open));
             self.marquee_since = std::time::Instant::now();
         }
     }
@@ -940,15 +947,18 @@ impl App {
     /// The queue's Up Next section: `(repeat_one, upcoming)`. In Repeat One
     /// the section signals that the current track will replay — never a
     /// different song. The upcoming list previews the wrap for Repeat All.
-    pub(super) fn up_next_section(&self) -> (bool, Vec<crate::models::MediaItem>) {
-        let Some(q) = self.queue.as_ref() else { return (false, Vec::new()) };
+    /// Borrowed view of the upcoming queue items (≤64, repeat-one → none).
+    pub(super) fn upcoming_refs(&self) -> Vec<&crate::models::MediaItem> {
+        let Some(q) = self.queue.as_ref() else { return Vec::new() };
         if q.repeat == crate::queue::RepeatMode::One {
-            return (true, Vec::new());
+            return Vec::new();
         }
-        // The section shows at most a handful of rows (≤6 for the reserve,
-        // and as many as fit the pane), so cap the build instead of
-        // cloning the whole remaining queue every frame.
-        (false, q.upcoming_items_skipping_capped(|it| !self.library_sources.contains_item(it), 64))
+        q.upcoming_refs_skipping_capped(|it| !self.library_sources.contains_item(it), 64)
+    }
+
+    /// Number of upcoming rows the reservation should account for (≤6).
+    pub(super) fn upcoming_count(&self) -> usize {
+        self.upcoming_refs().len()
     }
 
     pub(super) fn draw_right(&mut self, f: &mut Frame, area: Rect) {
@@ -968,9 +978,9 @@ impl App {
             && !self.collapsed.now_playing
             && self.lyrics_view() != crate::app::LyricsMode::Full;
         let lyrics_shown = self.lyrics_view() != crate::app::LyricsMode::Off;
-        let (is_replay, upcoming) = self.up_next_section();
+        let is_replay = self.queue.as_ref().map(|q| q.repeat) == Some(crate::queue::RepeatMode::One);
         // In fullscreen Now Playing the queue is replaced by the lyrics.
-        let has_upcoming = !(fullscreen && lyrics_shown) && (is_replay || !upcoming.is_empty());
+        let has_upcoming = !(fullscreen && lyrics_shown) && (is_replay || self.upcoming_count() > 0);
         // Wide fullscreen with upcoming tracks: two columns — cover and
         // visualizer with centered details on the left, Up Next on the
         // right, a subtle vertical line between them. Otherwise stack
@@ -997,7 +1007,7 @@ impl App {
         let mut reserve = info_min;
         if fullscreen && !wide_fullscreen && has_upcoming {
             // Repeat-one draws one signal row even with an empty upcoming list.
-            let rows = if is_replay { 1 } else { upcoming.len().min(6) } as u16;
+            let rows = if is_replay { 1 } else { self.upcoming_count().min(6) } as u16;
             reserve += 2 + rows;
         }
         let want = (left_area.width as u32 * cw.max(1) as u32 / ch.max(1) as u32) as u16;
@@ -1109,6 +1119,7 @@ impl App {
             // --- up next (below details; in wide fullscreen the queue
             // lives in the right column instead) ---
             if !wide_fullscreen {
+                let upcoming = if is_replay { Vec::new() } else { self.upcoming_refs() };
                 // Heading only when it plus at least one row fit; otherwise
                 // the queue content takes priority — show it with no heading.
                 let room = (info_area.height as usize).saturating_sub(lines.len());
@@ -1147,6 +1158,7 @@ impl App {
 
         // --- wide fullscreen right column: Up Next ---
         if let Some(right) = right_area {
+            let upcoming = if is_replay { Vec::new() } else { self.upcoming_refs() };
             let mut qlines: Vec<Line> = Vec::new();
             let mut remaining = right.height as usize;
             let show_header = remaining >= 3;
@@ -1766,36 +1778,39 @@ impl App {
         self.lyrics_scroll_max = max_scroll as u16;
 
         let mut scroll = self.lyrics_scroll as usize;
-        let mut out_lines: Vec<Line<'static>> = Vec::new();
+        let mut out_lines: Vec<Line<'_>> = Vec::new();
+        let lines: Vec<(f64, String)> = match lyrics {
+            Lyrics::Plain(_) => Vec::new(),
+            _ => lyrics.timed_lines(),
+        };
+        if !matches!(lyrics, Lyrics::Plain(_)) && lines.is_empty() { return; }
         match lyrics {
             Lyrics::Synced(_) | Lyrics::Words(_) => {
-                let lines = lyrics.timed_lines();
-                let lyrics_owned = lyrics.clone();
-                if lines.is_empty() { return; }
                 let pos = self.clock.estimated_position();
                 let idx = crate::lyrics::current_line(&lines, pos).unwrap_or(0);
                 if !self.lyrics_manual_scroll {
                     scroll = idx.saturating_sub(win / 2);
                 }
                 scroll = scroll.min(max_scroll);
+                self.lyrics_scroll = scroll as u16;
                 for (i, (_, text)) in lines.iter().enumerate() {
                     if i == idx {
-                        let line = self.letter_spaced_line(self.lyric_spans(&lyrics_owned, idx, pos));
+                        let line = self.letter_spaced_line(self.lyric_spans(lyrics, idx, pos));
                         out_lines.push(self.truncate_line(line, text_w as usize));
                     } else {
                         let style = Style::default().fg(crate::theme::color(self.theme.dim));
-                        out_lines.push(Line::from(Span::styled(text.clone(), style)));
+                        out_lines.push(Line::from(Span::styled(text, style)));
                     }
                 }
             }
             Lyrics::Plain(text) => {
                 scroll = scroll.min(max_scroll);
+                self.lyrics_scroll = scroll as u16;
                 out_lines = text.lines()
-                    .map(|l| Line::from(Span::styled(l.to_string(), Style::default().fg(crate::theme::color(self.theme.dim)))))
+                    .map(|l| Line::from(Span::styled(l, Style::default().fg(crate::theme::color(self.theme.dim)))))
                     .collect();
             }
         }
-        self.lyrics_scroll = scroll as u16;
         let para = Paragraph::new(out_lines)
             .wrap(ratatui::widgets::Wrap { trim: false })
             .scroll((scroll as u16, 0));

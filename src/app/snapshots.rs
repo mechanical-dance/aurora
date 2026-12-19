@@ -626,8 +626,8 @@ fn highres_visualizer_replaces_placement_after_re_transmit() {
     let mut out = Vec::new();
     app.flush_kitty(&mut out).unwrap();
     assert!(!app.aurora_dirty, "first frame should flush");
-    // Force the next frame past the 90 ms cadence window.
-    app.aurora_last_render = Some(std::time::Instant::now() - std::time::Duration::from_millis(120));
+    // Force the next frame past the 130 ms cadence window.
+    app.aurora_last_render = Some(std::time::Instant::now() - std::time::Duration::from_millis(140));
     terminal.draw(|f| app.draw(f, "")).unwrap();
     assert!(app.aurora_dirty, "re-render should be dirty");
     let mut out = Vec::new();
@@ -682,7 +682,7 @@ fn highres_visualizer_falls_back_to_half_block_when_not_kitty() {
 
 #[test]
 fn snap_visualizer_half_blocks() {
-    let app = snap_app(items());
+    let mut app = snap_app(items());
     let mut term = Terminal::new(TestBackend::new(30, 12)).unwrap();
     term.draw(|f| app.draw_visualizer(f, f.area(), true)).unwrap();
     let buf = term.backend().buffer().clone();
