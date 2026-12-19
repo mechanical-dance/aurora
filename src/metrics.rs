@@ -107,12 +107,14 @@ pub fn render() -> String {
                 Kind::Gauge => out.push_str(&format!("# TYPE {} gauge\n{}{} {}\n", key.0, key.0, labels, m.value)),
                 Kind::Histogram => {
                     out.push_str(&format!("# TYPE {} histogram\n", key.0));
-                    let mut cum = 0u64;
+                    let base_parts: Vec<String> = m.labels.iter().map(|(k, v)| format!("{}=\"{}\"", k, escape(v))).collect();
                     for (i, b) in m.bounds.iter().enumerate() {
-                        cum += m.hist_counts[i];
-                        out.push_str(&format!("{}_bucket{}{{le=\"{}\"}} {}\n", key.0, labels, b, cum));
+                        // hist_counts[i] is already cumulative: values <= bounds[i].
+                        let parts: Vec<String> = base_parts.iter().cloned().chain(std::iter::once(format!("le=\"{}\"", b))).collect();
+                        out.push_str(&format!("{}_bucket{{{}}} {}\n", key.0, parts.join(","), m.hist_counts[i]));
                     }
-                    out.push_str(&format!("{}_bucket{}{{le=\"+Inf\"}} {}\n", key.0, labels, m.count));
+                    let parts: Vec<String> = base_parts.iter().cloned().chain(std::iter::once("le=\"+Inf\"".to_string())).collect();
+                    out.push_str(&format!("{}_bucket{{{}}} {}\n", key.0, parts.join(","), m.count));
                     out.push_str(&format!("{}_sum{} {}\n", key.0, labels, m.sum));
                     out.push_str(&format!("{}_count{} {}\n", key.0, labels, m.count));
                 }
@@ -132,7 +134,7 @@ mod tests {
         let out = super::render();
         assert!(out.contains("test_counter"));
         assert!(out.contains("test_gauge"));
-        assert!(out.contains("test_hist_bucket"));
+        assert!(out.contains("test_hist_bucket{le=\"0.5\"} 1"));
         assert!(out.contains("test_hist_count"));
         assert!(out.contains("test_hist_sum"));
         assert!(out.contains("test_hist_count"));
