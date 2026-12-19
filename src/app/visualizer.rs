@@ -98,7 +98,7 @@ pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64, seed: u64) -> Vec<f
             }
             // Horizontal wavefronts sweeping across the field.
             let wavefront = (x as f64 * 0.045 - t * 1.05 + s * 0.17).sin() * 0.5 + 0.5;
-            intensity *= (0.82 + 0.30 * wavefront);
+            intensity *= 0.82 + 0.30 * wavefront;
             let v = (intensity * height_fade).clamp(0.0, 1.0);
             out.push(v as f32);
         }
@@ -114,7 +114,7 @@ pub(super) fn star_color(x: usize, y: usize, t: f64, seed: u64) -> Option<(u8, u
     let h = ((x as u64).wrapping_mul(0x9E3779B97F4A7C15)
         ^ (y as u64).wrapping_mul(0xC2B2AE3D27D4EB4F))
         .wrapping_mul(0x85EBCA6B);
-    let h = h ^ (h >> 29) ^ (seed as u64).wrapping_mul(0x9E3779B97F4A7C15);
+    let h = h ^ (h >> 29) ^ seed.wrapping_mul(0x9E3779B97F4A7C15);
     if !h.is_multiple_of(32) { return None; }
     let phase = (h >> 9) as f64;
     let twinkle = (t * (0.6 + (h & 7) as f64 * 0.35) + phase + s).sin().abs();
@@ -424,7 +424,7 @@ pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64, seed: u6
                 intensity += band * ring_w;
             }
             let wavefront = (x as f64 * 0.012 - t * 1.05 + s * 0.17).sin() * 0.5 + 0.5;
-            intensity *= (0.82 + 0.30 * wavefront);
+            intensity *= 0.82 + 0.30 * wavefront;
             let v = (intensity * height_fade).clamp(0.0, 1.0) * dim;
             let col = if v > 0.05 {
                 let h_ratio = y as f64 / h.max(1) as f64;
@@ -464,7 +464,7 @@ fn star_pixel(x: usize, y: usize, t: f64, seed: u64) -> Option<(u8, u8, u8)> {
     let by = y / 3;
     let hash = (bx as u64).wrapping_mul(1_103_515_245)
         .wrapping_add((by as u64).wrapping_mul(2_364_713_761))
-        ^ (seed as u64).wrapping_mul(0x9E3779B97F4A7C15);
+        ^ seed.wrapping_mul(0x9E3779B97F4A7C15);
     if !hash.is_multiple_of(32) {
         return None;
     }
