@@ -60,6 +60,10 @@ pub trait Driver {
     fn set_mute(&mut self, _m: bool) -> Result<()>;
     /// Kill and respawn the persistent JXA helper (Apple only; no-op elsewhere).
     fn respawn(&mut self) {}
+    /// One-shot note the driver emits after a load (e.g. a rotated cookie
+    /// jar). The player thread drains it once per load and forwards it
+    /// to the UI as a Warning event.
+    fn take_note(&mut self) -> Option<String> { None }
     /// Mirror a queue window into Music.app's `aurora queue` playlist.
     /// Returns what is actually in the playlist after the sync.
     fn queue_sync(&mut self, _pids: &[String]) -> Result<QueueSyncReport> {

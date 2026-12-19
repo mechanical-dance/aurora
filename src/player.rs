@@ -62,6 +62,8 @@ pub enum MediaKey {
 #[derive(Clone, Debug)]
 #[allow(clippy::large_enum_variant)]
 pub enum Event {
+    /// One-shot driver note (e.g. "YTM cookies rotated — session refreshed").
+    Warning { message: String },
     /// Emitted after a successful LoadAndPlay.
     /// `mirror` carries the LoadInQueue path's expected window plus the
     /// mirror report (None for plain loads and for local items).
@@ -496,6 +498,13 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
                             // trust the immediate state (see play_item).
                             SourceType::AppleMusic => (0.0, item.duration_secs as f64),
                         };
+                        let note = match item.source_type {
+                            SourceType::YouTubeMusic => self.ytm.take_note(),
+                            _ => None,
+                        };
+                        if let Some(message) = note {
+                            let _ = self.tx.send(Event::Warning { message });
+                        }
                         let _ = self.tx.send(Event::Loaded { seq, item, position, duration, mirror: None });
                     }
                     Err(e) => {
@@ -594,6 +603,11 @@ impl<'a, A: Driver> PlayerCtx<'a, A> {
                         // trust the immediate state (see play_item).
                         let duration = item.duration_secs as f64;
                         self.current_seq = seq;
+                        if item.source_type == SourceType::YouTubeMusic {
+                            if let Some(message) = self.ytm.take_note() {
+                                let _ = self.tx.send(Event::Warning { message });
+                            }
+                        }
                         let mirror = report.map(|r| (pids.clone(), r));
                         let _ = self.tx.send(Event::Loaded { seq, item, position: 0.0, duration, mirror });
                     }

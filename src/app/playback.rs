@@ -120,11 +120,16 @@ impl App {
             match &evt {
                 crate::player::Event::Loaded { .. } => self.record("event-loaded", ""),
                 crate::player::Event::TrackEnd { .. } => self.record("event-track-end", ""),
+                crate::player::Event::Warning { message } => self.record("driver-note", message),
                 crate::player::Event::Error { message, .. } => self.record("event-error", message),
                 crate::player::Event::QueueSyncFailed { message, .. } => self.record("event-error", message),
                 _ => {}
             }
             match evt {
+                crate::player::Event::Warning { message } => {
+                    self.status = message;
+                    self.needs_draw = true;
+                }
                 crate::player::Event::Loaded { seq, item, position, duration, mirror } => {
                     // Superseded load — the load is older than the newest
                     // in-flight one, so its Loaded event is discarded.

@@ -5208,4 +5208,21 @@ mod catalog_search_tests {
         assert_eq!(selected_row.and_then(|r| app.row_item_id(r)), Some(item.id.as_str()),
             "must jump the library cursor to the song");
     }
+
+
+    #[test]
+    fn driver_warning_event_sets_status_line() {
+        let item = MediaItem::new(
+            "T".to_string(), "A".to_string(), "B".to_string(), 30,
+            SourceType::YouTubeMusic, None,
+        );
+        let (db, dbf) = test_db();
+        let mut app = test_app(db, dbf, item.clone());
+        let (cmd_tx, _cmd_rx) = std::sync::mpsc::channel();
+        let (evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        let _ = evt_tx.send(crate::player::Event::Warning { message: "YTM session cookies rotated".to_string() });
+        app.poll_player_events();
+        assert_eq!(app.status, "YTM session cookies rotated");
+    }
 }

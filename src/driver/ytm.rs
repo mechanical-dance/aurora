@@ -21,6 +21,7 @@ pub struct YtmDriver {
     /// Contents of the cookies file as aurora last wrote it — compared at
     /// each load to detect when yt-dlp rewrote it with a rotated jar.
     last_written: Option<Vec<u8>>,
+    rotated_note: Option<String>,
 }
 
 impl YtmDriver {
@@ -42,7 +43,7 @@ impl YtmDriver {
         if let Some(ref path) = cookies_path {
             mpv = mpv.with_ytdl_raw_options(&format!("cookies={}", path.display()));
         }
-        YtmDriver { mpv, cookies_path, last_written }
+        YtmDriver { mpv, cookies_path, last_written, rotated_note: None }
     }
 
     /// Re-write the cookies file from the auth spec. Returns the path
@@ -71,6 +72,9 @@ impl YtmDriver {
         let Ok(disk) = std::fs::read(path) else { return };
         if Some(disk.clone()) != self.last_written {
             self.last_written = Some(disk);
+            self.rotated_note = Some(
+                "YTM session cookies rotated — jar refreshed automatically".to_string(),
+            );
         }
     }
 
@@ -138,6 +142,8 @@ impl Driver for YtmDriver {
     fn set_volume(&mut self, v: u8) -> Result<()> { self.mpv.set_volume(v) }
 
     fn set_mute(&mut self, m: bool) -> Result<()> { self.mpv.set_mute(m) }
+
+    fn take_note(&mut self) -> Option<String> { self.rotated_note.take() }
 
     fn respawn(&mut self) {
         // No persistent helper — mpv respawns on the next command instead.
