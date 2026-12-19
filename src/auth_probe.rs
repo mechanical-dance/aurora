@@ -128,6 +128,72 @@ pub(crate) fn classify_ytm(result: &Result<serde_json::Value, crate::ytm::YtmErr
     }
 }
 
+/// Classify a probe outcome: ok / not ok / timed out / stderr.
+/// Pure (unit-tested) — keeps the spawn worker a thin shell.
+fn classify_mpv_output(ok: bool, timed_out: bool, stderr: &str) -> Verdict {
+    if timed_out {
+        return Verdict::Unknown;
+    }
+    let e = stderr.to_ascii_lowercase();
+    if e.contains("no longer valid")
+        || e.contains("format is not available")
+        || e.contains("http error 401")
+        || e.contains("http error 403")
+    {
+        return Verdict::Dead;
+    }
+    if ok {
+        return Verdict::Alive;
+    }
+    Verdict::Unknown
+}
+
+/// One bounded yt-dlp probe against the mpv cookie jar. The mpv/yt-dlp
+/// surface is independent of the wire client: a session can be alive on
+/// the wire while yt-dlp cookies are stale. Strip the agent-hook env so a
+/// polluted shell cannot poison the probe.
+#[cfg(not(test))]
+fn probe_ytm_mpv(spec: &str) -> Verdict {
+    let path = std::env::temp_dir().join(format!("aurora-probe-{}-ytm-cookies.txt", std::process::id()));
+    let written = crate::ytm::auth::write_cookies_file(spec, &path).unwrap_or(0);
+    if written == 0 {
+        let _ = std::fs::remove_file(&path);
+        return Verdict::Dead;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let spec_path = path.clone();
+    std::thread::spawn(move || {
+        let mut cmd = std::process::Command::new("yt-dlp");
+        cmd.args([
+            "--no-playlist",
+            "--cookies",
+            &spec_path.to_string_lossy(),
+            "-g",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        ])
+        .env_remove("PI_TOUCH_SOCK")
+        .env_remove("PI_TOUCH_ID")
+        .env_remove("BUN_OPTIONS")
+        .env_remove("NODE_OPTIONS")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+        let out = cmd.output();
+        let _ = tx.send(out);
+    });
+    let outcome = rx.recv_timeout(std::time::Duration::from_secs(25));
+    let _ = std::fs::remove_file(&path);
+    match outcome {
+        Err(_) => Verdict::Unknown,
+        Ok(Err(_)) => Verdict::Unknown,
+        Ok(Ok(out)) => classify_mpv_output(
+            out.status.success(),
+            false,
+            &String::from_utf8_lossy(&out.stderr),
+        ),
+    }
+}
+
 /// Spawn the background probe. `apple_catalog_id` is `Some(id)` only when
 /// the Apple side is actually present and a song with a catalog id exists;
 /// otherwise the Apple side is reported as not probed. `ytm_spec` is `Some`
@@ -163,9 +229,17 @@ pub fn spawn(
             ))
         });
         let ytm = ytm_spec.as_deref().map(|spec| {
-            let client = crate::ytm::client::YtmClient::client_for_auth(Some(spec));
-            let body = serde_json::json!({ "browseId": "FEmusic_liked_videos" });
-            classify_ytm(&client.post("browse", &body, None))
+            let wire = {
+                let client = crate::ytm::client::YtmClient::client_for_auth(Some(spec));
+                let body = serde_json::json!({ "browseId": "FEmusic_liked_videos" });
+                classify_ytm(&client.post("browse", &body, None))
+            };
+            let mpv = probe_ytm_mpv(spec);
+            match (wire, mpv) {
+                (Verdict::Dead, _) | (_, Verdict::Dead) => Verdict::Dead,
+                (Verdict::Alive, Verdict::Alive) => Verdict::Alive,
+                _ => Verdict::Unknown,
+            }
         });
         let _ = tx.send(AuthProbeMsg { apple, ytm });
     });
@@ -317,5 +391,41 @@ mod tests {
         let eparse = Err::<serde_json::Value, crate::ytm::YtmError>(crate::ytm::YtmError::Parse("x".to_string()));
         assert_eq!(classify_ytm(&etransport), Verdict::Unknown);
         assert_eq!(classify_ytm(&eparse), Verdict::Unknown);
+    }
+}
+
+#[cfg(test)]
+mod mpv_probe_tests {
+    use super::*;
+
+    #[test]
+    fn mpv_no_longer_valid_is_dead() {
+        assert_eq!(
+            classify_mpv_output(false, false, "WARNING: cookies are no longer valid\n"),
+            Verdict::Dead
+        );
+    }
+
+    #[test]
+    fn mpv_format_unavailable_is_dead() {
+        assert_eq!(
+            classify_mpv_output(false, false, "ERROR: Requested format is not available"),
+            Verdict::Dead
+        );
+    }
+
+    #[test]
+    fn mpv_success_is_alive() {
+        assert_eq!(classify_mpv_output(true, false, ""), Verdict::Alive);
+    }
+
+    #[test]
+    fn mpv_timeout_is_unknown_not_dead() {
+        assert_eq!(classify_mpv_output(false, true, ""), Verdict::Unknown);
+    }
+
+    #[test]
+    fn mpv_other_failure_is_unknown_not_dead() {
+        assert_eq!(classify_mpv_output(false, false, "Connection reset by peer"), Verdict::Unknown);
     }
 }

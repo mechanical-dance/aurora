@@ -15,13 +15,12 @@ use crate::models::MediaItem;
 /// YouTube Music driver backed by the shared mpv instance.
 pub struct YtmDriver {
     mpv: MpvDriver,
-    /// The auth spec (JSON string or header-file path) — kept so the
-    /// cookies file can be refreshed before every load (yt-dlp reads the
-    /// file fresh per load, so a re-auth is picked up without a restart).
-    auth: Option<String>,
     /// Temp cookies.txt written from the auth spec — kept alive so the
     /// path stays valid for mpv's yt-dlp calls and removed on drop.
     cookies_path: Option<std::path::PathBuf>,
+    /// Contents of the cookies file as aurora last wrote it — compared at
+    /// each load to detect when yt-dlp rewrote it with a rotated jar.
+    last_written: Option<Vec<u8>>,
 }
 
 impl YtmDriver {
@@ -36,40 +35,43 @@ impl YtmDriver {
     /// tracks can play. Auth that yields no usable cookie (e.g. a
     /// bearer token) leaves the driver unauthenticated, same as before.
     pub fn with_auth(auth: Option<String>) -> YtmDriver {
-        let cookies_path = Self::write_cookies(auth.as_deref());
+        let (cookies_path, last_written) = Self::write_cookies(auth.as_deref());
         let mut mpv = MpvDriver::with_socket_path(
             std::env::temp_dir().join(format!("aurora-{}-ytm.sock", std::process::id())),
         );
         if let Some(ref path) = cookies_path {
             mpv = mpv.with_ytdl_raw_options(&format!("cookies={}", path.display()));
         }
-        YtmDriver { mpv, auth, cookies_path }
+        YtmDriver { mpv, cookies_path, last_written }
     }
 
-    /// Re-write the cookies file from the auth spec. yt-dlp reads the file
-    /// fresh on each load, so a re-auth is picked up without a restart.
-    /// Returns the cookies path if a valid file was written.
-    fn write_cookies(spec: Option<&str>) -> Option<std::path::PathBuf> {
-        let spec = spec?;
+    /// Re-write the cookies file from the auth spec. Returns the path
+    /// if a valid file was written, plus its contents (for rotation
+    /// detection).
+    fn write_cookies(spec: Option<&str>) -> (Option<std::path::PathBuf>, Option<Vec<u8>>) {
+        let Some(spec) = spec else { return (None, None) };
         let path = std::env::temp_dir().join(format!("aurora-{}-ytm-cookies.txt", std::process::id()));
         match crate::ytm::auth::write_cookies_file(spec, &path) {
-            Ok(0) => { let _ = std::fs::remove_file(&path); None }
-            Ok(_) => Some(path),
+            Ok(0) => { let _ = std::fs::remove_file(&path); (None, None) }
+            Ok(n) => { let content = std::fs::read(&path).ok(); (Some(path), content.filter(|_| n > 0)) }
             Err(e) => {
                 eprintln!("ytm driver: cookies not written ({e}) — yt-dlp will be unauthenticated");
                 let _ = std::fs::remove_file(&path);
-                None
+                (None, None)
             }
         }
     }
 
-    /// Refresh the cookies file (cheap) so updated credentials are used
-    /// on the next load, without requiring an app restart.
-    fn refresh_cookies(&mut self) {
-        if let Some(ref path) = self.cookies_path.take() {
-            let _ = std::fs::remove_file(path);
+    /// Adopt a rotated jar: yt-dlp rewrites the cookies file after each
+    /// load with the fresh session it obtained. Overwriting it with the
+    /// stale stored spec on every load would undo that capture — so on a
+    /// diff we leave the jar alone and just remember its bytes.
+    fn adopt_rotated_jar(&mut self) {
+        let Some(ref path) = self.cookies_path else { return };
+        let Ok(disk) = std::fs::read(path) else { return };
+        if Some(disk.clone()) != self.last_written {
+            self.last_written = Some(disk);
         }
-        self.cookies_path = Self::write_cookies(self.auth.as_deref());
     }
 
     /// The playable URL for a YouTube Music item.
@@ -96,9 +98,11 @@ impl Driver for YtmDriver {
     fn name(&self) -> &'static str { "youtube music (mpv)" }
 
     fn load_and_play(&mut self, item: &MediaItem) -> Result<()> {
-        // Re-write the cookies file so a re-auth (keychain or file) lands
-        // on the next load without a restart.
-        self.refresh_cookies();
+        // Adopt a rotated jar (see adopt_rotated_jar) without touching the
+        // file — yt-dlp re-reads it fresh on every load. An auth re-capture
+        // while the app runs is also picked up here on the next launch, not
+        // the stored spec.
+        self.adopt_rotated_jar();
         let url = Self::url_for(item)?;
         self.mpv.loadfile_url(&url)?;
         Ok(())
