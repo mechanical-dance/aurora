@@ -168,44 +168,67 @@ fn fmt_verdict(v: Option<crate::auth_probe::Verdict>) -> &'static str {
 
 
 /// Normalize a pasted YTM value into the JSON shape the client parses.
-/// Accepts a JSON object verbatim, a raw header dump ("Cookie: …" in any
-/// case), or a bare cookie string.
+/// Accepts a JSON object, a raw header dump ("Cookie: …" anywhere in the
+/// text), or a bare cookie string — junk around the cookie is ignored.
 fn normalize_ytm_paste(value: &str) -> Result<String> {
     let trimmed = value.trim();
-    if trimmed.starts_with('{') {
-        return Ok(trimmed.to_string());
-    }
-    // Find the cookie marker case-insensitively; everything after it (up to
-    // the first following header) is the cookie value. Header separators
-    // in the dump are the letter 'j', which can itself appear inside a
-    // cookie value — so cut at a known header marker, not a separator.
-    let lower = trimmed.to_ascii_lowercase();
-    let start = lower.find("cookie:").map(|p| p + "cookie:".len());
-    let rest = match start {
-        Some(p) => trimmed[p..].trim(),
-        None => trimmed,
-    };
-    let rest_lower = rest.to_ascii_lowercase();
-    let mut end = rest.len();
-    for marker in [
-        "x-goog-authuser:", "x-youtube-", "x-origin:", "priority:",
-    ] {
-        if let Some(pos) = rest_lower.find(marker) {
-            end = end.min(pos);
+    // 1) JSON object anywhere in the text?
+    if let Some(v) = extract_json_object(trimmed) {
+        if let Some(cookie) = v.get("cookie").and_then(|c| c.as_str().map(|s| s.trim().to_string())) {
+            if !cookie.is_empty() {
+                let authuser = v.get("x-goog-authuser").and_then(|u| u.as_str().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).unwrap_or_else(|| "0".into());
+                return Ok(serde_json::json!({ "cookie": cookie, "x-goog-authuser": authuser }).to_string());
+            }
         }
     }
-    let mut cookie = rest[..end].trim().to_string();
-    // Strip trailing separator junk like "j" or "\n".
-    while cookie.ends_with('j') || cookie.ends_with('\n') {
-        cookie.pop();
+    // 2) Cookie region: a run of cookie pairs anywhere in the text. Search
+    //    for all candidate matches; prefer one carrying the 3PAPISID marker.
+    let re = regex::Regex::new(r"[A-Za-z0-9_.%~+/-]+=[A-Za-z0-9_.%~+=/-]+(?:\s*;\s*[A-Za-z0-9_.%~+/-]+=[A-Za-z0-9_.%~+=/-]+)+").unwrap();
+    let mut best = String::new();
+    for m in re.find_iter(trimmed) {
+        let mut candidate = m.as_str().trim().to_string();
+        // Cut at the first following header marker (dump uses 'j' as a
+        // separator but the marker letter 'j' can also appear inside a value
+        // start; a real "x-" marker starts a header).
+        for marker in ["x-goog-authuser", "x-youtube-", "x-origin", "priority:"] {
+            if let Some(p) = candidate.to_ascii_lowercase().find(marker) {
+                candidate.truncate(p);
+                break;
+            }
+        }
+        let candidate = candidate.trim().trim_matches('j').trim().to_string();
+        if candidate.to_ascii_lowercase().contains("__secure-3papisid") {
+            return finish_ytm_json(candidate, trimmed);
+        }
+        if candidate.len() > best.len() {
+            best = candidate;
+        }
     }
+    if !best.is_empty() {
+        return finish_ytm_json(best, trimmed);
+    }
+    // 3) No pair run: look for the longest maximal cookie-charset run.
+    let mut run = String::new();
+    let mut cur = String::new();
+    for ch in trimmed.chars() {
+        if is_cookie_char(ch) { cur.push(ch); } else { if cur.len() > run.len() { run = std::mem::take(&mut cur); } else { cur.clear(); } }
+    }
+    if cur.len() > run.len() { run = cur; }
+    if run.is_empty() {
+        bail!("no cookie found in paste");
+    }
+    finish_ytm_json(run, trimmed)
+}
+
+fn finish_ytm_json(cookie: String, text: &str) -> Result<String> {
     let cookie = cookie.trim().to_string();
     if cookie.is_empty() {
         bail!("no cookie found in paste");
     }
+    let lower = text.to_ascii_lowercase();
     let mut authuser = "0".to_string();
     if let Some(pos) = lower.find("x-goog-authuser:") {
-        let val = trimmed[pos + "x-goog-authuser:".len()..]
+        let val = text[pos + "x-goog-authuser:".len()..]
             .trim()
             .split(['\n', 'j'])
             .next()
@@ -219,7 +242,72 @@ fn normalize_ytm_paste(value: &str) -> Result<String> {
     Ok(serde_json::json!({ "cookie": cookie, "x-goog-authuser": authuser }).to_string())
 }
 
+/// Look for a JSON object anywhere in the text and return it.
+fn extract_json_object(text: &str) -> Option<serde_json::Value> {
+    let mut best: Option<serde_json::Value> = None;
+    let mut offset = 0;
+    while let Some(start) = text[offset..].find('{') {
+        let start = offset + start;
+        let mut depth = 0usize;
+        let mut end = None;
+        for (i, ch) in text[start..].char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(start + i + 1);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(end) = end {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text[start..end]) {
+                if v.get("cookie").is_some() {
+                    return Some(v);
+                }
+                best = Some(v);
+            }
+        }
+        offset = start + 1;
+    }
+    best
+}
+
+fn is_cookie_char(c: char) -> bool {
+    c.is_ascii_alphanumeric()
+        || matches!(c, '=' | ';' | '-' | '_' | '.' | '%' | '~' | '+' | '/' | ':' | '@' | ' ')
+}
+
+/// Short how-to shown before each masked prompt.
+fn print_capture_instructions(side: &str) {
+    if side == "ytm" {
+        println!(
+            "How to get the cookie (works in Safari/Chrome/Brave DevTools):\
+             \n  1. In a browser signed in to music.youtube.com, open DevTools (Safari: Cmd+Option+I, Chrome/Brave: F12).\
+             \n  2. Open the Network tab, then reload music.youtube.com.\
+             \n  3. Click any request to music.youtube.com (e.g. /youtubei/v1/browse).\
+             \n  4. Right-click the request -> Copy -> Copy Request headers (or copy the header block).\
+             \n  5. Paste that whole dump here. The cookie line inside it is extracted automatically.\
+             \nPress Enter / click OK below, then paste when prompted.\
+            "
+        );
+    } else {
+        println!(
+            "How to get the Apple Music media token:\
+             \n  1. Open music.apple.com signed in to your Apple ID.\
+             \n  2. DevTools (Safari: Cmd+Option+I, Chrome: F12) -> Network -> reload.\
+             \n  3. Find a music.apple.com request; copy the media-user-token request header (long, starts with eyJ).\
+             \n  4. Paste it here.\
+            "
+        );
+    }
+}
+
 fn capture_value(side: &str) -> Result<()> {
+    print_capture_instructions(side);
     let value = masked_prompt_manual(side)?;
     let value = value.trim().to_string();
     if value.is_empty() {
@@ -320,5 +408,32 @@ mod tests {
         let json = normalize_ytm_paste("a=1; b=2; __Secure-3PAPISID=x").unwrap();
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(v["cookie"], "a=1; b=2; __Secure-3PAPISID=x");
+    }
+}
+
+#[cfg(test)]
+mod tests2 {
+    use super::normalize_ytm_paste;
+
+    #[test]
+    fn junk_around_cookie_is_ignored() {
+        let text = "Here is my paste:\ncookie = junk, not a marker\nSome note\nSIDCC=a; __Secure-3PAPISID=xyz; VISITOR_INFO1_LIVE=1\nAnd more junk\n";
+        let v: serde_json::Value = serde_json::from_str(&normalize_ytm_paste(text).unwrap()).unwrap();
+        assert!(v["cookie"].as_str().unwrap().contains("__Secure-3PAPISID=xyz"));
+    }
+
+    #[test]
+    fn json_embedded_in_text() {
+        let text = "here: {\"cookie\":\"a=b; __Secure-3PAPISID=zz\"} trailing";
+        let v: serde_json::Value = serde_json::from_str(&normalize_ytm_paste(text).unwrap()).unwrap();
+        assert_eq!(v["cookie"], "a=b; __Secure-3PAPISID=zz");
+    }
+
+    #[test]
+    fn raw_dump_with_junk_lines() {
+        let text = "junk\n:method: POST\nj:scheme: https\njCookie: SIDCC=a; __Secure-3PAPISID=b\njX-Goog-AuthUser: 0\njPriority: u=3\njnote";
+        let v: serde_json::Value = serde_json::from_str(&normalize_ytm_paste(text).unwrap()).unwrap();
+        assert!(v["cookie"].as_str().unwrap().contains("__Secure-3PAPISID=b"));
+        assert_eq!(v["x-goog-authuser"], "0");
     }
 }
