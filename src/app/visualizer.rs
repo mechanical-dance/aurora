@@ -48,9 +48,17 @@ pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64) -> Vec<f32> {
             let top_y = prows as f64
                 * (0.06 + 0.30 * (0.5 + 0.5 * (x as f64 * 0.09 + t * 0.13).sin())
                     + 0.14 * (x as f64 * 0.23 - t * 0.19).sin().abs());
+            // Slow orientation phase: 0 = mostly vertical curtains,
+            // 1 = mostly horizontal veils. Eased so it swings over ~30s.
+            let orient = (t * 0.20 + 1.1).sin().abs().powf(1.4);
+            let vertical_w = 1.0 - 0.85 * orient;
+            let horizontal_w = 0.15 + 0.85 * orient;
+            // Vertical mode: curtains fall off toward the top, with a
+            // per-column top. Horizontal mode: veils need no vertical fade.
             let height_fade = ((y as f64 - top_y) / (prows as f64 - top_y).max(1.0))
                 .clamp(0.0, 1.0)
                 .powf(1.35);
+            let height_fade = height_fade * vertical_w + (1.0 - vertical_w);
             let mut intensity = 0.0f64;
             // Curtain layers breathe: thickness shrinks and expands over a
             // slow cycle so the field is always evolving, not just sliding.
@@ -70,7 +78,7 @@ pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64) -> Vec<f32> {
                 let center = cols as f64 * (0.18 + li * 0.21) + drift + wobble + sweep + tilt;
                 let d = x as f64 - center;
                 let sigma = cols as f64 * (0.045 + li * 0.012) * breathe + 1.6;
-                intensity += (-(d * d) / (2.0 * sigma * sigma)).exp();
+                intensity += (-(d * d) / (2.0 * sigma * sigma)).exp() * vertical_w;
             }
             // Broad arc curtains: wide, curved bands whose curve and height
             // drift slowly — evolving, not just sliding.
@@ -78,7 +86,7 @@ pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64) -> Vec<f32> {
                 let ai = arc as f64;
                 // Curve slowly morphs: near-horizontal for stretches of time,
                 // more arched at others — the field can go mostly horizontal.
-                let curvature = (t * 0.05 + ai * 2.3).sin().abs() * 0.30 + 0.04;
+                let curvature = ((t * 0.05 + ai * 2.3).sin().abs() * 0.30 + 0.04) * vertical_w;
                 let arc_x = x as f64 / cols.max(1) as f64;
                 let arc_y = prows as f64
                     * (0.34 + ai * 0.20 + curvature * (arc_x * 2.0 - 1.0).abs()
@@ -86,7 +94,7 @@ pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64) -> Vec<f32> {
                 let arc_d = (y as f64 - arc_y) / (prows as f64 * (0.24 + ai * 0.10));
                 let band = (-(arc_d * arc_d) / 2.0).exp();
                 let breathe = 0.75 + 0.35 * (t * 0.17 + ai * 1.9).sin();
-                intensity += band * (0.46 + ai * 0.20) * breathe;
+                intensity += band * (0.46 + ai * 0.20) * breathe * horizontal_w;
             }
             // Horizontal wavefronts sweeping across the field.
             let wavefront = (x as f64 * 0.045 - t * 1.05).sin() * 0.5 + 0.5;
@@ -351,9 +359,13 @@ pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64) -> image
             let top_frac = 0.06
                 + 0.30 * (0.5 + 0.5 * (x as f64 * 0.0022 + t * 0.13).sin())
                 + 0.14 * (x as f64 * 0.0056 - t * 0.19).sin().abs();
+            let orient = (t * 0.20 + 1.1).sin().abs().powf(1.4);
+            let vertical_w = 1.0 - 0.85 * orient;
+            let horizontal_w = 0.15 + 0.85 * orient;
             let height_fade = ((y as f64 / h as f64) - top_frac)
                 / (1.0 - top_frac).max(0.05);
             let height_fade = height_fade.clamp(0.0, 1.0).powf(1.35);
+            let height_fade = height_fade * vertical_w + (1.0 - vertical_w);
             let mut intensity = 0.0f64;
             let breathe = 0.75 + 0.35 * (t * 0.21).sin();
             let tilt_amp = 0.14 + 0.14 * (t * 0.07 + 1.0).sin();
@@ -369,12 +381,12 @@ pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64) -> image
                 // Sigma scales with image size so curtains look the same at
                 // any resolution (half-block grid used cols*0.045+1.6).
                 let sigma = w as f64 * (0.045 + li * 0.012) * breathe + 1.6 * (w as f64 / 50.0);
-                intensity += (-(d * d) / (2.0 * sigma * sigma)).exp();
+                intensity += (-(d * d) / (2.0 * sigma * sigma)).exp() * vertical_w;
             }
             // Broad arc curtains.
             for arc in 0..2i32 {
                 let ai = arc as f64;
-                let curvature = (t * 0.05 + ai * 2.3).sin().abs() * 0.30 + 0.04;
+                let curvature = ((t * 0.05 + ai * 2.3).sin().abs() * 0.30 + 0.04) * vertical_w;
                 let arc_x = x as f64 / w.max(1) as f64;
                 let arc_y = h as f64
                     * (0.34 + ai * 0.20 + curvature * (arc_x * 2.0 - 1.0).abs()
@@ -382,7 +394,7 @@ pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64) -> image
                 let arc_d = (y as f64 - arc_y) / (h as f64 * (0.24 + ai * 0.10));
                 let band = (-(arc_d * arc_d) / 2.0).exp();
                 let breathe = 0.75 + 0.35 * (t * 0.17 + ai * 1.9).sin();
-                intensity += band * (0.46 + ai * 0.20) * breathe;
+                intensity += band * (0.46 + ai * 0.20) * breathe * horizontal_w;
             }
             let wavefront = (x as f64 * 0.012 - t * 1.05).sin() * 0.5 + 0.5;
             let ray = (x as f64 * 0.05 + t * 0.7).sin() * 0.5 + 0.5;
