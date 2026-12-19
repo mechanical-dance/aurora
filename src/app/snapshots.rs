@@ -22,6 +22,7 @@ fn snap_app(items: Vec<MediaItem>) -> App {
     let (cmd_tx, _cmd_rx) = std::sync::mpsc::channel();
     let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
     app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+    app.aurora_seed = 0;
     app
 }
 

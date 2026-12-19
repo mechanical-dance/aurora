@@ -552,6 +552,8 @@ pub struct App {
     pub selection: Option<SelectionSession>,
     /// Start instant for the visualizer animation clock.
     pub anim_start: std::time::Instant,
+    /// Per-launch random seed for the aurora visualizer (0 = deterministic).
+    pub aurora_seed: u64,
     /// Set when items or the library filter change; rebuild_view drains it
     /// by recomputing the cached counts (search keystrokes never do).
     /// Marks the cached counts stale; consumed by rebuild_view.
@@ -871,6 +873,11 @@ impl App {
             cached_favorite_count: 0,
             cached_art_count: 0,
             anim_start: std::time::Instant::now(),
+            aurora_seed: std::env::var("AURORA_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or_else(|| {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+                let pid = std::process::id() as u64;
+                (now as u64) ^ pid.wrapping_mul(0x9E3779B97F4A7C15)
+            }),
             player_dead: false,
             pending_confirm_attempts: 0,
             last_watcher_state: None,

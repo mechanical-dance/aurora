@@ -36,7 +36,13 @@ fn mix_rgb(a: (u8, u8, u8), b: (u8, u8, u8), t: f64) -> (u8, u8, u8) {
 /// gaussian in x whose centre drifts slowly with the clock, its edge wobbling
 /// more toward the top, and brightness falling off toward the top row —
 /// so the whole thing is a pure function of (cols, prows, t).
-pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64) -> Vec<f32> {
+fn seed_offset(seed: u64) -> f64 {
+    // Per-session phase offset in radians, decoupled from the clock.
+    ((seed.wrapping_mul(0x9E3779B97F4A7C15)) >> 16) as f64 * 0.001
+}
+
+pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64, seed: u64) -> Vec<f32> {
+    let s = seed_offset(seed);
     let mut out = Vec::with_capacity(cols * prows);
     if cols == 0 || prows == 0 { return out; }
     for y in 0..prows {
@@ -44,11 +50,11 @@ pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64) -> Vec<f32> {
             // Each column gets a different curtain top that drifts slowly,
             // so curtains don't share one straight max height.
             let top_y = prows as f64
-                * (0.06 + 0.30 * (0.5 + 0.5 * (x as f64 * 0.09 + t * 0.13).sin())
-                    + 0.14 * (x as f64 * 0.23 - t * 0.19).sin().abs());
+                * (0.06 + 0.30 * (0.5 + 0.5 * (x as f64 * 0.09 + t * 0.13 + s * 0.31).sin())
+                    + 0.14 * (x as f64 * 0.23 - t * 0.19 + s * 0.17).sin().abs());
             // Slow orientation phase: 0 = mostly vertical curtains,
             // 1 = mostly horizontal veils. Eased so it swings over ~30s.
-            let orient = 0.5 + 0.5 * (t * 0.20 - 0.4).sin();
+            let orient = 0.5 + 0.5 * (t * 0.20 - 0.4 + s * 0.23).sin();
             let vertical_w = 1.0 - 0.85 * orient;
             let horizontal_w = 0.15 + 0.85 * orient;
             // Vertical mode: curtains fall off toward the top, with a
@@ -60,16 +66,16 @@ pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64) -> Vec<f32> {
             let mut intensity = 0.0f64;
             // Curtain layers breathe: thickness shrinks and expands over a
             // slow cycle so the field is always evolving, not just sliding.
-            let breathe = 0.75 + 0.35 * (t * 0.21).sin();
+            let breathe = 0.75 + 0.35 * (t * 0.21 + s * 0.11).sin();
             // Curtain tilt itself slowly oscillates between leaning left and right.
             for layer in 0..4i32 {
                 let li = layer as f64;
                 let speed = 0.13 + li * 0.09;
-                let drift = (t * speed * 0.6 + li * 1.9).sin() * cols as f64 * 0.14;
+                let drift = (t * speed * 0.6 + li * 1.9 + s * 0.37).sin() * cols as f64 * 0.14;
                 // Curtain edge sways more as you go up.
-                let wobble = (y as f64 * 0.22 + t * 0.45 + li * 2.0).sin() * cols as f64 * 0.045;
+                let wobble = (y as f64 * 0.22 + t * 0.45 + li * 2.0 + s * 0.19).sin() * cols as f64 * 0.045;
                 // Horizontal sweep: the whole curtain field slides slowly in x.
-                let sweep = (t * (0.05 + li * 0.02) + li * 1.1).sin() * cols as f64 * 0.10;
+                let sweep = (t * (0.05 + li * 0.02) + li * 1.1 + s * 0.13).sin() * cols as f64 * 0.10;
                 let center = cols as f64 * (0.18 + li * 0.21) + drift + wobble + sweep;
                 let d = x as f64 - center;
                 let sigma = cols as f64 * (0.045 + li * 0.012) * breathe + 1.6;
@@ -81,19 +87,19 @@ pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64) -> Vec<f32> {
                 let ai = arc as f64;
                 // Curve slowly morphs: near-horizontal for stretches of time,
                 // more arched at others — the field can go mostly horizontal.
-                let curvature = ((t * 0.05 + ai * 2.3).sin().abs() * 0.30 + 0.04) * vertical_w;
+                let curvature = ((t * 0.05 + ai * 2.3 + s * 0.41).sin().abs() * 0.30 + 0.04) * vertical_w;
                 let arc_x = x as f64 / cols.max(1) as f64;
                 let arc_y = prows as f64
-                    * (0.34 + ai * 0.20 + curvature * ((arc_x * 2.0 - 1.0) - 0.5 * (t * 0.07 + ai).sin()).abs());
+                    * (0.34 + ai * 0.20 + curvature * ((arc_x * 2.0 - 1.0) - 0.5 * (t * 0.07 + ai + s * 0.29).sin()).abs());
                 let arc_d = (y as f64 - arc_y) / (prows as f64 * (0.24 + ai * 0.10));
                 let band = (-(arc_d * arc_d) / 2.0).exp();
-                let breathe = 0.75 + 0.35 * (t * 0.17 + ai * 1.9).sin();
+                let breathe = 0.75 + 0.35 * (t * 0.17 + ai * 1.9 + s * 0.23).sin();
                 intensity += band * (0.46 + ai * 0.20) * breathe * horizontal_w;
             }
             // Horizontal wavefronts sweeping across the field.
-            let wavefront = (x as f64 * 0.045 - t * 1.05).sin() * 0.5 + 0.5;
+            let wavefront = (x as f64 * 0.045 - t * 1.05 + s * 0.17).sin() * 0.5 + 0.5;
             // Vertical rays inside the curtains — thin bright streaks.
-            let ray = (x as f64 * 0.85 + t * 0.7).sin() * 0.5 + 0.5;
+            let ray = (x as f64 * 0.85 + t * 0.7 + s * 0.21).sin() * 0.5 + 0.5;
             intensity *= (0.72 + 0.28 * ray) * (0.82 + 0.30 * wavefront);
             let v = (intensity * height_fade).clamp(0.0, 1.0);
             out.push(v as f32);
@@ -105,14 +111,15 @@ pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64) -> Vec<f32> {
 /// Deterministic star in one half-block pixel: a small hash of the pixel's
 /// position (< ~3% of cells hold a star) plus a gentle twinkle. None for
 /// empty sky. Independent of the curtain grid — stars come from the hash.
-pub(super) fn star_color(x: usize, y: usize, t: f64) -> Option<(u8, u8, u8)> {
+pub(super) fn star_color(x: usize, y: usize, t: f64, seed: u64) -> Option<(u8, u8, u8)> {
+    let s = seed_offset(seed);
     let h = ((x as u64).wrapping_mul(0x9E3779B97F4A7C15)
         ^ (y as u64).wrapping_mul(0xC2B2AE3D27D4EB4F))
         .wrapping_mul(0x85EBCA6B);
-    let h = h ^ (h >> 29);
+    let h = h ^ (h >> 29) ^ (seed as u64).wrapping_mul(0x9E3779B97F4A7C15);
     if !h.is_multiple_of(32) { return None; }
     let phase = (h >> 9) as f64;
-    let twinkle = (t * (0.6 + (h & 7) as f64 * 0.35) + phase).sin().abs();
+    let twinkle = (t * (0.6 + (h & 7) as f64 * 0.35) + phase + s).sin().abs();
     let b = 0.35 + 0.65 * twinkle; // twinkle between 0.35 and 1.0
     Some(((190.0 * b) as u8, (210.0 * b) as u8, (255.0 * b) as u8))
 }
@@ -159,7 +166,7 @@ impl App {
     /// Build the half-block aurora lines (cache-miss path for draw_aurora).
     fn build_aurora_lines(&self, _area: Rect, t: f64, dim: f64, cols: usize, rows: usize) -> Vec<Line<'static>> {
         let prows = rows * 2;
-        let grid = aurora_grid(cols, prows, t);
+        let grid = aurora_grid(cols, prows, t, self.aurora_seed);
 
         let rgb = |c: (u8, u8, u8)| Color::Rgb(c.0, c.1, c.2);
         let bg = self.theme.visualizer_bg.or(Some(SKY)).map(rgb);
@@ -170,8 +177,8 @@ impl App {
             for x in 0..cols {
                 let py_top = 2 * y;
                 let py_bot = 2 * y + 1;
-                let top = pixel_color(grid[py_top * cols + x] as f64, py_top, prows, x, t, dim);
-                let bottom = pixel_color(grid[py_bot * cols + x] as f64, py_bot, prows, x, t, dim);
+                let top = pixel_color(grid[py_top * cols + x] as f64, py_top, prows, x, t, dim, self.aurora_seed);
+                let bottom = pixel_color(grid[py_bot * cols + x] as f64, py_bot, prows, x, t, dim, self.aurora_seed);
                 let span = match (top, bottom) {
                     (None, None) => match bg {
                         Some(g) => Span::styled(" ", Style::default().bg(g)),
@@ -312,7 +319,7 @@ impl App {
             };
             // Paused = frozen frame, dimmed (like the half-block styles).
             let dim = if playing { 1.0 } else { 0.45 };
-            self.aurora_image = Some(render_aurora_image(rw, rh, t, dim));
+            self.aurora_image = Some(render_aurora_image(rw, rh, t, dim, self.aurora_seed));
             self.aurora_last_render = Some(std::time::Instant::now());
             self.aurora_last_playing = Some(playing);
             self.aurora_dirty = true;
@@ -369,7 +376,8 @@ fn aurora_pixel(x: usize, py: usize, prows: usize, t: f64, dim: f64, star: bool,
 /// magenta streaks drifting across width, core glow, and ~3% twinkle stars.
 /// `dim` scales the curtain intensity toward the sky (1.0 = full, 0.45 =
 /// paused); stars stay bright so the frame does not black out when paused.
-pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64) -> image::DynamicImage {
+pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64, seed: u64) -> image::DynamicImage {
+    let s = seed_offset(seed);
     let mut img = image::RgbaImage::new(w.max(1) as u32, h.max(1) as u32);
     if w == 0 || h == 0 { return image::DynamicImage::ImageRgba8(img); }
     for y in 0..h {
@@ -377,7 +385,7 @@ pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64) -> image
             let top_frac = 0.06
                 + 0.30 * (0.5 + 0.5 * (x as f64 * 0.0022 + t * 0.13).sin())
                 + 0.14 * (x as f64 * 0.0056 - t * 0.19).sin().abs();
-            let orient = 0.5 + 0.5 * (t * 0.20 - 0.4).sin();
+            let orient = 0.5 + 0.5 * (t * 0.20 - 0.4 + s * 0.23).sin();
             let vertical_w = 1.0 - 0.85 * orient;
             let horizontal_w = 0.15 + 0.85 * orient;
             let height_fade = ((y as f64 / h as f64) - top_frac)
@@ -385,13 +393,13 @@ pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64) -> image
             let height_fade = height_fade.clamp(0.0, 1.0).powf(1.35);
             let height_fade = height_fade * vertical_w + (1.0 - vertical_w);
             let mut intensity = 0.0f64;
-            let breathe = 0.75 + 0.35 * (t * 0.21).sin();
+            let breathe = 0.75 + 0.35 * (t * 0.21 + s * 0.11).sin();
             for layer in 0..4i32 {
                 let li = layer as f64;
                 let speed = 0.13 + li * 0.09;
-                let drift = (t * speed * 0.6 + li * 1.9).sin() * w as f64 * 0.14;
-                let wobble = (y as f64 * 0.012 + t * 0.45 + li * 2.0).sin() * w as f64 * 0.045;
-                let sweep = (t * (0.05 + li * 0.02) + li * 1.1).sin() * w as f64 * 0.10;
+                let drift = (t * speed * 0.6 + li * 1.9 + s * 0.37).sin() * w as f64 * 0.14;
+                let wobble = (y as f64 * 0.012 + t * 0.45 + li * 2.0 + s * 0.19).sin() * w as f64 * 0.045;
+                let sweep = (t * (0.05 + li * 0.02) + li * 1.1 + s * 0.13).sin() * w as f64 * 0.10;
                 let center = w as f64 * (0.18 + li * 0.21) + drift + wobble + sweep;
                 let d = x as f64 - center;
                 // Sigma scales with image size so curtains look the same at
@@ -402,17 +410,17 @@ pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64) -> image
             // Broad arc curtains.
             for arc in 0..2i32 {
                 let ai = arc as f64;
-                let curvature = ((t * 0.05 + ai * 2.3).sin().abs() * 0.30 + 0.04) * vertical_w;
+                let curvature = ((t * 0.05 + ai * 2.3 + s * 0.41).sin().abs() * 0.30 + 0.04) * vertical_w;
                 let arc_x = x as f64 / w.max(1) as f64;
                 let arc_y = h as f64
-                    * (0.34 + ai * 0.20 + curvature * ((arc_x * 2.0 - 1.0) - 0.5 * (t * 0.07 + ai).sin()).abs());
+                    * (0.34 + ai * 0.20 + curvature * ((arc_x * 2.0 - 1.0) - 0.5 * (t * 0.07 + ai + s * 0.29).sin()).abs());
                 let arc_d = (y as f64 - arc_y) / (h as f64 * (0.24 + ai * 0.10));
                 let band = (-(arc_d * arc_d) / 2.0).exp();
-                let breathe = 0.75 + 0.35 * (t * 0.17 + ai * 1.9).sin();
+                let breathe = 0.75 + 0.35 * (t * 0.17 + ai * 1.9 + s * 0.23).sin();
                 intensity += band * (0.46 + ai * 0.20) * breathe * horizontal_w;
             }
-            let wavefront = (x as f64 * 0.012 - t * 1.05).sin() * 0.5 + 0.5;
-            let ray = (x as f64 * 0.05 + t * 0.7).sin() * 0.5 + 0.5;
+            let wavefront = (x as f64 * 0.012 - t * 1.05 + s * 0.17).sin() * 0.5 + 0.5;
+            let ray = (x as f64 * 0.05 + t * 0.7 + s * 0.21).sin() * 0.5 + 0.5;
             intensity *= (0.72 + 0.28 * ray) * (0.82 + 0.30 * wavefront);
             let v = (intensity * height_fade).clamp(0.0, 1.0) * dim;
             let col = if v > 0.05 {
@@ -425,9 +433,9 @@ pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64) -> image
                 } else {
                     mix_rgb(AQUA, GREEN, (h_ratio - 0.75) * 4.0)
                 };
-                let wave = (x as f64 * 0.012 + t * 0.22).sin().abs();
+                let wave = (x as f64 * 0.012 + t * 0.22 + s * 0.27).sin().abs();
                 // Rotating accent sweeping horizontally — cyan/magenta/violet.
-                let accent = (x as f64 * 0.004 - t * 0.31).sin() * 0.5 + 0.5;
+                let accent = (x as f64 * 0.004 - t * 0.31 + s * 0.11).sin() * 0.5 + 0.5;
                 let accent_col = if accent > 0.66 { MAGENTA } else if accent > 0.33 { AQUA } else { VIOLET };
                 let mut c = mix_rgb(base, MAGENTA, wave * 0.26 * (1.0 - h_ratio * 0.5));
                 c = mix_rgb(c, accent_col, accent * 0.42);
@@ -437,7 +445,7 @@ pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64) -> image
                 c = mix_rgb(c, CORE, v.min(1.0) * 0.40);
                 mix_rgb(SKY, c, v.min(1.0))
             } else {
-                star_pixel(x, y, t).unwrap_or(SKY)
+                star_pixel(x, y, t, seed).unwrap_or(SKY)
             };
             img.put_pixel(x as u32, y as u32, image::Rgba([col.0, col.1, col.2, 255]));
         }
@@ -447,15 +455,17 @@ pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64) -> image
 
 /// Star color at pixel (x, y); None = not a star location. Same twinkle as
 /// the half-block style, computed at pixel scale.
-fn star_pixel(x: usize, y: usize, t: f64) -> Option<(u8, u8, u8)> {
+fn star_pixel(x: usize, y: usize, t: f64, seed: u64) -> Option<(u8, u8, u8)> {
+    let s = seed_offset(seed);
     let bx = x / 3;
     let by = y / 3;
     let hash = (bx as u64).wrapping_mul(1_103_515_245)
-        .wrapping_add((by as u64).wrapping_mul(2_364_713_761));
+        .wrapping_add((by as u64).wrapping_mul(2_364_713_761))
+        ^ (seed as u64).wrapping_mul(0x9E3779B97F4A7C15);
     if !hash.is_multiple_of(32) {
         return None;
     }
-    let tw = (t * 0.7 + x as f64 * 0.3 + y as f64 * 0.075).sin().abs();
+    let tw = (t * 0.7 + x as f64 * 0.3 + y as f64 * 0.075 + s).sin().abs();
     let bright = 35.0 + tw * 75.0;
     let r = bright.min(255.0) as u8;
     let g = (bright * 1.1).min(255.0) as u8;
@@ -467,7 +477,8 @@ fn star_pixel(x: usize, y: usize, t: f64) -> Option<(u8, u8, u8)> {
 /// middle, green at the bottom, with magenta streaks drifting across the
 /// width, mixed with the sky. Elsewhere: a star if one lives here.
 /// None = dark empty sky (the bg fills it).
-fn pixel_color(v: f64, py: usize, prows: usize, x: usize, t: f64, dim: f64) -> Option<(u8, u8, u8)> {
+fn pixel_color(v: f64, py: usize, prows: usize, x: usize, t: f64, dim: f64, seed: u64) -> Option<(u8, u8, u8)> {
+    let s = seed_offset(seed);
     let v = v * dim;
     if v > 0.06 {
         let h = py as f64 / prows.max(1) as f64; // 0 at top, 1 at bottom
@@ -480,8 +491,8 @@ fn pixel_color(v: f64, py: usize, prows: usize, x: usize, t: f64, dim: f64) -> O
             mix_rgb(AQUA, GREEN, (h - 0.75) * 4.0)
         };
         // Cyan-magenta-lime accent wave sweeping horizontally (stronger near the top).
-        let wave = (x as f64 * 0.09 + t * 0.22).sin().abs();
-        let accent = (x as f64 * 0.031 - t * 0.31).sin() * 0.5 + 0.5;
+        let wave = (x as f64 * 0.09 + t * 0.22 + s * 0.27).sin().abs();
+        let accent = (x as f64 * 0.031 - t * 0.31 + s * 0.11).sin() * 0.5 + 0.5;
         let accent_col = if accent > 0.66 { MAGENTA } else if accent > 0.33 { AQUA } else { VIOLET };
         let col = mix_rgb(base, MAGENTA, wave * 0.26 * (1.0 - h * 0.5));
         let col = mix_rgb(col, accent_col, accent * 0.42);
@@ -492,7 +503,7 @@ fn pixel_color(v: f64, py: usize, prows: usize, x: usize, t: f64, dim: f64) -> O
         let col = mix_rgb(col, CORE, v.min(1.0) * 0.40);
         return Some(mix_rgb(SKY, col, v.min(1.0)));
     }
-    star_color(x, py, t)
+    star_color(x, py, t, seed)
 }
 
 #[cfg(test)]
@@ -501,22 +512,28 @@ mod tests {
 
     #[test]
     fn aurora_grid_has_cols_prows_entries_in_range() {
-        let g = aurora_grid(32, 24, 1.0);
+        let g = aurora_grid(32, 24, 1.0, 0);
         assert_eq!(g.len(), 32 * 24);
         assert!(g.iter().all(|v| *v >= 0.0 && *v <= 1.0));
     }
 
     #[test]
+    fn aurora_grid_differs_by_seed() {
+        let a = aurora_grid(32, 24, 1.0, 0);
+        let b = aurora_grid(32, 24, 1.0, 12345);
+        assert_ne!(a, b, "different seeds should produce different grids");
+    }
+
     fn aurora_grid_differs_between_times() {
-        let a = aurora_grid(32, 24, 0.0);
-        let b = aurora_grid(32, 24, 5.0);
+        let a = aurora_grid(32, 24, 0.0, 0);
+        let b = aurora_grid(32, 24, 5.0, 0);
         assert_ne!(a, b, "t=0 and t=5 should produce different grids");
         assert!(a.iter().zip(b.iter()).any(|(x, y)| (x - y).abs() > 1e-3));
     }
 
     #[test]
     fn aurora_grid_bright_at_bottom_dimmer_at_top() {
-        let g = aurora_grid(32, 24, 1.0);
+        let g = aurora_grid(32, 24, 1.0, 0);
         let avg = |rows: std::ops::Range<usize>| {
             let mut sum = 0.0;
             for y in rows.clone() {
@@ -534,15 +551,15 @@ mod tests {
     #[test]
     fn aurora_grid_never_panics_on_extreme_sizes() {
         for (cols, prows) in [(1usize, 1usize), (3, 2), (200, 60)] {
-            let g = aurora_grid(cols, prows, 0.7);
+            let g = aurora_grid(cols, prows, 0.7, 0);
             assert_eq!(g.len(), cols * prows);
         }
     }
 
     #[test]
     fn star_color_is_deterministic() {
-        let a = star_color(10, 7, 1.3);
-        let b = star_color(10, 7, 1.3);
+        let a = star_color(10, 7, 1.3, 0);
+        let b = star_color(10, 7, 1.3, 0);
         assert_eq!(a, b);
     }
 
@@ -552,7 +569,7 @@ mod tests {
         let total = 32 * 24;
         for y in 0..24 {
             for x in 0..32 {
-                if star_color(x, y, 0.5).is_some() { stars += 1; }
+                if star_color(x, y, 0.5, 0).is_some() { stars += 1; }
             }
         }
         let rate = stars as f64 / total as f64;
@@ -562,7 +579,7 @@ mod tests {
     #[test]
     fn render_aurora_image_shape_and_pixels() {
         use image::GenericImageView;
-        let img = render_aurora_image(48, 24, 1.0, 1.0);
+        let img = render_aurora_image(48, 24, 1.0, 1.0, 0);
         assert_eq!((img.width(), img.height()), (48, 24));
         // aurora content somewhere in the lower half (not pure sky)
         let mut bright = 0u32;
@@ -577,21 +594,21 @@ mod tests {
 
     #[test]
     fn render_aurora_image_differs_between_times() {
-        let a = render_aurora_image(32, 16, 0.0, 1.0);
-        let b = render_aurora_image(32, 16, 3.0, 1.0);
+        let a = render_aurora_image(32, 16, 0.0, 1.0, 0);
+        let b = render_aurora_image(32, 16, 3.0, 1.0, 0);
         assert_ne!(a.as_bytes(), b.as_bytes());
     }
 
     #[test]
     fn render_aurora_image_empty_size_ok() {
-        let img = render_aurora_image(0, 0, 0.0, 1.0);
+        let img = render_aurora_image(0, 0, 0.0, 1.0, 0);
         assert_eq!((img.width(), img.height()), (1, 1));
     }
 
     #[test]
     fn star_pixel_is_deterministic() {
-        let a = star_pixel(9, 9, 1.2);
-        let b = star_pixel(9, 9, 1.2);
+        let a = star_pixel(9, 9, 1.2, 0);
+        let b = star_pixel(9, 9, 1.2, 0);
         assert_eq!(a, b);
     }
 
@@ -599,7 +616,7 @@ mod tests {
     fn star_color_is_blue_white() {
         for y in 0..24 {
             for x in 0..32 {
-                if let Some((r, g, b)) = star_color(x, y, 0.5) {
+                if let Some((r, g, b)) = star_color(x, y, 0.5, 0) {
                     assert!(b >= g && g >= r, "stars should be blue-white: ({r},{g},{b})");
                     assert!(b > 0, "stars should be bright");
                 }
