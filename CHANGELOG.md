@@ -1,5 +1,9 @@
 # aurora — release notes
 
+## 0.9.85 — artists metric covers all sources
+
+`aurora_library_artists` now counts DISTINCT artists across every source instead of only the YouTube/local credit table.
+
 ## 0.9.80 — standardized telemetry labels
 
 All source-bearing metrics now use a single `source` label (`apple_music` / `youtube_music` / `local`) instead of `service`. Library tracks are emitted per source instead of apple/other.
