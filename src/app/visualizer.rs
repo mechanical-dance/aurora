@@ -62,7 +62,6 @@ pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64) -> Vec<f32> {
             // slow cycle so the field is always evolving, not just sliding.
             let breathe = 0.75 + 0.35 * (t * 0.21).sin();
             // Curtain tilt itself slowly oscillates between leaning left and right.
-            let tilt_amp = 0.14 + 0.14 * (t * 0.07 + 1.0).sin();
             for layer in 0..4i32 {
                 let li = layer as f64;
                 let speed = 0.13 + li * 0.09;
@@ -71,9 +70,7 @@ pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64) -> Vec<f32> {
                 let wobble = (y as f64 * 0.22 + t * 0.45 + li * 2.0).sin() * cols as f64 * 0.045;
                 // Horizontal sweep: the whole curtain field slides slowly in x.
                 let sweep = (t * (0.05 + li * 0.02) + li * 1.1).sin() * cols as f64 * 0.10;
-                // Diagonal tilt: curtains lean sideways, steep toward the bottom.
-                let tilt = (prows as f64 - y as f64 - 0.4 * prows as f64) * (tilt_amp + li * 0.05);
-                let center = cols as f64 * (0.18 + li * 0.21) + drift + wobble + sweep + tilt;
+                let center = cols as f64 * (0.18 + li * 0.21) + drift + wobble + sweep;
                 let d = x as f64 - center;
                 let sigma = cols as f64 * (0.045 + li * 0.012) * breathe + 1.6;
                 intensity += (-(d * d) / (2.0 * sigma * sigma)).exp() * vertical_w;
@@ -87,8 +84,7 @@ pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64) -> Vec<f32> {
                 let curvature = ((t * 0.05 + ai * 2.3).sin().abs() * 0.30 + 0.04) * vertical_w;
                 let arc_x = x as f64 / cols.max(1) as f64;
                 let arc_y = prows as f64
-                    * (0.34 + ai * 0.20 + curvature * (arc_x * 2.0 - 1.0).abs()
-                        + 0.08 * (x as f64 * 0.02 + t * 0.09).sin());
+                    * (0.34 + ai * 0.20 + curvature * ((arc_x * 2.0 - 1.0) - 0.5 * (t * 0.07 + ai).sin()).abs());
                 let arc_d = (y as f64 - arc_y) / (prows as f64 * (0.24 + ai * 0.10));
                 let band = (-(arc_d * arc_d) / 2.0).exp();
                 let breathe = 0.75 + 0.35 * (t * 0.17 + ai * 1.9).sin();
@@ -390,15 +386,13 @@ pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64) -> image
             let height_fade = height_fade * vertical_w + (1.0 - vertical_w);
             let mut intensity = 0.0f64;
             let breathe = 0.75 + 0.35 * (t * 0.21).sin();
-            let tilt_amp = 0.14 + 0.14 * (t * 0.07 + 1.0).sin();
             for layer in 0..4i32 {
                 let li = layer as f64;
                 let speed = 0.13 + li * 0.09;
                 let drift = (t * speed * 0.6 + li * 1.9).sin() * w as f64 * 0.14;
                 let wobble = (y as f64 * 0.012 + t * 0.45 + li * 2.0).sin() * w as f64 * 0.045;
                 let sweep = (t * (0.05 + li * 0.02) + li * 1.1).sin() * w as f64 * 0.10;
-                let tilt = (h as f64 - y as f64 - 0.4 * h as f64) * (tilt_amp + li * 0.05);
-                let center = w as f64 * (0.18 + li * 0.21) + drift + wobble + sweep + tilt;
+                let center = w as f64 * (0.18 + li * 0.21) + drift + wobble + sweep;
                 let d = x as f64 - center;
                 // Sigma scales with image size so curtains look the same at
                 // any resolution (half-block grid used cols*0.045+1.6).
@@ -411,8 +405,7 @@ pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64) -> image
                 let curvature = ((t * 0.05 + ai * 2.3).sin().abs() * 0.30 + 0.04) * vertical_w;
                 let arc_x = x as f64 / w.max(1) as f64;
                 let arc_y = h as f64
-                    * (0.34 + ai * 0.20 + curvature * (arc_x * 2.0 - 1.0).abs()
-                        + 0.08 * (x as f64 * 0.005 + t * 0.09).sin());
+                    * (0.34 + ai * 0.20 + curvature * ((arc_x * 2.0 - 1.0) - 0.5 * (t * 0.07 + ai).sin()).abs());
                 let arc_d = (y as f64 - arc_y) / (h as f64 * (0.24 + ai * 0.10));
                 let band = (-(arc_d * arc_d) / 2.0).exp();
                 let breathe = 0.75 + 0.35 * (t * 0.17 + ai * 1.9).sin();
