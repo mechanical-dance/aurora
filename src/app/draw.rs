@@ -1511,7 +1511,7 @@ impl App {
         if bar_w > 0 {
             spans.push(Span::raw(" "));
             for idx in 0..bar_w {
-                let (cell, fg) = bar_cell(idx as usize, bar_w as usize, filled_f);
+                let (cell, fg) = bar_cell(idx, bar_w, filled_f);
                 spans.push(Span::styled(cell.to_string(), Style::default().fg(fg)));
             }
         }
@@ -1669,7 +1669,7 @@ impl App {
             spans.push(Span::styled(icon.to_string(), Style::default().fg(fg)));
             spans.push(Span::raw(" "));
             for idx in 0..bar_w {
-                let (cell, fg) = bar_cell(idx as usize, bar_w as usize, filled_f);
+                let (cell, fg) = bar_cell(idx as usize, bar_w.into(), filled_f);
                 spans.push(Span::styled(cell.to_string(), Style::default().fg(fg)));
             }
             spans.push(Span::styled(times, Style::default().fg(crate::theme::color(self.theme.dim))));
