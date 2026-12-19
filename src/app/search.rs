@@ -117,7 +117,7 @@ impl App {
     /// last query change. A new query replaces any in-flight search.
     pub(crate) fn spawn_catalog_search_if_due(&mut self) {
         let Some(at) = self.catalog_search_dirty_at else { return };
-        if at.elapsed() < std::time::Duration::from_millis(350) {
+        if at.elapsed() < std::time::Duration::from_millis(120) {
             return;
         }
         self.catalog_search_dirty_at = None;
@@ -640,7 +640,24 @@ impl App {
             Some(Action::PageUp) => selected = selected.saturating_sub(8),
             _ => {}
         }
+        // Command+Up/Down scrolls the hit list (lines).
+        if key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL)
+            && matches!(key.code, crossterm::event::KeyCode::Up | crossterm::event::KeyCode::Down)
+        {
+            if key.code == crossterm::event::KeyCode::Down { selected = (selected + 1).min(max); }
+            else { selected = selected.saturating_sub(1); }
+        }
         match key.code {
+            crossterm::event::KeyCode::Delete
+                if key.modifiers.contains(crossterm::event::KeyModifiers::ALT) =>
+            {
+                crate::app::input::delete_word_back(&mut query);
+                selected = 0;
+                searching = true;
+                notes.clear();
+                self.catalog_search_dirty_at = Some(std::time::Instant::now());
+                self.catalog_search_rx = None;
+            }
             crossterm::event::KeyCode::Enter => {
                 if key.modifiers.intersects(crossterm::event::KeyModifiers::SHIFT) {
                     // Shift+Enter opens the hit context menu.
@@ -667,6 +684,16 @@ impl App {
                     self.play_catalog_song(&hit);
                 }
                 return;
+            }
+            crossterm::event::KeyCode::Backspace
+                if key.modifiers.contains(crossterm::event::KeyModifiers::ALT) =>
+            {
+                crate::app::input::delete_word_back(&mut query);
+                selected = 0;
+                searching = true;
+                notes.clear();
+                self.catalog_search_dirty_at = Some(std::time::Instant::now());
+                self.catalog_search_rx = None;
             }
             crossterm::event::KeyCode::Backspace => {
                 query.pop();

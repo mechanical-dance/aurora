@@ -562,28 +562,6 @@ fn group_by_album(items: &[MediaItem], g: &Grouping, needle: &str) -> Vec<Groupe
     out
 }
 
-/// Rows for a section-scoped search: only artists or only albums, best
-/// match first; one header row when nothing matches.
-fn group_rows(groups: Vec<Grouped>, kind: RowKind) -> Vec<ViewRow> {
-    if groups.is_empty() {
-        let what = if kind == RowKind::Artist { "artists" } else { "albums" };
-        return vec![ViewRow { kind: RowKind::Header, label: format!("no matching {what}"),
-            detail: String::new(), item_idx: None, queue_idx: None, drill: None }];
-    }
-    groups.into_iter().map(|g| {
-        let detail = row_detail(&g);
-        let label = if kind == RowKind::Album { album_label(&g.label, g.year) } else { g.label };
-        ViewRow {
-        kind,
-        label,
-        detail,
-        item_idx: None,
-        queue_idx: None,
-        drill: Some(if kind == RowKind::Artist { Drill::Artist(g.canonical) } else { Drill::Album(g.canonical) }),
-        }
-    }).collect()
-}
-
 fn queue_view(queue: Option<&crate::queue::Queue>, source_filter: &SourceSet, needle: &str) -> Vec<ViewRow> {
     let needle = needle.trim().to_lowercase();
     let Some(q) = queue else {
@@ -694,7 +672,7 @@ pub fn view(
         .filter(|p| filter.playlist_visible(&p.source_type))
         .cloned()
         .collect();
-    if nav.section == Section::Playlists {
+    if nav.section == Section::Playlists && nav.search.trim().is_empty() {
         return playlist_view(items, nav, &visible_playlists, playlist_items);
     }
     let grouping = Grouping::new(&filtered);
@@ -716,15 +694,8 @@ fn build_rows(
     playlists: &[crate::db::PlaylistSummary],
 ) -> Vec<ViewRow> {
     let needle = nav.search.trim().to_lowercase();
-    // The search runs inside the current section (not drilled): artists
-    // or albums only, so Enter opens the match instead of playing a song.
-    if !needle.is_empty() && nav.drill.is_none() {
-        match nav.section {
-            Section::Artists => return group_rows(group_by_artist(items, grouping, &needle), RowKind::Artist),
-            Section::Albums => return group_rows(group_by_album(items, grouping, &needle), RowKind::Album),
-            _ => {}
-        }
-    }
+    // Search is global: every section shows every category, with the top
+    // matches ranked artist/album first and songs included everywhere.
     if !needle.is_empty() {
         return search_view(items, grouping, &needle, playlists);
     }
@@ -1498,20 +1469,28 @@ mod tests {
     }
 
     #[test]
-    fn search_in_a_group_section_lists_only_that_kind() {
+    fn search_in_a_group_section_lists_every_kind() {
         let items = vec![
             item("Hello World", "Some Artist", "Album X", 1),
             item("Other", "Hello Artist", "Y", 1),
             item("Third", "Z", "Hello Album", 1),
         ];
         let hm = std::collections::HashMap::new();
-        let nav = Nav { section: Section::Albums, search: "hello".to_string(), ..Nav::default() };
-        let rows = view(&items, &nav, None, &[], &hm, &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
-        assert_eq!(rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), vec!["Hello Album"]);
-        assert_eq!(rows[0].kind, RowKind::Album);
-        let nav = Nav { section: Section::Artists, search: "hello".to_string(), ..Nav::default() };
-        let rows = view(&items, &nav, None, &[], &hm, &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
-        assert_eq!(rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), vec!["Hello Artist"]);
+        for section in [Section::Albums, Section::Artists] {
+            let nav = Nav { section, search: "hello".to_string(), ..Nav::default() };
+            let rows = view(&items, &nav, None, &[], &hm, &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
+            let song = rows.iter().filter(|r| r.kind == RowKind::Song).count();
+            let artist = rows.iter().filter(|r| r.kind == RowKind::Artist).count();
+            let album = rows.iter().filter(|r| r.kind == RowKind::Album).count();
+            assert_eq!(song, 3, "songs from every section: {rows:?}");
+            assert_eq!(artist, 1, "artists: {rows:?}");
+            assert_eq!(album, 1, "albums: {rows:?}");
+            let labels: Vec<&str> = rows.iter().filter(|r| r.kind != RowKind::Header).map(|r| r.label.as_str()).collect();
+            let artist_pos = labels.iter().position(|l| *l == "Hello Artist").unwrap();
+            let album_pos = labels.iter().position(|l| *l == "Hello Album").unwrap();
+            let song_pos = labels.iter().position(|l| *l == "Hello World").unwrap();
+            assert!(artist_pos < song_pos && album_pos < song_pos, "artist/album ranked above songs: {labels:?}");
+        }
     }
 
     #[test]
