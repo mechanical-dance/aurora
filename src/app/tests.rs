@@ -3105,6 +3105,24 @@ fn album_done_lands_in_items_and_db() {
     }
 
     #[test]
+    fn restore_reattach_marks_the_window_verified() {
+        // A re-attached session must not leave mirror_sync_key unset —
+        // otherwise the loss ladder mistakes a live, verified mirror for
+        // an unverified one and reloads the cursor track.
+        let items = vec![
+            mk_apple_item("A", "PID_A", 180),
+            mk_apple_item("B", "PID_B", 180),
+            mk_apple_item("C", "PID_C", 180),
+        ];
+        let state = session_for(&items, 1, 42.0, true);
+        let (mut app, _cmd_rx) = cmd_app(items.clone());
+        app.restore_session_with(Some(state), true, Some("PID_C".to_string()), false);
+        assert!(app.mirror_sync_key.is_some(), "reattach must mark the mirror verified");
+        let key = app.mirror_sync_key.as_ref().unwrap();
+        assert!(key.contains(&"PID_C".to_string()), "verified key must cover the playing track");
+    }
+
+    #[test]
     fn restore_takes_control_when_music_on_foreign_track() {
         // Music.app is playing something not in the queue (foreign track):
         // stop it, restore the saved queue paused.

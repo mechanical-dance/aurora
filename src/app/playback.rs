@@ -700,6 +700,13 @@ impl App {
             self.clock.hard_sync(state.position, state.duration);
             self.clock.set_running(false);
             let _ = self.players.tx.send(crate::player::Command::Attach(matched));
+            // The queue was already mirrored before the session was saved;
+            // reattach does not re-verify. Mark the window verified so the
+            // loss ladder does not mistake it for an unverified mirror and
+            // reload the cursor track.
+            let pids = self.mirrored_window_pids();
+            self.mirror_sync_key = if pids.is_empty() { None } else { Some(pids) };
+            self.mirror_failure = None;
             self.status = "reattached to Music.app".to_string();
             self.locked = state.locked;
             self.last_input = std::time::Instant::now();

@@ -418,6 +418,12 @@ impl App {
         let same_track = self.current.as_ref()
             .map(|c| c.item.id == item.id)
             .unwrap_or(false);
+        // The cursor track is already playing and the watcher is live —
+        // re-loading it would restart the song for no benefit.
+        if same_track && self.pending_load.is_none() && !self.watcher_silent() && self.mirror_sync_key.is_some() {
+            self.record("loss-rung", "rung 1: same track playing, watcher live — skipped reload");
+            return;
+        }
         if same_track && self.pending_seek.is_none() {
             let position = self.confirmed_position
                 .filter(|p| *p > 1.0)
