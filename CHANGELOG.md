@@ -1,5 +1,9 @@
 # aurora — release notes
 
+## 0.9.67 — light UI loop
+
+Per-frame UI-thread work cut: visualizer lines cached per tick, highres aurora capped at 420 px / 130 ms cadence, ensure_art early-outs once settled, source_count memoized per frame, lyrics/up-next/marquee no longer clone per frame.
+
 ## 0.9.66 — one-click Accessibility prompt
 
 Media-key tap failure now calls AXIsProcessTrustedWithOptions with the prompt option, showing macOS's one-click 'Turn on' dialog (pane-open fallback kept). Still needs a grant per rebuild under ad-hoc signing.
