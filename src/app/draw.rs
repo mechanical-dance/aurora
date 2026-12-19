@@ -2,30 +2,22 @@
 use super::*;
 use unicode_segmentation::UnicodeSegmentation;
 
-/// Fractional block for the cell containing the exact fill boundary, so the
-/// bar visibly moves every frame instead of only stepping a whole cell.
-fn frac_cell(frac: f64) -> char {
-    match frac {
-        f if f < 0.125 => '▁',
-        f if f < 0.25 => '▂',
-        f if f < 0.375 => '▃',
-        f if f < 0.5 => '▄',
-        f if f < 0.625 => '▅',
-        f if f < 0.75 => '▆',
-        f if f < 0.875 => '▇',
-        _ => '█',
-    }
-}
-
-/// Pick the glyph for bar cell `i` with continuous fill `filled_f` cells.
-fn partial_bar_cell(i: usize, filled_f: f64) -> char {
-    if i < filled_f.floor() as usize {
-        '█'
-    } else if i == filled_f.floor() as usize {
-        let frac = filled_f - filled_f.floor() as f64;
-        if frac < 0.05 { '░' } else { frac_cell(frac) }
+/// Bar cell for fractional fill `filled_f` cells across `bar_w` cells: a solid
+/// block in the gradient color for filled cells; the exact boundary cell is a
+/// block dimmed by the unfilled remainder (no glyph hard-edge, no black block);
+/// empty cells stay dotted.
+fn bar_cell(i: usize, bar_w: usize, filled_f: f64) -> (char, Color) {
+    let base = crate::theme::aurora_gradient(i as f32 / bar_w.max(1) as f32);
+    if (i as f64) < filled_f {
+        let frac = (filled_f - i as f64).clamp(0.0, 1.0);
+        let dim = (1.0 - frac).clamp(0.0, 0.85);
+        let fg = match base {
+            Color::Rgb(r, g, b) => crate::theme::mix((r, g, b), (0x1a, 0x1a, 0x1e), dim as f32),
+            _ => base,
+        };
+        ('█', fg)
     } else {
-        '░'
+        ('░', base)
     }
 }
 
@@ -1522,11 +1514,8 @@ impl App {
         if bar_w > 0 {
             spans.push(Span::raw(" "));
             for idx in 0..bar_w {
-                let c = crate::theme::aurora_gradient(idx as f32 / bar_w.max(1) as f32);
-                spans.push(Span::styled(
-                    partial_bar_cell(idx as usize, filled_f).to_string(),
-                    Style::default().fg(c),
-                ));
+                let (cell, fg) = bar_cell(idx as usize, bar_w as usize, filled_f);
+                spans.push(Span::styled(cell.to_string(), Style::default().fg(fg)));
             }
         }
         if !times.is_empty() {
@@ -1683,9 +1672,8 @@ impl App {
             spans.push(Span::styled(icon.to_string(), Style::default().fg(fg)));
             spans.push(Span::raw(" "));
             for idx in 0..bar_w {
-                let cell = partial_bar_cell(idx as usize, filled_f);
-                let c = crate::theme::aurora_gradient(idx as f32 / bar_w.max(1) as f32);
-                spans.push(Span::styled(cell.to_string(), Style::default().fg(c)));
+                let (cell, fg) = bar_cell(idx as usize, bar_w as usize, filled_f);
+                spans.push(Span::styled(cell.to_string(), Style::default().fg(fg)));
             }
             spans.push(Span::styled(times, Style::default().fg(crate::theme::color(self.theme.dim))));
             lines.push(Line::from(spans));
@@ -2025,11 +2013,8 @@ impl App {
         // bar, violet → cyan → green through the filled portion.
         let mut spans: Vec<Span> = Vec::new();
         for i in 0..bar_w {
-            let fg = crate::theme::aurora_gradient(i as f32 / bar_w.max(1) as f32);
-            spans.push(Span::styled(
-                partial_bar_cell(i, filled_f).to_string(),
-                Style::default().fg(fg),
-            ));
+            let (cell, fg) = bar_cell(i, bar_w, filled_f);
+            spans.push(Span::styled(cell.to_string(), Style::default().fg(fg)));
         }
         spans.push(Span::styled(times, Style::default().fg(crate::theme::color(self.theme.dim))));
         let line = Line::from(spans);
