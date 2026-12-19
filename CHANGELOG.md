@@ -1,5 +1,9 @@
 # aurora — release notes
 
+## 0.9.71 — media-key tap drop fix
+
+Dropping a dead media-key tap (e.g. after an Accessibility failure) no longer waits the full 2s run-loop poll before joining; the earlier 1ms loop could also stall poll_messages for seconds and froze the UI.
+
 ## 0.9.70 — light UI loop: sidebar counts
 
 Sidebar/top-bar artist/album/favorite counts now come from the counts recomputed once per view rebuild, instead of per-frame scans and grouping construction. Favorite toggles mark counts dirty so the cache stays fresh. Sidebar scroll cost drops materially with a large library.
