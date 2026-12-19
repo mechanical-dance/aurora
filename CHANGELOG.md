@@ -1,5 +1,9 @@
 # aurora — release notes
 
+## 0.9.65 — tap failure opens Accessibility
+
+When the media-key tap fails to install (e.g. Accessibility permission missing), the app now opens the Accessibility settings pane once per failure episode instead of only showing a status line.
+
 ## 0.9.64 — media-key tap retry
 
 When the media-key tap could not be created at startup (e.g. missing
