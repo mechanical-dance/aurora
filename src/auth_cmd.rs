@@ -41,9 +41,17 @@ use std::sync::mpsc::RecvTimeoutError;
 #[cfg(not(test))]
 use std::time::Duration;
 
-pub fn run(open: bool, capture: Option<&str>) -> Result<()> {
+pub fn run(open: bool, capture: Option<&str>, browser: bool) -> Result<()> {
     let config = crate::config::Config::load()?;
 
+    #[cfg(not(test))]
+    if browser {
+        return auth_browser_capture();
+    }
+    #[cfg(test)]
+    if browser {
+        anyhow::bail!("browser capture not available in tests");
+    }
 
     if open {
         let _ = std::process::Command::new("open")
@@ -120,14 +128,30 @@ fn report_and_probe(config: crate::config::Config) -> Result<()> {
     let mut bad = false;
     if apple_token.is_none() {
         bad = true;
-        println!("Apple: re-login in Safari, then `aurora auth --capture apple`");
+        println!("Apple: run `aurora --auth-capture apple` (opens the Safari tab, masked paste, stores + probes)");
     }
     if ytm_spec.is_empty() || !ytm_usable {
         bad = true;
-        println!("YouTube Music: re-login in Safari, then `aurora auth --capture ytm`");
+        println!("YouTube Music: run `aurora --auth-capture ytm` (masked paste — the reliable path) or `aurora --auth-browser` (scripted; Google may gate it)");
     }
     if bad {
         bail!("auth incomplete");
+    }
+    Ok(())
+}
+
+/// Launch the scripted Chromium extractor: the user logs in inside the window,
+/// then the cookie header is written to ~/.config/aurora/ytm-headers.json and the
+/// `aurora`/`ytm-auth` Keychain entry.
+#[cfg(not(test))]
+fn auth_browser_capture() -> Result<()> {
+    let script = std::env::current_dir()?.join("scripts/auth-browser.mjs");
+    if !script.exists() {
+        anyhow::bail!("scripts/auth-browser.mjs not found ({}) — run `aurora` from the aurora repo root", script.display());
+    }
+    let status = std::process::Command::new("node").arg(&script).status()?;
+    if !status.success() {
+        anyhow::bail!("browser auth capture failed (exit {status})");
     }
     Ok(())
 }
