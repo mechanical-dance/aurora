@@ -25,6 +25,6 @@ aurora                     3 tracks, 2 artists, 2 albums, 0 art   vol 100       
 │ │  w             save queue as playlist           shift+down select the current track and move…│ │
 └─│  [             seek back 10 seconds             shift+up   select the current track and move…│─┘
 ┌─│  ]             seek forward 10 seconds          o          song menu (go to, queue, playlist…│─┐
-│░│  m             toggle mute                      /          toggle search                     │0│
+│░│  m             toggle mute                      f          toggle favorite on the cursor tra…│0│
 └─└↓ more (j/k) · esc close──────────────────────────────────────────────────────────────────────┘─┘
-    enter play · / search · space pause · n next · N prev · t select · Y copy · s sort · ? help
+  enter play · / search · space pause · n next · N prev · f favorite · t select · Y copy · ? help

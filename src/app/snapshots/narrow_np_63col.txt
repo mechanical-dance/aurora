@@ -13,8 +13,8 @@ Ada Artist
 First Album 󰆼
 ❚❚ ████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ 1:01 / 3:05
 ┌ ² library — 3 tracks ───────────────────────────────────────┐
-│▶ Alpha Song          Ada Artist   First Album         3:05  │
-│  Bravo Tune          Bo Band      Second Album        4:02  │
-│  Charlie Track       Ada Artist   First Album         1:01  │
+│▶  Alpha Song          Ada Artist   First Album         3:05 │
+│   Bravo Tune          Bo Band      Second Album        4:02 │
+│   Charlie Track       Ada Artist   First Album         1:01 │
 └─────────────────────────────────────────────────────────────┘
      enter play · / search · space pause · n next · ? help

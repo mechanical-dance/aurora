@@ -470,6 +470,9 @@ pub struct App {
     pub queue: Option<crate::queue::Queue>,
     /// Playlists from the local cache (name-sorted). Loaded on entry to the Playlists section.
     pub playlists: Vec<crate::db::PlaylistSummary>,
+    /// Display-member media ids flagged favorited. Synced from the DB at
+    /// refresh time and re-synced on every toggle.
+    pub favorites: std::collections::HashSet<String>,
     /// Cached per-playlist media-id lists (id → ordered media ids). Refreshed
     /// alongside `playlists`, not on every rebuild_view.
     pub playlist_items: std::collections::HashMap<String, Vec<String>>,
@@ -794,6 +797,7 @@ impl App {
             quit: false,
             queue: None,
             playlists: Vec::new(),
+            favorites: std::collections::HashSet::new(),
             playlist_items: std::collections::HashMap::new(),
             apple_import_rx: None,
             ytm_import_rx: None,
@@ -877,6 +881,7 @@ impl App {
             app.collapsed = Collapsed::from_meta(&v);
         }
         app.reload_playlists();
+        app.favorites = app.db.favorite_ids().unwrap_or_default().into_iter().collect();
         app.rebuild_view();
         app
     }

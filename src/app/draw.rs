@@ -343,8 +343,14 @@ impl App {
         let catalog_seg = self.catalog_artist.as_ref().map(|v| {
             format!("◂ catalog: {}", truncate_to_width(&v.artist, 28))
         }).unwrap_or_default();
+        let fav_seg = if self.favorites.is_empty() {
+            String::new()
+        } else {
+            format!("♥ {}", self.favorites.len())
+        };
         let secondary: Vec<(String, u8, ratatui::style::Style)> = vec![
             (catalog_seg, 5, Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)),
+            (fav_seg, 2, Style::default().fg(crate::theme::color(self.theme.accent))),
             (notice_seg, 4, Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD)),
             (marks_seg, 1, Style::default().fg(crate::theme::color(self.theme.accent))),
             (counts_seg, 3, Style::default().fg(crate::theme::color(self.theme.label_dim))),
@@ -809,6 +815,10 @@ impl App {
                         }
                         None => (truncate_chars(&row.label, cols.title as usize), String::new(), String::new(), String::new()),
                     };
+                    let heart = item.as_ref()
+                        .map(|it| if self.favorites.contains(&it.id) { "♥" } else { " " })
+                        .unwrap_or(" ");
+                    let gutter = format!("{}{}", marker, heart);
                     let pad = |s: &str, w: u16| -> String {
                         let mut t = s.to_string();
                         let cur = unicode_width::UnicodeWidthStr::width(t.as_str());
@@ -817,19 +827,19 @@ impl App {
                     };
                     let (mut text, _) = if cols.artist > 0 && cols.album > 0 {
                         (
-                            format!("{} {}  {}  {}  {}", marker, pad(&title, cols.title), pad(&artist, cols.artist), pad(&album, cols.album), dur),
+                            format!("{} {}  {}  {}  {}", gutter, pad(&title, cols.title), pad(&artist, cols.artist), pad(&album, cols.album), dur),
                             (),
                         )
                     } else if cols.artist > 0 {
                         // Narrow layout: no album/duration column — the title
                         // and the artist share the width (artist over length).
                         (
-                            format!("{} {}  {}", marker, pad(&title, cols.title), pad(&artist, cols.artist)),
+                            format!("{} {}  {}", gutter, pad(&title, cols.title), pad(&artist, cols.artist)),
                             (),
                         )
                     } else {
                         (
-                            format!("{} {}", marker, pad(&title, cols.title)),
+                            format!("{} {}", gutter, pad(&title, cols.title)),
                             (),
                         )
                     };
@@ -2066,6 +2076,7 @@ impl App {
             Action::TogglePause,
             Action::Next,
             Action::Prev,
+            Action::ToggleFavorite,
             Action::Mark,
             Action::CopyTracks,
             Action::CycleSort,
@@ -2095,6 +2106,7 @@ impl App {
                     Action::TogglePause => "pause",
                     Action::Next => "next",
                     Action::Prev => "prev",
+                    Action::ToggleFavorite => "favorite",
                     Action::Mark => if self.selection.is_some() { "finish" } else { "select" },
                     Action::CopyTracks => "copy",
                     Action::CycleSort => "sort",

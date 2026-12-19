@@ -725,6 +725,7 @@ impl App {
             Action::Help => { self.overlay = Overlay::Help { scroll: 0 }; }
             Action::Palette => { self.palette_merge_first = None; self.overlay = Overlay::Palette { query: String::new(), selected: 0 }; }
             Action::ContextMenu => self.open_context_menu(),
+            Action::ToggleFavorite => self.toggle_favorite(),
             Action::Mark => {}
             Action::RangeMarkUp => self.range_mark_step(-1),
             Action::RangeMarkDown => self.range_mark_step(1),

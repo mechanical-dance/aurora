@@ -677,6 +677,37 @@ impl App {
         }
     }
 
+    pub(super) fn toggle_favorite(&mut self) {
+        let Some(row) = self.view.get(self.selected).cloned() else { return };
+        if !matches!(row.kind, crate::nav::RowKind::Song) {
+            self.status = "select a song first".to_string();
+            self.needs_draw = true;
+            return;
+        }
+        let Some(item) = self.row_item(&row) else { return };
+        let id = item.id.clone();
+        let now_fav = !self.favorites.contains(&id);
+        if let Err(e) = self.db.set_favorite(&id, now_fav) {
+            self.status = format!("favorite: {}", e);
+            self.needs_draw = true;
+            return;
+        }
+        if now_fav { self.favorites.insert(id.clone()); } else { self.favorites.remove(&id); }
+        // Maintain the Favorites playlist in library order.
+        let ids: Vec<String> = self.items.iter()
+            .filter(|it| self.favorites.contains(&it.id))
+            .map(|it| it.id.clone())
+            .collect();
+        if let Err(e) = self.db.sync_favorites_playlist(&ids) {
+            self.status = format!("favorite playlist: {}", e);
+            self.needs_draw = true;
+            return;
+        }
+        self.reload_playlists();
+        self.status = if now_fav { "favorited".to_string() } else { "unfavorited".to_string() };
+        self.needs_draw = true;
+    }
+
     pub(super) fn refresh_list(&mut self) {
         let items = match self.db.list_songs("") {
             Ok(v) => v,
@@ -687,6 +718,7 @@ impl App {
             }
         };
         self.items = items;
+        self.favorites = self.db.favorite_ids().unwrap_or_default().into_iter().collect();
         self.counts_dirty = true;
         self.rebuild_view();
     }
