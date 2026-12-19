@@ -187,6 +187,20 @@ pub fn default_theme() -> Theme {
     Theme::default()
 }
 
+/// Aurora-style gradient used for the progress bar: violet → cyan → green,
+/// matching the aurora curtain palette (top of the curtain to the bottom).
+pub fn aurora_gradient(x: f32) -> Color {
+    const VIOLET: (u8, u8, u8) = (152, 92, 224);
+    const CYAN: (u8, u8, u8) = (70, 214, 200);
+    const GREEN: (u8, u8, u8) = (74, 236, 138);
+    let x = x.clamp(0.0, 1.0);
+    if x < 0.5 {
+        mix(VIOLET, CYAN, x * 2.0)
+    } else {
+        mix(CYAN, GREEN, (x - 0.5) * 2.0)
+    }
+}
+
 /// Linear gradient across the three meter colors: low (x=0) → mid (x=0.5)
 /// → high (x=1).
 pub fn gradient(t: &Theme, x: f32) -> Color {

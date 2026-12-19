@@ -1478,7 +1478,7 @@ impl App {
         if bar_w > 0 {
             spans.push(Span::raw(" "));
             for idx in 0..bar_w {
-                let c = crate::theme::gradient(&self.theme, idx as f32 / bar_w.max(1) as f32);
+                let c = crate::theme::aurora_gradient(idx as f32 / bar_w.max(1) as f32);
                 spans.push(Span::styled(
                     if idx < filled as usize { '█' } else { '░' }.to_string(),
                     Style::default().fg(c),
@@ -1640,7 +1640,7 @@ impl App {
             spans.push(Span::raw(" "));
             for idx in 0..bar_w {
                 let cell = if idx < filled { '█' } else { '░' };
-                let c = crate::theme::gradient(&self.theme, idx as f32 / bar_w.max(1) as f32);
+                let c = crate::theme::aurora_gradient(idx as f32 / bar_w.max(1) as f32);
                 spans.push(Span::styled(cell.to_string(), Style::default().fg(c)));
             }
             spans.push(Span::styled(times, Style::default().fg(crate::theme::color(self.theme.dim))));
@@ -1978,10 +1978,10 @@ impl App {
         let filled = ((bar_w as f64) * ratio).round() as usize;
 
         // Gradient fill: cells are coloured by their position along the
-        // bar, so the filled portion runs green → yellow → red.
+        // bar, violet → cyan → green through the filled portion.
         let mut spans: Vec<Span> = Vec::new();
         for i in 0..bar_w {
-            let fg = crate::theme::gradient(&self.theme, i as f32 / bar_w.max(1) as f32);
+            let fg = crate::theme::aurora_gradient(i as f32 / bar_w.max(1) as f32);
             spans.push(Span::styled(
                 if i < filled { '█' } else { '░' }.to_string(),
                 Style::default().fg(fg),
