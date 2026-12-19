@@ -1037,12 +1037,6 @@ impl Db {
         Ok(n as usize)
     }
 
-    pub fn count_apple(&self) -> Result<usize> {
-        let n: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM media_items WHERE source_type='apple_music'", [], |r| r.get(0))?;
-        Ok(n as usize)
-    }
-
     pub fn count_by_source(&self) -> Result<Vec<(String, usize)>> {
         let mut stmt = self.conn.prepare("SELECT source_type, COUNT(*) FROM media_items GROUP BY source_type")?;
         let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;

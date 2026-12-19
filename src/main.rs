@@ -332,8 +332,8 @@ fn run_apple_cmd_bench(_cfg: &Config) -> Result<()> {
 /// One dedup/migration pass at startup (via a short-lived write connection)
 /// so the read-only handle below sees the same row ids the writer thread will
 /// operate on. Idempotent on an already-migrated cache.
-fn publish_library_stats(cfg: &Config) {
-    let Ok(db) = Db::open_read_only(&cfg.db_path) else { return };
+pub(crate) fn publish_library_stats(db_path: &std::path::Path) {
+    let Ok(db) = Db::open_read_only(db_path) else { return };
     let tracks = db.count().unwrap_or(0) as f64;
     crate::metrics::gauge_set("aurora_library_tracks", &[], tracks);
     crate::metrics::gauge_set(
@@ -346,7 +346,7 @@ fn publish_library_stats(cfg: &Config) {
             crate::metrics::gauge_set("aurora_library_tracks_by_source", &[("source", source.as_str())], n as f64);
         }
     }
-    if let Ok(meta) = std::fs::metadata(&cfg.db_path) {
+    if let Ok(meta) = std::fs::metadata(db_path) {
         crate::metrics::gauge_set("aurora_library_db_bytes", &[], meta.len() as f64);
     }
 }
@@ -516,6 +516,7 @@ fn run_headless_index(cfg: &Config, no_local: bool) -> Result<()> {
     }
     println!("  apple items indexed this run: {}", apple_items);
     println!("index OK");
+    publish_library_stats(&cfg.db_path);
     Ok(())
 }
 
@@ -895,7 +896,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
     std::thread::spawn(move || crate::metrics_server::serve(cfg.metrics_port));
-    publish_library_stats(&cfg);
+    publish_library_stats(&cfg.db_path);
     install_panic_hook(&cfg.log_path);
     cleanup_stale_mpv_sockets(&cfg);
     if args.selftest {

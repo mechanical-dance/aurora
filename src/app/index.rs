@@ -504,7 +504,7 @@ impl App {
     /// Apple re-scan on `i`.
     pub(super) fn apple_scan_stale(&self) -> bool {
         if let Some(n) = music_track_count() {
-            if n != self.db.count_apple().unwrap_or(0) { return true; }
+            if n != self.db.count_by_source().unwrap_or_default().iter().find(|(s, _)| s == "apple_music").map(|(_, n)| *n).unwrap_or(0) { return true; }
         }
         let Some(ts) = self.db.get_meta("apple_indexed_at") else { return true; };
         let Some(epoch) = ts.parse::<u64>().ok() else { return true; };
@@ -575,6 +575,7 @@ impl App {
         };
         self.status = self.index_status.clone();
         self.record("index-done", &format!("{} items", self.items.len()));
+        crate::publish_library_stats(&self.db_path);
     }
 
     /// Queue the final meta writes when the last source is accounted for;
