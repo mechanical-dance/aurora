@@ -53,8 +53,8 @@ impl TableCols {
 /// Track count reported by a running Music.app; None if it isn't running
 /// (never launches it) or the query fails.
 pub(super) fn music_track_count() -> Option<usize> {
-    let running = std::process::Command::new("pgrep").args(["-x", "Music"]).status().ok()?.success();
-    if !running { return None; }
+    let out = std::process::Command::new("pgrep").args(["-x", "Music"]).output().ok()?;
+    if !out.status.success() { return None; }
     let out = std::process::Command::new("osascript")
         .args(["-l", "JavaScript", "-e", "Application('Music').libraryPlaylists[0].tracks.length"])
         .output().ok()?;
