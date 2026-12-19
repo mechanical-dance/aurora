@@ -3956,3 +3956,16 @@ fn a_adds_all_marked_songs_to_queue() {
     assert!(titles.contains(&"Charlie Track"), "Charlie must be queued: {:?}", titles);
     assert_eq!(app.queue.as_ref().unwrap().items.len(), 3);
 }
+
+#[test]
+fn mark_key_on_selected_track_toggles_marks_off() {
+    let mut app = snap_app(items());
+    let bravo = app.items[1].id.clone();
+    app.selected = 1;
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
+    assert_eq!(marks(&app), vec![bravo.clone()]);
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
+    assert!(marks(&app).is_empty(), "re-pressing the mark key toggles a marked track off");
+    assert!(app.selection.is_none());
+}

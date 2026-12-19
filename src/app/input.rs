@@ -406,6 +406,10 @@ impl App {
             }
             if self.selection.is_some() {
                 self.finish_selection();
+            } else if self.toggle_cursor_selection() {
+                // Re-pressing the mark key on an already-marked track
+                // toggles it off instead of starting a new selection.
+                return;
             } else {
                 self.start_selection();
             }
@@ -887,6 +891,20 @@ impl App {
         });
         self.status = format!("selecting — {} selected", self.marks.len());
         self.needs_draw = true;
+    }
+
+    /// Re-pressing the mark key on an already-marked track toggles it off.
+    /// Returns true when the marks were toggled (selection unchanged).
+    fn toggle_cursor_selection(&mut self) -> bool {
+        let Some(row) = self.view.get(self.selected) else { return false };
+        if row.kind != RowKind::Song { return false }
+        let Some(it) = self.row_item(row) else { return false };
+        let id = it.id.clone();
+        if !self.marks.contains(&id) { return false }
+        self.marks.retain(|m| m != &id);
+        self.status = format!("{} selected", self.marks.len());
+        self.needs_draw = true;
+        true
     }
 
     /// Exit selection mode and keep the selected tracks.
