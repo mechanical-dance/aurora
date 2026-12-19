@@ -1261,13 +1261,11 @@ fn restore_terminal(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>) 
 fn run(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App) -> Result<()> {
     install_shutdown_handler();
     let mut last_draw = std::time::Instant::now();
-    // 66 ms heartbeat while the visualizer is on screen and playing;
-    // 250 ms otherwise.
+    // 66 ms heartbeat while a track is playing so the progress bar
+    // animates smoothly; 250 ms otherwise.
     let heartbeat = |app: &App| {
         let playing = app.current.as_ref().is_some_and(|c| !c.paused);
-        let visualizer = app.show_visualizer && playing;
-        let lyrics = app.lyrics_view() != crate::app::LyricsMode::Off && playing;
-        if visualizer || lyrics {
+        if playing {
             Duration::from_millis(66)
         } else {
             Duration::from_millis(250)
