@@ -193,6 +193,16 @@ impl App {
                     // Skip stale snapshots: a load is in flight and will set
                     // everything when it lands.
                     if self.pending_load.is_some() { continue; }
+                    // A seek is in flight: a snapshot reporting the old
+                    // spot is stale — ignore it until Music.app reports
+                    // near the target (mirrors the TimePos guard below).
+                    if let Some(target) = self.seek_in_flight {
+                        if (position - target).abs() > 1.0 {
+                            self.needs_draw = true;
+                            continue;
+                        }
+                        self.seek_in_flight = None;
+                    }
                     // Stopping emits a zero snapshot with state="stopped" —
                     // that clears the belief on the UI side.
                     if state == "stopped" {
@@ -1107,8 +1117,10 @@ impl App {
         }
         self.record("cmd-seek", &format!("pos={:.1}", pos));
         let _ = self.players.tx.send(crate::player::Command::Seek(pos));
-        // Do NOT hard_sync the clock: the position Music.app reports is
-        // authoritative. Ignore position ticks until it lands near the target.
+        // Jump the bar to the target right away — a stale position tick
+        // must not snap the bar back to the old spot, and the position
+        // Music.app reports is filtered until it lands near the target.
+        self.clock.hard_sync(pos, self.clock.duration());
         self.seek_in_flight = Some(pos);
     }
 

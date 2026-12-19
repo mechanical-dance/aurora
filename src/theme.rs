@@ -192,7 +192,7 @@ pub fn default_theme() -> Theme {
 pub fn aurora_gradient(x: f32) -> Color {
     const VIOLET: (u8, u8, u8) = (152, 92, 224);
     const CYAN: (u8, u8, u8) = (70, 214, 200);
-    const GREEN: (u8, u8, u8) = (74, 236, 138);
+    const GREEN: (u8, u8, u8) = (96, 207, 145);
     let x = x.clamp(0.0, 1.0);
     if x < 0.5 {
         mix(VIOLET, CYAN, x * 2.0)
