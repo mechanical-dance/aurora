@@ -345,13 +345,40 @@ mod platform {
 }
 
 
-/// Open System Settings → Privacy & Security → Accessibility (macOS), so the
-/// user can grant the media-key tap. No-op elsewhere or on failure.
+#[cfg(target_os = "macos")]
+mod accessibility_prompt {
+    use core_foundation::base::TCFType;
+    use core_foundation::boolean::CFBoolean;
+    use core_foundation::dictionary::CFDictionary;
+    use core_foundation::string::CFString;
+    use std::ffi::c_void;
+
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        fn AXIsProcessTrustedWithOptions(options: *const c_void) -> i32;
+    }
+
+    /// Returns 1/0 per AXIsProcessTrustedWithOptions.
+    pub(super) unsafe fn prompt() -> i32 {
+        let key = CFString::new("AXTrustedCheckOptionPrompt");
+        let value = CFBoolean::true_value();
+        let dict = CFDictionary::from_CFType_pairs(&[(key, value)]);
+        AXIsProcessTrustedWithOptions(dict.as_CFTypeRef())
+    }
+}
+
+/// Ask macOS to show the one-click "Turn on" Accessibility dialog, then fall
+/// back to opening the Accessibility pane if the prompt cannot be shown.
 #[cfg(target_os = "macos")]
 pub fn open_accessibility_settings() {
-    let _ = std::process::Command::new("open")
-        .args(["x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"])
-        .spawn();
+    let trusted = unsafe { accessibility_prompt::prompt() };
+    if trusted == 0 {
+        // The prompt didn't do anything (e.g. the app can't be prompted from
+        // this context) — open the pane so the user can grant it manually.
+        let _ = std::process::Command::new("open")
+            .args(["x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"])
+            .spawn();
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
