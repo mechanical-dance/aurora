@@ -25,7 +25,8 @@ mod ytm;
 mod source_set;
 mod shuffle;
 mod linking;
-mod telemetry_push;
+mod metrics;
+mod metrics_server;
 mod media_keys;
 mod library_add;
 mod auth_probe;
@@ -331,6 +332,23 @@ fn run_apple_cmd_bench(_cfg: &Config) -> Result<()> {
 /// One dedup/migration pass at startup (via a short-lived write connection)
 /// so the read-only handle below sees the same row ids the writer thread will
 /// operate on. Idempotent on an already-migrated cache.
+fn publish_library_stats(cfg: &Config) {
+    let Ok(db) = Db::open_read_only(&cfg.db_path) else { return };
+    let tracks = db.count().unwrap_or(0) as f64;
+    crate::metrics::gauge_set("aurora_library_tracks", &[], tracks);
+    crate::metrics::gauge_set(
+        "aurora_library_artists",
+        &[],
+        db.list_artists().map(|a| a.len()).unwrap_or(0) as f64,
+    );
+    let apple = db.count_apple().unwrap_or(0) as f64;
+    crate::metrics::gauge_set("aurora_library_tracks_by_source", &[("source", "apple_music")], apple);
+    crate::metrics::gauge_set("aurora_library_tracks_by_source", &[("source", "other")], tracks - apple);
+    if let Ok(meta) = std::fs::metadata(&cfg.db_path) {
+        crate::metrics::gauge_set("aurora_library_db_bytes", &[], meta.len() as f64);
+    }
+}
+
 fn startup_init(cfg: &Config) -> Result<()> {
     let mut db = Db::open(&cfg.db_path)?;
     // Persist the cross-source song grouping (songs + media_items.link_id)
@@ -874,13 +892,8 @@ fn main() -> Result<()> {
         print_config(&cfg);
         return Ok(());
     }
-    let session_id = format!("{}-{}", std::process::id(), uuid::Uuid::new_v4());
-    crate::telemetry_push::init(
-        cfg.telemetry_push,
-        &cfg.telemetry_vl_url,
-        &cfg.telemetry_vm_url,
-        &session_id,
-    );
+    std::thread::spawn(move || crate::metrics_server::serve(cfg.metrics_port));
+    publish_library_stats(&cfg);
     install_panic_hook(&cfg.log_path);
     cleanup_stale_mpv_sockets(&cfg);
     if args.selftest {

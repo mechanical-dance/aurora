@@ -248,8 +248,8 @@ impl UreqTransport {
     }
 }
 
-impl Transport for UreqTransport {
-    fn post(&self, endpoint: &str, body: &Value, params: Option<&str>) -> Result<Value, YtmError> {
+impl UreqTransport {
+    fn post_inner(&self, endpoint: &str, body: &Value, params: Option<&str>) -> Result<Value, YtmError> {
         let mut base_url = format!("{}/youtubei/v1/{}?alt=json", self.base, endpoint);
         // Browser auth: the reference appends the public API key to every
         // POST URL (`YTM_PARAMS_KEY`).
@@ -320,8 +320,7 @@ impl Transport for UreqTransport {
         serde_json::from_str::<Value>(&text)
             .map_err(|e| YtmError::Transport(format!("invalid json response: {e}")))
     }
-
-    fn get(&self, url: &str, params: &Value) -> Result<Value, YtmError> {
+    fn get_inner(&self, url: &str, params: &Value) -> Result<Value, YtmError> {
         let mut full = url.to_string();
         let sep = if full.contains('?') { '&' } else { '?' };
         let mut parts: Vec<String> = Vec::new();
@@ -383,6 +382,36 @@ impl Transport for UreqTransport {
         }
         Ok(Value::Null)
     }
+}
+
+impl Transport for UreqTransport {
+    fn post(&self, endpoint: &str, body: &Value, params: Option<&str>) -> Result<Value, YtmError> {
+        let t0 = std::time::Instant::now();
+        let r = self.post_inner(endpoint, body, params);
+        crate::metrics::histogram_observe(
+            "aurora_request_seconds",
+            &[("service", "youtube_music")],
+            t0.elapsed().as_secs_f64(),
+            &[0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0],
+        );
+        r
+    }
+
+
+
+    fn get(&self, url: &str, params: &Value) -> Result<Value, YtmError> {
+        let t0 = std::time::Instant::now();
+        let r = self.get_inner(url, params);
+        crate::metrics::histogram_observe(
+            "aurora_request_seconds",
+            &[("service", "youtube_music")],
+            t0.elapsed().as_secs_f64(),
+            &[0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0],
+        );
+        r
+    }
+
+
 }
 
 /// Percent-encode a query-string value, keeping unreserved chars (`-_.~`
