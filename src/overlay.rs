@@ -307,6 +307,17 @@ pub fn help_flat(app: &App) -> Vec<FlatItem> {
             out.push(FlatItem::Setting(i));
         }
     }
+    // Info tab: static version/config/credits, read-only.
+    let version = env!("CARGO_PKG_VERSION").to_string();
+    let config_path = std::env::var("HOME").map(|h| format!("{}/.config/aurora/config.toml", h)).unwrap_or_else(|_| ".config/aurora/config.toml".into());
+    let telemetry_path = app.telemetry_path.to_string_lossy().into_owned();
+    let auth = if app.ytm_auth.is_some() { "set" } else { "missing" };
+    out.push(FlatItem::Section("Info"));
+    out.push(FlatItem::Help { keys: "version".into(), desc: format!("aurora {version}"), sec: 0 });
+    out.push(FlatItem::Help { keys: "config".into(), desc: config_path, sec: 0 });
+    out.push(FlatItem::Help { keys: "telemetry".into(), desc: telemetry_path, sec: 0 });
+    out.push(FlatItem::Help { keys: "auth".into(), desc: format!("YouTube Music auth: {auth}"), sec: 0 });
+    out.push(FlatItem::Help { keys: "thanks".into(), desc: "Developed with love by mechanical-dance and inkling 2 mini.".into(), sec: 0 });
     let mut groups: Vec<(&'static str, Vec<(String, String)>)> = Vec::new();
     for a in crate::action::ALL {
         if HIDDEN_HELP.contains(a) { continue; }
@@ -429,7 +440,7 @@ pub fn draw_help(f: &mut Frame, area: Rect, app: &App) -> usize {
     let tabs_width = inner.width.saturating_sub(2) as usize;
     let mut tab_spans: Vec<Span> = Vec::new();
     for (i, t) in tabs.iter().enumerate() {
-        let name = if t.name == "Settings" { format!(" {} ", t.name) } else { format!(" keys:{} ", t.name) };
+        let name = if t.name == "Settings" || t.name == "Info" { format!(" {} ", t.name) } else { format!(" keys:{} ", t.name) };
         let active = i == tab_idx;
         let style = if active {
             Style::default().fg(crate::theme::color(app.theme.overlay_selected)).add_modifier(ratatui::style::Modifier::BOLD)
