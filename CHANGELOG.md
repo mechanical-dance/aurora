@@ -1,14 +1,12 @@
 # aurora — release notes
 
-<<<<<<< HEAD
 ## 0.9.67 — light UI loop
 
 Per-frame UI-thread work cut: visualizer lines cached per tick, highres aurora capped at 420 px / 130 ms cadence, ensure_art early-outs once settled, source_count memoized per frame, lyrics/up-next/marquee no longer clone per frame.
-=======
+
 ## 0.9.68 — Victoria push telemetry
 
 Aurora now pushes its event log (kind=play/track-end/loss-rung/...) to VictoriaLogs (source=aurora) and a counter sample per auto-advance (aurora_auto_advance{result=next|end}) to VictoriaMetrics. Best-effort, disabled via [telemetry] push = false, never breaks playback.
->>>>>>> telemetry-push
 
 ## 0.9.66 — one-click Accessibility prompt
 
