@@ -556,6 +556,9 @@ pub struct App {
     /// by recomputing the cached counts (search keystrokes never do).
     /// Marks the cached counts stale; consumed by rebuild_view.
     pub counts_dirty: bool,
+    /// Cached (filtered items + grouping + index map) from the last rebuild.
+    /// Invalidated whenever `counts_dirty` is set.
+    prepared: Option<nav::Prepared>,
     /// Cached counts for the top bar — recomputed only when stale.
     pub cached_artist_count: usize,
     pub cached_album_count: usize,
@@ -862,6 +865,7 @@ impl App {
             copied: Vec::new(),
             selection: None,
             counts_dirty: true,
+            prepared: None,
             cached_artist_count: 0,
             cached_album_count: 0,
             cached_favorite_count: 0,
@@ -1115,7 +1119,16 @@ impl App {
     /// Recompute the section view from the items + nav state.
     pub fn rebuild_view(&mut self) {
         self.view_rebuilt = true;
-        self.view = nav::view(self.view_items(), &self.nav, self.queue.as_ref(), &self.playlists, &self.playlist_items, &self.library_sources, &self.favorites);
+        let is_fav = self.nav.section == nav::Section::Favorites;
+        let stale = self.counts_dirty || self.prepared.as_ref().map(|p| {
+            p.source_filter != self.library_sources || p.favorites_only != is_fav || p.favorites != self.favorites
+        }).unwrap_or(true);
+        if stale {
+            self.prepared = Some(nav::prepare(self.view_items(), &self.library_sources, is_fav, &self.favorites));
+        }
+        let prepared = self.prepared.as_ref().expect("prepared above");
+        let full_items = self.view_items();
+        self.view = nav::rows(prepared, full_items, &self.nav, self.queue.as_ref(), &self.playlists, &self.playlist_items, &self.library_sources);
         if self.selected >= self.view.len() {
             self.selected = self.view.len().saturating_sub(1);
         }
