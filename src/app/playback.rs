@@ -334,6 +334,9 @@ impl App {
                     if message.contains("JXA did not answer") {
                         self.consecutive_timeouts += 1;
                     }
+                    if message.contains("Message not understood") {
+                        self.record("mirror-protocol", &format!("helper is stale or incompatible: {}", message));
+                    }
                     self.record("mirror", &format!("failed: {}", message));
                     self.status = "queue mirror failed — playlist may not reflect the queue".to_string();
                     self.needs_draw = true;
