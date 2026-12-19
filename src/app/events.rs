@@ -9,6 +9,24 @@ fn parse_catalog_progress(s: &str) -> Option<(usize, usize)> {
     Some((done.parse().ok()?, total.parse().ok()?))
 }
 
+/// Durable marker so the Accessibility dialog only ever opens once per
+/// grant: cleared when media keys actually arrive, written when the dialog
+/// opens. Lives next to the telemetry log (no new config field needed).
+fn accessibility_prompt_marker_path(app: &App) -> std::path::PathBuf {
+    let base = app.telemetry_path.parent().map(|p| p.to_path_buf())
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    base.join("accessibility-prompt.flag")
+}
+fn accessibility_prompt_marker_exists(app: &App) -> bool {
+    accessibility_prompt_marker_path(app).exists()
+}
+fn accessibility_prompt_marker_write(app: &App) {
+    let _ = std::fs::write(accessibility_prompt_marker_path(app), "");
+}
+fn accessibility_prompt_marker_clear(app: &App) {
+    let _ = std::fs::remove_file(accessibility_prompt_marker_path(app));
+}
+
 impl App {
     /// Run the follow-up for a reply-carrying writer command exactly once.
     fn apply_writer_reply(&mut self, reply: crate::app::index::WriterReply) {
@@ -437,14 +455,16 @@ impl App {
             self.media_key_retry_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
             self.record("media-keys", &reason);
             self.status = format!("media keys unavailable: {reason}");
-            if !self.media_key_settings_opened {
+            if !self.media_key_settings_opened && !accessibility_prompt_marker_exists(self) {
                 self.media_key_settings_opened = true;
                 crate::media_keys::open_accessibility_settings();
+                accessibility_prompt_marker_write(self);
             }
             self.needs_draw = true;
         }
         if !key_msgs.is_empty() {
             self.media_key_settings_opened = false;
+            accessibility_prompt_marker_clear(self);
         }
         for key in key_msgs {
             self.handle_media_key(key);
