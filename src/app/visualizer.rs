@@ -126,7 +126,7 @@ impl App {
     /// visualizer ("waves", pre-rework) or the aurora curtains ("aurora",
     /// the current default). "highres" is handled by the kitty graphics
     /// path in draw.rs, not here.
-    pub(super) fn draw_visualizer(&self, f: &mut Frame, area: Rect, playing: bool) {
+    pub(super) fn draw_visualizer(&mut self, f: &mut Frame, area: Rect, playing: bool) {
         match self.visualizer_style.as_str() {
             "waves" => self.draw_waves(f, area, playing),
             _ => self.draw_aurora(f, area, playing),
@@ -135,7 +135,7 @@ impl App {
 
     /// Aurora curtains in the art pane: four layered vertical bands over a
     /// dark navy sky with twinkling stars. Frozen and dim while paused.
-    fn draw_aurora(&self, f: &mut Frame, area: Rect, playing: bool) {
+    fn draw_aurora(&mut self, f: &mut Frame, area: Rect, playing: bool) {
         let cols = area.width as usize;
         let rows = area.height as usize;
         if cols == 0 || rows == 0 { return; }
@@ -147,9 +147,21 @@ impl App {
         };
         let dim: f64 = if playing { 1.0 } else { 0.45 };
 
-        let inner = area;
-        f.render_widget(ratatui::widgets::Clear, inner);
+        let tick = (t * 20.0) as u64;
+        let hit = self.vis_cache.as_ref().is_some_and(|(c, r, p, tk, _)| *c == cols && *r == rows && *p == playing && *tk == tick);
+        let lines = if hit {
+            self.vis_cache.as_ref().unwrap().4.clone()
+        } else {
+            let lines = self.build_aurora_lines(area, t, dim, cols, rows);
+            self.vis_cache = Some((cols, rows, playing, tick, lines.clone()));
+            lines
+        };
+        f.render_widget(ratatui::widgets::Clear, area);
+        f.render_widget(ratatui::widgets::Paragraph::new(lines), area);
+    }
 
+    /// Build the half-block aurora lines (cache-miss path for draw_aurora).
+    fn build_aurora_lines(&self, _area: Rect, t: f64, dim: f64, cols: usize, rows: usize) -> Vec<Line<'static>> {
         let prows = rows * 2;
         let grid = aurora_grid(cols, prows, t);
 
@@ -183,15 +195,13 @@ impl App {
             }
             lines.push(Line::from(spans));
         }
-        let inner_widget = Paragraph::new(lines);
-        f.render_widget(inner_widget, inner);
+        lines
     }
-
 
     /// The original ribbon visualizer (pre-rework): three sweeping bands of
     /// theme-gradient light with faint twinkling stars. Frozen and dim
     /// while paused.
-    fn draw_waves(&self, f: &mut Frame, area: Rect, playing: bool) {
+    fn draw_waves(&mut self, f: &mut Frame, area: Rect, playing: bool) {
         let cols = area.width as usize;
         let rows = area.height as usize;
         if cols == 0 || rows == 0 { return; }
@@ -203,10 +213,25 @@ impl App {
         };
         let dim: f64 = if playing { 1.0 } else { 0.45 };
 
+        let tick = (t * 20.0) as u64;
+        let hit = self.vis_cache.as_ref().is_some_and(|(c, r, p, tk, _)| *c == cols && *r == rows && *p == playing && *tk == tick);
+        let lines = if hit {
+            self.vis_cache.as_ref().unwrap().4.clone()
+        } else {
+            let lines = self.build_waves_lines(t, dim, cols, rows);
+            self.vis_cache = Some((cols, rows, playing, tick, lines.clone()));
+            lines
+        };
+
         let inner = area;
         let mut themed_theme = self.theme.clone();
         themed_theme.background = self.theme.visualizer_bg.or(self.theme.background);
         crate::overlay::clear_themed(f, inner, &themed_theme);
+        f.render_widget(Paragraph::new(lines), inner);
+    }
+
+    /// Build the waves lines (cache-miss path for draw_waves).
+    fn build_waves_lines(&self, t: f64, dim: f64, cols: usize, rows: usize) -> Vec<Line<'static>> {
         let bg_opt = self.theme.visualizer_bg;
 
         let prows = rows * 2;
@@ -250,27 +275,26 @@ impl App {
             }
             lines.push(Line::from(spans));
         }
-        let inner_widget = Paragraph::new(lines);
-        f.render_widget(inner_widget, inner);
+        lines
     }
 
     /// High-resolution aurora: render a real-pixel image of the aurora into
     /// the art pane (kitty graphics backend only). Sets `aurora_image` /
     /// `aurora_want` / `aurora_dirty`; flush_kitty transmits it.
     ///
-    /// Re-renders at most every 90 ms while playing (the animation should
+    /// Re-renders at most every 130 ms while playing (the animation should
     /// track the heartbeat throttle), or immediately on size change.
     pub(super) fn draw_highres_visualizer(&mut self, f: &mut Frame, area: Rect, playing: bool) {
         crate::overlay::clear_themed(f, area, &self.theme);
         let (cw, ch) = self.picker.font_size();
         let pw = (area.width as usize).saturating_mul(cw.max(1) as usize).max(1);
         let ph = (area.height as usize).saturating_mul(ch.max(1) as usize).max(1);
-        // Cap the render size so its longest side is at most 600 px — kitty
+        // Cap the render size so its longest side is at most 420 px — kitty
         // scales the placement to the c=/r= cell rect anyway, so a larger
         // image is pure wasted work (render + PNG encode + base64).
         let max_side = pw.max(ph);
-        let (rw, rh) = if max_side > 600 {
-            let scale = 600.0 / max_side as f64;
+        let (rw, rh) = if max_side > 420 {
+            let scale = 420.0 / max_side as f64;
             (
                 (pw as f64 * scale).round().max(1.0) as usize,
                 (ph as f64 * scale).round().max(1.0) as usize,
@@ -282,7 +306,7 @@ impl App {
         let size_changed = self.aurora_sent_key.as_deref() != Some(size_key.as_str());
         let playing_changed = self.aurora_last_playing != Some(playing);
         let cadence_due = self.aurora_last_render
-            .map(|ts| ts.elapsed() >= std::time::Duration::from_millis(90))
+            .map(|ts| ts.elapsed() >= std::time::Duration::from_millis(130))
             .unwrap_or(true);
         if size_changed || playing_changed || (playing && cadence_due) {
             let t = if playing {

@@ -590,6 +590,13 @@ pub struct App {
     marquee_since: std::time::Instant,
     /// (selected row, current track id, context menu open) the marquee was started for.
     marquee_key: Option<(usize, Option<String>, bool)>,
+    /// Item id whose art pipeline is already ensured (skips ensure_art's
+    /// per-frame checks once the track is stable).
+    art_ensured_track: Option<String>,
+    /// Cached half-block visualizer lines keyed by (cols, rows, playing, tick).
+    vis_cache: Option<(usize, usize, bool, u64, Vec<Line<'static>>)>,
+    /// Per-frame `source_count` memo (reset at the top of draw).
+    frame_counts: std::cell::RefCell<std::collections::HashMap<crate::source_set::SourceId, usize>>,
     /// True while the Apple lyrics token is stored in the Keychain. Set at
     /// startup and after a successful `set-apple-token` save; the lyrics
     /// pane shows the no-token hint instead of an empty pane when it's
@@ -860,6 +867,9 @@ impl App {
             auto_lock_secs: 0,
             marquee_since: std::time::Instant::now(),
             marquee_key: None,
+            art_ensured_track: None,
+            vis_cache: None,
+            frame_counts: std::cell::RefCell::new(std::collections::HashMap::new()),
             has_apple_token: false,
             auth_missing_apple: false,
             auth_missing_ytm: false,
