@@ -643,6 +643,9 @@ pub struct App {
     pub(crate) restart_timing: crate::app::recovery::RestartTiming,
     /// Whether rungs may fire without user confirmation (auto).
     pub reclaim_auto: bool,
+    /// Sticky flag set when an Apple play failed — keeps the recovery
+    /// ladder engaged even though belief was cleared.
+    pub play_failed: bool,
 }
 
 /// A small fading message box (volume, mute, token feedback).
@@ -863,6 +866,7 @@ impl App {
             playlist_checked_at: None,
             restart_timing: crate::app::recovery::RestartTiming::default(),
             reclaim_auto: true,
+            play_failed: false,
         };
         // Load persisted volume (default 100). Mute is not persisted —
         // it starts off each launch.

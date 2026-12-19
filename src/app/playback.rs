@@ -93,6 +93,7 @@ impl App {
                 }
             }
         }
+        self.play_failed = false;
         self.pending_load = Some(item.clone());
         self.pending_load_seq = Some(seq);
         self.pending_since = Some(std::time::Instant::now());
@@ -349,6 +350,7 @@ impl App {
                         &message,
                     );
                     if context == "load_and_play" {
+                        self.play_failed = true;
                         self.clear_current_belief();
                     }
                     if context == "apple watcher" {

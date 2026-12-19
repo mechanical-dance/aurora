@@ -3776,6 +3776,20 @@ fn seeded_paused_episode_never_fires_a_rung() {
 }
 
 #[test]
+fn failed_play_with_cleared_belief_starts_a_loss_episode() {
+    let (mut app, _cmd_rx) = apple_queue_app();
+    app.current = None;
+    app.pending_load = None;
+    app.play_failed = true;
+    app.mirror_failure = None;
+    app.mirror_sync_key = Some(vec!["PID_A".to_string()]); // verified mirror
+    app.loss = None;
+    app.maybe_check_loss();
+    assert!(app.loss.is_some(), "a failed play must start a loss episode");
+    assert_eq!(app.loss.as_ref().unwrap().primary_reason, Some("play failed"));
+}
+
+#[test]
 fn rung3_skip_stamps_backoff_without_advancing_the_rung() {
     let (mut app, _cmd_rx) = apple_queue_app();
     app.queue.as_mut().unwrap().items[0].source_type = SourceType::Local;

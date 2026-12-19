@@ -142,6 +142,7 @@ impl App {
                 && persistent_id.eq_ignore_ascii_case(item_id.as_str());
             let state_ok = state == "playing" || state == "paused";
             if state_ok && match_id {
+                self.play_failed = false;
                 self.pending_load = None;
                 self.pending_confirm_attempts = 0;
                 self.record(
@@ -182,6 +183,7 @@ impl App {
                         "play",
                         &format!("Music.app is playing a different track (state: {}, id: {})", state, persistent_id),
                     );
+                    self.play_failed = true;
                     self.clear_current_belief();
                 }
             }
@@ -239,6 +241,7 @@ impl App {
                             q.pos = qi;
                             (q.items[qi].clone(), qi)
                         };
+                        self.play_failed = false;
                         self.current = Some(CurrentPlay { item: item.clone(), paused, resume_from: None });
                         self.confirmed_position = Some(position);
                         self.clock.hard_sync(position, duration);
@@ -309,6 +312,7 @@ impl App {
                 }
             };
             if let Some(item) = item {
+                self.play_failed = false;
                 self.current = Some(CurrentPlay { item: item.clone(), paused, resume_from: None });
                 self.confirmed_position = Some(position);
                 self.clock.on_load(position, duration);

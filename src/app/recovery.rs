@@ -194,7 +194,7 @@ impl App {
         if let Some(item) = self.pending_load.as_ref() {
             return matches!(item.source_type, SourceType::AppleMusic);
         }
-        false
+        self.play_failed
     }
 
     /// Does a queue exist with at least one item?
@@ -223,6 +223,7 @@ impl App {
         if self.consecutive_timeouts >= 2 { return Some("2+ JXA timeouts"); }
         if self.mirror_failure.is_some() { return Some("mirror failed"); }
         if self.watcher_silent() { return Some("watcher silent"); }
+        if self.play_failed { return Some("play failed"); }
         if self.mirror_sync_key.is_none() { return Some("mirror unverified"); }
         // Music.app playing a track outside the verified mirror.
         let verified = self.mirror_sync_key.clone().unwrap_or_default();
