@@ -1,5 +1,9 @@
 # aurora — release notes
 
+## 0.9.91 — clock survives unknown watcher ticks
+
+- Watcher ticks reporting state `unknown` (Music.app busy) no longer freeze the clock / block end-of-track advance; new tick/freeze/resume metrics.
+
 ## 0.9.88 — settings-first ? menu
 
 `?` Now opens a settings-first help menu: a Settings section lists the boolean toggles (index Apple Music/YouTube Music, system media keys, auto-reclaim Music on loss, radio autoplay) and applies them in place, saving back to config.toml. The command list is streamlined: palette-only actions, fallback selection bindings and obscure keys are hidden (still reachable via the command palette).
