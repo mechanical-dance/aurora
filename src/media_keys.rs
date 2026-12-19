@@ -344,6 +344,19 @@ mod platform {
     }
 }
 
+
+/// Open System Settings → Privacy & Security → Accessibility (macOS), so the
+/// user can grant the media-key tap. No-op elsewhere or on failure.
+#[cfg(target_os = "macos")]
+pub fn open_accessibility_settings() {
+    let _ = std::process::Command::new("open")
+        .args(["x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"])
+        .spawn();
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn open_accessibility_settings() {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
