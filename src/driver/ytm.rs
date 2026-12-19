@@ -165,6 +165,25 @@ mod tests {
     }
 
     #[test]
+    fn rotated_jar_sets_note_and_is_not_overwritten() {
+        let mut ytm = YtmDriver::new();
+        let dir = std::env::temp_dir().join(format!("aurora-test-{}-cookies.txt", std::process::id()));
+        std::fs::write(&dir, "stale").unwrap();
+        ytm.cookies_path = Some(dir.clone());
+        ytm.last_written = Some(b"stale".to_vec());
+        // Simulate yt-dlp rewriting the jar with fresh cookies.
+        std::fs::write(&dir, "fresh rotated jar").unwrap();
+        ytm.adopt_rotated_jar();
+        assert_eq!(ytm.take_note().as_deref(), Some("YTM session cookies rotated — jar refreshed automatically"));
+        // Adopt must not overwrite the fresh jar.
+        assert_eq!(std::fs::read_to_string(&dir).unwrap(), "fresh rotated jar");
+        // Second adoption: no change, no note (one-shot).
+        ytm.adopt_rotated_jar();
+        assert_eq!(ytm.take_note(), None);
+        let _ = std::fs::remove_file(&dir);
+    }
+
+    #[test]
     fn ytm_url_for_uses_the_video_id() {
         let mut item = MediaItem::new("T".into(), "A".into(), "AL".into(), 60,
             crate::models::SourceType::YouTubeMusic, None);
