@@ -1174,6 +1174,7 @@ impl App {
     /// Record a telemetry event. Never breaks playback.
     pub fn record(&self, kind: &str, msg: &str) {
         crate::log::write_log_line(&self.telemetry_path, kind, msg);
+        crate::telemetry_push::record_event(kind, msg);
     }
 
     /// Bump the mirror-window supersession token — the mirror now reflects

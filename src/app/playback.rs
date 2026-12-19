@@ -997,6 +997,7 @@ impl App {
             Some(item) => {
                 // The mirrored-window skip is decided by the caller
                 // (auto_advance_if_needed); auto_next always plays the next.
+                crate::telemetry_push::record_metric("aurora_auto_advance", &[("result", "next")], 1.0);
                 self.play_item(&item, pos);
                 self.sync_selection_to_current();
             }
@@ -1015,6 +1016,7 @@ impl App {
                     self.sync_selection_to_current();
                     return;
                 }
+                crate::telemetry_push::record_metric("aurora_auto_advance", &[("result", "end")], 1.0);
                 let _ = self.players.tx.send(crate::player::Command::Detach);
                 self.clear_current_belief();
                 self.status = "end of queue".to_string();

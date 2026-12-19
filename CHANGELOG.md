@@ -1,5 +1,9 @@
 # aurora — release notes
 
+## 0.9.67 — Victoria push telemetry
+
+Aurora now pushes its event log (kind=play/track-end/loss-rung/...) to VictoriaLogs (source=aurora) and a counter sample per auto-advance (aurora_auto_advance{result=next|end}) to VictoriaMetrics. Best-effort, disabled via [telemetry] push = false, never breaks playback.
+
 ## 0.9.66 — one-click Accessibility prompt
 
 Media-key tap failure now calls AXIsProcessTrustedWithOptions with the prompt option, showing macOS's one-click 'Turn on' dialog (pane-open fallback kept). Still needs a grant per rebuild under ad-hoc signing.
