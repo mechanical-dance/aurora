@@ -528,6 +528,7 @@ mod tests {
         assert_ne!(a, b, "different seeds should produce different grids");
     }
 
+    #[test]
     fn aurora_grid_differs_between_times() {
         let a = aurora_grid(32, 24, 0.0, 0);
         let b = aurora_grid(32, 24, 5.0, 0);
