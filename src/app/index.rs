@@ -692,7 +692,17 @@ impl App {
     pub(super) fn toggle_favorite_id(&mut self, id: &str) {
         let id = id.to_string();
         let now_fav = !self.favorites.contains(&id);
-        if let Err(e) = self.db.set_favorite(&id, now_fav) {
+        // The UI's db handle is read-only in the live app; writes go through
+        // a short-lived migrated handle, like other UI-side writes.
+        let mut w = match crate::db::Db::open_migrated(&self.db_path) {
+            Ok(w) => w,
+            Err(e) => {
+                self.status = format!("favorite: {}", e);
+                self.needs_draw = true;
+                return;
+            }
+        };
+        if let Err(e) = w.set_favorite(&id, now_fav) {
             self.status = format!("favorite: {}", e);
             self.needs_draw = true;
             return;
@@ -703,7 +713,7 @@ impl App {
             .filter(|it| self.favorites.contains(&it.id))
             .map(|it| it.id.clone())
             .collect();
-        if let Err(e) = self.db.sync_favorites_playlist(&ids) {
+        if let Err(e) = w.sync_favorites_playlist(&ids) {
             self.status = format!("favorite playlist: {}", e);
             self.needs_draw = true;
             return;
