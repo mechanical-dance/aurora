@@ -3938,3 +3938,21 @@ fn palette_search_row_opens_catalog_search() {
     app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
     assert!(matches!(app.overlay, Overlay::CatalogSearch { .. }), "palette search row must open catalog search: {:?}", app.overlay);
 }
+
+#[test]
+fn a_adds_all_marked_songs_to_queue() {
+    let mut app = snap_app(items());
+    app.queue = Some(crate::queue::Queue::new(vec![app.items[0].clone()], 0));
+    let bravo = app.items[1].id.clone();
+    let charlie = app.items[2].id.clone();
+    app.selected = 1;
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Down));
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('t')));
+    assert_eq!(marks(&app), vec![bravo.clone(), charlie.clone()]);
+    app.handle_key(plain_key(crossterm::event::KeyCode::Char('a')));
+    let titles: Vec<&str> = app.queue.as_ref().unwrap().items.iter().map(|i| i.title.as_str()).collect();
+    assert!(titles.contains(&"Bravo Tune"), "Bravo must be queued: {:?}", titles);
+    assert!(titles.contains(&"Charlie Track"), "Charlie must be queued: {:?}", titles);
+    assert_eq!(app.queue.as_ref().unwrap().items.len(), 3);
+}

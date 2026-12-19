@@ -642,9 +642,29 @@ impl App {
                 self.toggle_collapsed(a);
             }
             Action::AddToQueue => {
-                let Some(row) = self.view.get(self.selected).cloned() else { return };
-                let Some(item) = self.row_item(&row) else { return };
-                self.add_to_queue_item(&item);
+                let ids = self.marks_or_cursor_batch().unwrap_or_default();
+                if ids.is_empty() {
+                    self.status = "select a song first".to_string();
+                    self.needs_draw = true;
+                    return;
+                }
+                let items: Vec<MediaItem> = ids.iter().filter_map(|id| self.menu_item(id)).collect();
+                if items.is_empty() {
+                    self.status = "select a song first".to_string();
+                    self.needs_draw = true;
+                    return;
+                }
+                let (first, rest) = (items[0].clone(), items[1..].to_vec());
+                self.add_to_queue_item(&first);
+                for it in &rest {
+                    if let Some(q) = self.queue.as_mut() { q.append(it.clone()); }
+                }
+                if !rest.is_empty() {
+                    self.rebuild_view();
+                    self.queue_sync_window_if_current_apple();
+                    self.maybe_save_session_throttled("queue-change");
+                    self.status = format!("added {} songs to queue", items.len());
+                }
             }
             Action::PlayNext => {
                 let Some(row) = self.view.get(self.selected).cloned() else { return };
