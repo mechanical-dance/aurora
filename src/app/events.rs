@@ -91,6 +91,14 @@ impl App {
     /// First Apple watcher tick after a load confirms playback; later
     /// ticks update the clock like a hard sync.
     pub(super) fn handle_apple_state(&mut self, position: f64, duration: f64, state: String, paused: bool, persistent_id: String) {
+        crate::metrics::counter_inc("aurora_apple_ticks_total", &[("state", state.as_str())], 1.0);
+        // An `unknown` tick carries no information (Music.app busy/
+        // unreachable). Don't treat it as paused — freezing the clock on
+        // it blocks end-of-track advance. Count liveness, then ignore.
+        if state == "unknown" {
+            self.last_watcher_tick_at = Some(std::time::Instant::now());
+            return;
+        }
         // A tick carrying a superseded load's identity belongs to a dead
         // load: drop it entirely — never follow it, confirm it or count it
         // toward the pending load's attempts.
@@ -343,6 +351,7 @@ impl App {
             c.paused = effective_paused;
         }
         self.clock.set_running(!effective_paused);
+        crate::metrics::counter_inc("aurora_clock_tick_running", &[("running", if effective_paused {"0"} else {"1"})], 1.0);
         let sec = self.clock.estimated_position() as u64;
         if self.last_drawn_second != Some(sec) {
             self.last_drawn_second = Some(sec);

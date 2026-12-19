@@ -537,6 +537,24 @@
     }
 
     #[test]
+    fn unknown_watcher_tick_does_not_freeze_the_clock() {
+        // An `unknown` Apple watcher tick carries no play state (Music.app
+        // busy/unreachable) — it must not freeze the clock, clear the
+        // current track, or overwrite the status.
+        let (db, dbf) = test_db();
+        let current = apple_item();
+        let mut app = test_app(db, dbf, current.clone());
+        app.clock.set_running(true);
+        app.current = Some(CurrentPlay { item: current.clone(), paused: false, resume_from: None });
+        let status_before = app.status.clone();
+        app.handle_apple_state(10.0, 100.0, "unknown".to_string(), true, "PID_X".to_string());
+        assert!(app.clock.is_running(), "the clock must stay running on an unknown tick");
+        assert!(app.last_watcher_tick_at.is_some(), "the unknown tick must still be counted as a liveness tick");
+        assert!(app.current.is_some(), "an unknown tick must not clear the current track");
+        assert_eq!(app.status, status_before, "the unknown tick must not overwrite the status");
+    }
+
+    #[test]
     fn apple_end_timer_resets_when_leaving_end_zone() {
         let current = apple_item();
         let mut next_item = apple_item();

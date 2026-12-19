@@ -283,6 +283,7 @@ impl App {
         // per its normal rules.
         if self.watcher_silent() && self.apple_intent_playing() {
             self.clock.set_running(false);
+            crate::metrics::counter_inc("aurora_clock_freeze_total", &[], 1.0);
             self.status = "watcher silent — re-requesting play…".to_string();
         }
         if self.loss.is_some() && !self.apple_intent_playing() { self.end_loss_episode(); return; }
@@ -387,6 +388,7 @@ impl App {
         let was_frozen = !self.clock.is_running();
         if self.apple_intent_playing() && !self.clock.is_running() {
             self.clock.set_running(true);
+            crate::metrics::counter_inc("aurora_clock_resume_total", &[], 1.0);
         }
         if was_frozen
             && self.apple_intent_playing()
