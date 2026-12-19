@@ -670,6 +670,7 @@ pub(crate) fn prepare(
     Prepared { keep, items: prepared_items, grouping, artists, albums, songs_haystack, source_filter: *filter, favorites_only, favorites: favorites.clone() }
 }
 
+#[cfg(test)]
 pub fn view(
     items: &[MediaItem],
     nav: &Nav,
@@ -794,7 +795,7 @@ fn search_view(items: &[MediaItem], _grouping: &Grouping, needle_raw: &str, play
                 tops.push((s, 0, g.label.to_lowercase(), ViewRow {
                     kind: RowKind::Artist,
                     label: g.label.clone(),
-                    detail: row_detail(&g),
+                    detail: row_detail(g),
                     item_idx: None, queue_idx: None,
                     drill: Some(Drill::Artist(g.canonical.clone())),
                 }));
@@ -806,7 +807,7 @@ fn search_view(items: &[MediaItem], _grouping: &Grouping, needle_raw: &str, play
                 tops.push((s, 1, g.label.to_lowercase(), ViewRow {
                     kind: RowKind::Album,
                     label: album_label(&g.label, g.year),
-                    detail: row_detail(&g),
+                    detail: row_detail(g),
                     item_idx: None, queue_idx: None,
                     drill: Some(Drill::Album(g.canonical.clone())),
                 }));
