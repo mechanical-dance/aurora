@@ -1094,13 +1094,13 @@ impl Db {
         Ok(rows)
     }
 
-    /// Rebuild the maintained "Favorites" local playlist so it mirrors the
+    /// Rebuild the maintained "Aurora Favorites" local playlist so it mirrors the
     /// given display-member ids. An empty set deletes the playlist.
     pub fn sync_favorites_playlist(&mut self, ids: &[String]) -> Result<()> {
         self.count_write_op();
         self.in_tx(|db| {
             let existing: Option<String> = db.conn.query_row(
-                "SELECT id FROM playlists WHERE name='Favorites' AND source_type='local'",
+                "SELECT id FROM playlists WHERE name='Aurora Favorites' AND source_type='local'",
                 [], |r| r.get(0),
             ).ok();
             if ids.is_empty() {
@@ -1115,7 +1115,7 @@ impl Db {
                 None => {
                     let id = format!("local:{}", uuid::Uuid::new_v4());
                     db.conn.execute(
-                        "INSERT INTO playlists (id, name, source_type, touched_seq) VALUES (?1, 'Favorites', 'local', (SELECT COALESCE(MAX(touched_seq), 0) + 1 FROM playlists))",
+                        "INSERT INTO playlists (id, name, source_type, touched_seq) VALUES (?1, 'Aurora Favorites', 'local', (SELECT COALESCE(MAX(touched_seq), 0) + 1 FROM playlists))",
                         params![id],
                     )?;
                     id
@@ -1135,6 +1135,17 @@ impl Db {
             }
             Ok(())
         })
+    }
+
+    /// Rename a legacy "Favorites" playlist (created before the name was
+    /// changed to "Aurora Favorites") to the current name. Idempotent.
+    pub fn migrate_favorites_playlist_name(&mut self) -> Result<()> {
+        self.count_write_op();
+        self.conn.execute(
+            "UPDATE playlists SET name='Aurora Favorites' WHERE name='Favorites' AND source_type='local'",
+            [],
+        )?;
+        Ok(())
     }
 
     pub fn list_playlists(&self) -> Result<Vec<PlaylistSummary>> {
@@ -1974,18 +1985,18 @@ mod playlist_tests {
         let ids = vec!["local:m1".to_string(), "local:m2".to_string()];
         db.sync_favorites_playlist(&ids).unwrap();
         let playlists = db.list_playlists().unwrap();
-        let fav = playlists.iter().find(|p| p.name == "Favorites").expect("Favorites playlist");
+        let fav = playlists.iter().find(|p| p.name == "Aurora Favorites").expect("Aurora Favorites playlist");
         assert_eq!(db.playlist_items(&fav.id).unwrap(), ids);
         // dropping one keeps the playlist with one item
         db.set_favorite("local:m2", false).unwrap();
         db.sync_favorites_playlist(&["local:m1".to_string()]).unwrap();
         let playlists = db.list_playlists().unwrap();
-        let fav = playlists.iter().find(|p| p.name == "Favorites").expect("Favorites playlist");
+        let fav = playlists.iter().find(|p| p.name == "Aurora Favorites").expect("Aurora Favorites playlist");
         assert_eq!(db.playlist_items(&fav.id).unwrap(), vec!["local:m1".to_string()]);
         // empty set removes the playlist
         db.set_favorite("local:m1", false).unwrap();
         db.sync_favorites_playlist(&[]).unwrap();
-        assert!(db.list_playlists().unwrap().iter().all(|p| p.name != "Favorites"));
+        assert!(db.list_playlists().unwrap().iter().all(|p| p.name != "Aurora Favorites"));
         let _ = std::fs::remove_file(&tmp);
     }
 

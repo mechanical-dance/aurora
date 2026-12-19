@@ -928,6 +928,17 @@ impl App {
         self.view_items().iter().filter(|it| self.library_sources.contains_group(it)).cloned().collect()
     }
 
+    /// Favorited items passing the library source filter.
+    pub fn favorited_items(&self) -> Vec<MediaItem> {
+        self.view_items().iter().filter(|it| {
+            self.favorites.contains(&it.id) && self.library_sources.contains_group(it)
+        }).cloned().collect()
+    }
+
+    pub fn favorites_count(&self) -> usize {
+        self.favorited_items().len()
+    }
+
     /// Visible playlists (not hidden by the library filter), in the
     /// playlists shown in the pane.
     pub fn visible_playlist_ids(&self) -> Vec<String> {
@@ -1041,7 +1052,7 @@ impl App {
     /// Recompute the section view from the items + nav state.
     pub fn rebuild_view(&mut self) {
         self.view_rebuilt = true;
-        self.view = nav::view(self.view_items(), &self.nav, self.queue.as_ref(), &self.playlists, &self.playlist_items, &self.library_sources);
+        self.view = nav::view(self.view_items(), &self.nav, self.queue.as_ref(), &self.playlists, &self.playlist_items, &self.library_sources, &self.favorites);
         if self.selected >= self.view.len() {
             self.selected = self.view.len().saturating_sub(1);
         }

@@ -1,5 +1,5 @@
 aurora                              idle
- ‹songs›   artists   albums   playlists
+ ‹songs›   artists   albums   favorites
 ┌ ² library — 3 tracks ────────────────┐
 │   Alpha Song            Ada Artist  …│
 │   Bravo Tune            Bo Band     …│

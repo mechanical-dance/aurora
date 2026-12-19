@@ -946,6 +946,9 @@ fn main() -> Result<()> {
     }
 
     startup_init(&cfg)?;
+    if let Ok(mut w) = Db::open_migrated(&cfg.db_path) {
+        let _ = w.migrate_favorites_playlist_name();
+    }
     let db = Db::open_read_only(&cfg.db_path)?;
     let stored_theme = db.get_meta("theme");
     let items = db.list_songs("").unwrap_or_default();

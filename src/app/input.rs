@@ -596,7 +596,7 @@ impl App {
                     self.nav.song_sort = self.nav.song_sort.next_in_drill();
                 } else {
                     match self.nav.section {
-                        Section::Songs => self.nav.song_sort = self.nav.song_sort.next(),
+                        Section::Songs | Section::Favorites => self.nav.song_sort = self.nav.song_sort.next(),
                         Section::Artists => self.nav.artists_sort = self.nav.artists_sort.next(),
                         Section::Albums => self.nav.albums_sort = self.nav.albums_sort.next(),
                         Section::Playlists | Section::Queue => {}

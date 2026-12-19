@@ -3868,7 +3868,7 @@ fn narrow_compact_collapsed_library_shows_fullscreen_now_playing() {
     assert!(s.contains("Alpha Song"), "Now Playing stays visible:\n{s}");
     assert_eq!(app.panes.list, ratatui::layout::Rect::default(), "no list pane:\n{s}");
     assert!(app.panes.sidebar != ratatui::layout::Rect::default(), "tab strip stays:\n{s}");
-    assert!(s.contains("queue"), "queue tab visible:\n{s}");
+    assert!(s.contains("favorites"), "favorites tab visible:\n{s}");
     let last_line = s.lines().last().unwrap_or("");
     assert!(last_line.contains("enter"), "footer is the last row:\n{s}");
 }
@@ -3921,7 +3921,7 @@ fn short_compact_fullscreen_keeps_footer_at_bottom() {
     let s = render(&mut app, 50, 10);
     assert!(s.contains("Alpha Song"), "status line stays:\n{s}");
     assert!(app.panes.list == ratatui::layout::Rect::default(), "no list pane:\n{s}");
-    assert!(s.contains("queue"), "queue tab visible:\n{s}");
+    assert!(s.contains("favorites"), "favorites tab visible:\n{s}");
     let last_line = s.lines().last().unwrap_or("");
     assert!(last_line.contains("enter"), "footer is the last row:\n{s}");
 }
@@ -3990,4 +3990,21 @@ fn toolbar_shows_favorites_count_when_empty() {
     let s = render(&mut app, 100, 30);
     let bar_line = s.lines().next().unwrap_or("");
     assert!(bar_line.contains("♥ 0"), "toolbar must show the favorites count even when empty:\n{s}");
+}
+
+#[test]
+fn favorites_section_lists_only_favorited_songs() {
+    let its = items();
+    let mut app = snap_app(its.clone());
+    for item in app.items.clone() { app.db.upsert_media(&item).unwrap(); }
+    app.handle_key(crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Char('f'), crossterm::event::KeyModifiers::NONE));
+    assert_eq!(app.favorites.len(), 1, "one favorite expected: {:?}", app.favorites);
+    app.set_sidebar_cursor(crate::nav::SidebarCursor::Section(crate::nav::Section::Favorites));
+    let titles: Vec<&str> = app.view.iter()
+        .filter(|r| r.kind == crate::nav::RowKind::Song)
+        .map(|r| r.label.as_str())
+        .collect();
+    assert_eq!(titles, vec![its[0].title.as_str()], "favorites list: {titles:?}");
+    let s = render(&mut app, 100, 30);
+    assert!(s.lines().skip(1).any(|l| l.contains("favorites")), "favorites row visible:\n{s}");
 }
