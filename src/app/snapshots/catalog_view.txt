@@ -1,4 +1,4 @@
-aurora         ◂ catalog: Ada Artist   0 tracks, 0 artists, 0 albums, 0 art   vol 100           idle
+aurora         ◂ catalog: Ada Artist   0 tracks, 2 artists, 2 albums, 0 art   vol 100           idle
 ┌ ¹ browse ──────────────┐┌ ² Ada Artist — 2 tracks ───────────────────────┐┌ ³ now playing ───────┐
 │· library ▸             ││  ◂ back                                        ││▀     ▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
 │· songs   3             ││▾ First Album                                   ││      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│

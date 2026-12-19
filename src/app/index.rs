@@ -719,6 +719,7 @@ impl App {
             return;
         }
         self.reload_playlists();
+        self.counts_dirty = true;
         self.status = if now_fav { "favorited".to_string() } else { "unfavorited".to_string() };
         self.needs_draw = true;
     }

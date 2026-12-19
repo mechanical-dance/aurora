@@ -124,6 +124,7 @@ fn snap_catalog_view() {
         v.notes = vec![];
         v.rx = None;
     }
+    app.counts_dirty = true;
     app.rebuild_view();
     let s = render(&mut app, 100, 30);
     check("catalog_view", &s);

@@ -95,6 +95,7 @@ impl App {
 
         self.frame_h = area.height;
         self.frame_counts.borrow_mut().clear();
+        *self.frame_cache.borrow_mut() = crate::app::FrameCounts::default();
 
         self.ensure_marquee();
 
@@ -575,11 +576,11 @@ impl App {
                 SidebarCursor::Section(section) => {
                     let active = self.nav.search.is_empty() && self.nav.section == *section && matches!(self.sidebar_cursor, crate::nav::SidebarCursor::Section(s) if s == *section);
                     let (label, count) = match section {
-                        Section::Songs => (section.label(), self.filtered_items().len()),
-                        Section::Artists => (section.label(), self.distinct_artists()),
-                        Section::Albums => (section.label(), self.distinct_albums()),
+                        Section::Songs => (section.label(), self.filtered_count()),
+                        Section::Artists => (section.label(), self.cached_artist_count),
+                        Section::Albums => (section.label(), self.cached_album_count),
                         Section::Playlists => (section.label(), self.visible_playlists_count()),
-                        Section::Queue => (section.label(), self.filtered_queue_items().len()),
+                        Section::Queue => (section.label(), self.queue_count()),
                         Section::Favorites => (section.label(), self.favorites_count()),
                     };
                     let marker = if active { "▶" } else { "·" };
@@ -642,28 +643,6 @@ impl App {
         f.render_widget(widget, area);
     }
 
-    pub(super) fn distinct_artists(&self) -> usize {
-        let g = crate::nav::Grouping::new(self.view_items());
-        let mut s = std::collections::HashSet::new();
-        for it in self.view_items() {
-            if !self.library_sources.contains_item(it) { continue; }
-            let key = g.artist_key(it);
-            if !key.is_empty() { s.insert(key); }
-        }
-        s.len()
-    }
-
-    pub(super) fn distinct_albums(&self) -> usize {
-        let g = crate::nav::Grouping::new(self.view_items());
-        let mut s = std::collections::HashSet::new();
-        for it in self.view_items() {
-            if !self.library_sources.contains_item(it) { continue; }
-            let canon = g.album_key(it);
-            if !canon.is_empty() { s.insert(canon); }
-        }
-        s.len()
-    }
-
     /// Number of playlists that are visible (not hidden by the source
     /// filter). Local playlists always count.
     pub(super) fn visible_playlists_count(&self) -> usize {
@@ -673,12 +652,21 @@ impl App {
     /// "n/N" tag for the library row — how many ticked libraries have
     /// items in the list, over the total number of libraries.
     pub(super) fn library_loaded_tag(&self) -> String {
+        let mut c = self.frame_cache.borrow_mut();
+        if let Some(t) = c.loaded_tag.as_ref() { return t.clone(); }
+        let mut per_source: std::collections::HashSet<crate::source_set::SourceId> = std::collections::HashSet::new();
+        for it in self.items.iter() {
+            if let Some(id) = crate::source_set::SourceId::from_source_type(&it.source_type.to_string()) {
+                per_source.insert(id);
+            }
+        }
         let loaded = crate::source_set::SourceId::ALL.iter()
             .filter(|id| self.library_sources.contains(**id))
-            .filter(|id| self.items.iter().any(|it| crate::source_set::SourceId::from_source_type(&it.source_type.to_string()) == Some(**id)))
+            .filter(|id| per_source.contains(*id))
             .count();
-        if loaded == 0 { return String::new(); }
-        format!("{}/{}", loaded, crate::source_set::SourceId::ALL.len())
+        let tag = if loaded == 0 { String::new() } else { format!("{}/{}", loaded, crate::source_set::SourceId::ALL.len()) };
+        c.loaded_tag = Some(tag.clone());
+        tag
     }
 
     /// Tracks in the library per source, for the library-row children.

@@ -166,6 +166,14 @@ pub struct SelectionSession {
     pub owned: Vec<String>,
 }
 
+/// Per-frame memo for sidebar counts; cleared at the top of draw.
+#[derive(Default)]
+pub struct FrameCounts {
+    pub filtered_n: Option<usize>,
+    pub loaded_tag: Option<String>,
+    pub queue_n: Option<usize>,
+}
+
 /// In-flight or completed artist-explore state for the catalog view.
 /// While this is `Some`, `App::view_items` returns the catalog's track
 /// list instead of the library.
@@ -551,6 +559,7 @@ pub struct App {
     /// Cached counts for the top bar — recomputed only when stale.
     pub cached_artist_count: usize,
     pub cached_album_count: usize,
+    pub cached_favorite_count: usize,
     pub cached_art_count: usize,
     /// True once the player thread is known to be dead. All send arms
     /// short-circuit while this is set.
@@ -599,6 +608,7 @@ pub struct App {
     vis_cache: Option<(usize, usize, bool, u64, Vec<Line<'static>>)>,
     /// Per-frame `source_count` memo (reset at the top of draw).
     frame_counts: std::cell::RefCell<std::collections::HashMap<crate::source_set::SourceId, usize>>,
+    frame_cache: std::cell::RefCell<FrameCounts>,
     /// True while the Apple lyrics token is stored in the Keychain. Set at
     /// startup and after a successful `set-apple-token` save; the lyrics
     /// pane shows the no-token hint instead of an empty pane when it's
@@ -854,6 +864,7 @@ impl App {
             counts_dirty: true,
             cached_artist_count: 0,
             cached_album_count: 0,
+            cached_favorite_count: 0,
             cached_art_count: 0,
             anim_start: std::time::Instant::now(),
             player_dead: false,
@@ -873,6 +884,7 @@ impl App {
             art_ensured_track: None,
             vis_cache: None,
             frame_counts: std::cell::RefCell::new(std::collections::HashMap::new()),
+            frame_cache: std::cell::RefCell::new(FrameCounts::default()),
             has_apple_token: false,
             auth_missing_apple: false,
             auth_missing_ytm: false,
@@ -940,6 +952,9 @@ impl App {
         }
         self.cached_artist_count = artists.len();
         self.cached_album_count = albums.len();
+        self.cached_favorite_count = self.view_items().iter().filter(|it| {
+            self.favorites.contains(&it.id) && self.library_sources.contains_group(it)
+        }).count();
         self.cached_art_count = self.db.count_art().unwrap_or(0);
     }
 
@@ -955,6 +970,15 @@ impl App {
         self.view_items().iter().filter(|it| self.library_sources.contains_group(it)).cloned().collect()
     }
 
+    /// Count of items passing the library source filter (cached per frame).
+    pub fn filtered_count(&self) -> usize {
+        let mut c = self.frame_cache.borrow_mut();
+        if let Some(n) = c.filtered_n { return n; }
+        let n = self.view_items().iter().filter(|it| self.library_sources.contains_group(it)).count();
+        c.filtered_n = Some(n);
+        n
+    }
+
     /// Favorited items passing the library source filter.
     pub fn favorited_items(&self) -> Vec<MediaItem> {
         self.view_items().iter().filter(|it| {
@@ -963,7 +987,7 @@ impl App {
     }
 
     pub fn favorites_count(&self) -> usize {
-        self.favorited_items().len()
+        self.cached_favorite_count
     }
 
     /// Visible playlists (not hidden by the library filter), in the
@@ -1047,8 +1071,20 @@ impl App {
         }
     }
 
+    /// Count of queue entries currently included (cached per frame).
+    pub fn queue_count(&self) -> usize {
+        let mut c = self.frame_cache.borrow_mut();
+        if let Some(n) = c.queue_n { return n; }
+        let n = self.queue.as_ref().map(|q| {
+            q.items.iter().filter(|it| self.library_sources.contains_item(it)).count()
+        }).unwrap_or(0);
+        c.queue_n = Some(n);
+        n
+    }
+
     /// Queue entries that are currently included (the library filter —
     /// the library collapse menu is the single source-inclusion toggle).
+    #[allow(dead_code)]
     pub fn filtered_queue_items(&self) -> Vec<crate::models::MediaItem> {
         self.queue.as_ref().map(|q| {
             q.items.iter().filter(|it| self.library_sources.contains_item(it)).cloned().collect()
