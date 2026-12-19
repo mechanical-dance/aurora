@@ -40,9 +40,15 @@ pub(super) fn aurora_grid(cols: usize, prows: usize, t: f64) -> Vec<f32> {
     let mut out = Vec::with_capacity(cols * prows);
     if cols == 0 || prows == 0 { return out; }
     for y in 0..prows {
-        // Bright at the bottom, fainter toward the top.
-        let height_fade = (y as f64 / prows as f64).powf(1.35);
         for x in 0..cols {
+            // Each column gets a different curtain top that drifts slowly,
+            // so curtains don't share one straight max height.
+            let top_y = prows as f64
+                * (0.06 + 0.30 * (0.5 + 0.5 * (x as f64 * 0.09 + t * 0.13).sin())
+                    + 0.14 * (x as f64 * 0.23 - t * 0.19).sin().abs());
+            let height_fade = ((y as f64 - top_y) / (prows as f64 - top_y).max(1.0))
+                .clamp(0.0, 1.0)
+                .powf(1.35);
             let mut intensity = 0.0f64;
             for layer in 0..4i32 {
                 let li = layer as f64;
@@ -327,9 +333,13 @@ pub(super) fn render_aurora_image(w: usize, h: usize, t: f64, dim: f64) -> image
     let mut img = image::RgbaImage::new(w.max(1) as u32, h.max(1) as u32);
     if w == 0 || h == 0 { return image::DynamicImage::ImageRgba8(img); }
     for y in 0..h {
-        let frac = (y as f64 + 0.5) / h as f64;
-        let height_fade = frac.powf(1.35);
         for x in 0..w {
+            let top_frac = 0.06
+                + 0.30 * (0.5 + 0.5 * (x as f64 * 0.0022 + t * 0.13).sin())
+                + 0.14 * (x as f64 * 0.0056 - t * 0.19).sin().abs();
+            let height_fade = ((y as f64 / h as f64) - top_frac)
+                / (1.0 - top_frac).max(0.05);
+            let height_fade = height_fade.clamp(0.0, 1.0).powf(1.35);
             let mut intensity = 0.0f64;
             for layer in 0..4i32 {
                 let li = layer as f64;
