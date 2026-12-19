@@ -464,7 +464,7 @@ impl App {
                 self.draw_list(f, cols[1]);
             }
         } else { self.panes.list = Rect::default(); }
-        if right_w > 0 { self.draw_right(f, cols[2]); } else if !compact { self.kitty_want = None; }
+        if right_w > 0 { self.draw_right(f, cols[2]); } else if !compact { self.kitty_want = None; self.aurora_want = None; }
         self.panes.list = cols[1];
         self.panes.sidebar = cols[0];
         self.panes.right = cols[2];
