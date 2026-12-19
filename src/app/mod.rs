@@ -325,6 +325,12 @@ pub struct App {
     /// the tap was not started (disabled, or unsupported platform) or has
     /// died; the drain in poll_messages drops it once the sender is gone.
     pub media_key_rx: Option<std::sync::mpsc::Receiver<crate::media_keys::TapMsg>>,
+    /// Owns the hardware media-key tap while it is live; dropped on retry/quit.
+    pub media_key_tap: Option<crate::media_keys::MediaKeyTap>,
+    /// Configured by main (media_keys_enabled). Retries only make sense if set.
+    pub media_key_enabled: bool,
+    /// When set, the tap failed and should be re-created once this instant passes.
+    pub media_key_retry_at: Option<std::time::Instant>,
     pub art_key: Option<String>,
     /// Key of the last failed art decode: ensure_art must not retry it.
     pub art_failed_key: Option<String>,
@@ -741,6 +747,9 @@ impl App {
             art: None,
             art_rx: None,
             media_key_rx: None,
+            media_key_tap: None,
+            media_key_enabled: false,
+            media_key_retry_at: None,
             art_key: None,
             art_failed_key: None,
             art_cache_dir: std::path::PathBuf::new(),
