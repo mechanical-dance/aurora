@@ -4215,12 +4215,62 @@ mod shuffle_menu_tests {
 
     /// Tab on the queue row is a no-op (no expansion toggle, no shuffle menu).
     #[test]
-    fn tab_on_queue_row_is_a_noop() {
+    fn tab_on_queue_row_opens_the_queue_menu() {
         let mut app = multi_app(alpha_items());
         app.queue = Some(crate::queue::Queue::new(alpha_items(), 0));
         app.sidebar_cursor = crate::nav::SidebarCursor::Section(Section::Queue);
         app.handle_key(plain_key(crossterm::event::KeyCode::Tab));
-        assert!(matches!(app.overlay, Overlay::None), "queue row must not open the menu");
+        match &app.overlay {
+            Overlay::Menu { level, item_id, .. } => {
+                assert!(matches!(level, crate::overlay::MenuLevel::Queue), "queue row must open the queue menu");
+                assert!(item_id.is_empty());
+            }
+            other => panic!("queue row must open the queue menu, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn queue_menu_shows_only_clear_queue_and_runs_it() {
+        let mut app = multi_app(alpha_items());
+        app.queue = Some(crate::queue::Queue::new(alpha_items(), 0));
+        app.sidebar_cursor = crate::nav::SidebarCursor::Section(Section::Queue);
+        app.handle_key(plain_key(crossterm::event::KeyCode::Tab));
+        let entries = crate::overlay::menu_entries(&app, "", crate::overlay::MenuLevel::Queue);
+        assert_eq!(entries.len(), 1);
+        assert!(matches!(entries[0].0, crate::overlay::MenuEntry::ClearQueue));
+        app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+        assert!(matches!(app.overlay, Overlay::ClearQueueConfirm), "clear queue must open the confirmation");
+    }
+
+    #[test]
+    fn root_menu_has_favorite_not_clear_queue() {
+        let mut app = multi_app(alpha_items());
+        let items = alpha_items();
+        let it = &items[0];
+        app.sidebar_cursor = crate::nav::SidebarCursor::Section(Section::Songs);
+        let entries = crate::overlay::menu_entries(&app, &it.id, crate::overlay::MenuLevel::Root);
+        assert!(entries.iter().any(|(e, _)| matches!(e, crate::overlay::MenuEntry::Favorite)), "root menu must offer favorite");
+        assert!(!entries.iter().any(|(e, _)| matches!(e, crate::overlay::MenuEntry::ClearQueue)), "clear queue must not be in the root menu");
+    }
+
+    #[test]
+    fn root_menu_favorite_toggles_the_song() {
+        let mut app = multi_app(alpha_items());
+        let items = alpha_items();
+        let it = &items[0];
+        for item in &app.items.clone() { app.db.upsert_media(item).unwrap(); }
+        app.selected = 0;
+        let entries = crate::overlay::menu_entries(&app, &it.id, crate::overlay::MenuLevel::Root);
+        let idx = entries.iter().position(|(e, _)| matches!(e, crate::overlay::MenuEntry::Favorite)).unwrap();
+        app.overlay = Overlay::Menu {
+            item_id: it.id.clone(),
+            level: crate::overlay::MenuLevel::Root,
+            selected: idx,
+            parent_selected: 0,
+            batch: None,
+        };
+        app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
+        assert!(app.favorites.contains(&it.id), "menu favorite must toggle the song");
     }
 
     /// Tab on a playlist child row is a no-op (no shuffle menu from children).
