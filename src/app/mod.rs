@@ -331,6 +331,9 @@ pub struct App {
     pub media_key_enabled: bool,
     /// When set, the tap failed and should be re-created once this instant passes.
     pub media_key_retry_at: Option<std::time::Instant>,
+    /// True once the Accessibility pane has been opened for this failure
+    /// episode; reset when keys work again.
+    pub media_key_settings_opened: bool,
     pub art_key: Option<String>,
     /// Key of the last failed art decode: ensure_art must not retry it.
     pub art_failed_key: Option<String>,
@@ -750,6 +753,7 @@ impl App {
             media_key_tap: None,
             media_key_enabled: false,
             media_key_retry_at: None,
+            media_key_settings_opened: false,
             art_key: None,
             art_failed_key: None,
             art_cache_dir: std::path::PathBuf::new(),

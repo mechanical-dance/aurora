@@ -437,7 +437,14 @@ impl App {
             self.media_key_retry_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
             self.record("media-keys", &reason);
             self.status = format!("media keys unavailable: {reason}");
+            if !self.media_key_settings_opened {
+                self.media_key_settings_opened = true;
+                crate::media_keys::open_accessibility_settings();
+            }
             self.needs_draw = true;
+        }
+        if !key_msgs.is_empty() {
+            self.media_key_settings_opened = false;
         }
         for key in key_msgs {
             self.handle_media_key(key);
