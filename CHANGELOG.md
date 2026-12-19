@@ -1,5 +1,9 @@
 # aurora — release notes
 
+## 0.9.66 — one-click Accessibility prompt
+
+Media-key tap failure now calls AXIsProcessTrustedWithOptions with the prompt option, showing macOS's one-click 'Turn on' dialog (pane-open fallback kept). Still needs a grant per rebuild under ad-hoc signing.
+
 ## 0.9.65 — tap failure opens Accessibility
 
 When the media-key tap fails to install (e.g. Accessibility permission missing), the app now opens the Accessibility settings pane once per failure episode instead of only showing a status line.
