@@ -1091,13 +1091,13 @@ impl App {
             let title = truncate_to_width(&title, details_w);
             lines.push(Line::from(Span::styled(title, Style::default().fg(crate::theme::color(self.theme.accent)).add_modifier(Modifier::BOLD))));
             lines.push(Line::from(Span::styled(truncate_to_width(&i.artist, details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
-            lines.push(Line::from(Span::styled(truncate_to_width(&format!("{} {}", i.album, source_label(i.source_type.clone())), details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
+            lines.push(Line::from(Span::styled(truncate_to_width(&i.album, details_w), Style::default().fg(crate::theme::color(self.theme.dim)))));
             let dur = self.clock.duration();
             if dur > 0.0 {
                 let pos = self.clock.estimated_position();
                 let icon = if cur.paused { "❚❚" } else { "▶" };
                 let fg = if cur.paused { crate::theme::color(self.theme.accent) } else { crate::theme::color(self.theme.playing) };
-                lines.push(Line::from(Span::styled(truncate_to_width(&format!("{} {} / {}", icon, fmt_secs(pos), fmt_secs(dur)), details_w), Style::default().fg(fg))));
+                lines.push(Line::from(Span::styled(truncate_to_width(&format!("{} {} / {} {}", icon, fmt_secs(pos), fmt_secs(dur), source_label(i.source_type.clone())), details_w), Style::default().fg(fg))));
             } else {
                 let icon = if cur.paused { "❚❚" } else { "▶" };
                 let fg = if cur.paused { crate::theme::color(self.theme.accent) } else { crate::theme::color(self.theme.playing) };
@@ -1651,7 +1651,7 @@ impl App {
             Style::default().fg(crate::theme::color(self.theme.dim)),
         )));
         lines.push(Line::from(Span::styled(
-            truncate_to_width(&format!("{} {}", i.album, source_label(i.source_type.clone())), details_w),
+            truncate_to_width(&i.album, details_w),
             Style::default().fg(crate::theme::color(self.theme.dim)),
         )));
         if info_area.height >= 4 {
@@ -1659,7 +1659,7 @@ impl App {
             let pos = self.clock.estimated_position();
             let icon = if cur.paused { "❚❚" } else { "▶" };
             let fg = if cur.paused { crate::theme::color(self.theme.accent) } else { crate::theme::color(self.theme.playing) };
-            let times = if dur > 0.0 { format!(" {} / {}", fmt_secs(pos), fmt_secs(dur)) } else { String::new() };
+            let times = if dur > 0.0 { format!(" {} / {} {}", fmt_secs(pos), fmt_secs(dur), source_label(i.source_type.clone())) } else { String::new() };
             let times_w = unicode_width::UnicodeWidthStr::width(times.as_str()) as u16;
             let icon_w = unicode_width::UnicodeWidthStr::width(icon) as u16;
             let bar_w = details_w.saturating_sub(icon_w + 1 + times_w);
