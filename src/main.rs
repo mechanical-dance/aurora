@@ -25,6 +25,7 @@ mod ytm;
 mod source_set;
 mod shuffle;
 mod linking;
+mod telemetry_push;
 mod media_keys;
 mod library_add;
 mod auth_probe;
@@ -873,6 +874,13 @@ fn main() -> Result<()> {
         print_config(&cfg);
         return Ok(());
     }
+    let session_id = format!("{}-{}", std::process::id(), uuid::Uuid::new_v4());
+    crate::telemetry_push::init(
+        cfg.telemetry_push,
+        &cfg.telemetry_vl_url,
+        &cfg.telemetry_vm_url,
+        &session_id,
+    );
     install_panic_hook(&cfg.log_path);
     cleanup_stale_mpv_sockets(&cfg);
     if args.selftest {
