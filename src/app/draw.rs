@@ -457,6 +457,7 @@ impl App {
             Section::Artists => self.nav.artists_sort.label().to_string(),
             Section::Albums => self.nav.albums_sort.label().to_string(),
             Section::Playlists | Section::Queue => "queue".to_string(),
+            Section::Favorites => self.nav.song_sort.label().to_string(),
         }
     }
 
@@ -585,6 +586,7 @@ impl App {
                         Section::Albums => (section.label(), self.distinct_albums()),
                         Section::Playlists => (section.label(), self.visible_playlists_count()),
                         Section::Queue => (section.label(), self.filtered_queue_items().len()),
+                        Section::Favorites => (section.label(), self.favorites_count()),
                     };
                     let marker = if active { "▶" } else { "·" };
                     let count_str = if count < 100_000 { count.to_string() } else { compact(count) };
@@ -912,6 +914,7 @@ impl App {
             None => ("library".to_string(), match self.nav.section {
                 Section::Queue => format!(" — queue, {} tracks", self.queue.as_ref().map(|q| q.items.len()).unwrap_or(0)),
                 Section::Playlists => " — playlists".to_string(),
+                Section::Favorites => format!(" — {} favorites", self.favorites_count()),
                 _ => format!(" — {} tracks", self.items.len()),
             }),
         };

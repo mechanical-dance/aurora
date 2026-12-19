@@ -6,7 +6,7 @@ aurora                  ♥ 0   3 tracks, 2 artists, 2 albums, 0 art   vol 100  
 │·│  ?              open help screen                h left   back / clear search / previous sect…│ │
 │·│  : theme        open the theme picker (btop* …  g home   jump to first row                   │ │
 │·│  q              quit aurora                     G end    jump to last row                    │ │
-│ │  : set-apple-token set apple lyrics token       j down   move selection down                 │ │
+│·│  : set-apple-token set apple lyrics token       j down   move selection down                 │ │
 │ │  playback                                       pagedown move selection down a page          │ │
 │ │  a             add selected song to queue       k up     move selection up                   │ │
 │ │  R             cycle repeat mode                pageup   move selection up a page            │ │

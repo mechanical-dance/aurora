@@ -64,7 +64,13 @@ impl App {
     /// random entry of it.
     pub(super) fn shuffle_by_category(&mut self, category: crate::shuffle::ShuffleCategory) {
         use rand::RngExt;
-        let items = self.filtered_items();
+        let items = if category == crate::shuffle::ShuffleCategory::Songs
+            && self.nav.section == crate::nav::Section::Favorites
+        {
+            self.favorited_items()
+        } else {
+            self.filtered_items()
+        };
         let visible: Vec<crate::db::PlaylistSummary> = self.playlists.iter()
             .filter(|p| self.library_sources.playlist_visible(&p.source_type))
             .cloned()

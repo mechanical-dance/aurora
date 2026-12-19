@@ -60,16 +60,17 @@ impl SidebarCursor {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Section { Songs, Artists, Albums, Playlists, Queue }
+pub enum Section { Songs, Artists, Albums, Favorites, Playlists, Queue }
 
 impl Section {
-    pub const ALL: [Section; 5] = [Section::Songs, Section::Artists, Section::Albums, Section::Playlists, Section::Queue];
+    pub const ALL: [Section; 6] = [Section::Songs, Section::Artists, Section::Albums, Section::Favorites, Section::Playlists, Section::Queue];
     pub fn label(&self) -> &'static str {
         match self {
             Section::Songs => "songs",
             Section::Artists => "artists",
             Section::Albums => "albums",
             Section::Playlists => "playlists",
+            Section::Favorites => "favorites",
             Section::Queue => "queue",
         }
     }
@@ -658,6 +659,7 @@ pub fn view(
     playlists: &[crate::db::PlaylistSummary],
     playlist_items: &std::collections::HashMap<String, Vec<String>>,
     filter: &SourceSet,
+    favorites: &std::collections::HashSet<String>,
 ) -> Vec<ViewRow> {
     // The queue is filtered by the library sources, never by its own —
     // the library collapse menu is the single source-inclusion toggle.
@@ -673,6 +675,10 @@ pub fn view(
         .filter(|(_, it)| filter.contains_item(it))
         .map(|(i, _)| i)
         .collect();
+    // Favorites: the same library list, only favorited tracks.
+    let keep: Vec<usize> = if nav.section == Section::Favorites {
+        keep.into_iter().filter(|&i| favorites.contains(&items[i].id)).collect()
+    } else { keep };
     if filter.is_empty() {
         return vec![ViewRow {
             kind: RowKind::Header,
@@ -726,7 +732,7 @@ fn build_rows(
         return song_view(items, grouping, nav);
     }
     match nav.section {
-        Section::Songs => song_view(items, grouping, nav),
+        Section::Songs | Section::Favorites => song_view(items, grouping, nav),
         Section::Queue => unreachable!("handled above"),
         Section::Playlists => unreachable!("handled above"),
         Section::Artists => {
@@ -1168,7 +1174,7 @@ mod tests {
     }
 
     fn artists_rows(nav: &Nav, items: &[MediaItem]) -> Vec<(String, usize)> {
-        let rows = view(items, nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(items, nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         rows.into_iter().filter(|r| r.kind == RowKind::Artist)
             .map(|r| {
                 // row detail comes from row_detail: "N track[s] \u{00b7}"
@@ -1232,7 +1238,7 @@ mod tests {
             item("b", "Buck-Tick", "-Devil and Freud- Climax Together 2004 (Disc 2)", 10),
         ];
         let nav = Nav { section: Section::Albums, ..Nav::default() };
-        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         let albums: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Album).map(|r| r.label.as_str()).collect();
         assert_eq!(albums, vec!["-Devil and Freud- Climax Together 2004"]);
     }
@@ -1247,7 +1253,7 @@ mod tests {
             item("c", "PARTYNEXTDOOR, Drake & Chino Pacas", "$ome $exy $ongs 4 U", 10),
         ];
         let nav = Nav { section: Section::Albums, ..Nav::default() };
-        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         let albums: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Album).map(|r| r.label.as_str()).collect();
         assert_eq!(albums, vec!["$ome $exy $ongs 4 U"]);
     }
@@ -1277,7 +1283,7 @@ mod tests {
             song_sort: SongSort::Track,
             ..Nav::default()
         };
-        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         let labels: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Song).map(|r| r.label.as_str()).collect();
         assert_eq!(labels, vec!["a first", "b second", "z third", "b disc 2"]);
     }
@@ -1300,7 +1306,7 @@ mod tests {
             song_sort: SongSort::Track,
             ..Nav::default()
         };
-        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         let labels: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Song).map(|r| r.label.as_str()).collect();
         assert_eq!(labels, vec!["numbered first", "numbered third", "alpha unnumbered", "bravo unnumbered"]);
     }
@@ -1317,7 +1323,7 @@ mod tests {
             song_sort: SongSort::Track,
             ..Nav::default()
         };
-        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         let labels: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Song).map(|r| r.label.as_str()).collect();
         assert_eq!(labels, vec!["alpha", "bravo"]);
     }
@@ -1346,7 +1352,7 @@ mod tests {
         b.album_artist = Some("Queen".into());
         let c = item("c", "Other", "C", 30);
         let nav = Nav { section: Section::Artists, ..Nav::default() };
-        let rows = view(&[a, b, c], &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&[a, b, c], &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
         assert_eq!(labels, vec!["Other", "Queen"]);
     }
@@ -1358,7 +1364,7 @@ mod tests {
         let mut b = item("b", "Artist Two", "B", 20);
         b.album_artist = Some("va".into());
         let nav = Nav { section: Section::Artists, ..Nav::default() };
-        let rows = view(&[a, b], &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&[a, b], &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
         assert_eq!(labels, vec!["Artist One", "Artist Two"]);
     }
@@ -1370,7 +1376,7 @@ mod tests {
             item("b", "buck-tick", "-Devil and Freud- Climax Together 2004 (Disc ２)", 10),
         ];
         let nav = Nav { section: Section::Albums, ..Nav::default() };
-        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         let albums: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Album).map(|r| r.label.as_str()).collect();
         assert_eq!(albums, vec!["-Devil and Freud- Climax Together 2004"]);
     }
@@ -1384,7 +1390,7 @@ mod tests {
             item("b", "ウスノー", "B", 20),
         ];
         let nav = Nav { section: Section::Artists, ..Nav::default() };
-        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
         assert_eq!(labels.len(), 2);
         assert!(labels.contains(&"アルカディア"));
@@ -1398,7 +1404,7 @@ mod tests {
         let mut b = item("b", "Artist Two", "B", 20);
         b.album_artist = Some("アルカディア".into());
         let nav = Nav { section: Section::Artists, ..Nav::default() };
-        let rows = view(&[a, b], &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&[a, b], &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
         assert_eq!(labels, vec!["アルカディア"], "expected one CJK album artist, got {labels:?}");
     }
@@ -1410,7 +1416,7 @@ mod tests {
         let mut b = item("b", "Artist B", "B", 20);
         b.album_artist = Some("queen".into());
         let nav = Nav { section: Section::Artists, ..Nav::default() };
-        let rows = view(&[a, b], &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&[a, b], &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
         assert_eq!(labels, vec!["Queen"]);
     }
@@ -1423,7 +1429,7 @@ mod tests {
             item("c", "Artist Two", "C", 30),
         ];
         let nav = Nav::default();
-        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         assert_eq!(rows.len(), 3);
     }
 
@@ -1435,12 +1441,12 @@ mod tests {
             item("c", "Alpha", "C", 30),
         ];
         let nav = Nav { section: Section::Artists, ..Nav::default() };
-        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
         assert_eq!(labels, vec!["Alpha", "Zeta"]);
 
         let drill_nav = Nav { section: Section::Songs, drill: Some(Drill::Artist("alpha".to_string())), ..Nav::default() };
-        let drilled = view(&items, &drill_nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let drilled = view(&items, &drill_nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         assert_eq!(drilled[0].kind, RowKind::Header, "back header first");
         assert_eq!(drilled[0].label, "◂ back");
         let songs: Vec<&str> = drilled.iter().filter(|r| r.kind == RowKind::Song).map(|r| r.label.as_str()).collect();
@@ -1458,14 +1464,14 @@ mod tests {
             item("c", "Alpha", "C", 30),
         ];
         let nav = Nav { section: Section::Artists, drill: Some(Drill::Artist("alpha".into())), ..Nav::default() };
-        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         assert_eq!(rows[0].kind, RowKind::Header);
         assert_eq!(rows[0].label, "◂ back");
         let songs: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Song).map(|r| r.label.as_str()).collect();
         assert_eq!(songs, vec!["b", "c"]);
 
         let nav = Nav { section: Section::Albums, drill: Some(Drill::Album("b\u{1f}alpha".into())), ..Nav::default() };
-        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         assert_eq!(rows[0].kind, RowKind::Header);
         assert_eq!(rows[1].label, "b");
         assert_eq!(rows.len(), 2);
@@ -1478,7 +1484,7 @@ mod tests {
             item("t2", "Bo Band", "Live", 60),
             item("t3", "Ada Artist", "Live", 60),
         ];
-        let rows = view(&items, &Nav { section: Section::Albums, ..Nav::default() }, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &Nav { section: Section::Albums, ..Nav::default() }, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         let albums: Vec<&ViewRow> = rows.iter().filter(|r| r.kind == RowKind::Album).collect();
         assert_eq!(albums.len(), 2, "two artists, one album name -> two album rows");
         let mut keys: Vec<String> = albums.iter().filter_map(|r| r.drill.as_ref().and_then(|d| match d { Drill::Album(k) => Some(k.clone()), _ => None })).collect();
@@ -1486,7 +1492,7 @@ mod tests {
         assert_eq!(keys, vec!["live\u{1f}ada artist".to_string(), "live\u{1f}bo band".to_string()]);
         // Drilled views pick the right tracks: Ada's Live has two, Bo's one.
         let nav = Nav { section: Section::Albums, drill: Some(Drill::Album("live\u{1f}bo band".to_string())), ..Nav::default() };
-        let drilled = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let drilled = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         let labels: Vec<&str> = drilled.iter().filter(|r| r.kind == RowKind::Song).map(|r| r.label.as_str()).collect();
         assert_eq!(labels, vec!["t2"]);
     }
@@ -1500,11 +1506,11 @@ mod tests {
         ];
         let hm = std::collections::HashMap::new();
         let nav = Nav { section: Section::Albums, search: "hello".to_string(), ..Nav::default() };
-        let rows = view(&items, &nav, None, &[], &hm, &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, None, &[], &hm, &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         assert_eq!(rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), vec!["Hello Album"]);
         assert_eq!(rows[0].kind, RowKind::Album);
         let nav = Nav { section: Section::Artists, search: "hello".to_string(), ..Nav::default() };
-        let rows = view(&items, &nav, None, &[], &hm, &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, None, &[], &hm, &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         assert_eq!(rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), vec!["Hello Artist"]);
     }
 
@@ -1516,7 +1522,7 @@ mod tests {
             item("Third", "Z", "Hello Album", 1),
         ];
         let nav = Nav { search: "hello".to_string(), ..Nav::default() };
-        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         let headers: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Header).map(|r| r.label.as_str()).collect();
         // Top matches (Hello Artist, Hello Album, Hello World) then the
         // remaining songs; the sections emptied by the top block are omitted.
@@ -1540,7 +1546,7 @@ mod tests {
             item("The Dreaming - Live (2018)", "Kate Bush", "The Dreaming - Live (2018)", 1),
         ];
         let nav = Nav { search: "the dreaming".to_string(), ..Nav::default() };
-        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         assert!(rows.iter().any(|r| r.kind == RowKind::Header && r.label == "top matches"));
         // exact-ish matches (normalized): The Dreaming song AND Kate Bush
         // artist AND The Dreaming album, in artist/album/song order.
@@ -1560,7 +1566,7 @@ mod tests {
             crate::db::PlaylistSummary { id: "pl2".to_string(), name: "Other Playlist".to_string(), source_type: "local".to_string(), count: 1 },
         ];
         let nav = Nav { search: "hello".to_string(), ..Nav::default() };
-        let rows = view(&items, &nav, None, &playlists, &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, None, &playlists, &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         // Hello Playlist tops the block, and the remaining playlist does not repeat.
         let playlist_labels: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Playlist).map(|r| r.label.as_str()).collect();
         assert_eq!(playlist_labels, vec!["Hello Playlist"]);
@@ -1574,7 +1580,7 @@ mod tests {
             crate::db::PlaylistSummary { id: "pl-local".to_string(), name: "Local Playlist".to_string(), source_type: "local".to_string(), count: 1 },
         ];
         let nav = Nav { section: Section::Playlists, ..Nav::default() };
-        let rows = view(&[], &nav, None, &playlists, &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&[], &nav, None, &playlists, &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         let details: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Playlist).map(|r| r.detail.as_str()).collect();
         assert!(details.iter().any(|d| d.contains("apple") && !d.contains("youtube")), "apple row: {details:?}");
         assert!(details.iter().any(|d| d.contains("youtube music")), "ytm row: {details:?}");
@@ -1585,7 +1591,7 @@ mod tests {
     fn top_matches_cap_and_order() {
         let items: Vec<MediaItem> = (0..12).map(|i| item(&format!("Hello {i:02}"), "Artist A", "Album A", 1)).collect();
         let nav = Nav { search: "hello".to_string(), ..Nav::default() };
-        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         let top_pos = rows.iter().position(|r| r.kind == RowKind::Header && r.label == "top matches").unwrap();
         let top_end = rows.iter().enumerate().skip(top_pos + 1)
             .find(|(_, r)| r.kind == RowKind::Header).map(|(i, _)| i).unwrap_or(rows.len());
@@ -1623,7 +1629,7 @@ mod queue_view_tests {
         items[0].year = Some(2020);
         items[1].year = Some(1984);
         let nav = Nav { section: Section::Songs, drill: Some(Drill::Artist("alpha".to_string())), ..Nav::default() };
-        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         let headers: Vec<&str> = rows.iter()
             .filter(|r| r.kind == RowKind::Header && !r.label.starts_with("◂"))
             .map(|r| r.label.as_str())
@@ -1647,7 +1653,7 @@ mod queue_view_tests {
             collapsed_albums: std::collections::HashSet::from(["Early Album (1984)".to_string()]),
             ..Nav::default()
         };
-        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         let songs: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Song).map(|r| r.label.as_str()).collect();
         assert_eq!(songs, vec!["late-song"], "collapsed album's songs are hidden");
         assert!(rows.iter().any(|r| r.kind == RowKind::Header && r.label == "Early Album (1984)"), "collapsed header still shown");
@@ -1664,7 +1670,7 @@ mod queue_view_tests {
         items[1].year = Some(1984);
         items[2].year = None;
         let nav = Nav { section: Section::Albums, ..Nav::default() };
-        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         let labels: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Album).map(|r| r.label.as_str()).collect();
         assert_eq!(labels, vec!["Early Album (1984)", "Late Album (2020)", "Undated Album"]);
     }
@@ -1673,7 +1679,7 @@ mod queue_view_tests {
     fn empty_queue_shows_header() {
         let items = vec![item("a", "x", "y", 1)];
         let nav = Nav { section: Section::Queue, ..Nav::default() };
-        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, None, &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].kind, RowKind::Header);
         assert!(rows[0].label.contains("queue is empty"));
@@ -1688,7 +1694,7 @@ mod queue_view_tests {
         ];
         let queue = crate::queue::Queue::new(items.clone(), 0);
         let nav = Nav { section: Section::Queue, search: "ada".to_string(), ..Nav::default() };
-        let rows = view(&items, &nav, Some(&queue), &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, Some(&queue), &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].queue_idx, Some(1));
         assert_eq!(rows[1].queue_idx, Some(2));
@@ -1705,18 +1711,18 @@ mod queue_view_tests {
         ];
         let queue = crate::queue::Queue::new(items.clone(), 0);
         let nav = Nav { section: Section::Queue, search: "beta".to_string(), ..Nav::default() };
-        let rows = view(&items, &nav, Some(&queue), &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, Some(&queue), &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].queue_idx, Some(1));
 
         let nav = Nav { section: Section::Queue, search: "world".to_string(), ..Nav::default() };
-        let rows = view(&items, &nav, Some(&queue), &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, Some(&queue), &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].queue_idx, Some(0));
         assert_eq!(rows[1].queue_idx, Some(2));
 
         let nav = Nav { section: Section::Queue, search: "y".to_string(), ..Nav::default() };
-        let rows = view(&items, &nav, Some(&queue), &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, Some(&queue), &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].queue_idx, Some(1));
         assert_eq!(rows[1].queue_idx, Some(2));
@@ -1727,7 +1733,7 @@ mod queue_view_tests {
         let items = vec![item("alpha", "world", "x", 1)];
         let queue = crate::queue::Queue::new(items.clone(), 0);
         let nav = Nav { section: Section::Queue, search: "zzz".to_string(), ..Nav::default() };
-        let rows = view(&items, &nav, Some(&queue), &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, Some(&queue), &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].kind, RowKind::Header);
         assert!(rows[0].label.contains("no queued tracks match"));
@@ -1738,7 +1744,7 @@ mod queue_view_tests {
         let items = vec![item("a", "x", "y", 1), item("b", "x", "y", 2)];
         let queue = crate::queue::Queue::new(items.clone(), 1);
         let nav = Nav { section: Section::Queue, ..Nav::default() };
-        let rows = view(&items, &nav, Some(&queue), &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL);
+        let rows = view(&items, &nav, Some(&queue), &[], &std::collections::HashMap::new(), &crate::source_set::SourceSet::ALL, &std::collections::HashSet::new());
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].queue_idx, Some(0));
         assert_eq!(rows[1].queue_idx, Some(1));
