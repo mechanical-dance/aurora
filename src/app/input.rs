@@ -46,6 +46,13 @@ impl App {
         let help_tabs = if is_help { Some(overlay::help_tabs(self)) } else { None };
         let mut needs_theme_restore = false;
         let mut help_toggle: Option<String> = None;
+        let in_help = matches!(self.overlay, Overlay::Help { .. });
+        let mut help_close_now = false;
+        let mut help_apply_theme: Option<String> = None;
+        let mut help_open_catalog = false;
+        let mut help_auth = false;
+        let mut help_accessibility = false;
+        let mut help_preview_name: Option<String> = None;
         match &mut self.overlay {
             Overlay::Help { scroll, cursor } => {
                 // Help navigation runs through the same actions as the library,
@@ -67,48 +74,43 @@ impl App {
                     Some(Action::Left) => {
                         let t = tab_idx.saturating_sub(1);
                         cur = tabs[t].start + 0;
-                        let tab = &tabs[t];
                         *scroll = 0;
-                        let _ = tab;
                     }
                     Some(Action::Right) => {
                         let t = (tab_idx + 1).min(tabs.len().saturating_sub(1));
                         cur = tabs[t].start;
                         *scroll = 0;
                     }
-                    Some(Action::Help) => { self.overlay = Overlay::None; return; }
+                    Some(Action::Help) => { help_close_now = true; }
                     _ => {
                         match key.code {
-                            crossterm::event::KeyCode::Esc => { self.overlay = Overlay::None; return; }
+                            crossterm::event::KeyCode::Esc => { help_close_now = true; }
                             crossterm::event::KeyCode::Enter => {
                                 if tabs[tab_idx].name == "Themes" {
                                     if let Some(crate::overlay::FlatItem::Help { keys, .. }) = flat.get(cur) {
-                                        if !keys.is_empty() { self.apply_theme_choice(keys); return; }
+                                        if !keys.is_empty() { help_apply_theme = Some(keys.clone()); }
                                     }
                                 }
                                 if let Some(crate::overlay::FlatItem::Help { keys, .. }) = flat.get(cur) {
-                                    if keys == ": catalog-search" {
-                                        self.overlay = Overlay::None;
-                                        self.open_catalog_search(String::new(), None);
-                                        return;
-                                    }
+                                    if keys == ": catalog-search" { help_open_catalog = true; }
                                 }
                                 if tabs[tab_idx].name == "Info" {
                                     if let Some(crate::overlay::FlatItem::Help { keys, .. }) = flat.get(cur) {
-                                        if keys == "auth" { self.kick_auth_flow(); return; }
-                                        if keys == "accessibility" { self.open_accessibility_from_menu(); return; }
+                                        if keys == "auth" { help_auth = true; }
+                                        if keys == "accessibility" { help_accessibility = true; }
                                     }
                                 }
-                                if let Some(idx) = flat.get(cur).and_then(|i| match i {
-                                    crate::overlay::FlatItem::Setting(i) => Some(*i),
-                                    _ => None,
-                                }) {
-                                    let s = &settings[idx];
-                                    if s.toggleable && !s.key.is_empty() {
-                                        *toggle_key = Some(s.key.to_string());
+                                if help_apply_theme.is_none() && !help_open_catalog && !help_auth && !help_accessibility {
+                                    if let Some(idx) = flat.get(cur).and_then(|i| match i {
+                                        crate::overlay::FlatItem::Setting(i) => Some(*i),
+                                        _ => None,
+                                    }) {
+                                        let s = &settings[idx];
+                                        if s.toggleable && !s.key.is_empty() {
+                                            *toggle_key = Some(s.key.to_string());
+                                        }
                                     }
                                 }
-                                // leave the help open either way
                             }
                             crossterm::event::KeyCode::Char(' ') => {
                                 if let Some(idx) = flat.get(cur).and_then(|i| match i {
@@ -134,6 +136,12 @@ impl App {
                 let tab_max_scroll = (tab.end - tab.start).saturating_sub(tab_page);
                 *scroll = keep_visible(*scroll, tab_page, cur_in, tab_max_scroll);
                 *cursor = cur;
+                if tabs[tab_idx].name == "Themes" {
+                    help_preview_name = match flat.get(cur) {
+                        Some(crate::overlay::FlatItem::Help { keys, .. }) if !keys.is_empty() => Some(keys.clone()),
+                        _ => None,
+                    };
+                }
             }
             Overlay::Palette { .. } => {
                 // Local copies: the overlay borrow ends immediately so the
@@ -395,6 +403,34 @@ impl App {
                     _ => {}
                 }
             }
+        }
+        if help_close_now {
+            self.restore_theme_preview();
+            self.overlay = Overlay::None;
+            return;
+        }
+        if let Some(name) = help_apply_theme.take() {
+            self.apply_theme_choice(&name);
+            return;
+        }
+        if help_open_catalog {
+            self.restore_theme_preview();
+            self.overlay = Overlay::None;
+            self.open_catalog_search(String::new(), None);
+            return;
+        }
+        if help_auth {
+            self.restore_theme_preview();
+            self.kick_auth_flow();
+            return;
+        }
+        if help_accessibility {
+            self.restore_theme_preview();
+            self.open_accessibility_from_menu();
+            return;
+        }
+        if in_help {
+            if let Some(name) = help_preview_name { self.preview_theme(&name); } else { self.restore_theme_preview(); }
         }
         if let Some(k) = help_toggle { self.toggle_help_setting(&k); }
         if needs_theme_restore {

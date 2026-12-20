@@ -201,7 +201,6 @@ fn mode_keys(app: &App) -> Vec<(&'static str, Vec<(String, String)>)> {
         ("search box", vec![
             ("enter /".to_string(), "keep the search".to_string()),
             ("esc".to_string(), "clear the search".to_string()),
-            ("backspace".to_string(), "delete a character".to_string()),
         ]),
         ("palette", vec![
             ("type".to_string(), "filter actions".to_string()),
@@ -228,14 +227,12 @@ fn mode_keys(app: &App) -> Vec<(&'static str, Vec<(String, String)>)> {
             (format!("{} {}", first(crate::action::Action::MoveUp), first(crate::action::Action::MoveDown)), "move".to_string()),
             ("enter".to_string(), "add hit to library".to_string()),
             ("shift+enter".to_string(), "context menu (add to library / view artist)".to_string()),
-            ("backspace".to_string(), "delete a character".to_string()),
             ("esc".to_string(), "close".to_string()),
             ("-song/-album/-artist".to_string(), "filter hits by kind".to_string()),
         ]),
         ("text prompt", vec![
             ("enter".to_string(), "save".to_string()),
             ("esc".to_string(), "cancel".to_string()),
-            ("backspace".to_string(), "delete a character".to_string()),
         ]),
         ("quit dialog", vec![
             ("y enter".to_string(), "quit".to_string()),
@@ -329,6 +326,7 @@ pub fn help_flat(app: &App) -> Vec<FlatItem> {
     let mut groups: Vec<(&'static str, Vec<(String, String)>)> = Vec::new();
     for a in crate::action::ALL {
         if HIDDEN_HELP.contains(a) { continue; }
+        if *a == crate::action::Action::MoveUp || *a == crate::action::Action::MoveDown { continue; }
         let g = a.group();
         if !groups.iter().any(|(name, _)| *name == g) {
             groups.push((g, Vec::new()));
@@ -344,6 +342,15 @@ pub fn help_flat(app: &App) -> Vec<FlatItem> {
         groups.iter_mut().find(|(name, _)| *name == g).unwrap().1.push((keys, desc));
     }
     out.push(FlatItem::Section("Keys"));
+    {
+        let mut keys = Vec::new();
+        for a in [crate::action::Action::MoveUp, crate::action::Action::MoveDown] {
+            for k in crate::action::key_labels(&app.keymap, a) {
+                if keys.first() != Some(&k) && !keys.contains(&k) { keys.push(k); }
+            }
+        }
+        out.push(FlatItem::Help { keys: keys.join(" "), desc: "move up/down".into(), sec: 0 });
+    }
     let mut sec = 0usize;
     for (g, mut rows) in groups {
         rows.sort_by(|a, b| a.1.cmp(&b.1));

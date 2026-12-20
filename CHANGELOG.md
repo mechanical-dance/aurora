@@ -1,8 +1,8 @@
 # aurora — release notes
 
-## 0.9.94 — shared navigation primitives
+## 0.9.94 — help menu polish
 
-Help, context menu and command palette now route clamp/scroll through two shared helpers (`step_cursor`, `keep_visible`) in `src/app/mod.rs`. No behavior change.
+Highlighting a Themes row previews the theme live; Esc/Help restores the original. Obvious keybinds (backspace) and the j/k split rows are dropped from Help; move-up/down is a single row. Help, context menu and palette route clamp/scroll through the shared `step_cursor` / `keep_visible` helpers.
 
 ## 0.9.93 - menu-driven auth/accessibility + themes
 
