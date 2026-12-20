@@ -1369,3 +1369,20 @@ impl App {
         }
     }
 }
+
+// ---- shared navigation primitives ----
+
+/// Clamp a cursor position after moving by `delta`.
+pub(super) fn step_cursor(cur: usize, delta: isize, total: usize) -> usize {
+    if total == 0 { return 0; }
+    (cur as isize + delta).clamp(0, total as isize - 1) as usize
+}
+
+/// Keep `cur_in` (a cursor's index inside the tab) visible inside the viewport.
+pub(super) fn keep_visible(scroll: usize, page: usize, cur_in: usize, max_scroll: usize) -> usize {
+    let scroll = scroll.min(max_scroll);
+    let mut s = scroll;
+    if cur_in >= s + page { s = cur_in - page + 1; }
+    if cur_in < s { s = cur_in; }
+    s.min(max_scroll)
+}

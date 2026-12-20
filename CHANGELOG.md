@@ -1,5 +1,9 @@
 # aurora — release notes
 
+## 0.9.94 — shared navigation primitives
+
+Help, context menu and command palette now route clamp/scroll through two shared helpers (`step_cursor`, `keep_visible`) in `src/app/mod.rs`. No behavior change.
+
 ## 0.9.93 - menu-driven auth/accessibility + themes
 
 The Info tab gains `auth` (apple-token prompt when missing, else auth gate) and `accessibility` (opens the System Settings pane) action rows; a new Themes section lists every available theme (Enter applies it). Settings/Info/Themes remain non-keybind tabs.

@@ -60,10 +60,10 @@ impl App {
                 let action = self.keymap.get(&crate::action::combo_from_event(key.code, key.modifiers)).copied();
                 let toggle_key = &mut help_toggle;
                 match action {
-                    Some(Action::MoveDown) => cur = (cur + 1).min(total.saturating_sub(1)),
-                    Some(Action::MoveUp) => cur = cur.saturating_sub(1),
-                    Some(Action::PageDown) => cur = (cur + page).min(total.saturating_sub(1)),
-                    Some(Action::PageUp) => cur = cur.saturating_sub(page),
+                    Some(Action::MoveDown) => cur = step_cursor(cur, 1, total),
+                    Some(Action::MoveUp) => cur = step_cursor(cur, -1, total),
+                    Some(Action::PageDown) => cur = step_cursor(cur, page as isize, total),
+                    Some(Action::PageUp) => cur = step_cursor(cur, -(page as isize), total),
                     Some(Action::Left) => {
                         let t = tab_idx.saturating_sub(1);
                         cur = tabs[t].start + 0;
@@ -84,6 +84,13 @@ impl App {
                                 if tabs[tab_idx].name == "Themes" {
                                     if let Some(crate::overlay::FlatItem::Help { keys, .. }) = flat.get(cur) {
                                         if !keys.is_empty() { self.apply_theme_choice(keys); return; }
+                                    }
+                                }
+                                if let Some(crate::overlay::FlatItem::Help { keys, .. }) = flat.get(cur) {
+                                    if keys == ": catalog-search" {
+                                        self.overlay = Overlay::None;
+                                        self.open_catalog_search(String::new(), None);
+                                        return;
                                     }
                                 }
                                 if tabs[tab_idx].name == "Info" {
@@ -125,10 +132,7 @@ impl App {
                 let cur_in = cur - tab.start;
                 let tab_page = self.help_page.max(1);
                 let tab_max_scroll = (tab.end - tab.start).saturating_sub(tab_page);
-                *scroll = (*scroll).min(tab_max_scroll);
-                if cur_in >= *scroll + tab_page { *scroll = cur_in - tab_page + 1; }
-                if cur_in < *scroll { *scroll = cur_in; }
-                *scroll = (*scroll).min(tab_max_scroll);
+                *scroll = keep_visible(*scroll, tab_page, cur_in, tab_max_scroll);
                 *cursor = cur;
             }
             Overlay::Palette { .. } => {
@@ -156,13 +160,13 @@ impl App {
                 let mut preview_name: Option<String> = None;
                 match action {
                     Some(Action::MoveUp) => {
-                        selected = selected.saturating_sub(1);
+                        selected = step_cursor(selected, -1, max + 1);
                         if theme_active {
                             if let Some(name) = theme_names.get(selected) { preview_name = Some(name.clone()); }
                         }
                     }
                     Some(Action::MoveDown) => {
-                        selected = (selected + 1).min(max);
+                        selected = step_cursor(selected, 1, max + 1);
                         if theme_active {
                             if let Some(name) = theme_names.get(selected) { preview_name = Some(name.clone()); }
                         }
@@ -427,10 +431,43 @@ impl App {
         self.quit = true;
     }
 
+    /// Wheel → move the help selection (and keep it visible).
+    fn help_wheel(&mut self, delta: isize) {
+        if !matches!(self.overlay, Overlay::Help { .. }) { return; }
+        let tabs = overlay::help_tabs(self);
+        let total = overlay::help_lines(self).len();
+        let mut changed = false;
+        {
+            let Overlay::Help { scroll, cursor } = &mut self.overlay else { return };
+            let mut cur = step_cursor(*cursor, delta, total);
+            let tab_idx = overlay::help_tab_index(&tabs, cur);
+            let tab = &tabs[tab_idx];
+            cur = cur.clamp(tab.start, tab.end.saturating_sub(1));
+            let cur_in = cur - tab.start;
+            let page = self.help_page.max(1);
+            let tab_max_scroll = (tab.end - tab.start).saturating_sub(page);
+            *scroll = keep_visible(*scroll, page, cur_in, tab_max_scroll);
+            *cursor = cur;
+            changed = true;
+        }
+        if changed { self.needs_draw = true; }
+    }
+
     /// Wheel → scroll the viewport. Ignored while an overlay is open.
     pub fn handle_mouse(&mut self, m: crossterm::event::MouseEvent) {
         if self.locked { return; }
         self.last_input = std::time::Instant::now();
+        if matches!(self.overlay, Overlay::Help { .. }) {
+            match m.kind {
+                crossterm::event::MouseEventKind::ScrollUp | crossterm::event::MouseEventKind::ScrollDown => {
+                    let delta = if matches!(m.kind, crossterm::event::MouseEventKind::ScrollDown) { 1 } else { -1 };
+                    self.help_wheel(delta);
+                    self.needs_draw = true;
+                    return;
+                }
+                _ => return,
+            }
+        }
         if self.overlay.is_open() { return; }
         let pane = self.panes.contains(m.column, m.row);
         match (m.kind, pane) {
@@ -900,7 +937,11 @@ impl App {
                 self.status = "refreshing library".to_string();
                 self.refresh_list();
             }
-            Action::Help => { self.overlay = Overlay::Help { scroll: 0, cursor: 0 }; }
+            Action::Help => {
+                let flat = overlay::help_flat(self);
+                let first = flat.iter().position(|i| matches!(i, overlay::FlatItem::Setting(_) | overlay::FlatItem::Help { .. })).unwrap_or(0);
+                self.overlay = Overlay::Help { scroll: 0, cursor: first };
+            }
             Action::Palette => { self.palette_merge_first = None; self.overlay = Overlay::Palette { query: String::new(), selected: 0 }; }
             Action::ContextMenu => self.open_context_menu(),
             Action::ToggleFavorite => self.toggle_favorite(),

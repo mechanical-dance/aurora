@@ -343,17 +343,17 @@ pub fn help_flat(app: &App) -> Vec<FlatItem> {
         };
         groups.iter_mut().find(|(name, _)| *name == g).unwrap().1.push((keys, desc));
     }
+    out.push(FlatItem::Section("Keys"));
     let mut sec = 0usize;
     for (g, mut rows) in groups {
         rows.sort_by(|a, b| a.1.cmp(&b.1));
-        out.push(FlatItem::Section(g));
+        out.push(FlatItem::SubHeader(g));
         for (keys, desc) in rows {
             out.push(FlatItem::Help { keys, desc, sec });
         }
         sec += 1;
     }
-    // All mode-key groups in one "Modes" tab, sub-headed per group.
-    out.push(FlatItem::Section("Modes"));
+    // Mode-key groups: one subheader per mode group, inside the Keys tab.
     for (name, rows) in mode_keys(app) {
         out.push(FlatItem::SubHeader(name));
         for (keys, desc) in rows {
@@ -448,7 +448,7 @@ pub fn draw_help(f: &mut Frame, area: Rect, app: &App) -> usize {
     let tabs_width = inner.width.saturating_sub(2) as usize;
     let mut tab_spans: Vec<Span> = Vec::new();
     for (i, t) in tabs.iter().enumerate() {
-        let name = if t.name == "Settings" || t.name == "Info" || t.name == "Themes" { format!(" {} ", t.name) } else { format!(" keys:{} ", t.name) };
+        let name = format!(" {} {} ", i + 1, t.name);
         let active = i == tab_idx;
         let style = if active {
             Style::default().fg(crate::theme::color(app.theme.overlay_selected)).add_modifier(ratatui::style::Modifier::BOLD)
@@ -467,12 +467,21 @@ pub fn draw_help(f: &mut Frame, area: Rect, app: &App) -> usize {
         Rect::new(inner.x, inner.y, inner.width, 1),
     );
 
-    // Body.
+    // Body: left list panel, right description panel (btop-style).
+    let left_w = (inner.width as usize * 45 / 100).clamp(28, inner.width as usize - 20);
+    let right_w = inner.width as usize - left_w - 1;
+    let left_rect = Rect::new(inner.x, inner.y + tab_strip_h, left_w as u16, body_h as u16);
+    let right_rect = Rect::new(inner.x + left_w as u16 + 1, inner.y + tab_strip_h, right_w.max(1) as u16, body_h as u16);
+    f.render_widget(
+        ratatui::widgets::Block::default().borders(ratatui::widgets::Borders::LEFT).border_style(Style::default().fg(crate::theme::color(app.theme.border))),
+        Rect::new(inner.x + left_w as u16, inner.y + tab_strip_h, 1, body_h as u16),
+    );
+
     let mut key_w: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
     for item in &rows {
         if let FlatItem::Help { keys, sec, .. } = item {
             let entry = key_w.entry(*sec).or_insert(0);
-            *entry = (*entry).max(UnicodeWidthStr::width(keys.as_str()).min(14));
+            *entry = (*entry).max(UnicodeWidthStr::width(keys.as_str()).min(18));
         }
     }
 
@@ -483,21 +492,20 @@ pub fn draw_help(f: &mut Frame, area: Rect, app: &App) -> usize {
         let sel = Style::default().fg(crate::theme::color(app.theme.overlay_selected)).add_modifier(ratatui::style::Modifier::BOLD);
         match item {
             FlatItem::Section(name) => {
-                let style = if is_cursor { sel } else { Style::default().fg(crate::theme::color(app.theme.section_header)).add_modifier(ratatui::style::Modifier::BOLD) };
-                col_lines.push(Line::from(Span::styled(truncate_to_width(&format!("  {}", name), inner.width as usize), style)));
+                col_lines.push(Line::from(Span::styled(truncate_to_width(&format!("  {}", name), left_w), Style::default().fg(crate::theme::color(app.theme.section_header)).add_modifier(ratatui::style::Modifier::BOLD))));
             }
             FlatItem::SubHeader(name) => {
                 col_lines.push(Line::from(Span::styled(
-                    truncate_to_width(&format!("  — {} —", name), inner.width as usize),
-                    Style::default().fg(crate::theme::color(app.theme.section_header)).add_modifier(ratatui::style::Modifier::BOLD | ratatui::style::Modifier::ITALIC),
+                    truncate_to_width(&format!("— {} —", name), left_w),
+                    Style::default().fg(crate::theme::color(app.theme.dim)).add_modifier(ratatui::style::Modifier::ITALIC),
                 )));
             }
             FlatItem::Setting(i) => {
                 let s = &settings[*i];
-                let mark = if s.on { "[x]" } else { "[ ]" };
-                let line = if s.toggleable { format!("  {}  {}", mark, s.desc) } else { format!("  ·  {}", s.desc) };
-                let span = truncate_to_width(&line, inner.width as usize);
-                let style = if is_cursor { sel } else if s.on {
+                let mark = if s.toggleable { if s.on { "[x]" } else { "[ ]" } } else { " ·" };
+                let line = format!("  {} {:<width$}", mark, s.desc, width = left_w.saturating_sub(6));
+                let span = truncate_to_width(&line, left_w);
+                let style = if is_cursor { sel } else if s.toggleable && s.on {
                     Style::default().fg(crate::theme::color(app.theme.overlay_playing))
                 } else {
                     Style::default().fg(crate::theme::color(app.theme.dim))
@@ -505,22 +513,68 @@ pub fn draw_help(f: &mut Frame, area: Rect, app: &App) -> usize {
                 col_lines.push(Line::from(Span::styled(span, style)));
             }
             FlatItem::Help { keys, desc, sec } => {
-                let w = key_w.get(sec).copied().unwrap_or(0);
-                let keys_str = format!("  {:<w$} ", keys, w = w);
-                let avail = inner.width.saturating_sub(UnicodeWidthStr::width(keys_str.as_str()) as u16) as usize;
-                let desc_trunc = truncate_to_width(desc, avail.min(40));
-                if is_cursor {
-                    col_lines.push(Line::from(Span::styled(truncate_to_width(&format!("  {keys_str}{desc_trunc}", keys_str = keys_str), inner.width as usize), sel)));
-                } else {
-                    col_lines.push(Line::from(vec![
-                        Span::styled(keys_str, Style::default().fg(crate::theme::color(app.theme.overlay_key))),
-                        Span::styled(desc_trunc, Style::default().fg(crate::theme::color(app.theme.dim))),
-                    ]));
-                }
+                let w = key_w.get(sec).copied().unwrap_or(4);
+                let label = match tabs[tab_idx].name {
+                    "Themes" => if desc.is_empty() { keys.clone() } else { format!("{}  {}", keys, desc) },
+                    "Info" => format!("{:<width$}", keys, width = 16),
+                    _ => format!("{:<w$}", keys, w = w.max(4)),
+                };
+                let value = match tabs[tab_idx].name {
+                    "Themes" => String::new(),
+                    "Info" => {
+                        let avail = left_w.saturating_sub(18);
+                        truncate_to_width(desc, avail.max(4))
+                    }
+                    _ => {
+                        let avail = left_w.saturating_sub(w + 2);
+                        truncate_to_width(desc, avail.max(6))
+                    }
+                };
+                let text = if value.is_empty() { label } else { format!("{label}{value}") };
+                let style = if is_cursor { sel } else { Style::default().fg(crate::theme::color(app.theme.overlay_key)) };
+                col_lines.push(Line::from(Span::styled(truncate_to_width(&text, left_w), style)));
             }
         }
     }
-    f.render_widget(Paragraph::new(col_lines), Rect::new(inner.x, inner.y + tab_strip_h, inner.width, body_h as u16));
+    f.render_widget(Paragraph::new(col_lines), left_rect);
+
+    // Right description panel for the selected row.
+    let right_lines: Vec<Line> = if let Some(flat_item) = flat.get(cursor) {
+        let mut out = Vec::new();
+        match flat_item {
+            FlatItem::Setting(i) => {
+                let s = &settings[*i];
+                out.push(Line::from(Span::styled(s.desc.clone(), Style::default().fg(crate::theme::color(app.theme.overlay_key)).add_modifier(ratatui::style::Modifier::BOLD))));
+                let state = if s.toggleable { if s.on { "ON" } else { "OFF" } } else { "" };
+                if !state.is_empty() {
+                    out.push(Line::from(Span::styled(state, Style::default().fg(crate::theme::color(app.theme.overlay_playing)))));
+                }
+                out.push(Line::from(""));
+                let hint = match s.key {
+                    "index_apple_music" => "Index Apple Music tracks for playback history and the queue.",
+                    "index_youtube_music" => "Index YouTube Music library for local history.",
+                    "media_keys_enabled" => "Respond to system media keys (fn keys).",
+                    "reclaim_auto" => "Reclaim Apple Music playback when the stream is lost.",
+                    "radio_autoplay" => "Keep playing similar music when the queue ends.",
+                    _ => "Read-only: shown to keep the relevant facts close at hand.",
+                };
+                for line in truncate_to_width(hint, right_w).chars().collect::<Vec<_>>().chunks(right_w.max(4)).map(|c| c.into_iter().collect::<String>()) {
+                    out.push(Line::from(Span::styled(line, Style::default().fg(crate::theme::color(app.theme.dim)))));
+                }
+            }
+            FlatItem::Help { keys, desc, .. } => {
+                out.push(Line::from(Span::styled(keys.clone(), Style::default().fg(crate::theme::color(app.theme.overlay_key)).add_modifier(ratatui::style::Modifier::BOLD))));
+                out.push(Line::from(Span::styled(desc.clone(), Style::default().fg(crate::theme::color(app.theme.dim)))));
+            }
+            _ => {
+                out.push(Line::from(Span::styled(" ", Style::default())));
+            }
+        }
+        out
+    } else {
+        Vec::new()
+    };
+    f.render_widget(Paragraph::new(right_lines), right_rect);
 
     // Footer — btop-style page indicator when the tab scrolls, plus what Enter does.
     let page = body_h.max(1);

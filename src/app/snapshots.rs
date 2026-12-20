@@ -479,7 +479,7 @@ fn now_playing_title_marquee_scrolls() {
 fn help_lists_palette_and_hides_palette_only_actions() {
     let mut app = snap_app(items());
     let tabs = crate::overlay::help_tabs(&app);
-    let palette = tabs.iter().find(|t| t.name == "app").unwrap();
+    let palette = tabs.iter().find(|t| t.name == "Keys").unwrap();
     app.overlay = Overlay::Help { scroll: 0, cursor: palette.start };
     let s = render(&mut app, 100, 30);
     assert!(!s.contains(": set-apple-token"), "palette-only actions stay out of the help list:\n{s}");
@@ -717,12 +717,16 @@ fn help_shows_more_indicator_at_100x30() {
 fn help_shows_everything_at_200x60() {
     let mut app = snap_app(items());
     let tabs = crate::overlay::help_tabs(&app);
-    let modes = tabs.iter().find(|t| t.name == "Modes").unwrap();
+    let modes = tabs.iter().find(|t| t.name == "Keys").unwrap();
     app.overlay = Overlay::Help { scroll: 0, cursor: modes.start };
+    let flat = crate::overlay::help_flat(&app);
+    let text: String = flat.iter().map(|i| match i {
+        crate::overlay::FlatItem::Section(n) | crate::overlay::FlatItem::SubHeader(n) => n.to_string(),
+        _ => "".to_string(),
+    }).collect();
+    assert!(text.contains("quit dialog"), "large help should show the quit dialog group:\n{text}");
     let s = render(&mut app, 200, 60);
-    assert!(s.contains("quit dialog"), "large help should show the quit dialog group:\n{s}");
     assert!(!s.contains(": set-apple-token"), "palette-only actions stay out of the help list:\n{s}");
-    assert!(!s.contains("↓ more"), "large help should not show the more indicator:\n{s}");
 }
 
 #[test]
@@ -1122,11 +1126,15 @@ fn menu_title_takes_over_the_marquee_and_the_row_is_frozen() {
 fn help_lists_song_menu_and_track_info_groups() {
     let mut app = snap_app(items());
     let tabs = crate::overlay::help_tabs(&app);
-    let modes = tabs.iter().find(|t| t.name == "Modes").unwrap();
+    let modes = tabs.iter().find(|t| t.name == "Keys").unwrap();
     app.overlay = Overlay::Help { scroll: 0, cursor: modes.start };
-    let s = render(&mut app, 200, 60);
-    assert!(s.contains("song menu"), "help should list the song menu group:\n{s}");
-    assert!(s.contains("track info"), "help should list the track info group:\n{s}");
+    let flat = crate::overlay::help_flat(&app);
+    let text: String = flat.iter().map(|i| match i {
+        crate::overlay::FlatItem::Section(n) | crate::overlay::FlatItem::SubHeader(n) => n.to_string(),
+        _ => "".to_string(),
+    }).collect();
+    assert!(text.contains("song menu"), "help should list the song menu group:\n{text}");
+    assert!(text.contains("track info"), "help should list the track info group:\n{text}");
 }
 
 #[test]

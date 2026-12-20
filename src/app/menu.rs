@@ -128,11 +128,11 @@ impl App {
         let action = self.keymap.get(&combo).copied();
         match action {
             Some(crate::action::Action::MoveDown) => {
-                let sel = (selected + 1).min(max);
+                let sel = step_cursor(selected, 1, entries.len());
                 self.set_menu(item_id, level, sel, parent_selected, batch);
             }
             Some(crate::action::Action::MoveUp) => {
-                let sel = selected.saturating_sub(1);
+                let sel = step_cursor(selected, -1, entries.len());
                 self.set_menu(item_id, level, sel, parent_selected, batch);
             }
             Some(crate::action::Action::Right) => {
