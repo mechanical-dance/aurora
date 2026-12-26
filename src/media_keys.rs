@@ -200,6 +200,8 @@ mod platform {
         /// kCGEventTapLocationHID = 0, kCGEventTapPlacementHeadInsertEventTap = 0,
         /// kCGEventTapOptionDefault = 0 — passing these raw; the type also
         /// accepts session taps via the first argument if needed.
+        fn CGRequestListenEventAccess() -> u8;
+        fn CGPreflightListenEventAccess() -> u8;
         fn CGEventTapCreate(
             tap: u32,
             place: u32,
@@ -275,6 +277,14 @@ mod platform {
             tx,
             port: std::ptr::null_mut(),
         }));
+
+        // 0. Ensure Accessibility trust: preflight, then request (prompts
+        // the user). The tap itself is the only consumer of the keys.
+        unsafe {
+            if CGPreflightListenEventAccess() == 0 {
+                CGRequestListenEventAccess();
+            }
+        }
 
         // 1. Create the tap. The mask covers only sys-defined events (the
         // only event type we decode; defense in depth with the decode-side
