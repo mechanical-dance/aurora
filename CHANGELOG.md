@@ -1,5 +1,11 @@
 # aurora — release notes
 
+## 0.9.95 — queue dedupe, session autosave, media keys
+
+- Queue never holds the same track twice: adds reject duplicates, build/restore dedupe (first occurrence wins).
+- Session autosave defers on writer timeout instead of dropping the save.
+- Media-key tap requests Accessibility permission at launch (CGRequestListenEventAccess).
+
 ## 0.9.94 — help menu polish
 
 Highlighting a Themes row previews the theme live; Esc/Help restores the original. Obvious keybinds (backspace) and the j/k split rows are dropped from Help; move-up/down is a single row. Help, context menu and palette route clamp/scroll through the shared `step_cursor` / `keep_visible` helpers.
