@@ -912,7 +912,9 @@ impl App {
                 let (first, rest) = (items[0].clone(), items[1..].to_vec());
                 self.add_to_queue_item(&first);
                 for it in &rest {
-                    if let Some(q) = self.queue.as_mut() { q.append(it.clone()); }
+                    if !self.queue_contains(it) {
+                        if let Some(q) = self.queue.as_mut() { q.append(it.clone()); }
+                    }
                 }
                 if !rest.is_empty() {
                     self.rebuild_view();

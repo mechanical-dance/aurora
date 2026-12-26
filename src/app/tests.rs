@@ -2284,7 +2284,8 @@ fn album_done_lands_in_items_and_db() {
         let mut app = multi_app(items.clone());
         app.queue = Some(crate::queue::Queue::new(items.clone(), 0));
         app.current = Some(CurrentPlay { item: items[0].clone(), paused: false, resume_from: None });
-        app.add_to_queue_item(&items[1]);
+        let extra = MediaItem::new("Delta Song".to_string(), "Ada Artist".to_string(), "Album A".to_string(), 400, SourceType::Local, None);
+        app.add_to_queue_item(&extra);
         let saved = crate::session::load(&app.db).expect("session must survive a kill without quit");
         assert_eq!(saved.queue_ids.len(), 4, "the appended track must survive the app without quit");
     }
@@ -4026,13 +4027,13 @@ fn palette_restart_runs_in_manual_mode_without_rate_limit() {
         app.queue = Some(crate::queue::Queue::new(items.clone(), 0));
         app.current = Some(CurrentPlay { item: items[0].clone(), paused: true, resume_from: None });
         app.last_session_save = Some(std::time::Instant::now());
-        let extra = items[2].clone();
+        let extra = MediaItem::new("Delta Song".to_string(), "Ada Artist".to_string(), "Album A".to_string(), 400, SourceType::Local, None);
         app.add_to_queue_item(&extra);
         assert!(app.session_save_pending, "a save dropped by the throttle must be pending");
         app.last_session_save = Some(std::time::Instant::now() - std::time::Duration::from_secs(6));
         app.end_of_update();
         let saved = crate::session::load(&app.db).expect("session must be saved by the deferred autosave");
-        assert!(saved.queue_ids.contains(&items[2].id), "the throttled queue edit must be saved");
+        assert!(saved.queue_ids.contains(&extra.id), "the throttled queue edit must be saved");
     }
 
     #[test]

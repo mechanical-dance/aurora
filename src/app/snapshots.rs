@@ -873,7 +873,7 @@ fn context_menu_o_key_opens() {
 fn context_menu_j_then_enter_runs_play_next() {
     let mut app = snap_app(items());
     let its = items();
-    app.queue = Some(crate::queue::Queue::new(vec![its[0].clone(), its[1].clone()], 0));
+    app.queue = Some(crate::queue::Queue::new(vec![its[0].clone()], 0));
     app.selected = 1;
     app.handle_key(shift_enter());
     app.handle_key(plain_key(crossterm::event::KeyCode::Char('j')));
@@ -3098,7 +3098,7 @@ fn menu_play_next_targets_menu_song_after_apple_sync_moves_cursor() {
         it.music_id = Some(format!("MID-{}", it.title));
     }
     let (mut app, _evt_tx) = snap_app_live(its.clone());
-    app.queue = Some(crate::queue::Queue::new(vec![its[0].clone(), its[1].clone()], 0));
+    app.queue = Some(crate::queue::Queue::new(vec![its[1].clone()], 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: false, resume_from: None });
     app.selected = 0;
     app.handle_key(shift_enter());
@@ -3116,9 +3116,9 @@ fn menu_play_next_targets_menu_song_after_apple_sync_moves_cursor() {
     app.handle_key(plain_key(crossterm::event::KeyCode::Down));
     app.handle_key(plain_key(crossterm::event::KeyCode::Enter));
     let q = app.queue.as_ref().unwrap();
-    assert_eq!(q.items[1].id, its[1].id);
-    assert_eq!(q.pos, 1);
-    assert_eq!(q.items[2].id, its[0].id, "captured song inserted after the current track: {:?}", q.items.iter().map(|i| i.id.clone()).collect::<Vec<_>>());
+    assert_eq!(q.items[0].id, its[1].id);
+    assert_eq!(q.pos, 0);
+    assert_eq!(q.items[1].id, its[0].id, "captured song inserted after the current track: {:?}", q.items.iter().map(|i| i.id.clone()).collect::<Vec<_>>());
     assert!(app.status.contains("playing next: Alpha Song"), "status: {}", app.status);
 }
 
@@ -3126,12 +3126,12 @@ fn menu_play_next_targets_menu_song_after_apple_sync_moves_cursor() {
 fn play_next_action_targets_cursor_song_matching_menu() {
     let mut app = snap_app(items());
     let its = items();
-    app.queue = Some(crate::queue::Queue::new(vec![its[0].clone(), its[1].clone(), its[2].clone()], 0));
+    app.queue = Some(crate::queue::Queue::new(vec![its[0].clone()], 0));
     app.current = Some(CurrentPlay { item: its[0].clone(), paused: false, resume_from: None });
     app.selected = 1;
     app.handle_key(shift_char('A'));
     let q = app.queue.as_ref().unwrap();
-    assert_eq!(q.items.len(), 4, "queue unchanged except insertion: {:?}", q.items.iter().map(|i| i.title.clone()).collect::<Vec<_>>());
+    assert_eq!(q.items.len(), 2, "queue unchanged except insertion: {:?}", q.items.iter().map(|i| i.title.clone()).collect::<Vec<_>>());
     assert_eq!(q.items[1].id, its[1].id, "cursor song (Bravo) inserted after the current track");
 }
 

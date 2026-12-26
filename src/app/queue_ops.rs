@@ -133,12 +133,27 @@ impl App {
         self.queue_sync_window();
     }
 
+    /// True when `item` is already in the queue (music_id match, id fallback).
+    pub(super) fn queue_contains(&self, item: &MediaItem) -> bool {
+        self.queue.as_ref().map(|q| q.items.iter().any(|it| {
+            match (&it.music_id, &item.music_id) {
+                (Some(a), Some(b)) => a.trim().eq_ignore_ascii_case(b.trim()),
+                _ => it.id == item.id,
+            }
+        })).unwrap_or(false)
+    }
+
     /// Insert `item` immediately after the current track (or play it when
     /// the queue is empty). The menu passes its captured song; the `A` /
     /// `enter` paths pass the current cursor song.
     pub(super) fn play_next_item(&mut self, item: &MediaItem) {
         if self.queue.as_ref().map(|q| q.items.is_empty()).unwrap_or(true) {
             self.play_item(item, None);
+            return;
+        }
+        if self.queue_contains(item) {
+            self.status = format!("already in queue: {}", item.title);
+            self.needs_draw = true;
             return;
         }
         if let Some(q) = self.queue.as_mut() {
@@ -157,13 +172,7 @@ impl App {
             self.play_item(item, None);
             return;
         }
-        let already = self.queue.as_ref().map(|q| q.items.iter().any(|it| {
-            match (&it.music_id, &item.music_id) {
-                (Some(a), Some(b)) => a.trim().eq_ignore_ascii_case(b.trim()),
-                _ => it.id == item.id,
-            }
-        })).unwrap_or(false);
-        if already {
+        if self.queue_contains(item) {
             self.status = format!("already in queue: {}", item.title);
             self.needs_draw = true;
             return;
@@ -254,8 +263,9 @@ impl App {
     pub(super) fn extend_queue(&mut self, songs: Vec<crate::models::MediaItem>) -> usize {
         if songs.is_empty() { return 0; }
         let mut n = 0;
+        let fresh: Vec<_> = songs.into_iter().filter(|it| !self.queue_contains(it)).collect();
         if let Some(q) = self.queue.as_mut() {
-            n = q.extend(songs);
+            n = q.extend(fresh);
         }
         if n == 0 { return 0; }
         self.status = format!("queue extended: {}", n);
