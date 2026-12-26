@@ -1760,9 +1760,9 @@ fn album_done_lands_in_items_and_db() {
         let q = app.queue.as_ref().expect("queue must be restored");
         let ids: Vec<&str> = q.items.iter().map(|i| i.id.as_str()).collect();
         assert_eq!(ids, vec![
-            items[0].id.as_str(), items[0].id.as_str(), items[2].id.as_str(),
-        ], "restore must keep the duplicates and the saved order");
-        assert_eq!(q.pos, 1, "the second A (saved pos 2) must land at live pos 1");
+            items[0].id.as_str(), items[2].id.as_str(),
+        ], "restore must dedupe and keep the saved order");
+        assert_eq!(q.pos, 0, "the playing A must land at live pos 0");
         assert_eq!(q.current().unwrap().id, items[0].id);
     }
 
@@ -1824,9 +1824,9 @@ fn album_done_lands_in_items_and_db() {
         app.restore_session();
         let q = app.queue.as_ref().expect("queue must be restored from the session");
         let ids: Vec<&str> = q.items.iter().map(|i| i.id.as_str()).collect();
-        assert_eq!(ids, vec![display_id.as_str(), display_id.as_str()],
-            "both saved raw occurrences must remap onto the grouped display item");
-        assert_eq!(q.pos, 1, "the saved position must survive the remap");
+        assert_eq!(ids, vec![display_id.as_str()],
+            "both saved raw occurrences must remap onto the grouped display item (deduped)");
+        assert_eq!(q.pos, 0, "the saved position must survive the remap");
         assert_eq!(q.current().unwrap().id, display_id);
     }
 
@@ -1865,17 +1865,16 @@ fn album_done_lands_in_items_and_db() {
         {
             let q = app.queue.as_ref().expect("queue must be restored");
             assert!(q.shuffle, "restore must keep the saved shuffle state");
-            assert_eq!(q.pos, 3);
+            assert_eq!(q.pos, 1, "the playing A must land at its live position");
         }
         app.toggle_shuffle();
         let q = app.queue.as_ref().unwrap();
         assert!(!q.shuffle);
         let ids: Vec<&str> = q.items.iter().map(|i| i.id.as_str()).collect();
         assert_eq!(ids, vec![
-            items[0].id.as_str(), items[1].id.as_str(),
-            items[0].id.as_str(), items[2].id.as_str(),
-        ], "shuffle-off must restore the original order, duplicates intact");
-        assert_eq!(q.pos, 2, "the playing occurrence (2nd A) must land on its original position");
+            items[0].id.as_str(), items[1].id.as_str(), items[2].id.as_str(),
+        ], "shuffle-off must restore the original order (deduped)");
+        assert_eq!(q.pos, 0, "the playing A must land on its original position");
     }
 
     #[test]

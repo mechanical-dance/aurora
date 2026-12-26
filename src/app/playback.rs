@@ -650,6 +650,8 @@ impl App {
         let mut surviving: Vec<(usize, MediaItem)> = Vec::new();
         for (saved_idx, id) in state.queue_ids.iter().enumerate() {
             if let Some(it) = items_by_id.get(id.as_str()) {
+                // Duplicates never enter the queue — keep the first occurrence.
+                if surviving.iter().any(|(_, prev)| self.same_track(prev, it)) { continue; }
                 surviving.push((saved_idx, (*it).clone()));
             }
         }
@@ -672,8 +674,15 @@ impl App {
         }
 
         // The saved playing occurrence: its saved position must survive.
+        // After dedupe the saved occurrence may be gone — fall back to the
+        // surviving entry matching the saved playing track's identity.
         let saved_play_idx = state.pos.min(state.queue_ids.len().saturating_sub(1));
-        let Some((_, playing)) = surviving.iter().find(|(saved_idx, _)| *saved_idx == saved_play_idx).cloned() else { return };
+        let playing = surviving.iter().find(|(saved_idx, _)| *saved_idx == saved_play_idx)
+            .or_else(|| surviving.iter().find(|(_, it)| it.id == state.item_id))
+            .map(|(_, it)| it.clone());
+        let Some(playing) = playing else { return };
+        let saved_play_idx = surviving.iter().find(|(_, it)| it.id == playing.id)
+            .map(|(saved_idx, _)| *saved_idx).unwrap_or(saved_play_idx);
 
         let restored_len = surviving.len();
         let items: Vec<MediaItem> = surviving.iter().map(|(_, it)| it.clone()).collect();

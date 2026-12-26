@@ -2,6 +2,14 @@
 use super::*;
 
 impl App {
+    /// True when two items are the same track (music_id match, id fallback).
+    pub(super) fn same_track(&self, a: &MediaItem, b: &MediaItem) -> bool {
+        match (&a.music_id, &b.music_id) {
+            (Some(x), Some(y)) => x.trim().eq_ignore_ascii_case(y.trim()),
+            _ => a.id == b.id,
+        }
+    }
+
     /// Used by --shot to exercise the playing pipeline without playing sound.
     pub fn play_item_for_shot(&mut self, item: &MediaItem) {
         self.build_queue_for(&item.id, None);
@@ -12,6 +20,7 @@ impl App {
     pub(super) fn build_queue_for(&mut self, current_item_id: &str, start_item_idx: Option<usize>) {
         let mut rows: Vec<MediaItem> = Vec::new();
         let mut start = 0usize;
+        let mut start_seen = false;
         for row in self.view.iter() {
             if row.kind != RowKind::Song { continue; }
             if let Some(idx) = row.item_idx {
@@ -20,7 +29,7 @@ impl App {
                         Some(si) => idx == si,
                         None => it.id == current_item_id,
                     };
-                    if matches { start = rows.len(); }
+                    if matches { start = rows.len(); start_seen = true; }
                     rows.push(it);
                 }
             }
@@ -29,9 +38,20 @@ impl App {
             // Fallback: queue = full library
             rows = self.items.clone();
             start = rows.iter().position(|it| it.id == current_item_id).unwrap_or(0);
+            start_seen = true;
         }
+        // Duplicates never enter the queue (adoption ambiguity depends on it).
+        let start_item = rows.get(start).cloned();
+        let mut deduped: Vec<MediaItem> = Vec::with_capacity(rows.len());
+        for it in rows {
+            if !deduped.iter().any(|x| self.same_track(x, &it)) { deduped.push(it); }
+        }
+        let start = start_item.as_ref()
+            .and_then(|it| deduped.iter().position(|x| self.same_track(x, it)))
+            .unwrap_or(0);
+        let _ = start_seen;
         self.queue_cleared = false;
-        self.queue = Some(crate::queue::Queue::new(rows, start));
+        self.queue = Some(crate::queue::Queue::new(deduped, start));
     }
 
     /// Resolve the MediaItem a view row currently points at.
@@ -135,12 +155,7 @@ impl App {
 
     /// True when `item` is already in the queue (music_id match, id fallback).
     pub(super) fn queue_contains(&self, item: &MediaItem) -> bool {
-        self.queue.as_ref().map(|q| q.items.iter().any(|it| {
-            match (&it.music_id, &item.music_id) {
-                (Some(a), Some(b)) => a.trim().eq_ignore_ascii_case(b.trim()),
-                _ => it.id == item.id,
-            }
-        })).unwrap_or(false)
+        self.queue.as_ref().map(|q| q.items.iter().any(|it| self.same_track(it, item))).unwrap_or(false)
     }
 
     /// Insert `item` immediately after the current track (or play it when

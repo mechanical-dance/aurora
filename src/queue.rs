@@ -3,10 +3,11 @@
 //! The queue is derived from the *visible* song list when a track is played,
 //! so next/prev respects the user's current view (filtered, sorted, drilled).
 //!
-//! Entries are *occurrences*, not library tracks: the same track may appear
-//! more than once (e.g. `[A, B, A, C]`) and each occurrence is tracked by its
-//! position and a unique `occ` token. Duplicate-id tracks must never be
-//! deduplicated or resolved by id.
+//! Entries are *occurrences*, not library tracks: each entry is tracked by
+//! its position and a unique `occ` token. The app never puts the same track
+//! in the queue twice (adds reject, restore/build dedupe), so ids are
+//! effectively unique — but occurrence machinery (positions, tokens) is what
+//! tracks identity, never the id alone.
 
 use crate::models::MediaItem;
 use rand::seq::SliceRandom;
