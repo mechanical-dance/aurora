@@ -157,6 +157,17 @@ impl App {
             self.play_item(item, None);
             return;
         }
+        let already = self.queue.as_ref().map(|q| q.items.iter().any(|it| {
+            match (&it.music_id, &item.music_id) {
+                (Some(a), Some(b)) => a.trim().eq_ignore_ascii_case(b.trim()),
+                _ => it.id == item.id,
+            }
+        })).unwrap_or(false);
+        if already {
+            self.status = format!("already in queue: {}", item.title);
+            self.needs_draw = true;
+            return;
+        }
         if let Some(q) = self.queue.as_mut() {
             q.append(item.clone());
         }

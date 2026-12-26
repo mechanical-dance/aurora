@@ -2978,6 +2978,26 @@ fn album_done_lands_in_items_and_db() {
     }
 
     #[test]
+    fn add_to_queue_dedupes_existing_track() {
+        let items = alpha_items();
+        let (db, dbf) = test_db();
+        let mut app = App::new(db, items.clone(), dbf, None, None);
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (_evt_tx, evt_rx) = std::sync::mpsc::channel();
+        app.players = crate::player::PlayerHandle { tx: cmd_tx, rx: evt_rx, thread: None };
+        app.queue = Some(crate::queue::Queue::new(items.clone(), 0));
+        app.current = Some(CurrentPlay { item: items[0].clone(), paused: false, resume_from: None });
+        let _ = cmd_rx.try_iter().count();
+        let before = app.queue.as_ref().unwrap().items.len();
+        app.add_to_queue_item(&items[1]); // already in queue
+        assert_eq!(app.queue.as_ref().unwrap().items.len(), before);
+        assert!(app.status.contains("already in queue"));
+        let _ = cmd_rx.try_iter().count();
+        app.add_to_queue_item(&items[0]); // current track, also in queue
+        assert_eq!(app.queue.as_ref().unwrap().items.len(), before);
+    }
+
+    #[test]
     fn clear_queue_then_apple_watcher_tick_does_not_resurrect_or_follow() {
         // After a clear, an Apple watcher tick carrying a foreign id must not
         // follow or adopt anything — the queue is gone, the current track keeps
