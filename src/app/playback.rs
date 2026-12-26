@@ -914,7 +914,10 @@ impl App {
             self.last_session_save = Some(std::time::Instant::now());
             self.record("session-save", &format!("{} (queue={} pos={})", reason, state.queue_ids.len(), state.pos));
         } else {
-            self.record("session-save", &format!("FAILED ({})", reason));
+            // Writer busy/wedged — leave the session dirty and let the
+            // deferred autosave retry instead of losing the save.
+            self.session_save_pending = true;
+            self.record("session-save", &format!("FAILED ({}) — deferred", reason));
         }
     }
 
