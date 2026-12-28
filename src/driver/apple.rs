@@ -68,6 +68,15 @@ function replyErr(id, err) {
 function step(label, fn) {
   try { return fn(); } catch (e) { throw new Error(label + ': ' + e.message); }
 }
+// Transient ObjC errors (e.g. "Message not understood" from Music.app
+// while it is busy) are retried a few times before the step gives up.
+function stepRetry(label, fn, attempts) {
+  let lastErr = null;
+  for (let i = 0; i < (attempts || 3); i++) {
+    try { return fn(); } catch (e) { lastErr = e; $.NSThread.sleepForTimeInterval(0.15); }
+  }
+  throw new Error(label + ': ' + (lastErr ? lastErr.message : 'unknown'));
+}
 
 function findTrack(pid) {
   // Library-playlist track query: 16ms with 19,969 tracks vs ~166s for the
@@ -78,10 +87,10 @@ function findTrack(pid) {
 
 // Full rebuild: delete everything, then duplicate the window in order.
 function fullRebuild(playlist, pids) {
-  while (playlist.tracks.length > 0) step('mirror:delete', () => Music.delete(playlist.tracks[0]));
+  while (playlist.tracks.length > 0) stepRetry('mirror:delete', () => Music.delete(playlist.tracks[0]));
   for (const pid of pids) {
     const t = step('mirror:findtrack', () => findTrack(String(pid)));
-    if (t !== null) step('mirror:duplicate', () => Music.duplicate(t, { to: playlist }));
+    if (t !== null) stepRetry('mirror:duplicate', () => Music.duplicate(t, { to: playlist }));
   }
 }
 
@@ -109,7 +118,7 @@ function mirrorWindow(pids) {
       const tp = String(step('mirror:read', () => t.persistentID()));
       if (pids.indexOf(tp) < 0) toDelete.push(t);
     }
-    for (const t of toDelete) step('mirror:delete', () => Music.delete(t));
+    for (const t of toDelete) stepRetry('mirror:delete', () => Music.delete(t));
     const keep = [];
     for (let i = 0; i < playlist.tracks.length; i++) {
       keep.push(String(step('mirror:read', () => playlist.tracks[i].persistentID())));
@@ -123,7 +132,7 @@ function mirrorWindow(pids) {
       for (let i = keep.length; i < pids.length; i++) {
         const p = String(pids[i]);
         const t = step('mirror:findtrack', () => findTrack(p));
-        if (t !== null) step('mirror:duplicate', () => Music.duplicate(t, { to: playlist }));
+        if (t !== null) stepRetry('mirror:duplicate', () => Music.duplicate(t, { to: playlist }));
       }
     }
   }
