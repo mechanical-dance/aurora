@@ -1,5 +1,9 @@
 # aurora — release notes
 
+## 0.9.96 — mirror retry
+
+- Mirror delete/duplicate steps retry transient "Message not understood" failures instead of failing the whole load (the error was killing the mirror, the loss ladder, and the next-track load).
+
 ## 0.9.95 — queue dedupe, session autosave, media keys
 
 - Queue never holds the same track twice: adds reject duplicates, build/restore dedupe (first occurrence wins).
