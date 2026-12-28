@@ -14,7 +14,12 @@ no datacenter required.
 ```bash
 cargo build --release
 ./target/release/aurora --selftest      # headless sanity checks
-./target/release/aurora                  # launch
+./target/release/aurora                  # launch (bare binary)
+
+# Or package as a proper .app — the one-click Accessibility prompt appears
+# and aurora shows up in System Settings → Privacy & Security → Accessibility:
+./scripts/bundle.sh
+open dist/aurora.app
 ```
 
 Requires macOS, `mpv` for local playback, the Music.app and `osascript` for Apple Music,
