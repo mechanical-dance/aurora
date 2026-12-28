@@ -70,6 +70,7 @@ fi
 echo
 echo "aurora.app ready: $APP"
 echo "Launch it with:  open $APP"
-echo "Then grant Accessibility in the one-click prompt (or System Settings →"
-echo "Privacy & Security → Accessibility). aurora is now a real app, so the"
-echo "prompt appears and the pane lists it."
+echo "Then grant the media-key tap: on macOS 27.3+ open System Settings →"
+echo "Privacy & Security → System & App Protection Override, click +, pick"
+echo "aurora.app, and click Override System Protections. On older macOS,"
+echo "grant Accessibility in the one-click prompt or the Accessibility pane."
