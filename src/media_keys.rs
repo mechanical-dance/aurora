@@ -312,7 +312,7 @@ mod platform {
             if CGPreflightListenEventAccess() == 0 {
                 let st = unsafe { Box::from_raw(state) };
                 let _ = st.tx.send(TapMsg::Failed(
-                    "media-key event tap could not be created — grant aurora the Accessibility permission (System Settings → Privacy & Security → Accessibility), then restart".to_string(),
+                    format!("media-key event tap could not be created — grant aurora {} permission (System Settings → Privacy & Security → {}), then restart", permission_pane_name(), permission_pane_name()),
                 ));
                 return;
             }
@@ -334,7 +334,7 @@ mod platform {
         if port.is_null() {
             let st = unsafe { Box::from_raw(state) };
             let _ = st.tx.send(TapMsg::Failed(
-                "media-key event tap could not be created — grant aurora the Accessibility permission (System Settings → Privacy & Security → Accessibility), then restart".to_string(),
+                format!("media-key event tap could not be created — grant aurora {} permission (System Settings → Privacy & Security → {}), then restart", permission_pane_name(), permission_pane_name()),
             ));
             return;
         }
