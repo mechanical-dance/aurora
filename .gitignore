@@ -22,3 +22,4 @@ ytm-cookies.txt
 tests/ytm/
 node_modules/
 package*.json
+/dist
