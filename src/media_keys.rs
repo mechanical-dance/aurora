@@ -411,9 +411,18 @@ mod accessibility_prompt {
 }
 
 /// Ask macOS to show the one-click "Turn on" Accessibility dialog, then fall
-/// back to opening the Accessibility pane if the prompt cannot be shown.
+/// back to opening the grant pane if the prompt cannot be shown. On macOS
+/// 27.3+ the one-click prompt no longer appears at all, so the pane is
+/// opened directly; the System & App Protection Override pane has no deep
+/// link, so the Privacy & Security root is opened and the user clicks through.
 #[cfg(target_os = "macos")]
 pub fn open_accessibility_settings() {
+    if protection_override() {
+        let _ = std::process::Command::new("open")
+            .args(["x-apple.systempreferences:com.apple.preference.security"])
+            .spawn();
+        return;
+    }
     let trusted = unsafe { accessibility_prompt::prompt() };
     if trusted == 0 {
         // The prompt didn't do anything (e.g. the app can't be prompted from
@@ -426,6 +435,71 @@ pub fn open_accessibility_settings() {
 
 #[cfg(not(target_os = "macos"))]
 pub fn open_accessibility_settings() {}
+
+
+/// Pure version check — true on 27.3+, where the Accessibility grant moved
+/// to the System & App Protection Override pane.
+fn is_protection_override_version(version: &str) -> bool {
+    let mut parts = version.trim().split('.');
+    let major: u32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let minor: u32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    major > 27 || (major == 27 && minor >= 3)
+}
+
+/// True on macOS 27.3+, where the Accessibility grant moved to the
+/// "System & App Protection Override" pane and the one-click prompt no
+/// longer appears. Cached — the version never changes at runtime.
+#[cfg(target_os = "macos")]
+pub fn protection_override() -> bool {
+    use std::sync::OnceLock;
+    static CACHE: OnceLock<bool> = OnceLock::new();
+    *CACHE.get_or_init(|| {
+        let out = std::process::Command::new("sw_vers")
+            .args(["-productVersion"])
+            .output();
+        let Ok(out) = out else { return false };
+        let text = String::from_utf8_lossy(&out.stdout);
+        is_protection_override_version(&text)
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn protection_override() -> bool {
+    false
+}
+
+/// The pane name the user grants the media-key tap in, for overlay text.
+pub fn permission_pane_name() -> &'static str {
+    if protection_override() {
+        "System & App Protection Override"
+    } else {
+        "Accessibility"
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::is_protection_override_version;
+
+    #[test]
+    fn v27_3_and_above_use_protection_override() {
+        assert!(is_protection_override_version("27.3"));
+        assert!(is_protection_override_version("27.3.1"));
+        assert!(is_protection_override_version("27.4"));
+        assert!(is_protection_override_version("28.0"));
+        assert!(is_protection_override_version("27.3\n"));
+    }
+
+    #[test]
+    fn v27_0_to_27_2_use_accessibility() {
+        assert!(!is_protection_override_version("27.0"));
+        assert!(!is_protection_override_version("27.1"));
+        assert!(!is_protection_override_version("27.2"));
+        assert!(!is_protection_override_version("26.5"));
+        assert!(!is_protection_override_version(""));
+        assert!(!is_protection_override_version("garbage"));
+    }
+}
 
 #[cfg(test)]
 mod tests {

@@ -321,7 +321,7 @@ pub fn help_flat(app: &App) -> Vec<FlatItem> {
     out.push(FlatItem::Help { keys: "config".into(), desc: config_path, sec: 0 });
     out.push(FlatItem::Help { keys: "telemetry".into(), desc: telemetry_path, sec: 0 });
     out.push(FlatItem::Help { keys: "auth".into(), desc: format!("kick off auth — Apple set locally, YTM spec: {auth}"), sec: 0 });
-    out.push(FlatItem::Help { keys: "accessibility".into(), desc: "open Accessibility settings".into(), sec: 0 });
+    out.push(FlatItem::Help { keys: "accessibility".into(), desc: format!("open {} settings", crate::media_keys::permission_pane_name()), sec: 0 });
     out.push(FlatItem::Help { keys: "thanks".into(), desc: "Developed with love by mechanical-dance and inkling 2 mini.".into(), sec: 0 });
     let mut groups: Vec<(&'static str, Vec<(String, String)>)> = Vec::new();
     for a in crate::action::ALL {
@@ -957,18 +957,18 @@ pub fn draw_accessibility_prompt(f: &mut Frame, area: Rect, app: &App) {
     f.render_widget(block.clone(), box_area);
     let inner = block.inner(box_area);
     let head = Line::from(Span::styled(
-        "aurora needs Accessibility permission for media keys.",
+        format!("aurora needs {} permission for media keys.", crate::media_keys::permission_pane_name()),
         Style::default().fg(crate::theme::color(app.theme.panel_fg)),
     ));
     f.render_widget(Paragraph::new(head), Rect::new(inner.x, inner.y + 1, inner.width, 1));
     let hint = Line::from(Span::styled(
-        "grant it in System Settings → Privacy & Security → Accessibility",
+        format!("grant it in System Settings → Privacy & Security → {}", crate::media_keys::permission_pane_name()),
         Style::default().fg(crate::theme::color(app.theme.dim)),
     ));
     f.render_widget(Paragraph::new(hint), Rect::new(inner.x, inner.y + 2, inner.width, 1));
     let keys = Line::from(vec![
         Span::styled(" any key ", Style::default().fg(crate::theme::color(app.theme.overlay_playing))),
-        Span::styled("to open Accessibility settings", Style::default().fg(crate::theme::color(app.theme.dim))),
+        Span::styled(format!("to open {} settings", crate::media_keys::permission_pane_name()), Style::default().fg(crate::theme::color(app.theme.dim))),
     ]);
     f.render_widget(Paragraph::new(keys), Rect::new(inner.x, inner.y + 4, inner.width, 1));
 }
