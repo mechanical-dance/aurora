@@ -1108,6 +1108,9 @@ fn main() -> Result<()> {
     // through. On failure it sends `TapMsg::Failed` and Aurora runs with
     // the plain keybind path.
     if cfg.media_keys_enabled {
+        // Request the one-click Accessibility prompt on the main thread,
+        // while the app is frontmost — the prompt only appears there.
+        media_keys::ensure_accessibility();
         let (tap, rx) = media_keys::MediaKeyTap::start();
         app.media_key_tap = Some(tap);
         app.media_key_rx = Some(rx);

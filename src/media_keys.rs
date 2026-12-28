@@ -175,6 +175,20 @@ impl Drop for MediaKeyTap {
     }
 }
 
+/// Ask macOS for Accessibility trust on the main thread — the one-click
+/// prompt only appears for the frontmost app, so it must be requested here,
+/// not on the tap thread (which may start before the app is frontmost).
+/// Returns true if the process is trusted afterwards.
+#[cfg(target_os = "macos")]
+pub fn ensure_accessibility() -> bool {
+    platform::ensure_accessibility()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn ensure_accessibility() -> bool {
+    false
+}
+
 /// Enable the tap on a dedicated thread, run its run loop until the
 /// stop flag is seen or the loop ends, then tear the OS state down.
 #[cfg(target_os = "macos")]
@@ -267,6 +281,18 @@ mod platform {
         }
     }
 
+    /// Preflight, then request the one-click prompt (only shown for the
+    /// frontmost app). Returns true if trusted afterwards.
+    pub(super) fn ensure_accessibility() -> bool {
+        unsafe {
+            if CGPreflightListenEventAccess() != 0 {
+                return true;
+            }
+            CGRequestListenEventAccess();
+            CGPreflightListenEventAccess() != 0
+        }
+    }
+
     /// Enter the tap run loop. Runs on its own thread.
     pub(super) fn run_tap(
         tx: Arc<Sender<TapMsg>>,
@@ -278,11 +304,17 @@ mod platform {
             port: std::ptr::null_mut(),
         }));
 
-        // 0. Ensure Accessibility trust: preflight, then request (prompts
-        // the user). The tap itself is the only consumer of the keys.
+        // 0. Trust was requested on the main thread (the one-click prompt
+        // only appears for the frontmost app). Preflight here; if still not
+        // trusted, the tap is not created and the app falls back to the
+        // plain keybind path.
         unsafe {
             if CGPreflightListenEventAccess() == 0 {
-                CGRequestListenEventAccess();
+                let st = unsafe { Box::from_raw(state) };
+                let _ = st.tx.send(TapMsg::Failed(
+                    "media-key event tap could not be created — grant aurora the Accessibility permission (System Settings → Privacy & Security → Accessibility), then restart".to_string(),
+                ));
+                return;
             }
         }
 
