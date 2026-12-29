@@ -5101,6 +5101,45 @@ mod catalog_search_tests {
     }
 
     #[test]
+    fn apple_lookup_queued_while_one_in_flight_is_not_dropped() {
+        // Regression: pressing Enter on a song while another Apple lookup is
+        // in flight must queue the new lookup, not silently drop it — the
+        // add would otherwise never happen and nothing would play.
+        let mut app = catalog_search_app(
+            local_item("existing", 10),
+            vec![apple_song_hit("song-1", "First Song", "Artist A")],
+        );
+        app.apple_lookup_stub = Some(Ok(vec![Some("PID-1".to_string())]));
+        app.start_apple_lookup(
+            vec![("First Song".to_string(), "Artist A".to_string())],
+            crate::app::search::AppleLookupKind::Song {
+                hit: apple_song_hit("song-1", "First Song", "Artist A"),
+            },
+        );
+        assert!(apple_lookup_in_flight(&app));
+        app.start_apple_lookup(
+            vec![("Second Song".to_string(), "Artist B".to_string())],
+            crate::app::search::AppleLookupKind::Song {
+                hit: apple_song_hit("song-2", "Second Song", "Artist B"),
+            },
+        );
+        assert_eq!(app.apple_lookup_pending.len(), 1, "second lookup must be queued, not dropped");
+        app.poll_apple_lookup();
+        assert!(app.items.iter().any(|i| i.catalog_id.as_deref() == Some("song-1")),
+            "first lookup must be applied: {:?}", app.items.iter().map(|i| i.catalog_id.clone()).collect::<Vec<_>>());
+        assert!(app.apple_lookup_pending.is_empty(), "pending queue must be drained");
+        assert!(apple_lookup_in_flight(&app), "second lookup must start once the first lands");
+        app.poll_apple_lookup();
+        assert!(!apple_lookup_in_flight(&app), "second lookup must finish");
+        let notes = match &app.overlay {
+            crate::app::Overlay::CatalogSearch { notes, .. } => notes.clone(),
+            _ => vec![],
+        };
+        assert!(notes.iter().any(|n| n.contains("already in library")),
+            "second lookup must be applied (deduped): {:?}", notes);
+    }
+
+    #[test]
     fn library_add_song_fires_for_apple_song_add() {
         use crate::library_add::{AddKind, ExternalLibrary};
         let mut app = catalog_search_app(local_item("existing", 10), vec![apple_song_hit("song-1", "Nite Song", "Artist A")]);

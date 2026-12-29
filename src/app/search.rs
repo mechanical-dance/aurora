@@ -17,6 +17,7 @@ pub(crate) struct PendingAppleLookup {
 }
 
 /// What happens when a pending Apple lookup lands.
+#[derive(Clone)]
 pub(crate) enum AppleLookupKind {
     /// A single-song add (search-overlay or context-menu path).
     Song { hit: crate::catalog_search::CatalogHit },
@@ -271,7 +272,9 @@ impl App {
     /// overlay gets replaced by the final note when it lands.
     pub(super) fn start_apple_lookup(&mut self, tracks: Vec<(String, String)>, kind: AppleLookupKind) {
         if self.apple_lookup.is_some() {
-            self.set_catalog_search_notes(vec!["already checking Music.app…".to_string()]);
+            // A lookup is already in flight — queue this one and let it start
+            // when the current one lands, so the add is never silently dropped.
+            self.apple_lookup_pending.push((tracks, kind));
             return;
         }
         if tracks.is_empty() {
@@ -299,6 +302,7 @@ impl App {
             Ok(result) => {
                 self.apple_lookup = None;
                 self.finish_apple_lookup(pend.tracks, pend.kind, result);
+                self.drain_pending_apple_lookup();
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {
                 self.apple_lookup = Some(pend);
@@ -307,7 +311,18 @@ impl App {
                 self.apple_lookup = None;
                 self.status = "Music.app lookup failed — not added".to_string();
                 self.set_catalog_search_notes(vec!["Music.app lookup failed — not added".to_string()]);
+                self.drain_pending_apple_lookup();
             }
+        }
+    }
+
+    /// Start the next queued Apple lookup, if any. Called after the in-flight
+    /// one lands (or dies) so queued adds are never silently dropped.
+    fn drain_pending_apple_lookup(&mut self) {
+        if self.apple_lookup.is_some() { return; }
+        if let Some((tracks, kind)) = self.apple_lookup_pending.first().cloned() {
+            self.apple_lookup_pending.remove(0);
+            self.start_apple_lookup(tracks, kind);
         }
     }
 
